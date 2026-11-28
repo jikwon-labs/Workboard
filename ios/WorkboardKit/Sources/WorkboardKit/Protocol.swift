@@ -153,6 +153,10 @@ public enum ClientMessage: Equatable, Sendable {
     case commandAdd(command: JSON)
     case commandRemove(name: String)
     case command(channel: UInt64, parent: UInt64?, name: String, text: String)
+    /// My MCP keys (wb_net::McpKeyInfo), making one, turning one off (McpKeys.swift).
+    case mcpKeys
+    case mcpKeyAdd(name: String, write: Bool)
+    case mcpKeyRemove(id: UInt64)
     case restore(name: String)
     case ping
     case pong
@@ -216,6 +220,10 @@ public enum ClientMessage: Equatable, Sendable {
             var o: [String: JSON] = ["type": "command", "channel": .id(channel), "name": .string(name), "text": .string(text)]
             if let parent { o["parent"] = .id(parent) }
             return .object(o)
+        case .mcpKeys: return ["type": "mcp_keys"]
+        case let .mcpKeyAdd(name, write):
+            return ["type": "mcp_key_add", "name": .string(name), "write": .bool(write)]
+        case let .mcpKeyRemove(id): return ["type": "mcp_key_remove", "id": .id(id)]
         case let .restore(name):
             return ["type": "restore", "name": .string(name)]
         case .ping: return ["type": "ping"]
@@ -275,6 +283,9 @@ public enum ClientMessage: Equatable, Sendable {
         case "command_add": self = .commandAdd(command: j["command"] ?? .null)
         case "command_remove": self = .commandRemove(name: j["name"]?.string ?? "")
         case "command": self = .command(channel: j["channel"]?.uint ?? 0, parent: j["parent"]?.uint, name: j["name"]?.string ?? "", text: j["text"]?.string ?? "")
+        case "mcp_keys": self = .mcpKeys
+        case "mcp_key_add": self = .mcpKeyAdd(name: j["name"]?.string ?? "", write: j["write"]?.bool ?? false)
+        case "mcp_key_remove": self = .mcpKeyRemove(id: j["id"]?.uint ?? 0)
         case "restore":
             guard let n = j["name"]?.string else { return nil }
             self = .restore(name: n)
@@ -361,6 +372,9 @@ public enum ServerMessage: Equatable, Sendable {
     case minePart(JSON)
     /// The webhooks (owners and admins) and slash commands.
     case integrationList(hooks: [JSON], commands: [JSON])
+    /// My MCP keys, newest first, and the secret of one just made (the only
+    /// time it is shown).
+    case mcpKeyList(keys: [JSON], token: String?)
     case ping
     case pong
     /// `channel` is set when a call_join for it was turned down; `putBack`
@@ -423,6 +437,10 @@ public enum ServerMessage: Equatable, Sendable {
             return ["type": "mine_part", "data": data]
         case let .integrationList(hooks, commands):
             return ["type": "integration_list", "hooks": .array(hooks), "commands": .array(commands)]
+        case let .mcpKeyList(keys, token):
+            var o: [String: JSON] = ["type": "mcp_key_list", "keys": .array(keys)]
+            if let token { o["token"] = .string(token) }
+            return .object(o)
         case .ping: return ["type": "ping"]
         case .pong: return ["type": "pong"]
         case let .error(code, m, channel, putBack, gone):
@@ -495,6 +513,8 @@ public enum ServerMessage: Equatable, Sendable {
             self = .minePart(j["data"] ?? [:])
         case "integration_list":
             self = .integrationList(hooks: j["hooks"]?.array ?? [], commands: j["commands"]?.array ?? [])
+        case "mcp_key_list":
+            self = .mcpKeyList(keys: j["keys"]?.array ?? [], token: j["token"]?.string)
         case "ping": self = .ping
         case "pong": self = .pong
         case "error": self = .error(code: j["code"]?.string, message: j["message"]?.string ?? "", channel: j["channel"]?.uint, putBack: j["put_back"]?.bool ?? false,

@@ -69,6 +69,12 @@ struct SettingsView: View {
                             Text(client.settings.accountEmail == nil ? "Set a password" : "Change password")
                         }
                         .accessibilityIdentifier("passwordLink")
+                        NavigationLink {
+                            McpKeysView()
+                        } label: {
+                            Label("MCP connections", systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        .accessibilityIdentifier("mcpLink")
                         Button("Sign out", role: .destructive) {
                             client.signOut()
                             dismiss()

@@ -233,6 +233,10 @@ public final class SyncClient {
     /// The server's webhooks (owners and admins) and slash commands.
     public internal(set) var hooks: [HookItem] = []
     public internal(set) var commands: [CommandItem] = []
+    /// My MCP keys (nil until the server answered; older servers don't).
+    public internal(set) var mcpKeys: [McpKeyItem]?
+    /// The secret of the MCP key just made, shown until dismissed.
+    public var mcpSecret: String?
     /// This phone's notification choices as the server wants them (Push.swift).
     @ObservationIgnored public internal(set) var pushPrefs: JSON?
     /// The server keeps my reading state for my other devices (it sent
@@ -843,6 +847,7 @@ public final class SyncClient {
             sendPushToken(on: ws)
             send(.scheduledList, on: ws)
             send(.integrations, on: ws)
+            send(.mcpKeys, on: ws)
             flushReuploads()
             // after (re)connecting our copy goes up (only what the server
             // doesn't have, when it takes deltas)
@@ -878,6 +883,9 @@ public final class SyncClient {
         case let .integrationList(h, c):
             hooks = h.compactMap(HookItem.init)
             commands = c.compactMap(CommandItem.init)
+        case let .mcpKeyList(keys, token):
+            mcpKeys = keys.compactMap(McpKeyItem.init)
+            if let token { mcpSecret = token }
         case let .scheduled(items):
             scheduled = items.compactMap(ScheduledItem.init).sorted { ($0.at, $0.id) < ($1.at, $1.id) }
         case let .mine(m):

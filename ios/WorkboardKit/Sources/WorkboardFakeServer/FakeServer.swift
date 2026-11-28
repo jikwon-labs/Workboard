@@ -86,6 +86,9 @@ public final class FakeServer: @unchecked Sendable {
     /// Each member's own reading state (server/src/mine.rs), by member (0
     /// without sign-in).
     var mines: [UInt64: JSON] = [:]
+    /// Each member's MCP keys (server/src/mcp.rs; nothing answers at /mcp here).
+    public var mcpKeys: [UInt64: [McpKeyItem]] = [:]
+    var nextMcpKey: UInt64 = 1
     /// member -> account
     var accounts: [UInt64: Account] = [:]
     /// normalized reset code -> (email, made at)
@@ -456,6 +459,8 @@ public final class FakeServer: @unchecked Sendable {
         case .integrations, .hookAdd, .hookRemove, .commandAdd, .commandRemove, .command:
             // nor webhooks or commands
             send(.integrationList(hooks: [], commands: []), to: p)
+        case .mcpKeys, .mcpKeyAdd, .mcpKeyRemove:
+            mcpKey(m, from: p)
         case .createInvite, .setRole, .revoke, .accessList, .backupList, .restore:
             request(m, from: p)
         case let .callJoin(ch):
@@ -780,5 +785,30 @@ public final class FakeServer: @unchecked Sendable {
     func send(_ m: ServerMessage, to p: Peer) {
         if p.held != nil { return p.held!.append(m) }
         frame(p, opcode: 0x1, Data(m.text.utf8))
+    }
+}
+
+extension FakeServer {
+    /// mcp_keys / mcp_key_add / mcp_key_remove, answered with mcp_key_list
+    /// as the real server does (Hub::mcp_key_add): newest first, the new
+    /// key's secret once.
+    func mcpKey(_ m: ClientMessage, from p: Peer) {
+        let who = p.member ?? 0
+        var token: String?
+        switch m {
+        case let .mcpKeyAdd(name, write):
+            let id = nextMcpKey
+            nextMcpKey += 1
+            let made = Int64(Date().timeIntervalSince1970 * 1000) + Int64(id)
+            mcpKeys[who, default: []].append(McpKeyItem(id: id, name: name.isEmpty ? "MCP" : name, write: write, created: made))
+            token = "wbm_" + String(repeating: String(format: "%02x", id % 256), count: 32)
+            log("mcp key \(id) for member \(who)")
+        case let .mcpKeyRemove(id):
+            mcpKeys[who]?.removeAll { $0.id == id }
+        default:
+            break
+        }
+        let keys = (mcpKeys[who] ?? []).sorted { $0.created > $1.created }.map(\.json)
+        send(.mcpKeyList(keys: keys, token: token), to: p)
     }
 }

@@ -1,10 +1,10 @@
 # MCP 연결: Claude Code 에서 Workboard 쓰기
 
-팀 서버의 `/mcp` 주소로 Claude Code 같은 AI 도구가 내 대신 워크스페이스를 읽고 쓴다(2026-11-29). 코드는 `server/src/mcp.rs`(맨 위에 규칙), 앱 화면은 `src/app/mcp_keys.rs`.
+팀 서버의 `/mcp` 주소로 Claude Code 같은 AI 도구가 내 대신 워크스페이스를 읽고 쓴다(2026-11-29). 코드는 `server/src/mcp.rs`(맨 위에 규칙), 앱 화면은 Mac `src/app/mcp_keys.rs`, iPhone `ios/Workboard/McpKeysView.swift`(키 요청·모델은 `ios/WorkboardKit/Sources/WorkboardKit/McpKeys.swift`).
 
 ## 연결하기
 
-1. 앱에서 설정 > 개인 > **MCP 연결** 을 연다(팀 서버에 연결돼 있어야 보인다).
+1. Mac 앱에서 설정 > 개인 > **MCP 연결**, iPhone 에서는 설정 > 나 > **MCP 연결** 을 연다(팀 서버에 로그인돼 있어야 한다).
 2. 키 이름(예: "내 맥북의 Claude Code")을 적고 **읽기만** 또는 **읽기와 쓰기** 를 골라 **키 만들기** 를 누른다.
 3. 키(`wbm_...`)는 이때 한 번만 보인다. 같이 보이는 명령을 복사해 터미널에서 실행한다.
 
@@ -13,7 +13,7 @@
    다른 워크스페이스는 주소가 `https://wb.wlrnjs.xyz/w/<id>/mcp` 다. 화면의 명령에 맞는 주소가 들어 있다.
 4. Claude Code 에서 `/mcp` 로 `workboard` 가 연결됐는지 본다. "이번 주 마감인데 안 끝난 내 작업 알려줘" 처럼 물으면 된다.
 
-키를 그만 쓰려면 같은 화면에서 **끄기**. 바로 막힌다. 그 사람의 접근을 없애면(People 에서 제거) 그 사람의 키도 모두 없어진다.
+키를 그만 쓰려면 같은 화면에서 **끄기**(iPhone 은 키를 왼쪽으로 밀어서). 바로 막힌다. 그 사람의 접근을 없애면(People 에서 제거) 그 사람의 키도 모두 없어진다.
 
 ## 할 수 있는 것
 

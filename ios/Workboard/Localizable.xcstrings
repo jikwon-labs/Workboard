@@ -9164,6 +9164,216 @@
           }
         }
       }
+    },
+    "MCP connections": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP 연결"
+          }
+        }
+      }
+    },
+    "Let an AI tool such as Claude Code use this workspace as you. It sees what you see. A key that may write can make and change tasks, messages, docs and whiteboards. Nothing can be deleted through it.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code 같은 AI 도구가 나 대신 이 워크스페이스를 쓰게 합니다. 내가 볼 수 있는 것만 봅니다. 쓰기를 허용한 키는 작업·메시지·문서·화이트보드를 만들고 바꿀 수 있습니다. 이 키로는 아무것도 지울 수 없습니다."
+          }
+        }
+      }
+    },
+    "Copy address": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주소 복사"
+          }
+        }
+      }
+    },
+    "Copy key": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키 복사"
+          }
+        }
+      }
+    },
+    "Copy Claude Code command": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code 명령 복사"
+          }
+        }
+      }
+    },
+    "Copy this key now. It won't be shown again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지금 이 키를 복사하세요. 다시 보여 주지 않습니다."
+          }
+        }
+      }
+    },
+    "Run the command in a terminal on the computer with Claude Code.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code 가 있는 컴퓨터의 터미널에서 이 명령을 실행하세요."
+          }
+        }
+      }
+    },
+    "Name, like Claude Code on my MacBook": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이름 (예: 내 맥북의 Claude Code)"
+          }
+        }
+      }
+    },
+    "Access": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "권한"
+          }
+        }
+      }
+    },
+    "Reads only": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽기만"
+          }
+        }
+      }
+    },
+    "Read and write": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽기와 쓰기"
+          }
+        }
+      }
+    },
+    "Create key": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키 만들기"
+          }
+        }
+      }
+    },
+    "New key": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 키"
+          }
+        }
+      }
+    },
+    "No keys yet.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 키가 없습니다."
+          }
+        }
+      }
+    },
+    "Turn off": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "끄기"
+          }
+        }
+      }
+    },
+    "Asking the server... If nothing shows up, the server may need an update.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "서버에 묻는 중... 계속 비어 있으면 서버 업데이트가 필요할 수 있습니다."
+          }
+        }
+      }
+    },
+    "Your keys": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 키"
+          }
+        }
+      }
+    },
+    "Swipe a key to turn it off. It stops working at once.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키를 밀어서 끌 수 있습니다. 바로 쓸 수 없게 됩니다."
+          }
+        }
+      }
+    },
+    "Never used": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용한 적 없음"
+          }
+        }
+      }
+    },
+    "Last used %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마지막 사용 %@"
+          }
+        }
+      }
+    },
+    "Copied": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복사했습니다"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

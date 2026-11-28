@@ -74,6 +74,18 @@ pub(super) struct AiRt {
     /// the workspace (its file and server) all this belongs to: another
     /// workspace never sees the conversation, nor sends it to its server
     owner: Option<(String, Option<String>)>,
+    /// Settings > AI (the owner's): the workspace's key as the server
+    /// shows it ("sk-ant-…abcd"), Some(None) when it has none, None until
+    /// the server said
+    pub key_hint: Option<Option<String>>,
+    /// the key being pasted there; cleared once the server took it
+    pub key_draft: String,
+    /// asked the server for `key_hint` on this connection
+    key_asked: bool,
+    /// a key was sent: its answer says so in a toast
+    key_sent: bool,
+    /// Remove was clicked once: it asks before the AI goes off for everyone
+    pub key_removing: bool,
 }
 
 /// What a result dialog does with its answer.
@@ -493,11 +505,153 @@ impl App {
             .and_then(|c| c.server.clone());
     }
 
+    /// The workspace's owner removed its AI key: the tools go away.
+    pub(super) fn ai_off_now(&mut self) {
+        self.ai.model = None;
+        self.ai.offered_at = None;
+    }
+
+    /// The server's answer about the workspace's AI key (Settings > AI).
+    pub(super) fn ai_key_came(&mut self, hint: Option<String>) {
+        if std::mem::take(&mut self.ai.key_sent) {
+            self.ai.key_draft.clear();
+            self.toast(if hint.is_some() {
+                tr("Key saved. AI is on for everyone in this workspace.")
+            } else {
+                tr("Key removed. AI is off in this workspace.")
+            });
+        }
+        self.ai.key_hint = Some(hint);
+        self.ai.key_removing = false;
+    }
+
     /// A new connection is in: whether it has an AI, its ai_ready says.
     pub(super) fn ai_welcomed(&mut self) {
         self.ai.model = None;
         self.ai.offered_at = None;
+        self.ai.key_hint = None;
+        self.ai.key_asked = false;
+        self.ai.key_sent = false;
         self.ai_fail_going();
+    }
+
+    /// Settings > AI, for the workspace's owner on a team server: the
+    /// Anthropic API key its AI uses, set, replaced or removed. The server
+    /// keeps the key and shows only its start and last four characters.
+    pub(super) fn ai_key_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        ui.set_max_width(ui.available_width().min(640.0));
+        ui.add(
+            egui::Label::new(
+                RichText::new(tr("AI answers questions about this workspace, sums up conversations and helps with writing, for everyone in it. It asks Anthropic's Claude with an API key you add here, and what it uses is billed to that key's account."))
+                    .color(t.text2),
+            )
+            .wrap(),
+        );
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(tr("Make a key at console.anthropic.com. The team server keeps it: it never goes to anyone's app, and here you see only its last four characters."))
+                    .color(t.text2),
+            )
+            .wrap(),
+        );
+        ui.add_space(16.0);
+        if !self.on_server() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(tr("AI works in workspaces on a team server. Put this workspace on one in Work together, then add a key here."))
+                        .strong()
+                        .color(t.text),
+                )
+                .wrap(),
+            );
+            return;
+        }
+        if !self.connected() {
+            ui.label(RichText::new(tr("Connecting to the team server…")).color(t.text2));
+            return;
+        }
+        if self.ai.key_hint.is_none() && !self.ai.key_asked {
+            self.ai.key_asked = true;
+            self.access_request(wb_net::Msg::AiKeyGet);
+        }
+        let has_key = match self.ai.key_hint.clone() {
+            None => {
+                ui.label(RichText::new(tr("Checking…")).color(t.text2));
+                return;
+            }
+            Some(None) => {
+                ui.label(
+                    RichText::new(tr("AI is off: this workspace has no key yet."))
+                        .strong()
+                        .color(t.text),
+                );
+                false
+            }
+            Some(Some(hint)) => {
+                ui.label(
+                    RichText::new(tr("AI is on for everyone in this workspace."))
+                        .strong()
+                        .color(t.text),
+                );
+                ui.label(RichText::new(trf!("Key: {}", hint)).color(t.text2));
+                ui.add_space(6.0);
+                if self.ai.key_removing {
+                    ui.label(
+                        RichText::new(tr(
+                            "Remove the key? AI turns off for everyone until a key is added again.",
+                        ))
+                        .color(t.text2),
+                    );
+                    ui.horizontal(|ui| {
+                        let yes = ui.add(Tint(primary_btn(&t, tr("Remove key"))));
+                        name_it(&yes, "Remove AI key now");
+                        if yes.clicked() {
+                            self.ai.key_sent = true;
+                            self.access_request(wb_net::Msg::SetAiKey { key: String::new() });
+                        }
+                        if secondary_button(ui, tr("Cancel")).clicked() {
+                            self.ai.key_removing = false;
+                        }
+                    });
+                } else {
+                    let r = secondary_button(ui, tr("Remove key"));
+                    name_it(&r, "Remove AI key");
+                    if r.clicked() {
+                        self.ai.key_removing = true;
+                    }
+                }
+                true
+            }
+        };
+        ui.add_space(16.0);
+        field_label(
+            ui,
+            &t,
+            if has_key {
+                tr("Use another key")
+            } else {
+                tr("Anthropic API key")
+            },
+        );
+        let r = ui.add(
+            field(&mut self.ai.key_draft)
+                .password(true)
+                .hint_text(tr("sk-ant-\u{2026}"))
+                .desired_width(f32::INFINITY),
+        );
+        name_it(&r, "AI key");
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(8.0);
+        let ok = !self.ai.key_draft.trim().is_empty();
+        let save = ui.add_enabled(ok, Tint(primary_btn(&t, tr("Save key"))));
+        name_it(&save, "Save AI key");
+        if ok && (save.clicked() || enter) {
+            self.ai.key_sent = true;
+            let key = self.ai.key_draft.trim().to_string();
+            self.access_request(wb_net::Msg::SetAiKey { key });
+        }
     }
 
     /// The connection dropped: answers on their way won't come.
@@ -1644,6 +1798,14 @@ impl App {
                     .wrap()
                     .halign(Align::Center),
             );
+            if !offered && self.connected() && self.has_owner_rights() {
+                ui.add_space(12.0);
+                let b = ui.add(Tint(primary_btn(&t, tr("Set up AI"))));
+                name_it(&b, "Set up AI");
+                if b.clicked() {
+                    self.open_settings("AI");
+                }
+            }
             if !self.on_server() {
                 ui.add_space(12.0);
                 let b = icon_button_ex(
@@ -1877,8 +2039,10 @@ impl App {
             tr("AI answers questions about this workspace, sums up conversations and helps with writing. It works in workspaces on a team server whose owner has turned it on.")
         } else if offered {
             tr("Ask about the tasks, docs and conversations you can see in this workspace.")
+        } else if self.connected() && self.has_owner_rights() {
+            tr("Turn on AI for everyone in this workspace with an Anthropic API key in Settings > AI.")
         } else if self.connected() {
-            tr("AI isn't set up on this team server yet. The server's owner can turn it on with an Anthropic API key in ai.json on the server.")
+            tr("AI isn't turned on in this workspace. Its owner can turn it on in Settings > AI.")
         } else {
             tr("Connecting to the team server…")
         }

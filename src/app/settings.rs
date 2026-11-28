@@ -13,6 +13,7 @@ pub enum SettingsTab {
     People,
     Spaces,
     Trash,
+    Ai,
     Apps,
     CustomFields,
     TagManager,
@@ -27,11 +28,12 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 15] = [
+    pub const ALL: [SettingsTab; 16] = [
         SettingsTab::General,
         SettingsTab::People,
         SettingsTab::Spaces,
         SettingsTab::Trash,
+        SettingsTab::Ai,
         SettingsTab::Apps,
         SettingsTab::CustomFields,
         SettingsTab::TagManager,
@@ -53,6 +55,7 @@ impl SettingsTab {
             SettingsTab::People => "People",
             SettingsTab::Spaces => "Spaces",
             SettingsTab::Trash => "Trash",
+            SettingsTab::Ai => "AI",
             SettingsTab::Apps => "Apps",
             SettingsTab::CustomFields => "Custom fields",
             SettingsTab::TagManager => "Tag manager",
@@ -71,7 +74,7 @@ impl SettingsTab {
     fn group(self) -> &'static str {
         use SettingsTab::*;
         match self {
-            General | People | Spaces | Trash => "Admin",
+            General | People | Spaces | Trash | Ai => "Admin",
             Apps | CustomFields | TagManager | Templates | Automations | WorkTogether => "Features",
             MySettings | Notifications | Themes | Language | KeyboardShortcuts => "Personal",
         }
@@ -98,6 +101,8 @@ impl App {
     fn may_open_settings(&self, tab: SettingsTab) -> bool {
         match tab {
             SettingsTab::General => self.has_owner_rights(),
+            // the workspace's owner (without a server it says where AI works)
+            SettingsTab::Ai => self.has_owner_rights(),
             _ => !tab.admin_only() || self.may_manage(),
         }
     }
@@ -210,6 +215,10 @@ impl App {
             }
             "Language" => {
                 self.language_settings(&mut bui);
+                return;
+            }
+            "AI" => {
+                self.ai_key_settings(&mut bui);
                 return;
             }
             _ => {}

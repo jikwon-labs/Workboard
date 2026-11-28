@@ -95,10 +95,13 @@ impl TestServer {
         Self::start_in(&home)
     }
 
-    /// `start`, with `ai` answering the apps' AI requests.
+    /// `start`, with `ai` answering the apps' AI requests: the first
+    /// workspace has an AI key (`give_ai_key`).
     pub fn with_ai(ai: Arc<FakeClaude>) -> TestServer {
+        let home = temp_home("ai");
+        give_ai_key(&home);
         Self::spawn(
-            &temp_home("ai"),
+            &home,
             0,
             Options {
                 ai: Some(ai_setup(ai, 100)),
@@ -443,6 +446,20 @@ impl Claude for FakeClaude {
             output: 5,
         })
     }
+}
+
+/// The key `give_ai_key` sets: it ends in "TEST".
+pub const TEST_AI_KEY: &str = "sk-ant-api03-only-for-tests-TEST";
+
+/// Sets an AI key for the workspace whose folder is `home` (the first
+/// workspace's is the server folder), as its owner would in Settings > AI.
+pub fn give_ai_key(home: &Path) {
+    std::fs::create_dir_all(home).unwrap();
+    std::fs::write(
+        home.join(crate::ai::KEY_FILE),
+        serde_json::json!({ "api_key": TEST_AI_KEY }).to_string(),
+    )
+    .unwrap();
 }
 
 /// The AI setup for a server with `ai` answering, `per_hour` requests a

@@ -114,6 +114,10 @@ pub enum Event {
     },
     /// The server can ask an AI, with this model (`Msg::AiReady`).
     AiReady(String),
+    /// The AI was turned off (`Msg::AiOff`).
+    AiOff,
+    /// The workspace's AI key as the owner sees it (`Msg::AiKey`).
+    AiKey(Option<String>),
     /// More of the answer to AI request `id`.
     AiText {
         id: u64,
@@ -923,6 +927,8 @@ fn on_server_msg(
             emit(Event::Integrations { hooks, commands })
         }
         Some(Msg::AiReady { model }) => emit(Event::AiReady(model)),
+        Some(Msg::AiOff) => emit(Event::AiOff),
+        Some(Msg::AiKey { hint }) => emit(Event::AiKey(hint)),
         Some(Msg::AiText { id, text }) => emit(Event::AiText { id, text }),
         Some(Msg::AiDone { id, error }) => emit(Event::AiDone { id, error }),
         Some(Msg::Typing {

@@ -823,3 +823,122 @@ fn a_chat_is_saved_as_a_private_doc() {
     assert!(d2.private);
     assert_eq!(d2.body, "## What is planned for March?\n\nThe beta.");
 }
+
+/// The workspace's owner turns AI on from the AI page: Set up AI opens
+/// Settings > AI, where a pasted key that isn't one is turned down and a
+/// real one turns the tools on without reconnecting. The page then shows
+/// only the key's last four characters, and removing it asks first and
+/// turns the tools off. Someone who isn't the owner has no such section.
+#[test]
+fn the_owner_turns_ai_on_and_off_with_a_key_in_settings() {
+    let fake = FakeClaude::new("ok");
+    let home = workboard_server::testing::TempHome::new("ui-ai-key");
+    let server = TestServer::start_with(
+        &home,
+        0,
+        workboard_server::Options {
+            ai: Some(workboard_server::testing::ai_setup(fake, 100)),
+            ..Default::default()
+        },
+    );
+    let addr = format!("127.0.0.1:{}", server.port);
+    let mut h = Ui1::new();
+    h.app
+        .connect_with(
+            &addr,
+            together::How::Claim {
+                email: "owner@team.io".into(),
+                password: "owner-pass-1".into(),
+            },
+        )
+        .unwrap();
+    h.net_until("connected as the owner", |h| {
+        h.app.connected() && h.app.sync_rt.role == Some(wb_net::Role::Owner)
+    });
+    assert!(!h.app.ai_offered(), "no key, no AI");
+
+    h.click("Rail AI");
+    assert!(!h
+        .painted_text(
+            "Turn on AI for everyone in this workspace with an Anthropic API key in Settings > AI."
+        )
+        .is_empty());
+    h.click("Set up AI");
+    assert_eq!(h.app.section, Section::Settings);
+    h.net_until("the server says there's no key", |h| {
+        h.app.ai.key_hint == Some(None)
+    });
+    assert!(!h
+        .painted_text("AI is off: this workspace has no key yet.")
+        .is_empty());
+    assert!(!h.has("Remove AI key"));
+
+    // not a key: turned down, and what was pasted stays to fix
+    h.click("AI key");
+    h.type_text("my-password");
+    h.click("Save AI key");
+    h.net_until("turned down", |h| {
+        h.app.toast.as_ref().map(|t| t.0.as_str()) == Some(workboard_server::ai::KEY_BAD)
+    });
+    assert_eq!(h.app.ai.key_draft, "my-password");
+    assert_eq!(h.app.ai.key_hint, Some(None));
+
+    // a key, sent with Enter: on at once
+    h.app.ai.key_draft.clear();
+    h.click("AI key");
+    h.type_text("sk-ant-api03-Zx9_abc-DEF123wxyz");
+    h.key(egui::Key::Enter);
+    h.net_until("the AI is on", |h| {
+        h.app.ai_offered() && matches!(h.app.ai.key_hint, Some(Some(_)))
+    });
+    assert_eq!(h.app.ai.key_draft, "", "the key leaves the box");
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Key saved. AI is on for everyone in this workspace.")
+    );
+    h.settle();
+    assert!(!h.painted_text("Key: sk-ant-\u{2026}wxyz").is_empty());
+    assert!(
+        h.texts().iter().all(|t| !t.contains("Zx9_abc")),
+        "the key itself shows nowhere"
+    );
+    assert!(home.join(workboard_server::ai::KEY_FILE).exists());
+
+    // removing asks first
+    h.click("Remove AI key");
+    assert!(h.app.ai_offered(), "not yet");
+    h.click("Remove AI key now");
+    h.net_until("the AI is off", |h| {
+        !h.app.ai_offered() && h.app.ai.key_hint == Some(None)
+    });
+    assert!(!home.join(workboard_server::ai::KEY_FILE).exists());
+
+    // only the owner has the section
+    h.click("Settings AI");
+    assert!(h.has("Settings AI"));
+    h.app.sync_rt.role = Some(wb_net::Role::Admin);
+    h.settle();
+    assert!(!h.has("Settings AI"));
+    assert_ne!(h.app.settings_tab, crate::app::settings::SettingsTab::Ai);
+    h.click("Rail AI");
+    assert!(!h.has("Set up AI"));
+    assert!(!h
+        .painted_text(
+            "AI isn't turned on in this workspace. Its owner can turn it on in Settings > AI."
+        )
+        .is_empty());
+}
+
+/// Without a team server Settings > AI says where AI works and asks for
+/// no key.
+#[test]
+fn without_a_server_settings_ai_says_where_ai_works() {
+    let mut h = Ui1::new();
+    h.app.open_settings("AI");
+    h.settle();
+    assert_eq!(h.app.settings_tab, crate::app::settings::SettingsTab::Ai);
+    assert!(!h
+        .painted_text("AI works in workspaces on a team server. Put this workspace on one in Work together, then add a key here.")
+        .is_empty());
+    assert!(!h.has("AI key") && !h.has("Save AI key"));
+}

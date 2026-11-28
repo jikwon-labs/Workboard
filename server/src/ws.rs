@@ -692,6 +692,19 @@ impl Conn {
                 self.ask_ai(id, ask, lang);
                 None
             }
+            Some(Msg::AiKeyGet) => Some(match hub.ai_key(member) {
+                Ok(m) => m.to_json(),
+                Err(why) => denied(&why),
+            }),
+            Some(Msg::SetAiKey { key }) => {
+                let h = hub.clone();
+                // writing the file to disk takes a moment
+                let r = off_thread(move || h.set_ai_key(member, &key)).await;
+                Some(match r {
+                    Ok(m) => m.to_json(),
+                    Err(why) => denied(&why),
+                })
+            }
             Some(Msg::AiStop { id }) => {
                 if let Some(s) = self.ai_going.remove(&id) {
                     s.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -853,8 +866,11 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
     if !send(&mut socket, &hub.mine_for(member)).await {
         return;
     }
-    // the AI tools, when this server has them
-    if let Some(model) = hub.ai_model() {
+    // the AI tools, when this workspace has them (and later, when its
+    // owner turns them on or off)
+    let mut ai_on = hub.ai_on.subscribe();
+    let model = ai_on.borrow_and_update().clone();
+    if let Some(model) = model {
         if !send(&mut socket, &Msg::AiReady { model }.to_json()).await {
             return;
         }
@@ -976,6 +992,18 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
                 if !send(&mut socket, &mine::mine_json(&data)).await {
+                    break;
+                }
+            }
+            a = ai_on.changed() => {
+                if a.is_err() {
+                    break;
+                }
+                let m = match ai_on.borrow_and_update().clone() {
+                    Some(model) => Msg::AiReady { model },
+                    None => Msg::AiOff,
+                };
+                if !send(&mut socket, &m.to_json()).await {
                     break;
                 }
             }

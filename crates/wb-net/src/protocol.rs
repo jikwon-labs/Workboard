@@ -796,11 +796,30 @@ pub enum Msg {
     MinePart {
         data: Value,
     },
-    /// Sent after `welcome` when the server can ask an AI (its ai.json has
-    /// a key): the app shows its AI tools. Servers without it never send it;
-    /// older apps ignore it.
+    /// Sent after `welcome` when the workspace can ask an AI (its owner set
+    /// an Anthropic API key in Settings > AI), and again to every
+    /// connection when the owner sets one: the app shows its AI tools.
+    /// Servers without it never send it; older apps ignore it.
     AiReady {
         model: String,
+    },
+    /// The owner removed the workspace's AI key: the app hides its AI tools
+    /// again (until another `ai_ready`). Older apps ignore it.
+    AiOff,
+    /// Owner: what AI key the workspace has. The answer is `ai_key`.
+    AiKeyGet,
+    /// Owner: use `key` (an Anthropic API key) for the workspace's AI from
+    /// now on; "" removes it. The answer is `ai_key`, and every connection
+    /// of the workspace then gets `ai_ready` or `ai_off`.
+    SetAiKey {
+        key: String,
+    },
+    /// The workspace's AI key as the owner may see it again: only its
+    /// start and last four characters ("sk-ant-…abcd"); None when it has
+    /// none. The key itself never leaves the server.
+    AiKey {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hint: Option<String>,
     },
     /// Ask the AI. `id` is the app's own number for the request; the answer
     /// comes as `ai_text` pieces and one `ai_done` with the same id.
@@ -912,6 +931,8 @@ impl Msg {
                 | Msg::BackupList
                 | Msg::Restore { .. }
                 | Msg::CallJoin { .. }
+                | Msg::AiKeyGet
+                | Msg::SetAiKey { .. }
         )
     }
 

@@ -7,8 +7,8 @@ more. Built with Rust and egui for the Mac. Your data lives on your own
 computer, and a team server of your own (or a shared folder) lets the team
 work on it together. An iPhone app (`ios/`) connects to the same team server.
 
-On a team server whose owner has added an Anthropic API key (`ai.json`,
-see `deploy/README.md` "AI"), AI tools show up: the AI page answers
+In a workspace on a team server whose owner has added an Anthropic API key
+(Settings > AI, see `deploy/README.md` "AI"), AI tools show up: the AI page answers
 questions about the workspace with links to the tasks, docs and messages it
 cites; conversations and threads can be summed up; doc pages and task
 descriptions can be improved, fixed, shortened, translated or drafted; and a

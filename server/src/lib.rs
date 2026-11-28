@@ -12,8 +12,8 @@
 //   mail.json             how to send email (see mail.rs); optional
 //   apns.json             how to reach Apple's push service, for
 //                         notifications on iPhones (see push.rs); optional
-//   ai.json               the Anthropic API key for the apps' AI tools
-//                         (see ai.rs); optional
+//   ai-key.json           the Anthropic API key the workspace's owner set
+//                         for the apps' AI tools (see ai.rs); optional
 //   outbox/               mails written here instead of sent (mail.json
 //                         "transport": "folder")
 //   backups/              hourly-YYYYMMDD-HH.json (48 kept),
@@ -616,8 +616,14 @@ struct Hub {
     pusher: Option<Arc<dyn push::Sender>>,
     /// sends outgoing webhooks and slash commands (hooks.rs)
     poster: Arc<dyn hooks::Poster>,
-    /// asks the AI for the apps' AI tools; None when ai.json has no key
-    ai: Option<ai::AiSetup>,
+    /// asks the AI for the apps' AI tools; None while the workspace has no
+    /// key (its owner sets one in Settings > AI)
+    ai: Mutex<Option<ai::AiSetup>>,
+    /// what answers in place of Anthropic's API (tests); None: the API
+    ai_service: Option<ai::AiSetup>,
+    /// the model while the AI is on, None while it is off: each connection
+    /// tells its app when it changes
+    ai_on: watch::Sender<Option<String>>,
     /// how much each person asks the AI (ai.rs)
     ai_allowance: Arc<ai::Allowance>,
     /// device id -> its open connections (connected devices get no pushes)
@@ -689,6 +695,10 @@ impl Hub {
         // from both files) goes to mine.json, and out of server.json, now
         let moved = !saved.mine.is_empty();
         let rev = saved.rev;
+        let ai = ai::read_key(&home).map(|key| match &options.ai {
+            Some(s) => s.clone(),
+            None => ai::AiSetup::anthropic(key),
+        });
         Ok(Hub {
             home,
             root,
@@ -728,7 +738,9 @@ impl Hub {
                 .poster
                 .clone()
                 .unwrap_or_else(|| Arc::new(hooks::Curl)),
-            ai: options.ai.clone(),
+            ai: Mutex::new(ai.clone()),
+            ai_service: options.ai.clone(),
+            ai_on: watch::channel(ai.as_ref().map(|a| a.model.clone())).0,
             ai_allowance: Default::default(),
             online: Mutex::new(Default::default()),
             watching: Mutex::new(Default::default()),
@@ -993,8 +1005,9 @@ pub struct Options {
     pub push: Option<Arc<dyn push::Sender>>,
     /// What sends outgoing webhooks and slash commands. None: curl.
     pub poster: Option<Arc<dyn hooks::Poster>>,
-    /// What answers the apps' AI requests. None: Anthropic's API as ai.json
-    /// or ANTHROPIC_API_KEY say (or no AI when they don't).
+    /// What answers the apps' AI requests in a workspace whose owner set an
+    /// AI key, in place of Anthropic's API (tests). None: Anthropic's API
+    /// with that key. Either way a workspace without a key has no AI.
     pub ai: Option<ai::AiSetup>,
     /// How long someone's reading state stays the same before their iPhones
     /// that aren't connected are told of it (a quiet push).

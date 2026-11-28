@@ -2,24 +2,16 @@
 // conversation or a thread, rewriting a piece of writing, suggesting
 // subtasks, and answering questions about the workspace.
 //
-// Set up by an ai.json in the server folder (like mail.json):
-//
-//   {
-//     "api_key": "sk-ant-...",        an Anthropic API key
-//     "model": "claude-opus-5-5",      optional; this is the default
-//     "per_hour": 60,                  optional: requests one person may
-//                                      make in an hour (default PER_HOUR)
-//     "base_url": "https://..."        optional: where the API is (default
-//                                      https://api.anthropic.com), for a
-//                                      proxy; http:// only to this computer
-//   }
-//
-// (only the file: an ANTHROPIC_API_KEY left in a shell's environment doesn't
-// turn it on, so a test server never reaches the real service). Without a
-// key the AI is off: the server says so once when it starts and
-// never sends ai_ready, so apps show no AI tools. It reads the setup when it
-// starts, so restart it after changing either. The workspaces of one server
-// share the setup (and each person's hourly allowance is per workspace).
+// Each workspace turns it on by itself: its owner puts an Anthropic API key
+// in Settings > AI (`set_ai_key`), and requests are billed to that key's
+// account. The server keeps it in ai-key.json in the workspace's folder,
+// readable by the server's user only, and never sends it to an app: the
+// owner sees only its start and last four characters (`ai_key`). Without a
+// key the workspace's AI is off and apps show no AI tools. Setting or
+// removing it takes effect at once: every connection of the workspace gets
+// `ai_ready` or `ai_off`. Nothing else turns it on (no setup file of the
+// server, no ANTHROPIC_API_KEY in a shell's environment), so a test server
+// never reaches the real service.
 //
 // Requests: an app sends `ai {id, ask, lang}`. The server checks that the
 // person may see what they ask about (a conversation hidden from them is
@@ -45,14 +37,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use wb_net::{AiAsk, AiTurn, AI_MAX_TEXT, AI_WRITE};
+use wb_net::{AiAsk, AiTurn, Msg, Role, AI_MAX_TEXT, AI_WRITE};
 use wb_sync::json::{array_at, text_field, u64_field};
 
 use crate::Locked;
 
-pub const AI_FILE: &str = "ai.json";
+/// Where a workspace keeps its AI key, in its own folder.
+pub const KEY_FILE: &str = "ai-key.json";
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
-/// Requests one person may make in an hour (ai.json "per_hour" changes it).
+/// Requests one person may make in an hour.
 pub const PER_HOUR: u32 = 60;
 /// Requests one person may have going at once.
 pub const AT_ONCE: usize = 3;
@@ -70,10 +63,15 @@ pub const PIECE_GAP: Duration = Duration::from_millis(80);
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+/// What every Anthropic API key starts with.
+pub const KEY_START: &str = "sk-ant-";
+/// The longest key taken (real ones are about a hundred characters).
+const KEY_MAX: usize = 400;
 
 // What the apps are told when a request doesn't go through (the app shows
 // them in its language).
-pub const AI_OFF: &str = "AI isn't set up on this server. The server's owner can turn it on with an Anthropic API key in ai.json.";
+pub const AI_OFF: &str =
+    "AI isn't turned on in this workspace. Its owner can turn it on in Settings > AI.";
 pub const AI_TOO_MANY: &str = "You've asked the AI a lot this hour. Try again in a little while.";
 pub const AI_BUSY: &str = "Wait for your other AI requests to finish, then try again.";
 pub const AI_NOT_FOUND: &str = "That conversation isn't there any more.";
@@ -85,92 +83,65 @@ pub const AI_UNKNOWN: &str =
     "This app asked for something the server doesn't know. Update the server.";
 /// Not shown: the request was stopped because nobody wants the answer.
 pub const AI_STOPPED: &str = "stopped";
+// ...and what an owner setting the key is told
+pub const KEY_OWNER_ONLY: &str = "Only the workspace's owner can set its AI key.";
+pub const KEY_BAD: &str =
+    "That doesn't look like an Anthropic API key. Copy the whole key, starting with sk-ant-.";
+pub const KEY_NOT_SAVED: &str = "The server couldn't save the key. Try again.";
 
-/// ai.json as written.
-#[derive(Deserialize, Debug, Clone)]
-pub struct AiCfg {
+/// ai-key.json as written.
+#[derive(Deserialize, serde::Serialize, Debug, Clone, Default)]
+struct KeyFile {
     #[serde(default)]
-    pub api_key: String,
-    #[serde(default)]
-    pub model: String,
-    #[serde(default)]
-    pub per_hour: Option<u32>,
-    #[serde(default)]
-    pub base_url: String,
+    api_key: String,
 }
 
-/// The setup from the server folder's ai.json.
-pub fn load_ai(home: &Path) -> Result<AiCfg, String> {
-    let path = home.join(AI_FILE);
-    let mut cfg = match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str::<AiCfg>(&text)
-            .map_err(|e| format!("{} can't be read: {}", path.display(), e))?,
-        Err(_) => AiCfg {
-            api_key: String::new(),
-            model: String::new(),
-            per_hour: None,
-            base_url: String::new(),
-        },
+/// The key a workspace keeps in `home`, if it has one.
+pub fn read_key(home: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(home.join(KEY_FILE)).ok()?;
+    let file: KeyFile = match serde_json::from_str(&text) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("AI: {} can't be read: {}", KEY_FILE, e);
+            return None;
+        }
     };
-    cfg.api_key = cfg.api_key.trim().to_string();
-    cfg.model = cfg.model.trim().to_string();
-    if cfg.model.is_empty() {
-        cfg.model = DEFAULT_MODEL.into();
-    }
-    if cfg.api_key.is_empty() {
-        return Err(format!("no Anthropic API key in {}", AI_FILE));
-    }
-    api_place(&cfg.base_url)?;
-    Ok(cfg)
+    let key = file.api_key.trim().to_string();
+    (!key.is_empty()).then_some(key)
 }
 
-/// Whether the part of an http:// address after the scheme names this
-/// computer: 127.0.0.1, localhost or [::1], maybe with a port, and no
-/// user part (in "localhost:1@elsewhere" the host is "elsewhere").
-fn this_computer(rest: &str) -> bool {
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') {
-        return false;
+/// `key` tidied up as an owner pasted it ("" stays "": no key), or why it
+/// isn't one. Only the characters keys are made of: the key goes into a
+/// curl config as a header, where anything else could mean more.
+pub fn clean_key(key: &str) -> Result<String, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Ok(String::new());
     }
-    let (host, port) = match authority.strip_prefix("[::1]") {
-        Some(port) => ("[::1]", port),
-        None => match authority.find(':') {
-            Some(i) => (&authority[..i], &authority[i..]),
-            None => (authority, ""),
-        },
-    };
-    let port_ok = port.is_empty()
-        || port
-            .strip_prefix(':')
-            .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
-    matches!(host, "127.0.0.1" | "localhost" | "[::1]") && port_ok
+    let chars_ok = key
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !key.starts_with(KEY_START)
+        || key.len() <= KEY_START.len() + 8
+        || key.len() > KEY_MAX
+        || !chars_ok
+    {
+        return Err(KEY_BAD.into());
+    }
+    Ok(key.to_string())
 }
 
-/// The Messages API address for ai.json's base_url, and the protocols curl
-/// may use for it: https, or plain http to this computer only (a key sent
-/// in the clear anywhere else could be read on the way).
-pub fn api_place(base_url: &str) -> Result<(String, &'static str), String> {
-    let base = base_url.trim().trim_end_matches('/');
-    if base.is_empty() {
-        return Ok((API_URL.to_string(), "=https"));
-    }
-    let lower = base.to_ascii_lowercase();
-    let protos = if lower.starts_with("https://") {
-        "=https"
-    } else if lower.strip_prefix("http://").is_some_and(this_computer) {
-        "=http"
-    } else {
-        return Err(format!(
-            "base_url in {} must start with https:// (or http:// to this computer)",
-            AI_FILE
-        ));
-    };
-    let url = if lower.ends_with("/v1/messages") {
-        base.to_string()
-    } else {
-        format!("{}/v1/messages", base)
-    };
-    Ok((url, protos))
+/// How the owner sees `key` again: its start and last four characters.
+pub fn key_hint(key: &str) -> String {
+    let tail: String = key
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("{}\u{2026}{}", KEY_START, tail)
 }
 
 /// What the AI tools run on: who answers, and how much one person may ask.
@@ -181,26 +152,17 @@ pub struct AiSetup {
     pub per_hour: u32,
 }
 
-/// The AI from the server folder's setup; None (said once) when it isn't set up.
-pub fn from_setup(home: &Path) -> Option<AiSetup> {
-    match load_ai(home) {
-        Ok(cfg) => {
-            // load_ai checked it
-            let (url, protos) = api_place(&cfg.base_url).ok()?;
-            println!("AI tools on ({})", cfg.model);
-            Some(AiSetup {
-                claude: Arc::new(CurlClaude {
-                    key: cfg.api_key,
-                    url,
-                    protos,
-                }),
-                model: cfg.model,
-                per_hour: cfg.per_hour.unwrap_or(PER_HOUR).max(1),
-            })
-        }
-        Err(why) => {
-            println!("AI tools off: {}", why);
-            None
+impl AiSetup {
+    /// Anthropic's API with `key`.
+    pub fn anthropic(key: String) -> AiSetup {
+        AiSetup {
+            claude: Arc::new(CurlClaude {
+                key,
+                url: API_URL.into(),
+                protos: "=https",
+            }),
+            model: DEFAULT_MODEL.into(),
+            per_hour: PER_HOUR,
         }
     }
 }
@@ -1466,15 +1428,68 @@ pub struct Started {
 }
 
 impl crate::Hub {
-    /// The model this server's AI tools use; None when they are off.
-    pub(crate) fn ai_model(&self) -> Option<String> {
-        self.ai.as_ref().map(|a| a.model.clone())
+    /// What answers with `key`: Anthropic's API, or what the server was
+    /// started with to answer in its place (tests).
+    pub(crate) fn ai_with(&self, key: Option<String>) -> Option<AiSetup> {
+        let key = key?;
+        Some(match &self.ai_service {
+            Some(s) => s.clone(),
+            None => AiSetup::anthropic(key),
+        })
+    }
+
+    /// The workspace's key as its owner may see it again (`Msg::AiKey`).
+    pub(crate) fn ai_key(&self, member: u64) -> Result<Msg, String> {
+        if self.state().saved.role_of(member) != Role::Owner {
+            return Err(KEY_OWNER_ONLY.into());
+        }
+        Ok(Msg::AiKey {
+            hint: read_key(&self.home).map(|k| key_hint(&k)),
+        })
+    }
+
+    /// The owner sets the workspace's key ("" removes it). It is used from
+    /// the next request on, and every connection is told whether the AI
+    /// is on now.
+    pub(crate) fn set_ai_key(&self, member: u64, key: &str) -> Result<Msg, String> {
+        if self.state().saved.role_of(member) != Role::Owner {
+            return Err(KEY_OWNER_ONLY.into());
+        }
+        let key = clean_key(key)?;
+        let path = self.home.join(KEY_FILE);
+        let saved = if key.is_empty() {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        } else {
+            let file = KeyFile {
+                api_key: key.clone(),
+            };
+            crate::write_atomic(&path, serde_json::to_vec(&file).unwrap_or_default())
+        };
+        if let Err(e) = saved {
+            eprintln!("AI: couldn't save {}: {}", path.display(), e);
+            return Err(KEY_NOT_SAVED.into());
+        }
+        let key = (!key.is_empty()).then_some(key);
+        let hint = key.as_deref().map(key_hint);
+        let setup = self.ai_with(key);
+        println!(
+            "AI tools {} by member {}",
+            if setup.is_some() { "on" } else { "off" },
+            member
+        );
+        let model = setup.as_ref().map(|s| s.model.clone());
+        *self.ai.locked() = setup;
+        self.ai_on.send_replace(model);
+        Ok(Msg::AiKey { hint })
     }
 
     /// Gets AI request `ask` of `member` ready, from what they may see of
     /// the team's copy (the same as their own copy), or says why not.
     pub(crate) fn ai_start(&self, member: u64, ask: &AiAsk, lang: &str) -> Result<Started, String> {
-        let Some(setup) = self.ai.clone() else {
+        let Some(setup) = self.ai.locked().clone() else {
             return Err(AI_OFF.into());
         };
         // the allowance first: a flood of requests is turned down before
@@ -2026,64 +2041,43 @@ mod tests {
     }
 
     #[test]
-    fn the_setup_comes_from_ai_json() {
-        let home = std::env::temp_dir().join(format!("wb-ai-{:x}", wb_sync::random_u64()));
-        std::fs::create_dir_all(&home).unwrap();
-        assert!(load_ai(&home).is_err(), "no key, no AI");
-        std::fs::write(home.join(AI_FILE), r#"{"api_key": "  "}"#).unwrap();
-        assert!(load_ai(&home).is_err(), "a blank key is none");
-        std::fs::write(
-            home.join(AI_FILE),
-            r#"{"api_key": " sk-ant-x ", "per_hour": 5}"#,
-        )
-        .unwrap();
-        let cfg = load_ai(&home).unwrap();
-        assert_eq!(cfg.model, DEFAULT_MODEL);
-        assert_eq!(cfg.per_hour, Some(5));
-        assert_eq!(cfg.api_key, "sk-ant-x");
-        std::fs::write(home.join(AI_FILE), "{").unwrap();
-        assert!(load_ai(&home).unwrap_err().contains("can't be read"));
-        std::fs::write(
-            home.join(AI_FILE),
-            r#"{"api_key": "k", "base_url": "http://example.com"}"#,
-        )
-        .unwrap();
-        assert!(load_ai(&home)
-            .unwrap_err()
-            .contains("must start with https://"));
-        let _ = std::fs::remove_dir_all(&home);
+    fn a_pasted_key_is_tidied_or_turned_down_and_shown_only_by_its_end() {
+        assert_eq!(clean_key("  ").as_deref(), Ok(""), "blank: no key");
+        assert_eq!(
+            clean_key(" sk-ant-api03-Ab_c-123456789\n").as_deref(),
+            Ok("sk-ant-api03-Ab_c-123456789")
+        );
+        for bad in [
+            "sk-ant-",
+            "sk-ant-short",
+            "sk-proj-1234567890abcdef",
+            "sk-ant-api03-abc\"\nurl = http://evil",
+            "sk-ant-api03-has spaces",
+            "sk-ant-api03-\u{d55c}\u{ae00}\u{d55c}\u{ae00}\u{d55c}\u{ae00}",
+        ] {
+            assert_eq!(clean_key(bad), Err(KEY_BAD.to_string()), "{bad:?}");
+        }
+        assert_eq!(
+            clean_key(&format!("sk-ant-{}", "a".repeat(500))),
+            Err(KEY_BAD.to_string())
+        );
+        assert_eq!(
+            key_hint("sk-ant-api03-Ab_c-1234wxyz"),
+            "sk-ant-\u{2026}wxyz"
+        );
     }
 
     #[test]
-    fn the_api_can_be_reached_through_another_address() {
-        assert_eq!(api_place("").unwrap(), (API_URL.to_string(), "=https"));
-        assert_eq!(
-            api_place("https://gw.example.com/anthropic/").unwrap(),
-            (
-                "https://gw.example.com/anthropic/v1/messages".to_string(),
-                "=https"
-            )
-        );
-        assert_eq!(
-            api_place("http://127.0.0.1:9000").unwrap(),
-            ("http://127.0.0.1:9000/v1/messages".to_string(), "=http")
-        );
-        assert_eq!(
-            api_place("http://localhost/v1/messages").unwrap().1,
-            "=http"
-        );
-        assert_eq!(api_place("http://[::1]:8080").unwrap().1, "=http");
-        for bad in [
-            "http://localhost:1@evil.example/",
-            "http://127.0.0.1@evil.example",
-            "http://localhost:abc",
-            "http://localhost:",
-            "http://10.0.0.5:9000",
-            "http://localhost.evil.com",
-            "ftp://x",
-            "api.anthropic.com",
-        ] {
-            assert!(api_place(bad).is_err(), "{bad}");
-        }
+    fn a_workspace_reads_back_the_key_it_saved() {
+        let home = std::env::temp_dir().join(format!("wb-ai-{:x}", wb_sync::random_u64()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(read_key(&home), None);
+        std::fs::write(home.join(KEY_FILE), r#"{"api_key": "  "}"#).unwrap();
+        assert_eq!(read_key(&home), None, "a blank key is none");
+        std::fs::write(home.join(KEY_FILE), "{").unwrap();
+        assert_eq!(read_key(&home), None, "unreadable: off");
+        std::fs::write(home.join(KEY_FILE), r#"{"api_key": "sk-ant-x1"}"#).unwrap();
+        assert_eq!(read_key(&home).as_deref(), Some("sk-ant-x1"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

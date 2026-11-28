@@ -397,6 +397,8 @@ impl App {
                     self.sync_rt.integrations = Some((hooks, commands))
                 }
                 NetEvent::AiReady(model) => self.ai_ready_now(model),
+                NetEvent::AiOff => self.ai_off_now(),
+                NetEvent::AiKey(hint) => self.ai_key_came(hint),
                 NetEvent::AiText { id, text } => self.ai_text_came(id, &text),
                 NetEvent::AiDone { id, error } => self.ai_done_came(id, error),
                 NetEvent::Typing {

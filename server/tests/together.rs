@@ -71,8 +71,10 @@ struct App {
     heard: Vec<String>,
     /// my own reading state, from the last `mine` message
     mine: Option<Value>,
-    /// the server's AI model, once it said it has one
+    /// the server's AI model, once it said it has one (None again after ai_off)
     ai_model: Option<String>,
+    /// the workspace's AI key as the owner sees it, from the last ai_key answer
+    ai_key: Option<Option<String>>,
     /// each AI request's answer so far, and its pieces in order
     ai_text: std::collections::HashMap<u64, Vec<String>>,
     /// AI requests answered: their error, if any
@@ -169,6 +171,7 @@ impl App {
             heard: vec![],
             mine: None,
             ai_model: None,
+            ai_key: None,
             ai_text: Default::default(),
             ai_done: Default::default(),
         }
@@ -353,6 +356,8 @@ impl App {
                     self.integrations = Some((hooks, commands))
                 }
                 Event::AiReady(model) => self.ai_model = Some(model),
+                Event::AiOff => self.ai_model = None,
+                Event::AiKey(hint) => self.ai_key = Some(hint),
                 Event::AiText { id, text } => self.ai_text.entry(id).or_default().push(text),
                 Event::AiDone { id, error } => {
                     assert!(
@@ -7082,6 +7087,123 @@ impl App {
     }
 }
 
+/// The workspace's owner turns its AI on with a key in Settings and off by
+/// removing it: every app hears at once, no restart. Only the owner may
+/// see or set the key, a pasted key that isn't one is turned down, the key
+/// itself never goes back to an app (only "sk-ant-…" and its last four),
+/// and it stays after a restart, in a file only the server's user reads.
+#[test]
+fn the_owner_turns_the_workspace_ai_on_and_off_with_a_key() {
+    use wb_net::AiAsk;
+    use workboard_server::ai;
+    let fake = workboard_server::testing::FakeClaude::new("ok");
+    let home = TempHome::new("ai-key");
+    let options = || workboard_server::Options {
+        ai: Some(workboard_server::testing::ai_setup(fake.clone(), 100)),
+        ..Default::default()
+    };
+    let server = Server::start_with(&home, 0, options());
+    let mut a = App::connect(server.port, Some(ai_workspace()));
+    a.wait("A's copy on the server", |_| true);
+    a.until("A is the owner", |a| a.role == Some(Role::Owner));
+    let code = a.invite(2, Role::Admin);
+    let mut b = App::join(server.port, &code);
+    b.wait("B gets the team's copy", |_| true);
+    b.until("my reading state", |b| b.mine.is_some());
+    assert_eq!(b.ai_model, None, "no key, no AI");
+    let ask = || AiAsk::SummarizeChannel { channel: 10 };
+    assert_eq!(b.ask_ai(1, ask()), Err(ai::AI_OFF.to_string()));
+
+    // not even an admin may see or set it
+    b.client.send(Msg::AiKeyGet);
+    b.until("turned down", |b| !b.denied.is_empty());
+    b.client.send(Msg::SetAiKey {
+        key: "sk-ant-api03-from-an-admin".into(),
+    });
+    b.until("turned down again", |b| b.denied.len() == 2);
+    assert!(
+        b.denied.iter().all(|d| d == ai::KEY_OWNER_ONLY),
+        "{:?}",
+        b.denied
+    );
+    assert_eq!(b.ai_key, None);
+
+    a.client.send(Msg::AiKeyGet);
+    a.until("the owner hears there's no key", |a| a.ai_key.is_some());
+    assert_eq!(a.ai_key, Some(None));
+
+    // what isn't a key is turned down, and nothing changes
+    for bad in [
+        "hello",
+        "sk-ant-",
+        "sk-proj-1234567890abcdef",
+        "sk-ant-api03-abc\nurl = \"http://evil\"",
+        "sk-ant-api03-has spaces in it",
+    ] {
+        let n = a.denied.len();
+        a.client.send(Msg::SetAiKey { key: bad.into() });
+        a.until("turned down", |a| a.denied.len() == n + 1);
+        assert_eq!(
+            a.denied.last().map(|s| s.as_str()),
+            Some(ai::KEY_BAD),
+            "{bad}"
+        );
+    }
+    assert!(!home.join(ai::KEY_FILE).exists());
+
+    // a key: on for everyone at once
+    let key = "sk-ant-api03-Zx9_abc-DEF123wxyz";
+    a.ai_key = None;
+    a.client.send(Msg::SetAiKey {
+        key: format!("  {key}\n"),
+    });
+    a.until("the key is saved", |a| a.ai_key.is_some());
+    assert_eq!(a.ai_key, Some(Some("sk-ant-\u{2026}wxyz".to_string())));
+    for app in [&mut a, &mut b] {
+        app.until("the AI is on", |a| a.ai_model.is_some());
+    }
+    assert_eq!(b.ask_ai(2, ask()).as_deref(), Ok("ok"));
+    let saved = std::fs::read_to_string(home.join(ai::KEY_FILE)).unwrap();
+    assert!(saved.contains(key), "kept as pasted, trimmed: {saved}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(home.join(ai::KEY_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let again = |app: &App| SignIn {
+        device: app.device.clone(),
+        token: app.token.clone(),
+        ..Default::default()
+    };
+    let (sign_a, sign_b) = (again(&a), again(&b));
+    drop((a, b));
+    server.stop();
+
+    // it stays after a restart, until the owner removes it
+    let server = Server::start_with(&home, 0, options());
+    let mut a = App::start(server.port, Value::Null, sign_a);
+    let mut b = App::start(server.port, Value::Null, sign_b);
+    for app in [&mut a, &mut b] {
+        app.until("the AI is still on", |a| a.ai_model.is_some());
+    }
+    a.ai_key = None;
+    a.client.send(Msg::SetAiKey { key: "".into() });
+    a.until("the key is gone", |a| a.ai_key.is_some());
+    assert_eq!(a.ai_key, Some(None));
+    for app in [&mut a, &mut b] {
+        app.until("the AI is off", |a| a.ai_model.is_none());
+    }
+    assert!(!home.join(ai::KEY_FILE).exists());
+    assert_eq!(b.ask_ai(3, ask()), Err(ai::AI_OFF.to_string()));
+    assert_eq!(fake.asked().len(), 1, "only the request while it was on");
+    drop((a, b));
+    server.stop();
+}
+
 /// A workspace with a private channel only Ann (1) is in.
 fn ai_workspace() -> Value {
     let mut w = workspace();
@@ -7268,6 +7390,7 @@ fn ai_requests_without_an_ai_or_beyond_the_hour_are_turned_down() {
 
     let fake = workboard_server::testing::FakeClaude::new("ok");
     let home = TempHome::new("ai-hour");
+    workboard_server::testing::give_ai_key(&home);
     let limited = Server::start_with(
         &home,
         0,

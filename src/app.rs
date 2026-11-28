@@ -35,6 +35,7 @@ mod ime;
 mod integrations;
 mod kept;
 mod listview;
+mod live;
 mod login;
 mod menus;
 mod mini;
@@ -637,6 +638,8 @@ pub struct App {
     notepad_open: bool,
     toast: Option<(String, i64)>,
     sync_rt: together::SyncRt,
+    /// who else is on the page, their pointers and bubbles (live.rs)
+    live: live::Live,
     /// the AI tools' requests and the AI page's conversation (ai.rs)
     ai: ai::AiRt,
     /// A workspace being made on the team server (see together.rs).
@@ -1306,6 +1309,7 @@ impl App {
                 None
             },
             sync_rt: Default::default(),
+            live: Default::default(),
             ai: Default::default(),
             making_ws: None,
             deleting_ws: None,
@@ -5821,6 +5825,7 @@ impl App {
             // signing in: nothing of the app until then
             self.login_screen(ctx);
         } else {
+            self.live_keys(ctx);
             self.single_key_shortcuts(ctx);
             self.top_bar(ctx);
             self.rail(ctx);
@@ -5836,6 +5841,7 @@ impl App {
             self.notepad(ctx);
             self.new_message_window(ctx);
             self.bulk_bar(ctx);
+            self.live_tick(ctx);
         }
         self.toast_ui(ctx);
         // an invite link opened in a browser or mail

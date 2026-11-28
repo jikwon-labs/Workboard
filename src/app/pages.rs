@@ -643,9 +643,26 @@ impl App {
 
     pub(super) fn dashboard_content(&mut self, ui: &mut Ui) {
         let t = self.t();
+        let here = self.dash_open.map(|id| wb_net::HerePage {
+            kind: wb_net::HERE_DASHBOARD.into(),
+            id,
+        });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if let Some(here) = here {
+                    let origin = ui.max_rect().min;
+                    let clip = ui.clip_rect();
+                    self.live_follow_scroll(ui, &here, origin, 1.0);
+                    self.live_mark(
+                        ui,
+                        here,
+                        clip,
+                        origin,
+                        1.0,
+                        clip.right_bottom() - vec2(16.0, 52.0),
+                    );
+                }
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(20, 14))
                     .show(ui, |ui| {

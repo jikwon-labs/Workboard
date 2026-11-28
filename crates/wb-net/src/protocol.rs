@@ -423,6 +423,33 @@ pub struct Have {
     pub rev: u64,
 }
 
+/// A page people can look at together (`Msg::Here`): `kind` is one of the
+/// HERE_* names, `id` the whiteboard's, doc page's, dashboard's, or the
+/// space's, folder's or list's whose board it is (0: Everything).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HerePage {
+    pub kind: String,
+    pub id: u64,
+}
+
+pub const HERE_WHITEBOARD: &str = "whiteboard";
+pub const HERE_DOC: &str = "doc";
+pub const HERE_BOARD: &str = "board";
+pub const HERE_DASHBOARD: &str = "dashboard";
+
+/// The longest bubble by someone's pointer, in characters.
+pub const SAY_MAX: usize = 30;
+/// How often a moving pointer is sent at most.
+pub const HERE_EVERY_MS: u64 = 50;
+/// How often the app says again that it is still on a page (so a person
+/// who just opened it, or an app whose word got lost, sees who is there).
+pub const HERE_AGAIN_SECS: u64 = 3;
+
+/// `text` cut to SAY_MAX characters.
+pub fn say_cut(text: &str) -> String {
+    text.chars().take(SAY_MAX).collect()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Msg {
@@ -730,6 +757,28 @@ pub enum Msg {
         member: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread: Option<u64>,
+    },
+    /// Where someone is on a page people look at together (a whiteboard, a
+    /// doc page, a board of tasks, a dashboard): who is looking, their
+    /// pointer and a short line in a bubble by it. The app sends it (without
+    /// `member`) when its pointer moves or the bubble changes, at most every
+    /// HERE_EVERY_MS, and again every HERE_AGAIN_SECS while the page stays
+    /// open; `page` None says it left. The server passes it on, with
+    /// `member`, to the other people who can see that page, and says `page`
+    /// None for a connection that closes. Nothing is kept. Older servers
+    /// and apps ignore it.
+    Here {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<HerePage>,
+        /// The pointer, in the page's own coordinates; None while it isn't
+        /// over the page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[f32; 2]>,
+        /// The bubble's text, at most SAY_MAX characters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
     },
     /// This person's own reading state and notification choices
     /// (`wb_sync::mine`), kept in step between their devices. The app sends

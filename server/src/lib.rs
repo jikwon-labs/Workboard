@@ -634,6 +634,9 @@ struct Hub {
     /// someone typing in a conversation: each connection passes it on to
     /// its app when that member can see the conversation (ws.rs)
     typing: broadcast::Sender<Typing>,
+    /// someone's pointer on a page people look at together (`Msg::Here`):
+    /// each connection passes it on when that member can see the page
+    here: broadcast::Sender<ws::Here>,
     /// a member's own reading state changed (mine.rs): their connections
     /// send it to their apps
     mines: broadcast::Sender<(u64, Arc<Value>, Option<Arc<Value>>)>,
@@ -732,6 +735,7 @@ impl Hub {
             members_online: Mutex::new(Default::default()),
             everyone,
             typing: broadcast::channel(64).0,
+            here: broadcast::channel(256).0,
             mines: broadcast::channel(64).0,
             closed: watch::channel(false).0,
             read_pending: Mutex::new(Default::default()),

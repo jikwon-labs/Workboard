@@ -261,10 +261,27 @@ impl App {
         // a heading picked in "On this page": scroll to its line
         let jump_id = egui::Id::new(("doc_jump", self.data.docs[idx].id));
         let jump: Option<usize> = ui.data_mut(|m| m.remove_temp(jump_id));
+        let here = wb_net::HerePage {
+            kind: wb_net::HERE_DOC.into(),
+            id: self.data.docs[idx].id,
+        };
         egui::ScrollArea::vertical()
             .id_salt(("doc_scroll", self.data.docs[idx].id))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // pointers go by the page's top left corner, wherever it
+                // is scrolled to (live.rs)
+                let origin = ui.max_rect().min;
+                let clip = ui.clip_rect();
+                self.live_follow_scroll(ui, &here, origin, 1.0);
+                self.live_mark(
+                    ui,
+                    here,
+                    clip,
+                    origin,
+                    1.0,
+                    clip.right_bottom() - vec2(16.0, 52.0),
+                );
                 // a compact window: the page has nearly all the width
                 let side = if self.tier == super::shell::Tier::Compact {
                     16

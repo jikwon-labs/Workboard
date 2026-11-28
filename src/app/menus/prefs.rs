@@ -166,6 +166,8 @@ impl App {
                     ),
                     ("\u{2318}Z", "Undo on a whiteboard"),
                     ("\u{2318}\u{21E7}Z", "Redo on a whiteboard"),
+                    ("/", "Say something by your pointer on a shared page"),
+                    ("\u{2318}/", "The same while typing"),
                     ("\u{2318},", "Settings"),
                     ("Enter", "Send a message or save a new task"),
                     ("Shift+Enter", "New line in a message"),

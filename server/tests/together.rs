@@ -50,6 +50,13 @@ struct App {
     typing: Vec<(u64, u64)>,
     /// typing heard in a thread: (channel, member, thread message)
     thread_typing: Vec<(u64, u64, u64)>,
+    /// each `here` heard: (member, page, pointer, bubble)
+    here: Vec<(
+        u64,
+        Option<wb_net::HerePage>,
+        Option<[f32; 2]>,
+        Option<String>,
+    )>,
     /// my scheduled messages, from the last `scheduled` answer
     scheduled: Option<Vec<wb_net::ScheduledMsg>>,
     /// the webhooks and commands, from the last `integrations` answer
@@ -153,6 +160,7 @@ impl App {
             online: None,
             typing: vec![],
             thread_typing: vec![],
+            here: vec![],
             scheduled: None,
             integrations: None,
             email: None,
@@ -327,6 +335,12 @@ impl App {
                     member,
                     thread: Some(t),
                 } => self.thread_typing.push((channel, member, t)),
+                Event::Here {
+                    member,
+                    page,
+                    at,
+                    say,
+                } => self.here.push((member, page, at, say)),
                 Event::Scheduled(items) => self.scheduled = Some(items),
                 Event::Mine(m) => self.mine = Some(m),
                 Event::MinePart(p) => {
@@ -986,6 +1000,96 @@ fn typing_reaches_only_the_others_who_see_the_conversation() {
     });
     b.until("B hears A in the thread", |b| !b.thread_typing.is_empty());
     assert_eq!(b.thread_typing, [(10, 1, 77)]);
+    server.stop();
+}
+
+#[test]
+fn pointers_reach_only_the_others_who_see_the_page() {
+    let home = TempHome::new("here");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b) = two_apps(server.port);
+    // A's private doc page, which B doesn't get, and one everyone sees
+    a.change(|d| {
+        let docs = d["docs"].as_array_mut().unwrap();
+        docs.push(json!({"id": 40, "owner": 1, "private": true, "title": "Secret", "body": ""}));
+        docs.push(json!({"id": 41, "owner": 1, "private": false, "title": "Open", "body": ""}));
+    });
+    b.wait("the open page at B", |d| {
+        d["docs"].as_array().unwrap().iter().any(|p| p["id"] == 41)
+    });
+    let page = |kind: &str, id| wb_net::HerePage {
+        kind: kind.into(),
+        id,
+    };
+    let here = |p: Option<wb_net::HerePage>, at: Option<[f32; 2]>, say: Option<&str>| Msg::Here {
+        member: None,
+        page: p,
+        at,
+        say: say.map(String::from),
+    };
+    // A on a whiteboard, with a bubble far longer than allowed
+    a.client.send(here(
+        Some(page(wb_net::HERE_WHITEBOARD, 50)),
+        Some([10.0, 20.0]),
+        Some("  hello there, this is a much too long line  "),
+    ));
+    b.until("B sees A's pointer", |b| !b.here.is_empty());
+    let (who, p, at, say) = b.here[0].clone();
+    assert_eq!(
+        (who, p, at),
+        (
+            1,
+            Some(page(wb_net::HERE_WHITEBOARD, 50)),
+            Some([10.0, 20.0])
+        )
+    );
+    assert_eq!(
+        say.as_deref(),
+        Some("hello there, this is a much to"),
+        "trimmed and cut to {} characters",
+        wb_net::SAY_MAX
+    );
+    // B's pointer reaches A; nobody hears their own
+    b.client.send(here(
+        Some(page(wb_net::HERE_DOC, 41)),
+        Some([1.0, 2.0]),
+        None,
+    ));
+    a.until("A sees B on the open page", |a| !a.here.is_empty());
+    assert_eq!(
+        a.here[0],
+        (2, Some(page(wb_net::HERE_DOC, 41)), Some([1.0, 2.0]), None)
+    );
+    // A on its private page: B hears nothing of it; B can't say it's there
+    a.client.send(here(
+        Some(page(wb_net::HERE_DOC, 40)),
+        Some([3.0, 3.0]),
+        None,
+    ));
+    b.client.send(here(
+        Some(page(wb_net::HERE_DOC, 40)),
+        Some([4.0, 4.0]),
+        None,
+    ));
+    // then A leaves (after the private page, so B has heard all before it)
+    a.client.send(here(None, None, None));
+    b.until("B hears A left", |b| b.here.len() == 2);
+    assert_eq!(b.here[1], (1, None, None, None), "{:?}", b.here);
+    std::thread::sleep(Duration::from_millis(300));
+    a.pump();
+    assert_eq!(
+        a.here.len(),
+        1,
+        "B's word about the private page goes nowhere: {:?}",
+        a.here
+    );
+    // A on the open page again, then its app closes: B hears it left
+    a.client
+        .send(here(Some(page(wb_net::HERE_DOC, 41)), None, None));
+    b.until("B sees A back", |b| b.here.len() == 3);
+    drop(a);
+    b.until("B hears A's app closed", |b| b.here.len() == 4);
+    assert_eq!(b.here[3], (1, None, None, None));
     server.stop();
 }
 

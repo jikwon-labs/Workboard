@@ -35,6 +35,16 @@ const NAME_MIN: f32 = 120.0;
 fn zoom_below(rect: Rect) -> bool {
     rect.width() - 2.0 * EDGE - ZOOM_W - 8.0 - NAME_REST < NAME_MIN
 }
+/// Where the faces of the others looking at the board go (live.rs): their
+/// top right corner, under the zoom bar.
+pub(crate) fn wb_faces_at(rect: Rect) -> Pos2 {
+    let zoom_top = if zoom_below(rect) {
+        rect.top() + EDGE + BAR_H + 8.0
+    } else {
+        rect.top() + EDGE
+    };
+    pos2(rect.right() - EDGE, zoom_top + BAR_H + 8.0)
+}
 /// The tools, top to bottom: (tool, icon, name).
 const TOOLS: [(WbTool, Icon, &str); 7] = [
     (WbTool::Select, Icon::Move, "Select"),

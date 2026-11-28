@@ -486,6 +486,7 @@ fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         members_online: Mutex::new(Default::default()),
         everyone: Default::default(),
         typing: broadcast::channel(64).0,
+        here: broadcast::channel(256).0,
         mines: broadcast::channel(64).0,
         closed: watch::channel(false).0,
         epoch: 1,

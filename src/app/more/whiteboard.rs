@@ -555,8 +555,21 @@ impl App {
                 name_it(&resp, "Whiteboard canvas");
                 crate::widgets::no_pointer(&resp);
                 let origin = rect.min + WB_ORIGIN;
+                let here = wb_net::HerePage {
+                    kind: wb_net::HERE_WHITEBOARD.into(),
+                    id: wid,
+                };
+                self.wb_follow(ui, wid, rect, origin, &here);
                 let pan = self.wb_pan_zoom(ui, wid, rect, origin, &resp);
                 let (view, space) = (pan.view, pan.space);
+                self.live_mark(
+                    ui,
+                    here,
+                    rect,
+                    origin + view.pan,
+                    view.zoom,
+                    super::wb_panels::wb_faces_at(rect),
+                );
                 let at = OnScreen {
                     wid,
                     wi,
@@ -606,6 +619,39 @@ impl App {
                 // clicks over them
                 self.wb_panels(ui, rect, origin, wi);
             });
+    }
+
+    /// Following someone on the board (live.rs): the view glides to bring
+    /// their pointer back to the middle once it nears an edge.
+    fn wb_follow(
+        &mut self,
+        ui: &Ui,
+        wid: u64,
+        rect: egui::Rect,
+        origin: egui::Pos2,
+        here: &wb_net::HerePage,
+    ) {
+        let Some(at) = self.live_follow_at(here) else {
+            return;
+        };
+        let view = self.sweep.wb.view.entry(wid).or_default();
+        let tip = view.to_screen(origin, at);
+        let gliding = egui::Id::new(("wb_follow_glide", wid));
+        let inner = rect.shrink2(rect.size() * 0.25);
+        let mut glide = ui.data(|d| d.get_temp(gliding)).unwrap_or(false);
+        glide |= !inner.contains(tip);
+        if glide {
+            let centred = rect.center() - origin - vec2(at[0], at[1]) * view.zoom;
+            let step = centred - view.pan;
+            if step.length() < 1.0 {
+                view.pan = centred;
+                glide = false;
+            } else {
+                view.pan += step * 0.2;
+                ui.ctx().request_repaint();
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(gliding, glide));
     }
 
     /// Cmd+Z and Redo's keys on the open board.

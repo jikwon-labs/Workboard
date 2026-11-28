@@ -260,6 +260,59 @@ impl Hub {
     }
 }
 
+/// Someone's pointer on a page people look at together, on its way to the
+/// other connections (`Msg::Here`).
+#[derive(Clone, Debug)]
+pub(crate) struct Here {
+    pub(crate) member: u64,
+    /// None: they left the page (or their app closed)
+    pub(crate) page: Option<wb_net::HerePage>,
+    pub(crate) at: Option<[f32; 2]>,
+    pub(crate) say: Option<String>,
+}
+
+impl Here {
+    /// What `member`, whose copy leaves out `hidden`, hears of it: never
+    /// their own, nor a page they can't see.
+    pub(crate) fn for_member(&self, member: u64, hidden: &[u64]) -> Option<Msg> {
+        if member == self.member {
+            return None;
+        }
+        if self.page.as_ref().is_some_and(|p| hidden.contains(&p.id)) {
+            return None;
+        }
+        Some(Msg::Here {
+            member: Some(self.member),
+            page: self.page.clone(),
+            at: self.at,
+            say: self.say.clone(),
+        })
+    }
+}
+
+/// How often a connection's pointer is passed on at most (the app sends it
+/// every HERE_EVERY_MS while it moves; this only stops a flood).
+const HERE_GAP: Duration = Duration::from_millis(25);
+
+impl Hub {
+    /// `member` is on `page` (None: left it): tell the others.
+    pub(crate) fn here_from(
+        &self,
+        member: u64,
+        page: Option<wb_net::HerePage>,
+        at: Option<[f32; 2]>,
+        say: Option<String>,
+    ) {
+        // nobody listening is fine
+        let _ = self.here.send(Here {
+            member,
+            page,
+            at,
+            say,
+        });
+    }
+}
+
 /// An access broadcast no connection's request caused: every connection
 /// re-sends its list. Connections are numbered from 1.
 pub(crate) const EVERYONE: u64 = 0;
@@ -387,6 +440,9 @@ struct Conn {
     /// the conversation this connection's typing was last passed on for,
     /// and when (see TYPING_GAP)
     typed: Option<(u64, Option<u64>, std::time::Instant)>,
+    /// the page this connection's person is on (`Msg::Here`), and when it
+    /// was last passed on (see HERE_GAP)
+    here: Option<(wb_net::HerePage, std::time::Instant)>,
     /// where AI answers go on their way to the app (see `ask_ai`)
     ai_out: tokio::sync::mpsc::UnboundedSender<String>,
     /// AI requests still being answered, by the app's id: set to stop one
@@ -394,6 +450,40 @@ struct Conn {
 }
 
 impl Conn {
+    /// The app says where its person is (`Msg::Here`): pass it on, unless
+    /// it is the pointer moving again too soon, or a page they can't see.
+    fn here_came(
+        &mut self,
+        page: Option<wb_net::HerePage>,
+        at: Option<[f32; 2]>,
+        say: Option<String>,
+    ) {
+        let now = std::time::Instant::now();
+        let Some(page) = page else {
+            if self.here.take().is_some() {
+                self.hub.here_from(self.member, None, None, None);
+            }
+            return;
+        };
+        if self.was_hidden.contains(&page.id) {
+            return;
+        }
+        let at = at.filter(|a| a.iter().all(|v| v.is_finite()));
+        let say = say
+            .map(|s| wb_net::say_cut(s.trim()))
+            .filter(|s| !s.is_empty());
+        // only a pointer move is skipped: a new page or bubble always goes
+        let soon = self
+            .here
+            .as_ref()
+            .is_some_and(|(p, t)| *p == page && now.duration_since(*t) < HERE_GAP);
+        if soon && say.is_none() {
+            return;
+        }
+        self.here = Some((page.clone(), now));
+        self.hub.here_from(self.member, Some(page), at, say);
+    }
+
     /// A copy of revision `rev` that left out `left_out` went to the app.
     fn sent(&mut self, rev: u64, left_out: Vec<u64>) {
         self.was_hidden = Arc::new(left_out);
@@ -565,6 +655,10 @@ impl Conn {
                 }
                 None
             }
+            Some(Msg::Here { page, at, say, .. }) => {
+                self.here_came(page, at, say);
+                None
+            }
             // it missed a revision: the whole copy again
             Some(Msg::Resync) => hub.latest(member).map(|(t, h, rev)| {
                 self.sent(rev, h);
@@ -727,6 +821,7 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
     let mut access = hub.access.subscribe();
     let mut presence = hub.everyone.changed.subscribe();
     let mut typing = hub.typing.subscribe();
+    let mut heres = hub.here.subscribe();
     let mut mines = hub.mines.subscribe();
     // this connection's requests don't bring it the access broadcast too
     let conn = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
@@ -778,6 +873,7 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
         seen,
         mine_parts,
         typed: None,
+        here: None,
         ai_out,
         ai_going: Default::default(),
     };
@@ -846,6 +942,19 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
                     }
                 }
             }
+            h = heres.recv() => {
+                // fell behind: the next ones say where everyone is
+                let h = match h {
+                    Ok(h) => h,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+                if let Some(m) = h.for_member(member, &me.was_hidden) {
+                    if !send(&mut socket, &m.to_json()).await {
+                        break;
+                    }
+                }
+            }
             m = mines.recv() => {
                 let data = match m {
                     // only what changed, to apps that take that
@@ -909,6 +1018,10 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
                 }
             }
         }
+    }
+    // gone from the page it was on
+    if me.here.is_some() {
+        hub.here_from(member, None, None, None);
     }
     let _ = socket.send(Message::Close(None)).await;
 }

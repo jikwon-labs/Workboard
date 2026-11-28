@@ -173,4 +173,12 @@ pub const T: &[(&str, &str)] = &[
     ("Workboard couldn't open its window.", "Workboard 창을 열지 못했습니다."),
     ("Workboard stopped because of an error.", "오류 때문에 Workboard가 멈췄습니다."),
     ("The details were saved to:", "자세한 내용을 저장한 곳:"),
+    // who else is on a shared page, their pointers and bubbles (live.rs)
+    ("Say something", "말하기"),
+    ("Viewing now: {}", "지금 보는 사람: {}"),
+    ("Follow {}", "{}님 따라가기"),
+    ("Stop following {}", "{}님 따라가기 끝내기"),
+    ("Following {} \u{b7} Esc to stop", "{}님 따라가는 중 \u{b7} Esc로 끝내기"),
+    ("Stopped following {}: they left the page", "{}님이 페이지를 떠나 따라가기를 끝냈습니다"),
+    ("Stopped following {}: you can't open their page", "{}님이 있는 페이지를 열 수 없어 따라가기를 끝냈습니다"),
 ];

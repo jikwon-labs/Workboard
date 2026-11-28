@@ -31,9 +31,33 @@ impl App {
             self.prefs.show_closed = false;
         }
         let mut dropped: Option<(u64, usize)> = None;
+        // a board others can look at too (live.rs): a place's, not one of
+        // my own lists of tasks
+        let here = match self.loc {
+            Location::Space(id) | Location::Folder(id) | Location::List(id) => Some(id),
+            Location::Everything => Some(0),
+            _ => None,
+        }
+        .map(|id| wb_net::HerePage {
+            kind: wb_net::HERE_BOARD.into(),
+            id,
+        });
         egui::ScrollArea::horizontal()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if let Some(here) = here {
+                    let origin = ui.max_rect().min;
+                    let clip = ui.clip_rect();
+                    self.live_follow_scroll(ui, &here, origin, 1.0);
+                    self.live_mark(
+                        ui,
+                        here,
+                        clip,
+                        origin,
+                        1.0,
+                        clip.right_bottom() - vec2(16.0, 52.0),
+                    );
+                }
                 ui.add_space(8.0);
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;

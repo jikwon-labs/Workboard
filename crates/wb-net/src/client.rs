@@ -91,6 +91,14 @@ pub enum Event {
         member: u64,
         thread: Option<u64>,
     },
+    /// `member` is on `page` (None: left it), pointing at `at` with `say`
+    /// in a bubble (see `Msg::Here`).
+    Here {
+        member: u64,
+        page: Option<HerePage>,
+        at: Option<[f32; 2]>,
+        say: Option<String>,
+    },
     /// My scheduled messages (the answer to schedule, unschedule and
     /// scheduled_list).
     Scheduled(Vec<ScheduledMsg>),
@@ -925,6 +933,17 @@ fn on_server_msg(
             channel,
             member,
             thread,
+        }),
+        Some(Msg::Here {
+            member: Some(member),
+            page,
+            at,
+            say,
+        }) => emit(Event::Here {
+            member,
+            page,
+            at,
+            say,
         }),
         Some(Msg::Ping) => send(ws, &Msg::Pong).map_err(End::Lost),
         Some(Msg::Error {

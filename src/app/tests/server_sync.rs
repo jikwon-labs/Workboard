@@ -340,6 +340,26 @@ fn two_computers_work_through_a_server() {
     });
     assert!(a.typing_in(&general(&a)).is_empty(), "not in the channel");
 
+    // B on a whiteboard, with a bubble: A sees them there (live.rs)
+    let page = wb_net::HerePage {
+        kind: wb_net::HERE_WHITEBOARD.into(),
+        id: 4242,
+    };
+    b.sync_rt.net.as_ref().unwrap().send(wb_net::Msg::Here {
+        member: None,
+        page: Some(page.clone()),
+        at: Some([12.0, 34.0]),
+        say: Some("over here".into()),
+    });
+    net_until(&mut a, "B on the board at A", |a| {
+        a.live_here(&page) == vec![bora]
+    });
+    let p = a.live.peers.iter().find(|p| p.member == bora).unwrap();
+    assert_eq!(
+        (p.at, p.say.as_deref()),
+        (Some([12.0, 34.0]), Some("over here"))
+    );
+
     // a task from A reaches B
     let list = a.data.first_list().unwrap();
     a.apply(Action::Add {

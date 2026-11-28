@@ -404,6 +404,12 @@ impl App {
                     member,
                     thread,
                 } => self.heard_typing(channel, member, thread),
+                NetEvent::Here {
+                    member,
+                    page,
+                    at,
+                    say,
+                } => self.heard_here(member, page, at, say),
                 NetEvent::Restored(name) => {
                     let label = wb_net::Backup { name, bytes: 0 }.label();
                     self.toast(trf!(

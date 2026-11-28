@@ -180,6 +180,8 @@ pub const T: &[(&str, &str)] = &[
     ("Back / forward", "뒤로 / 앞으로"),
     ("Undo on a whiteboard", "화이트보드에서 실행 취소"),
     ("Redo on a whiteboard", "화이트보드에서 다시 실행"),
+    ("Say something by your pointer on a shared page", "함께 보는 페이지에서 내 포인터 옆에 말풍선 띄우기"),
+    ("The same while typing", "글을 쓰는 중에 말풍선 띄우기"),
     ("Send a message or save a new task", "메시지 보내기 또는 새 작업 저장"),
     ("New line in a message", "메시지에서 줄 바꾸기"),
     ("Close a window or menu", "창이나 메뉴 닫기"),

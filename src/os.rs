@@ -792,12 +792,54 @@ pub fn follow_background() {
     ios::follow_background();
 }
 
-/// The app's window, for `adopt_scenes` (iPad only).
+/// The app's window: for `adopt_scenes` on iPad, and on the Mac so a
+/// resize doesn't stretch the picture (`mac_window`).
 pub fn attach_window(cc: &eframe::CreationContext<'_>) {
     #[cfg(target_os = "ios")]
     ios::attach_window(cc);
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "macos")]
+    mac_window::keep_frame_unstretched(cc);
+    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
     let _ = cc;
+}
+
+// objc 0.2's macros check a cfg this crate doesn't declare
+#[cfg(target_os = "macos")]
+#[allow(unexpected_cfgs)]
+mod mac_window {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+
+    /// Making the window bigger or smaller (double-clicking the header,
+    /// Maximized) used to stretch the last picture over the 0.2 s macOS
+    /// takes to move the frame, so text grew and then snapped back. Two
+    /// things stop it: the window jumps to its new size at once, and until
+    /// the next picture is drawn the old one stays at its own size in the
+    /// top-left corner instead of being scaled to the new frame.
+    pub fn keep_frame_unstretched(cc: &eframe::CreationContext<'_>) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = cc.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::AppKit(h) = handle.as_raw() else {
+            return;
+        };
+        let view = h.ns_view.as_ptr() as *mut Object;
+        // SAFETY: the handle's view is winit's NSView, alive as long as the
+        // app runs; the rest are plain Foundation calls on the main thread
+        unsafe {
+            // NSViewLayerContentsPlacementTopLeft
+            let _: () = msg_send![view, setLayerContentsPlacement: 11isize];
+            // NSWindow's resize animation length, for this app only
+            let key: *mut Object = msg_send![class!(NSString),
+                stringWithUTF8String: c"NSWindowResizeTime".as_ptr()];
+            let time: *mut Object = msg_send![class!(NSNumber), numberWithDouble: 0.001f64];
+            let dict: *mut Object =
+                msg_send![class!(NSDictionary), dictionaryWithObject: time forKey: key];
+            let defaults: *mut Object = msg_send![class!(NSUserDefaults), standardUserDefaults];
+            let _: () = msg_send![defaults, registerDefaults: dict];
+        }
+    }
 }
 
 // objc 0.2's macros check a cfg this crate doesn't declare

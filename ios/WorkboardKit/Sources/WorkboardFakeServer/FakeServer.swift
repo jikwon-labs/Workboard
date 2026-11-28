@@ -465,6 +465,10 @@ public final class FakeServer: @unchecked Sendable {
             request(m, from: p)
         case let .callJoin(ch):
             callJoin(ch, from: p)
+        case .callRecord:
+            // no recording here (its call tokens never offer it), as a real
+            // server without whisper answers
+            send(.error(code: ServerErrorCode.denied.rawValue, message: "This server can't write down recordings yet (whisper isn't set up on it)."), to: p)
         case let .typing(ch, thread):
             typing(ch, thread: thread, from: p)
         case let .mine(data):

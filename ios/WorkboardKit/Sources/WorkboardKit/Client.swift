@@ -874,7 +874,7 @@ public final class SyncClient {
             accountRequest = .done
         case let .typing(channel, member, thread):
             heardTyping(channel: channel, member: member, thread: thread)
-        case let .callToken(channel, url, token):
+        case let .callToken(channel, url, token, _):
             finishCall(channel, .success(CallGrant(url: url, token: token, room: CallAPI.room(channel: channel, workspace: ServerAddress.workspaceID(settings.server)))))
         case .invite, .access, .backups, .restored:
             handleAdmin(m)

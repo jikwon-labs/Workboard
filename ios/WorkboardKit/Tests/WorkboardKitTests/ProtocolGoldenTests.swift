@@ -83,6 +83,7 @@ final class ProtocolGoldenTests: XCTestCase {
             "push_token": .pushToken(token: "apns-token", platform: "ios", env: "production", workspace: "macmini:8787", prefs: prefs.forServer(lang: "ko")),
             "push_token_stop": .pushToken(token: "", platform: "ios", env: "development"),
             "call_join": .callJoin(channel: 301),
+            "call_record": .callRecord(channel: 301, on: true, lang: "ko"),
             "typing": .typing(channel: 301, thread: 5001),
             "create_invite": .createInvite(member: 2, role: .admin),
             "set_role": .setRole(member: 2, role: .owner),

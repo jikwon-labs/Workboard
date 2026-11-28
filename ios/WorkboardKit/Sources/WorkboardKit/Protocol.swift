@@ -48,7 +48,9 @@
 //   app -> server  restore      {name}            owner only
 //   server -> app  restored     {name}
 //   app -> server  call_join    {channel}
-//   server -> app  call_token   {channel, url, token}   (a LiveKit address and join token)
+//   server -> app  call_token   {channel, url, token, record?}   (a LiveKit address and join token;
+//                                record: the server can record the huddle into meeting notes)
+//   app -> server  call_record  {channel, on, lang?}   (start or stop recording the huddle)
 //   both           ping / pong, every 30 seconds
 //   server -> app  error        {message, code?, channel?}   (channel: a call_join turned down)
 //
@@ -129,6 +131,9 @@ public enum ClientMessage: Equatable, Sendable {
     /// this phone's notification choices (NotifyPrefs.forServer).
     case pushToken(token: String, platform: String, env: String, workspace: String? = nil, prefs: JSON? = nil)
     case callJoin(channel: UInt64)
+    /// Start (`on`) or stop recording a conversation's huddle for meeting
+    /// notes (server/src/notes.rs); `lang` is the language to write them in.
+    case callRecord(channel: UInt64, on: Bool, lang: String = "")
     /// This person is typing in a conversation (wb_net::Msg::Typing, sent
     /// without `member`; see Typing.swift), in the thread of message
     /// `thread` when there is one.
@@ -194,6 +199,10 @@ public enum ClientMessage: Equatable, Sendable {
             return .object(o)
         case let .callJoin(channel):
             return ["type": "call_join", "channel": .id(channel)]
+        case let .callRecord(channel, on, lang):
+            var o: [String: JSON] = ["type": "call_record", "channel": .id(channel), "on": .bool(on)]
+            if !lang.isEmpty { o["lang"] = .string(lang) }
+            return .object(o)
         case let .typing(channel, thread):
             var o: [String: JSON] = ["type": "typing", "channel": .id(channel)]
             if let thread { o["thread"] = .id(thread) }
@@ -258,6 +267,9 @@ public enum ClientMessage: Equatable, Sendable {
         case "call_join":
             guard let ch = j["channel"]?.uint else { return nil }
             self = .callJoin(channel: ch)
+        case "call_record":
+            guard let ch = j["channel"]?.uint, let on = j["on"]?.bool else { return nil }
+            self = .callRecord(channel: ch, on: on, lang: j["lang"]?.string ?? "")
         case "typing":
             guard let ch = j["channel"]?.uint else { return nil }
             self = .typing(channel: ch, thread: j["thread"]?.uint)
@@ -347,7 +359,8 @@ public enum ServerMessage: Equatable, Sendable {
     /// What changed from revision `base` to `rev`.
     case delta(data: JSON, rev: Int64, base: Int64, hidden: [UInt64] = [])
     case account(email: String)
-    case callToken(channel: UInt64, url: String, token: String)
+    /// `record`: the server can record this huddle into meeting notes.
+    case callToken(channel: UInt64, url: String, token: String, record: Bool = false)
     /// `member` is typing in `channel`, in the thread of message `thread`
     /// when there is one (see Typing.swift).
     case typing(channel: UInt64, member: UInt64, thread: UInt64? = nil)
@@ -408,8 +421,10 @@ public enum ServerMessage: Equatable, Sendable {
             return .object(o)
         case let .account(email):
             return ["type": "account", "email": .string(email)]
-        case let .callToken(channel, url, token):
-            return ["type": "call_token", "channel": .id(channel), "url": .string(url), "token": .string(token)]
+        case let .callToken(channel, url, token, record):
+            var o: [String: JSON] = ["type": "call_token", "channel": .id(channel), "url": .string(url), "token": .string(token)]
+            if record { o["record"] = true }
+            return .object(o)
         case let .typing(channel, member, thread):
             var o: [String: JSON] = ["type": "typing", "channel": .id(channel), "member": .id(member)]
             if let thread { o["thread"] = .id(thread) }
@@ -487,7 +502,7 @@ public enum ServerMessage: Equatable, Sendable {
         case "account":
             self = .account(email: j["email"]?.string ?? "")
         case "call_token":
-            self = .callToken(channel: j["channel"]?.uint ?? 0, url: j["url"]?.string ?? "", token: j["token"]?.string ?? "")
+            self = .callToken(channel: j["channel"]?.uint ?? 0, url: j["url"]?.string ?? "", token: j["token"]?.string ?? "", record: j["record"]?.bool ?? false)
         case "typing":
             if let ch = j["channel"]?.uint, let m = j["member"]?.uint {
                 self = .typing(channel: ch, member: m, thread: j["thread"]?.uint)

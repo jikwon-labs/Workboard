@@ -314,8 +314,10 @@ pub struct WbShape {
     /// shapes they are tied to by it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub id: u64,
-    /// "rect", "pill", "diamond", "ellipse" or "text" (a label with no
-    /// outline). Anything else is drawn as "rect".
+    /// "rect", "pill", "diamond", "ellipse", "text" (a label with no
+    /// outline) or "table" (a database table: `text`'s first line is its
+    /// name, each line after it a column, see `wb_erd`). Anything else is
+    /// drawn as "rect", so an older app shows a table as a box of its lines.
     pub kind: String,
     /// Top left corner on the board.
     pub pos: [f32; 2],
@@ -327,6 +329,9 @@ pub struct WbShape {
     /// Tinted inside with its colour (else the page colour).
     #[serde(default, skip_serializing_if = "is_false")]
     pub filled: bool,
+    /// How its words line up: "left" or "right"; empty is the middle.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub align: String,
 }
 
 /// What a whiteboard shape is drawn as. The file keeps `WbShape::kind` as
@@ -340,6 +345,8 @@ pub enum ShapeKind {
     Ellipse,
     /// A label with no outline.
     Text,
+    /// A database table: a name over a row for each column.
+    Table,
 }
 
 impl ShapeKind {
@@ -351,6 +358,7 @@ impl ShapeKind {
             "diamond" => ShapeKind::Diamond,
             "ellipse" => ShapeKind::Ellipse,
             "text" => ShapeKind::Text,
+            "table" => ShapeKind::Table,
             _ => ShapeKind::Rect,
         }
     }
@@ -363,6 +371,7 @@ impl ShapeKind {
             ShapeKind::Diamond => "diamond",
             ShapeKind::Ellipse => "ellipse",
             ShapeKind::Text => "text",
+            ShapeKind::Table => "table",
         }
     }
 }
@@ -396,6 +405,26 @@ pub struct WbLine {
     /// An arrow head at the `b` end.
     #[serde(default, skip_serializing_if = "is_false")]
     pub arrow: bool,
+    /// The column row of a table each end is tied to (1 = its first
+    /// column; 0 = the shape as a whole, as for any other shape).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub from_row: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub to_row: u32,
+    /// What the `a` end and the `b` end look like (`wb_erd::ENDS`: "arrow",
+    /// or a crow's foot such as "one" or "many"); empty is a plain end, or
+    /// at `b` an arrow head when `arrow` is set (what older apps draw).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub start: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub end: String,
+    /// Words written on the line, at its middle.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 fn is_false(b: &bool) -> bool {

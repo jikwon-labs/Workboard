@@ -36,11 +36,13 @@ fn zoom_below(rect: Rect) -> bool {
     rect.width() - 2.0 * EDGE - ZOOM_W - 8.0 - NAME_REST < NAME_MIN
 }
 /// The tools, top to bottom: (tool, icon, name).
-const TOOLS: [(WbTool, Icon, &str); 6] = [
+const TOOLS: [(WbTool, Icon, &str); 7] = [
     (WbTool::Select, Icon::Move, "Select"),
     (WbTool::Pen, Icon::Pen, "Pen"),
     (WbTool::Eraser, Icon::Eraser, "Eraser"),
     (WbTool::Sticky, Icon::Sticky, "Sticky note"),
+    // drawn as a T (`paint_kind_icon`), not this icon
+    (WbTool::Text, Icon::Edit, "Text"),
     (WbTool::Shape, Icon::Shapes, "Shape"),
     (WbTool::Line, Icon::Connector, "Line"),
 ];
@@ -422,6 +424,31 @@ impl App {
             self.sweep.wb.view.remove(&wid);
             close_popup(ui);
         }
+        let sql = self
+            .data
+            .extra
+            .whiteboards
+            .iter()
+            .find(|w| w.id == wid)
+            .map(super::wb_erd::board_sql)
+            .unwrap_or_default();
+        if !sql.is_empty()
+            && menu_row_named(
+                ui,
+                t,
+                "Copy tables as SQL",
+                tr("Copy tables as SQL"),
+                false,
+                |p, c| {
+                    line_icon(p, Icon::Copy, c, t.text2);
+                },
+            )
+            .clicked()
+        {
+            ui.ctx().copy_text(sql);
+            self.toast(tr("Copied the tables as SQL"));
+            close_popup(ui);
+        }
         if menu_row_named(ui, t, "Clear board", tr("Clear board"), false, |p, c| {
             line_icon(p, Icon::Eraser, c, t.text2);
         })
@@ -585,14 +612,20 @@ impl App {
                 on,
                 true,
                 |p, c, fg| {
-                    line_icon(p, icon, c, fg);
+                    if tool == WbTool::Text {
+                        paint_kind_icon(p, ShapeKind::Text, c, fg);
+                    } else {
+                        line_icon(p, icon, c, fg);
+                    }
                 },
             )
             .clicked()
             {
                 self.sweep.wb.tool = tool;
                 self.sweep.wb.sel = None;
+                self.sweep.wb.group = None;
                 self.sweep.wb.edit = None;
+                self.sweep.wb.line_edit = None;
                 self.close_wb_start(wid);
             }
             y += TOOL + 4.0;
@@ -665,7 +698,7 @@ impl App {
             t.text,
         );
         let swatches: &[[u8; 3]] = match tool {
-            WbTool::Pen | WbTool::Shape | WbTool::Line => &WB_COLORS,
+            WbTool::Pen | WbTool::Shape | WbTool::Line | WbTool::Text => &WB_COLORS,
             WbTool::Sticky => &WB_COLORS[1..],
             _ => &[],
         };
@@ -682,8 +715,9 @@ impl App {
         let hint = match tool {
             WbTool::Sticky => Some(tr("Click the board to add a note")),
             WbTool::Select => Some(tr(
-                "Click a shape to change it, drag notes and shapes to move them",
+                "Click a shape to change it, drag over the board to pick several",
             )),
+            WbTool::Text => Some(tr("Click the board to write text")),
             WbTool::Eraser => Some(tr("Click or drag over a stroke to erase it")),
             WbTool::Shape => Some(tr("Click the board to put it there")),
             WbTool::Line => Some(tr("Drag from one shape to another")),

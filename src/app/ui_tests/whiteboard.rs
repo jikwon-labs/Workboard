@@ -51,7 +51,7 @@ fn shared_board(h: &mut Ui1) -> u64 {
     wid
 }
 
-fn board_of(h: &Ui1, wid: u64) -> Whiteboard {
+pub(super) fn board_of(h: &Ui1, wid: u64) -> Whiteboard {
     h.app
         .data
         .extra
@@ -991,7 +991,7 @@ fn clear_board_question_has_even_room_around_it() {
 
 /// A board open on screen at the starting view with notes "A", "B"... at
 /// these places, and no "how to start" card.
-fn board_with_notes(h: &mut Ui1, at: &[[f32; 2]]) -> u64 {
+pub(super) fn board_with_notes(h: &mut Ui1, at: &[[f32; 2]]) -> u64 {
     h.app.new_whiteboard();
     h.app.section = Section::Whiteboards;
     h.app.sweep.wb.new = None;
@@ -1019,7 +1019,7 @@ fn board_with_notes(h: &mut Ui1, at: &[[f32; 2]]) -> u64 {
 }
 
 /// Where a point of the board is on screen, at the starting view.
-fn on_screen(h: &Ui1, b: [f32; 2]) -> Pos2 {
+pub(super) fn on_screen(h: &Ui1, b: [f32; 2]) -> Pos2 {
     h.rect("Whiteboard canvas").min + WB_ORIGIN + vec2(b[0], b[1])
 }
 
@@ -1221,7 +1221,7 @@ fn cmd_z_takes_back_on_the_board_but_not_while_typing() {
 
 /// A board open on screen at the starting view, filled from a template,
 /// with the Select tool and no "how to start" card.
-fn template_board(h: &mut Ui1, name: &str) -> u64 {
+pub(super) fn template_board(h: &mut Ui1, name: &str) -> u64 {
     h.app.new_whiteboard();
     h.app.section = Section::Whiteboards;
     let wid = h.app.sweep.wb.open.unwrap();
@@ -1232,7 +1232,7 @@ fn template_board(h: &mut Ui1, name: &str) -> u64 {
     wid
 }
 
-fn shape<'a>(b: &'a Whiteboard, text: &str) -> &'a WbShape {
+pub(super) fn shape<'a>(b: &'a Whiteboard, text: &str) -> &'a WbShape {
     b.shapes
         .iter()
         .find(|s| s.text == text)
@@ -2111,6 +2111,7 @@ fn black_ink_shows_on_a_dark_board() {
         text: "Box".into(),
         color: black,
         filled: false,
+        ..Default::default()
     });
     wb.lines.push(WbLine {
         id: ids[2],

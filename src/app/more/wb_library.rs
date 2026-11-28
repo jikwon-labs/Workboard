@@ -8,7 +8,7 @@ use super::*;
 use egui::Pos2;
 
 /// The templates: (name, what it is for, colour).
-pub(super) const TEMPLATES: [(&str, &str, [u8; 3]); 5] = [
+pub(super) const TEMPLATES: [(&str, &str, [u8; 3]); 6] = [
     (
         "Organizational Chart",
         "Visualize your team structure",
@@ -34,6 +34,11 @@ pub(super) const TEMPLATES: [(&str, &str, [u8; 3]); 5] = [
         "Analyze issues using the Ishikawa Fishbone diagram",
         [0xe1, 0x6b, 0x16],
     ),
+    (
+        "Database Diagram",
+        "Draw tables, their columns and how they relate",
+        [0x2f, 0x6f, 0xeb],
+    ),
 ];
 
 /// A shape a template lays out: (kind, text in English, top left, size,
@@ -44,6 +49,37 @@ type TplShape = (ShapeKind, &'static str, [f32; 2], [f32; 2], bool);
 /// sits, elbow, dashed, arrow). A shape is its place in the template's
 /// list; `None` leaves that end loose at the point given.
 type TplLine = (Option<usize>, Option<usize>, [f32; 2], bool, bool, bool);
+
+/// The table rows and ends of a template's lines, in the same order as its
+/// lines (one left out is tied to whole shapes, with plain ends): (from
+/// row, to row, start, end).
+type TplEnds = (u32, u32, &'static str, &'static str);
+
+/// The database diagram's tables. Their words are names in a database, so
+/// they are not translated.
+const ERD_TABLES: [(&str, [f32; 2]); 3] = [
+    (
+        "users\nid bigint PK\nemail varchar(255) UK NN\nname varchar(100)\ncreated_at timestamp",
+        [40.0, 40.0],
+    ),
+    (
+        "team_members\nid bigint PK\nteam_id bigint FK\nuser_id bigint FK\nrole varchar(20)",
+        [380.0, 40.0],
+    ),
+    (
+        "teams\nid bigint PK\nname varchar(100) NN\ncreated_at timestamp",
+        [720.0, 40.0],
+    ),
+];
+
+/// The rows and ends of the database diagram's lines: a member's team and
+/// user, many members to one of each.
+fn template_ends(name: &str) -> Vec<TplEnds> {
+    match name {
+        "Database Diagram" => vec![(2, 1, "many", "one"), (3, 1, "many", "one")],
+        _ => vec![],
+    }
+}
 
 /// What a template starts a board with: the picture on its card, as shapes
 /// and lines that can be typed in, moved and added to. Shapes are a `GAP`
@@ -156,6 +192,24 @@ fn template_items(name: &str) -> (Vec<TplShape>, Vec<TplLine>) {
                 (Some(4), None, [490.0, 200.0], false, false, false),
             ],
         ),
+        "Database Diagram" => (
+            ERD_TABLES
+                .iter()
+                .map(|(text, pos)| {
+                    (
+                        ShapeKind::Table,
+                        *text,
+                        *pos,
+                        [super::wb_erd::TABLE_W, super::wb_erd::table_height(text)],
+                        false,
+                    )
+                })
+                .collect(),
+            vec![
+                (Some(1), Some(2), free, true, false, false),
+                (Some(1), Some(0), free, true, false, false),
+            ],
+        ),
         _ => (vec![], vec![]),
     }
 }
@@ -245,6 +299,41 @@ fn paint_template(p: &egui::Painter, t: &Theme, name: &str, c: Pos2, col: Color3
             p.add(egui::Shape::convex_polygon(diamond, t.bg, s));
             boxed(96.0, 22.0, 28.0, 20.0, 3.0, t.bg);
         }
+        "Database Diagram" => {
+            // two tables, a column of one joined to the other's, many to one
+            for (x, rows, fill) in [(4.0, 3, tint), (80.0, 2, t.bg)] {
+                let h = 14.0 + rows as f32 * 10.0;
+                let b = Rect::from_min_size(at(x, 32.0 - h / 2.0), vec2(44.0, h));
+                p.rect_filled(b, 3.0, t.bg);
+                p.rect_filled(
+                    Rect::from_min_size(b.min, vec2(44.0, 12.0)),
+                    egui::CornerRadius {
+                        nw: 3,
+                        ne: 3,
+                        sw: 0,
+                        se: 0,
+                    },
+                    mix(t.bg, col, if fill == t.bg { 0.2 } else { 0.4 }),
+                );
+                p.hline(b.x_range(), b.top() + 12.0, s);
+                p.rect_stroke(b, 3.0, s, egui::StrokeKind::Middle);
+            }
+            let y = 32.0 - 9.0 + 12.0 + 5.0 + 10.0;
+            let (a, b) = (at(48.0, y), at(80.0, 32.0 - 12.0 + 12.0 + 5.0));
+            p.add(egui::Shape::line(
+                vec![
+                    a,
+                    pos2((a.x + b.x) / 2.0, a.y),
+                    pos2((a.x + b.x) / 2.0, b.y),
+                    b,
+                ],
+                s,
+            ));
+            // a crow's foot at the left end, a bar at the right
+            p.line_segment([a + vec2(6.0, 0.0), a + vec2(0.0, -4.0)], s);
+            p.line_segment([a + vec2(6.0, 0.0), a + vec2(0.0, 4.0)], s);
+            p.line_segment([b + vec2(-4.0, -4.0), b + vec2(-4.0, 4.0)], s);
+        }
         _ => {
             // a fishbone: the spine, four bones and the problem at its head
             p.line_segment([at(8.0, 32.0), at(94.0, 32.0)], s);
@@ -301,7 +390,7 @@ fn paint_thumbnail(p: &egui::Painter, t: &Theme, w: &Whiteboard, area: Rect) {
             .iter()
             .map(|q| to([q.x, q.y]))
             .collect();
-        paint_line(p, l, &pts, 1.2, ink(t, l.color));
+        paint_line(p, l, &pts, 1.2, ink(t, l.color), t.bg);
     }
     for s in &w.shapes {
         let r = Rect::from_min_size(to(s.pos), vec2(s.size[0], s.size[1]) * scale);
@@ -400,9 +489,15 @@ impl App {
                 kind: kind.key().to_string(),
                 pos,
                 size,
-                text: tr(txt).to_string(),
+                // a table's words are names in a database: as written
+                text: if kind == ShapeKind::Table {
+                    txt.to_string()
+                } else {
+                    tr(txt).to_string()
+                },
                 color: colour,
                 filled,
+                ..Default::default()
             })
             .collect();
         let centre = |k: Option<usize>, at: [f32; 2]| {
@@ -411,8 +506,16 @@ impl App {
                 [c.x, c.y]
             })
         };
-        for ((from, to, at, elbow, dashed, arrow), id) in lines.into_iter().zip(lids.clone()) {
+        let ends = template_ends(name);
+        for (k, ((from, to, at, elbow, dashed, arrow), id)) in
+            lines.into_iter().zip(lids.clone()).enumerate()
+        {
+            let (from_row, to_row, start, end) = ends.get(k).copied().unwrap_or((0, 0, "", ""));
             w.lines.push(WbLine {
+                from_row,
+                to_row,
+                start: start.to_string(),
+                end: end.to_string(),
                 id,
                 from: from.map_or(0, |k| sids[k]),
                 to: to.map_or(0, |k| sids[k]),
@@ -422,6 +525,7 @@ impl App {
                 elbow,
                 dashed,
                 arrow,
+                ..Default::default()
             });
         }
         w.shapes.extend(made);

@@ -68,6 +68,9 @@ pub enum WbUndo {
     ShapeWas(WbShape),
     /// I moved an end of or restyled this line; this is how it was.
     LineWas(WbLine),
+    /// Several steps taken at once (shapes moved together, recoloured
+    /// together); Undo takes them all back.
+    Many(Vec<WbUndo>),
 }
 
 /// How a whiteboard is shown: board coordinates (where strokes and notes
@@ -97,7 +100,13 @@ pub enum WbTool {
     Eraser,
     Shape,
     Line,
+    /// Writes words straight on the board (a label with no outline).
+    Text,
 }
+
+/// Several shapes and lines picked together on one board (a drag over the
+/// empty board, Select all, Shift+click or a paste): (board, shapes, lines).
+pub type WbGroup = (u64, Vec<u64>, Vec<u64>);
 
 /// Screen state of the whiteboard pages (not saved).
 pub struct WhiteboardUi {
@@ -126,6 +135,20 @@ pub struct WhiteboardUi {
     pub sel: Option<(u64, WbSel)>,
     /// The shape being typed in: (whiteboard, shape, still to take the focus).
     pub edit: Option<(u64, u64, bool)>,
+    /// The row of the table being typed in (0 its name, 1 its first column).
+    pub row: usize,
+    /// The line whose words are being typed: (whiteboard, line, still to
+    /// take the focus).
+    pub line_edit: Option<(u64, u64, bool)>,
+    /// Shapes and lines picked together (then `sel` is None).
+    pub group: Option<WbGroup>,
+    /// A drag over the empty board picking what it covers: (whiteboard,
+    /// where it started on the board).
+    pub marquee: Option<(u64, [f32; 2])>,
+    /// Shapes being dragged: (whiteboard, each shape and where it was when
+    /// the drag began). They follow the pointer from there, lining up with
+    /// the shapes and notes around them.
+    pub shape_drag: Option<(u64, Vec<(u64, [f32; 2])>)>,
     /// The Shape tool's shape.
     pub kind: ShapeKind,
     /// How the Line tool draws.
@@ -152,6 +175,11 @@ impl Default for WhiteboardUi {
             new: None,
             sel: None,
             edit: None,
+            row: 0,
+            line_edit: None,
+            group: None,
+            marquee: None,
+            shape_drag: None,
             kind: ShapeKind::Rect,
             line_style: WbLineStyle::default(),
             link: None,
@@ -172,6 +200,11 @@ pub struct WbMoment {
     new: Option<WbNew>,
     sel: Option<(u64, WbSel)>,
     edit: Option<(u64, u64, bool)>,
+    row: usize,
+    line_edit: Option<(u64, u64, bool)>,
+    group: Option<WbGroup>,
+    marquee: Option<(u64, [f32; 2])>,
+    shape_drag: Option<(u64, Vec<(u64, [f32; 2])>)>,
     link: Option<WbLink>,
     bars: Vec<egui::Rect>,
 }
@@ -185,6 +218,11 @@ impl WhiteboardUi {
         std::mem::swap(&mut self.new, &mut m.new);
         std::mem::swap(&mut self.sel, &mut m.sel);
         std::mem::swap(&mut self.edit, &mut m.edit);
+        std::mem::swap(&mut self.row, &mut m.row);
+        std::mem::swap(&mut self.line_edit, &mut m.line_edit);
+        std::mem::swap(&mut self.group, &mut m.group);
+        std::mem::swap(&mut self.marquee, &mut m.marquee);
+        std::mem::swap(&mut self.shape_drag, &mut m.shape_drag);
         std::mem::swap(&mut self.link, &mut m.link);
         std::mem::swap(&mut self.bars, &mut m.bars);
     }
@@ -534,8 +572,10 @@ impl App {
                 self.data.fix_board_ids();
                 paint_strokes(&p, &t, &self.data.extra.whiteboards[wi], origin, view);
                 // shapes and their lines, under the notes
-                self.wb_shapes_layer(ui, &t, rect, origin, view, wi, space, resp.hovered());
-                let guides = self.wb_note_drag_step(ui, at);
+                let shape_guides =
+                    self.wb_shapes_layer(ui, &t, rect, origin, view, wi, space, resp.hovered());
+                let mut guides = self.wb_note_drag_step(ui, at);
+                guides.extend(shape_guides);
                 let hover = ui.input(|i| i.pointer.hover_pos());
                 self.wb_notes_layer(ui, &t, at, space, pan.middle_down);
                 // the lines the dragged note lines up on, over the notes
@@ -546,14 +586,20 @@ impl App {
                     || resp.drag_started_by(egui::PointerButton::Primary)
                     || resp.drag_stopped_by(egui::PointerButton::Primary)
                     || resp.clicked();
-                // over the notes: the pick's handles and bar
+                // over the notes: the pick's handles and bar, and the box a
+                // drag over the empty board is picking with
                 self.wb_pick_layer(ui, &t, rect, origin, view, wi);
+                self.wb_marquee_layer(ui, &t, rect, origin, view, wid);
+                self.wb_clip_keys(ui, rect, origin, view, wi);
                 if let Some(pos) = resp.interact_pointer_pos().filter(|_| primary && !space) {
                     self.wb_tool_input(ui, &resp, at, pos);
                 }
                 if !resp.dragged() {
-                    // a Line tool drag that ended off the board
+                    // a Line tool drag (or a pick box) that ended off the board
                     self.sweep.wb.link = None;
+                    if !ui.input(|i| i.pointer.primary_down()) {
+                        self.sweep.wb.marquee = None;
+                    }
                 }
                 self.wb_pen_cursor(ui, &t, &resp, rect, hover, space || pan.panning);
                 // drawn last, so they sit on top of the board and take the
@@ -688,6 +734,7 @@ impl App {
                         .iter()
                         .filter(|n| n.id != nid)
                         .map(|n| (n.pos, n.wh()))
+                        .chain(wb.shapes.iter().map(|s| (s.pos, s.size)))
                         .filter(|(pos, wh)| {
                             Rect::from_min_size(
                                 view.to_screen(origin, *pos),
@@ -1130,13 +1177,31 @@ impl App {
                 }
             }
             WbTool::Select => {
-                if resp.clicked() {
-                    self.wb_click_board(wid, wi, origin, view, pos);
+                if resp.double_clicked() {
+                    self.wb_double_click_board(wid, wi, origin, view, pos);
+                } else if resp.clicked() {
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    self.wb_click_board(wid, wi, origin, view, pos, shift);
+                }
+                // a drag over the empty board picks what it covers
+                if resp.drag_started_by(egui::PointerButton::Primary) {
+                    let from = ui
+                        .input(|i| i.pointer.press_origin())
+                        .map_or(b, |o| view.to_board(origin, o));
+                    self.sweep.wb.marquee = Some((wid, from));
+                }
+                if resp.drag_stopped() {
+                    self.wb_marquee_pick(wid, wi, b, ui.input(|i| i.modifiers.shift));
                 }
             }
             WbTool::Shape => {
                 if resp.clicked() {
                     self.wb_place_shape(wid, wi, b);
+                }
+            }
+            WbTool::Text => {
+                if resp.clicked() {
+                    self.wb_place_text(wid, wi, b);
                 }
             }
             WbTool::Line => {
@@ -1211,6 +1276,15 @@ impl App {
     /// forward again (Undo and Redo are each other's opposite), or None
     /// when nothing changed.
     fn wb_apply(&mut self, wid: u64, op: WbUndo) -> Option<WbUndo> {
+        if let WbUndo::Many(ops) = op {
+            // the opposite steps in the opposite order
+            let backs: Vec<WbUndo> = ops
+                .into_iter()
+                .rev()
+                .filter_map(|op| self.wb_apply(wid, op))
+                .collect();
+            return (!backs.is_empty()).then_some(WbUndo::Many(backs));
+        }
         let wb = self
             .data
             .extra

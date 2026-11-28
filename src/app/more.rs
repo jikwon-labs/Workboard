@@ -15,6 +15,7 @@ mod inbox;
 mod overview;
 mod posts;
 mod search;
+mod wb_erd;
 mod wb_library;
 mod wb_panels;
 mod wb_shapes;
@@ -33,6 +34,8 @@ pub(crate) use goals::GoalAct;
 #[cfg(test)]
 pub use search::Hit;
 pub(super) use search::SearchRow;
+#[cfg(test)]
+pub(crate) use wb_erd::{board_sql as board_sql_for_test, clip_text as clip_text_for_test};
 #[cfg(test)]
 pub(crate) use wb_shapes::line_path;
 pub use wb_shapes::{WbLineStyle, WbLink, WbSel};

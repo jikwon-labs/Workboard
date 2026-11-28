@@ -139,6 +139,31 @@ per request with what it used (`AI: question for member 3: 12000 tokens in
 kept. An `ai.json` in the data folder from older servers is no longer read:
 delete it. Details: the top of `server/src/ai.rs`.
 
+## Meeting notes (recording huddles)
+
+Someone in a huddle presses Record: the server joins the call as
+"Recording" (everyone in it sees that), records each person's audio, and when
+the recording is stopped (or everyone has left, or after 3 hours) writes it
+down with whisper.cpp on this Mac, has the workspace's AI sum it up, and puts
+the notes and the whole transcript in a doc it links in the conversation.
+The audio is deleted as soon as the notes are written; only the doc keeps
+the transcript.
+
+It needs three things: voice huddles (`livekit.json`), the workspace's AI
+(its owner's key in Settings > AI) and whisper.cpp:
+
+    deploy/install-whisper.sh
+
+installs Homebrew's whisper.cpp, downloads the `large-v3-turbo` model (about
+1.6 GB) and a voice activity model into `whisper-models/` in the data folder,
+checks that it runs and writes `whisper.json` there. No restart: the Record
+button shows in huddles started after that. Writing down takes roughly a
+tenth of the meeting's length, one recording at a time; the log says
+`meeting notes: wrote down 1800s of the huddle of <channel> in 170s`. A
+restart of the server (an update) during a recording ends it and loses it.
+The recorder counts as one more participant on LiveKit Cloud. Details: the
+top of `server/src/notes.rs`.
+
 ## Keep the Mac mini reachable
 
 Run once in Terminal on the Mac mini (asks for your password):

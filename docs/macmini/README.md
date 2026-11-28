@@ -21,6 +21,10 @@
   - [ ] 데이터 폴더 `~/Library/Application Support/WorkboardServer/` 에 예전 `ai.json` 이 있으면 지운다(더는 읽지 않는다).
   - [ ] 앱(새 버전)에서 오너로 설정 > AI 에 console.anthropic.com 키를 넣고(요청마다 그 계정에 요금이 나간다), `~/Library/Logs/workboard-server.log` 에 `AI tools on by member ...` 가 찍히는지 본다. 키는 출력하거나 레포에 두지 않는다.
   - [ ] 왼쪽 AI 를 눌러 "무엇을 도와드릴까요?" 화면과 질문 답이 나오는지, 채널 위 "요약" 이 되는지 확인한다. 서버 로그의 `AI: ...` 줄에서 쓴 토큰을 볼 수 있다.
+- [ ] **허들 녹음 회의록 켜기** (2026-11-29 추가, 서버 코드는 자동 업데이트로 들어간다): 허들에서 "녹음"을 누르면 서버가 녹음하고 Mac mini 의 whisper.cpp 로 받아 적은 뒤 AI 가 회의록 문서를 만든다. 위의 AI 켜기가 먼저다.
+  - [ ] `~/.local/src/Workboard`(또는 아무 체크아웃)에서 `deploy/install-whisper.sh` 를 돌린다. Homebrew `whisper.cpp` 설치, 모델 약 1.6GB 내려받기, 실행 확인 뒤 데이터 폴더에 `whisper.json` 을 쓴다. 마지막 줄 `meeting notes on: ...` 이 나오면 된다. 서버 재시작은 필요 없다.
+  - [ ] 앱 두 대로 허들을 열고 녹음 버튼(빨간 점)이 보이는지, 누르면 양쪽 제목 줄에 "녹음 중" 이 뜨는지, 몇 분 이야기한 뒤 "녹음 중지" 를 누르면 몇 분 안에 그 대화에 "회의록: ..." 메시지와 문서(문서 > 회의)가 생기는지 확인한다. 서버 로그 `~/Library/Logs/workboard-server.log` 의 `meeting notes: wrote down ...` 줄에서 받아 적는 데 걸린 시간을 본다.
+  - [ ] 한국어 받아쓰기 품질이 쓸 만한지 사용자가 판단한다. 부족하면 알려 주면 모델·설정을 바꾼다.
 - [ ] **APNs 키 두고 푸시 켜기 — iPhone 실기기 확인 남음** (번들 ID `com.seojigwon.workboard`, `docs/ios-design.md` "알림")
   - [x] (2026-11-16) Apple Developer의 App ID·Push Notifications capability·APNs 키 준비. Key ID `7NH56246WD`, Team ID `K6599UJ4KM`.
   - [x] (2026-11-16) 전달받은 `.p8`을 서버 데이터 폴더에 설치하고 권한 `600` 적용. 키 내용은 출력하거나 레포에 보관하지 않았다.

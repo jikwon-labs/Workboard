@@ -22,6 +22,8 @@ struct App {
     role: Option<Role>,
     code: Option<String>,
     token: Option<(String, String)>,
+    /// The last call token said the huddle can be recorded.
+    record: bool,
     denied: Vec<String>,
     connected: bool,
 }
@@ -38,6 +40,7 @@ impl App {
             role: None,
             code: None,
             token: None,
+            record: false,
             denied: vec![],
             connected: false,
         }
@@ -58,7 +61,12 @@ impl App {
                 }
                 Event::Update { data, .. } => self.data = Some(data),
                 Event::Invite { code, .. } => self.code = Some(code),
-                Event::CallToken { url, token, .. } => self.token = Some((url, token)),
+                Event::CallToken {
+                    url, token, record, ..
+                } => {
+                    self.token = Some((url, token));
+                    self.record = record;
+                }
                 Event::Denied(why) | Event::CallDenied { why, .. } => self.denied.push(why),
                 _ => {}
             }
@@ -433,4 +441,339 @@ fn two_people_hear_each_other_in_a_huddle() {
     drop(a);
     drop(server);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A stand-in for whisper-cli: checks it was given a WAV with something in
+/// it, notes the language it was asked for, and writes two parts (Korean)
+/// where whisper.cpp writes its JSON (`-of <base>` -> <base>.json).
+fn fake_whisper(dir: &std::path::Path) -> std::path::PathBuf {
+    let script = dir.join("whisper-cli");
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -f) in="$2"; shift ;;
+    -of) out="$2"; shift ;;
+    -l) lang="$2"; shift ;;
+  esac
+  shift
+done
+size=$(wc -c < "$in")
+[ "$size" -gt 32044 ] || { echo "only $size bytes" >&2; exit 1; }
+echo "$lang $size" >> "$(dirname "$0")/whisper-runs"
+cat > "$out.json" <<'J'
+{"transcription": [
+  {"offsets": {"from": 0, "to": 1500}, "text": " 안녕하세요"},
+  {"offsets": {"from": 1500, "to": 3000}, "text": " 시작하죠"}
+]}
+J
+"#,
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// The team's copy as the server saved it (at most a second after a change).
+fn saved(home: &std::path::Path) -> Value {
+    std::fs::read_to_string(home.join(workboard_server::WORKSPACE_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// Waits until the team's saved copy satisfies `cond`; that copy.
+fn until_saved(home: &std::path::Path, what: &str, cond: impl Fn(&Value) -> bool) -> Value {
+    let mut team = Value::Null;
+    let held = wait_until(Duration::from_secs(30), Duration::from_millis(100), || {
+        team = saved(home);
+        cond(&team)
+    });
+    assert!(held, "timed out waiting for: {}", what);
+    team
+}
+
+/// The workspace's docs that are meeting notes.
+fn meeting_docs(team: &Value) -> Vec<Value> {
+    Some(team)
+        .and_then(|d| d["docs"].as_array())
+        .map(|d| {
+            d.iter()
+                .filter(|x| x["meeting_note"] == true)
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn messages_in(team: &Value, channel: u64) -> Vec<String> {
+    Some(team)
+        .and_then(|d| d["channels"].as_array())
+        .and_then(|cs| cs.iter().find(|c| c["id"] == channel))
+        .and_then(|c| c["messages"].as_array())
+        .map(|m| {
+            m.iter()
+                .map(|x| x["text"].as_str().unwrap_or("").to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+// Recording a huddle for meeting notes, for real: the server joins the
+// call as the recorder (everyone in it sees that), records Ann (Bo is
+// muted), and when it is stopped writes it down (a stand-in for
+// whisper-cli), has the AI (a stand-in) sum it up, and puts the notes in a
+// doc it links in the conversation. A second recording ends by itself when
+// everyone leaves.
+#[test]
+fn a_recorded_huddle_becomes_meeting_notes() {
+    let Some(bin) = livekit_bin() else {
+        eprintln!("skipped: livekit-server isn't installed (brew install livekit)");
+        return;
+    };
+    let lk = start_livekit(&bin, "testkey", SECRET).expect("start livekit-server");
+    let home = workboard_server::testing::TempHome::new("notes");
+    std::fs::create_dir_all(&*home).unwrap();
+    std::fs::write(
+        home.join(workboard_server::LIVEKIT_FILE),
+        json!({"url": format!("ws://127.0.0.1:{}", lk.port), "key": "testkey", "secret": SECRET})
+            .to_string(),
+    )
+    .unwrap();
+    let model = home.join("model.bin");
+    std::fs::write(&model, b"model").unwrap();
+    std::fs::write(
+        home.join(workboard_server::notes::WHISPER_FILE),
+        json!({"command": fake_whisper(&home), "model": model}).to_string(),
+    )
+    .unwrap();
+    workboard_server::testing::give_ai_key(&home);
+    let ai = workboard_server::testing::FakeClaude::new(
+        "## 요약\n회의를 시작하고 인사했다.|\n\n## 할 일\n- [ ] Ann: 보고서 쓰기",
+    );
+    let server = TestServer::start_with(
+        &home,
+        0,
+        workboard_server::Options {
+            ai: Some(workboard_server::testing::ai_setup(ai.clone(), 100)),
+            record_alone: Duration::from_secs(1),
+            ..Default::default()
+        },
+    );
+
+    let workspace = json!({
+        "workspace": "Team", "spaces": [], "tasks": [], "docs": [], "me": 1, "next_id": 1, "favorites": [],
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+        "channels": [{"id": 10, "name": "general", "kind": "Channel", "messages": []}],
+        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1}}}
+    });
+    let mut ann = App::start(
+        server.port,
+        SignIn {
+            claim: Some(1),
+            ..Default::default()
+        },
+    );
+    ann.data = Some(workspace);
+    ann.until("Ann is the owner", |a| a.role == Some(Role::Owner));
+    let mut bo = App::start(
+        server.port,
+        SignIn {
+            invite: Some(ann.invite(2)),
+            ..Default::default()
+        },
+    );
+    bo.until("Bo signed in", |b| b.connected);
+
+    let join = ann.call_token(10);
+    assert!(ann.record, "the call token says the huddle can be recorded");
+    let mut a = Talker::new(join, 440.0);
+    let mut b = Talker::new(bo.call_token(10), 660.0);
+    b.call.set_muted(true);
+    a.until("Ann sees Bo", |t| t.other().is_some());
+
+    ann.client.send(Msg::CallRecord {
+        channel: 10,
+        on: true,
+        lang: "ko".into(),
+    });
+    let recorder = |t: &Talker| {
+        t.people
+            .iter()
+            .any(|p| wb_net::is_recorder(&p.identity) && p.name == "녹음 중")
+    };
+    a.until("Ann sees the recording", recorder);
+    b.until("Bo sees the recording", recorder);
+    until_saved(&home, "the conversation says it is recorded", |t| {
+        messages_in(t, 10)
+            .iter()
+            .any(|m| m.contains("녹음하기 시작했습니다"))
+    });
+    // pressing it again changes nothing
+    bo.client.send(Msg::CallRecord {
+        channel: 10,
+        on: true,
+        lang: "ko".into(),
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    // anyone in the conversation may stop it
+    bo.client.send(Msg::CallRecord {
+        channel: 10,
+        on: false,
+        lang: String::new(),
+    });
+    a.until("the recorder left", |t| !recorder(t));
+
+    let team = until_saved(&home, "the meeting notes doc", |t| {
+        !meeting_docs(t).is_empty()
+    });
+    let docs = meeting_docs(&team);
+    assert_eq!(docs.len(), 1);
+    let doc = &docs[0];
+    let title = doc["title"].as_str().unwrap();
+    assert!(title.starts_with("회의록: #general, "), "{}", title);
+    let body = doc["body"].as_str().unwrap();
+    assert!(
+        body.starts_with("## 요약\n회의를 시작하고 인사했다."),
+        "{}",
+        body
+    );
+    assert!(
+        body.contains("## 전체 기록\n\n[00:00] Ann: 안녕하세요 시작하죠"),
+        "Ann said it all (Bo was muted): {}",
+        body
+    );
+    assert_eq!(doc["owner"], 1);
+    assert_eq!(doc["private"], false, "a public channel's notes are open");
+    let id = doc["id"].as_u64().unwrap();
+    until_saved(&home, "the notes are linked in the conversation", |t| {
+        messages_in(t, 10).iter().any(|m| {
+            m.contains(&format!("](workboard://doc/{})", id))
+                && m.contains("회의를 시작하고 인사했다.")
+        })
+    });
+    // the AI read the transcript; whisper was asked for Korean
+    let asked = ai.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    let prompt = asked[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        prompt.contains("[00:00] Ann: 안녕하세요 시작하죠"),
+        "{}",
+        prompt
+    );
+    assert!(prompt.contains("#general"));
+    let runs = std::fs::read_to_string(home.join("whisper-runs")).unwrap();
+    assert!(runs.starts_with("ko "), "{}", runs);
+    // nothing of the recording is kept
+    assert!(
+        !home.join(workboard_server::notes::RECORDINGS_DIR).exists()
+            || std::fs::read_dir(home.join(workboard_server::notes::RECORDINGS_DIR))
+                .unwrap()
+                .next()
+                .is_none()
+    );
+
+    // again, and this time everyone leaves: the recording ends by itself
+    ann.client.send(Msg::CallRecord {
+        channel: 10,
+        on: true,
+        lang: "en".into(),
+    });
+    a.until("Ann sees the second recording", |t| {
+        t.people
+            .iter()
+            .any(|p| wb_net::is_recorder(&p.identity) && p.name == "Recording")
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    drop(a);
+    drop(b);
+    let team = until_saved(&home, "the second meeting notes", |t| {
+        meeting_docs(t).len() == 2
+    });
+    let second = meeting_docs(&team)
+        .into_iter()
+        .find(|d| d["id"] != id)
+        .unwrap();
+    assert!(second["title"]
+        .as_str()
+        .unwrap()
+        .starts_with("Meeting notes: #general, "));
+    drop(server);
+}
+
+// The call token says whether a huddle can be recorded, and a recording
+// that can't start is turned down with why: no whisper on the server, no AI
+// key in the workspace, or a conversation the person isn't in. No
+// livekit-server needed: nothing joins a call.
+#[test]
+fn a_huddle_records_only_with_whisper_and_the_ai() {
+    let home = workboard_server::testing::TempHome::new("norec");
+    std::fs::create_dir_all(&*home).unwrap();
+    std::fs::write(
+        home.join(workboard_server::LIVEKIT_FILE),
+        json!({"url": "ws://127.0.0.1:9", "key": "testkey", "secret": SECRET}).to_string(),
+    )
+    .unwrap();
+    let server = TestServer::start_with(&home, 0, Default::default());
+    let workspace = json!({
+        "workspace": "Team", "spaces": [], "tasks": [], "docs": [], "me": 1, "next_id": 1, "favorites": [],
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+        "channels": [
+            {"id": 10, "name": "general", "kind": "Channel", "messages": []},
+            {"id": 11, "name": "secret", "kind": "Channel", "private": true, "members": [2], "messages": []}
+        ],
+        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1, "11": 1}}}
+    });
+    let mut ann = App::start(
+        server.port,
+        SignIn {
+            claim: Some(1),
+            ..Default::default()
+        },
+    );
+    ann.data = Some(workspace);
+    ann.until("Ann is the owner", |a| a.role == Some(Role::Owner));
+    ann.until("workspace on the server", |a| {
+        a.data
+            .as_ref()
+            .is_some_and(|d| d["channels"].as_array().is_some_and(|c| c.len() == 2))
+    });
+    let record = |ann: &mut App, channel: u64, why: &str| {
+        ann.denied.clear();
+        ann.client.send(Msg::CallRecord {
+            channel,
+            on: true,
+            lang: "en".into(),
+        });
+        let why = why.to_string();
+        ann.until(&format!("turned down: {}", why), move |a| {
+            a.denied.iter().any(|d| d.contains(&why))
+        });
+    };
+
+    // no AI key yet
+    ann.call_token(10);
+    assert!(!ann.record);
+    record(&mut ann, 10, "Settings > AI");
+
+    // the owner sets one: whisper is still missing
+    ann.client.send(Msg::SetAiKey {
+        key: workboard_server::testing::TEST_AI_KEY.into(),
+    });
+    record(&mut ann, 10, "whisper isn't set up");
+
+    let model = home.join("model.bin");
+    std::fs::write(&model, b"model").unwrap();
+    std::fs::write(
+        home.join(workboard_server::notes::WHISPER_FILE),
+        json!({"command": "/bin/false", "model": model}).to_string(),
+    )
+    .unwrap();
+    ann.call_token(10);
+    assert!(ann.record, "voice, the AI and whisper are all there");
+
+    record(&mut ann, 11, "not in that conversation");
+    drop(server);
 }

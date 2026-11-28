@@ -368,6 +368,8 @@ impl App {
                 }
                 NetEvent::Denied(why) => {
                     self.huddle_denied_unnamed();
+                    // a recording turned down: Record isn't pressed after all
+                    self.huddle.record_want = None;
                     self.toast(server_text(&why));
                 }
                 NetEvent::PutBack(why) => {
@@ -382,7 +384,8 @@ impl App {
                     channel,
                     url,
                     token,
-                } => self.huddle_token(channel, url, token),
+                    record,
+                } => self.huddle_token(channel, url, token, record),
                 NetEvent::Backups(list) => self.sync_rt.backups = Some(list),
                 NetEvent::Presence(online) => self.sync_rt.online = Some(online),
                 NetEvent::Scheduled(items) => self.sync_rt.scheduled = Some(items),

@@ -149,7 +149,7 @@ impl Hub {
     /// Change the team's copy as `member` with `f` (given the whole copy;
     /// check what they may see before): stamped as an app stamps its edit
     /// and merged through `push`. What `f` returned, or why not.
-    fn mcp_edit<R>(
+    pub(crate) fn mcp_edit<R>(
         self: &Arc<Self>,
         member: u64,
         f: impl FnOnce(&mut Value) -> Result<R, String>,

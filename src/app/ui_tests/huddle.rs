@@ -591,3 +591,108 @@ fn huddle_raises_a_hand_reacts_and_picks_devices() {
     assert_eq!(h.app.huddle.mic.as_deref(), Some("m2"));
     assert_eq!(h.app.huddle.camera_pick.as_deref(), Some("Test camera"));
 }
+
+/// Recording a huddle for meeting notes: Record shows only when the
+/// server's call token said it can record; pressing it asks the server
+/// (not connected here: it says so and Record goes back to off after a
+/// while); the server's recorder in the call shows as "Recording" in the
+/// title, not as a tile, and Stop recording replaces Record (for anyone in
+/// the call, even when this computer's token didn't offer recording).
+#[test]
+fn huddle_records_for_meeting_notes() {
+    let mut h = Ui1::new();
+    in_huddle(&mut h);
+    assert!(h.has("Raise hand"));
+    assert!(
+        !h.has("Record"),
+        "no Record without the server saying it can"
+    );
+
+    h.app.huddle.can_record = true;
+    h.settle();
+    h.click("Record");
+    assert!(h.app.huddle.record_want.is_some_and(|(on, _)| on));
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Not connected to the server right now.")
+    );
+    // shown as pressed until the recorder comes (or a while passes)
+    assert!(h.has("Stop recording"));
+    h.app.huddle.record_want = Some((
+        true,
+        std::time::Instant::now() - std::time::Duration::from_secs(60),
+    ));
+    h.settle();
+    assert!(h.app.huddle.record_want.is_none());
+    assert!(h.has("Record"));
+
+    // the recorder joins: "Recording" in the title, no tile for it
+    let mut people = h.app.huddle.people.clone();
+    let tiles_before = people.len();
+    people.push(wb_voice::Person {
+        identity: wb_net::RECORDER_IDENTITY.into(),
+        name: "Recording".into(),
+        me: false,
+        speaking: false,
+        muted: true,
+        heard: 0.0,
+        camera: false,
+        screen: false,
+        hand: false,
+    });
+    h.app.huddle.can_record = false;
+    h.app.huddle_people(people);
+    h.settle();
+    assert!(h.app.huddle.recording);
+    assert_eq!(h.app.huddle.people.len(), tiles_before);
+    assert!(
+        h.has(&format!("Recording \u{00B7} {} people", tiles_before)),
+        "the title says it is recorded"
+    );
+    assert!(h.has("Stop recording"), "anyone in the call may stop it");
+    h.click("Stop recording");
+    assert!(h.app.huddle.record_want.is_some_and(|(on, _)| !on));
+
+    // the recorder leaves: back to before
+    let people: Vec<_> = h
+        .app
+        .huddle
+        .people
+        .iter()
+        .filter(|p| !wb_net::is_recorder(&p.identity))
+        .cloned()
+        .collect();
+    h.app.huddle_people(people);
+    h.settle();
+    assert!(!h.app.huddle.recording && h.app.huddle.record_want.is_none());
+    assert!(h.has(&format!("{} people", tiles_before)));
+    assert!(!h.has("Stop recording") && !h.has("Record"));
+}
+
+/// The same in Korean: the title and the button's tip read in Korean.
+#[test]
+fn huddle_recording_reads_in_korean() {
+    let mut h = Ui1::new();
+    crate::i18n::set_lang(crate::i18n::Lang::Ko);
+    in_huddle(&mut h);
+    h.app.huddle.can_record = true;
+    h.settle();
+    assert!(h.has("Record"), "the button's access name stays English");
+    let mut people = h.app.huddle.people.clone();
+    people.push(wb_voice::Person {
+        identity: wb_net::RECORDER_IDENTITY.into(),
+        name: "녹음 중".into(),
+        me: false,
+        speaking: false,
+        muted: true,
+        heard: 0.0,
+        camera: false,
+        screen: false,
+        hand: false,
+    });
+    h.app.huddle_people(people);
+    h.settle();
+    assert!(h.app.huddle_status().starts_with("녹음 중 \u{00B7} "));
+    assert!(!h.painted_text(&h.app.huddle_status()).is_empty());
+    crate::i18n::set_lang(crate::i18n::Lang::En);
+}

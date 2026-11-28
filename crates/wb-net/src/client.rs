@@ -79,6 +79,8 @@ pub enum Event {
         channel: u64,
         url: String,
         token: String,
+        /// The server can record this huddle into meeting notes.
+        record: bool,
     },
     Backups(Vec<Backup>),
     Restored(String),
@@ -917,10 +919,12 @@ fn on_server_msg(
             channel,
             url,
             token,
+            record,
         }) => emit(Event::CallToken {
             channel,
             url,
             token,
+            record,
         }),
         Some(Msg::Backups { backups }) => emit(Event::Backups(backups)),
         Some(Msg::Restored { name }) => emit(Event::Restored(name)),

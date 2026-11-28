@@ -28,6 +28,10 @@
 //                         (scripts/publish-update.sh puts them here)
 //   files/                pictures and videos for chat messages, named by
 //                         the sha256 of their contents (see files.rs)
+//   whisper.json          the whisper.cpp command and model that write down
+//                         huddle recordings for meeting notes (notes.rs);
+//                         optional
+//   recordings/           huddles being recorded or written down (notes.rs)
 // Everything is written to a temporary file first and then renamed, at most
 // a second after a change, and once more when the server stops.
 //
@@ -132,6 +136,7 @@ pub mod joins;
 mod livekit;
 mod mine;
 pub mod news;
+pub mod notes;
 mod notify;
 mod routes;
 mod schedule;
@@ -664,6 +669,10 @@ struct Hub {
     read_quiet: Duration,
     /// MCP key id -> (the minute, calls in it) (mcp.rs)
     mcp_calls: Mutex<std::collections::HashMap<u64, (i64, u32)>>,
+    /// channel id -> its huddle being recorded for meeting notes (notes.rs)
+    recordings: Mutex<std::collections::HashMap<u64, Arc<notes::Recording>>>,
+    /// how long a recording goes on with nobody else in the call
+    record_alone: Duration,
 }
 
 /// A number for a run of the server (`Hub::epoch`): random, and under
@@ -692,6 +701,7 @@ impl Hub {
         everyone: Arc<Everyone>,
     ) -> std::io::Result<Hub> {
         std::fs::create_dir_all(&home)?;
+        notes::clear_leftovers(&home);
         let canon = read_json(&home.join(WORKSPACE_FILE))?;
         let saved = load_saved(&home)?;
         // reading state read from an older server's server.json (or merged
@@ -756,6 +766,8 @@ impl Hub {
             read_pending: Mutex::new(Default::default()),
             read_quiet: options.read_push_quiet,
             mcp_calls: Mutex::new(Default::default()),
+            recordings: Mutex::new(Default::default()),
+            record_alone: options.record_alone,
         })
     }
 
@@ -1016,6 +1028,8 @@ pub struct Options {
     /// How long someone's reading state stays the same before their iPhones
     /// that aren't connected are told of it (a quiet push).
     pub read_push_quiet: Duration,
+    /// How long a huddle recording goes on with nobody else in the call.
+    pub record_alone: Duration,
 }
 
 impl Default for Options {
@@ -1027,6 +1041,7 @@ impl Default for Options {
             poster: None,
             ai: None,
             read_push_quiet: notify::READ_PUSH_QUIET,
+            record_alone: Duration::from_secs(notes::ALONE_SECS),
         }
     }
 }

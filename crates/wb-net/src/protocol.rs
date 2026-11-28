@@ -72,6 +72,17 @@ pub fn identity_member(identity: &str) -> Option<u64> {
     identity.split('-').next()?.parse().ok()
 }
 
+/// The LiveKit identity of the server's recorder: while a huddle is being
+/// recorded for meeting notes (`Msg::CallRecord`), the server is in its room
+/// under this identity, listening only. Apps show it as "Recording" rather
+/// than as a person; apps from before show it as one more participant.
+pub const RECORDER_IDENTITY: &str = "wb-recorder";
+
+/// Whether a huddle participant is the server's recorder.
+pub fn is_recorder(identity: &str) -> bool {
+    identity == RECORDER_IDENTITY
+}
+
 /// A backup of the team's copy on the server.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Backup {
@@ -760,10 +771,26 @@ pub enum Msg {
         channel: u64,
     },
     /// Where and how to join it (a LiveKit server address and room token).
+    /// `record`: the server can record this huddle into meeting notes
+    /// (`call_record`); servers from before never say so.
     CallToken {
         channel: u64,
         url: String,
         token: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        record: bool,
+    },
+    /// Start (`on`) or stop recording the huddle of a channel or DM for
+    /// meeting notes. The server joins the room as `RECORDER_IDENTITY`;
+    /// when the recording ends (stopped, or everyone left) it writes the
+    /// meeting notes into a doc and posts it in the conversation. `lang`
+    /// is the language to write them in ("ko", "en"). Turned down with a
+    /// plain `error` (no channel: the call goes on).
+    CallRecord {
+        channel: u64,
+        on: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        lang: String,
     },
     Access {
         people: Vec<Person>,

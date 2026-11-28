@@ -416,6 +416,87 @@ fn a_huddle_on_the_server_connects_two_computers() {
     );
 }
 
+// Recording a huddle from the app: A presses Record, both computers see
+// "Recording" (the server's recorder isn't a tile), A stops it, and the
+// meeting notes doc and its link arrive in the workspace. whisper-cli and the
+// AI are stand-ins. Opens WebRTC sockets like the test above.
+#[test]
+#[ignore = "opens WebRTC sockets; run with --ignored"]
+fn a_huddle_recorded_from_the_app_brings_meeting_notes() {
+    let Some(lk) = test_livekit() else {
+        eprintln!("skipped: livekit-server isn't installed");
+        return;
+    };
+    let fake = workboard_server::testing::FakeClaude::new("## Summary\nWe said hello.");
+    let server = TestServer::with_ai(fake.clone());
+    let home = server.home.clone();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(workboard_server::LIVEKIT_FILE), serde_json::json!({"url": format!("ws://127.0.0.1:{}", lk.port), "key": "appkey", "secret": LK_SECRET}).to_string()).unwrap();
+    let script = home.join("whisper-cli");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -of ] && out=\"$2\"; shift; done\n\
+         echo '{\"transcription\": [{\"offsets\": {\"from\": 0, \"to\": 900}, \"text\": \" hello\"}]}' > \"$out.json\"\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(home.join("model.bin"), b"m").unwrap();
+    std::fs::write(
+        home.join(workboard_server::notes::WHISPER_FILE),
+        serde_json::json!({"command": script, "model": home.join("model.bin")}).to_string(),
+    )
+    .unwrap();
+
+    let ServerTeam {
+        server: _server,
+        mut a,
+        mut b,
+    } = ServerTeam::on(server, wb_net::Role::Member);
+    b.sync_note_change();
+    b.write_shared();
+    let ch = channel_id(&a, "general");
+    net_until(&mut a, "Sam is in #general on the server", |a| {
+        a.data
+            .channels
+            .iter()
+            .any(|c| c.id == ch && c.members.contains(&3))
+    });
+    a.join_huddle(ch);
+    b.join_huddle(ch);
+    huddle_until(&mut a, &mut b, "both in the huddle", |a, b| {
+        a.huddle.people.len() == 2 && b.huddle.people.len() == 2
+    });
+    assert!(a.huddle.can_record, "the server offers recording");
+    assert!(a.huddle_shows_record());
+
+    a.huddle_record(true);
+    huddle_until(&mut a, &mut b, "both see Recording", |a, b| {
+        a.huddle.recording && b.huddle.recording
+    });
+    assert_eq!(a.huddle.people.len(), 2, "the recorder isn't a tile");
+    assert!(a.huddle.record_want.is_none());
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    a.huddle_record(false);
+    huddle_until(&mut a, &mut b, "the recording stopped", |a, b| {
+        !a.huddle.recording && !b.huddle.recording
+    });
+    net_until(&mut a, "the meeting notes doc and its link", |a| {
+        let doc = a.data.docs.iter().find(|d| d.meeting_note);
+        doc.is_some_and(|d| {
+            d.body.contains("We said hello.")
+                && a.data.channels.iter().any(|c| {
+                    c.id == ch
+                        && c.messages
+                            .iter()
+                            .any(|m| m.text.contains(&format!("workboard://doc/{}", d.id)))
+                })
+        })
+    });
+    a.leave_huddle();
+    b.leave_huddle();
+}
+
 #[test]
 fn without_a_server_the_huddle_button_still_opens_a_browser_call() {
     let mut a = app();
@@ -477,10 +558,10 @@ fn a_huddle_join_gives_up_after_a_while_and_only_its_own_denial_cancels_it() {
 
     // the token came: now the card goes out, once
     a.huddle = waiting(std::time::Instant::now());
-    a.huddle_token(ch, "ws://x".into(), "t".into());
+    a.huddle_token(ch, "ws://x".into(), "t".into(), false);
     assert_eq!(cards(&a), 1);
     assert!(!a.huddle.waiting && a.huddle.token.is_some());
-    a.huddle_token(ch, "ws://x".into(), "t".into());
+    a.huddle_token(ch, "ws://x".into(), "t".into(), false);
     assert_eq!(cards(&a), 1);
 }
 

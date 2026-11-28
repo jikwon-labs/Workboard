@@ -30,6 +30,9 @@ sha1 = "0.10"
 base64 = "0.22"
 # Apple push notifications: the ES256 JWT for APNs (see src/push.rs)
 ring = "0.17"
+# recording huddles for meeting notes (see src/notes.rs): the same LiveKit
+# SDK the apps' calls use (crates/wb-voice)
+livekit = { version = "0.11", features = ["rustls-tls-native-roots"] }
 
 [features]
 # testing: the test helpers in src/testing.rs (a server on a local port,

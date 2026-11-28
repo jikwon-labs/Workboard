@@ -100,6 +100,7 @@ impl Hub {
             channel,
             url: cfg.url,
             token,
+            record: self.can_record(),
         })
     }
 }

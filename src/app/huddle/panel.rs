@@ -22,6 +22,8 @@ const TEXT2: Color32 = Color32::from_rgb(0xab, 0xad, 0xb0);
 const BUTTON_OFF: Color32 = Color32::from_rgb(0x3c, 0x3e, 0x43);
 const BUTTON_ON: Color32 = Color32::from_rgb(0xe9, 0xe9, 0xea);
 const LEAVE_RED: Color32 = Color32::from_rgb(0xc9, 0x3d, 0x62);
+/// The Record button's dot, and "Recording" in the title row.
+const RECORD_RED: Color32 = Color32::from_rgb(0xe8, 0x4a, 0x4a);
 /// The raised hand.
 pub(in crate::app) const HAND: &str = "\u{270B}";
 /// How long a reaction shows over its sender's tile.
@@ -133,7 +135,16 @@ impl App {
             FontId::proportional(14.0),
             TEXT,
         );
-        let status = p.layout_no_wrap(self.huddle_status(), FontId::proportional(12.0), TEXT2);
+        let status_color = if self.huddle.recording {
+            RECORD_RED
+        } else {
+            TEXT2
+        };
+        let status = p.layout_no_wrap(
+            self.huddle_status(),
+            FontId::proportional(12.0),
+            status_color,
+        );
         // the button's room on the right; a long name is cut
         let room = (row.right() - 34.0 - x - status.size().x - 10.0).max(40.0);
         let title_w = title.size().x.min(room);
@@ -146,7 +157,7 @@ impl App {
         p.galley(
             pos2(x + title_w + 10.0, row.center().y - status.size().y / 2.0),
             status.clone(),
-            TEXT2,
+            status_color,
         );
         let label = ui.interact(title_rect, ui.id().with("huddle_title"), Sense::hover());
         label.widget_info(|| {
@@ -647,7 +658,7 @@ impl App {
     ) {
         let menu = self.huddle.menu;
         let mut anchor: Option<Rect> = None;
-        for row in toolbar_rows(&items(chat), width, s) {
+        for row in toolbar_rows(&items(chat, self.huddle_shows_record()), width, s) {
             let row_w: f32 =
                 row.iter().map(|i| s.item_w(*i)).sum::<f32>() + (row.len() - 1) as f32 * s.gap;
             let (line, _) = ui.allocate_exact_size(vec2(width, s.button.y), Sense::hover());
@@ -673,8 +684,8 @@ impl App {
     }
 
     /// How tall the buttons are for `width` (more rows when narrow).
-    pub(in crate::app) fn toolbar_height(width: f32, s: Sizes, chat: bool) -> f32 {
-        let rows = toolbar_rows(&items(chat), width, s).len().max(1) as f32;
+    pub(in crate::app) fn toolbar_height(width: f32, s: Sizes, chat: bool, record: bool) -> f32 {
+        let rows = toolbar_rows(&items(chat, record), width, s).len().max(1) as f32;
         rows * s.button.y + (rows - 1.0) * s.gap
     }
 
@@ -786,6 +797,35 @@ impl App {
                     },
                 ) {
                     press.hand = Some(!up);
+                }
+            }
+            Item::Record => {
+                let on = self.huddle_record_on();
+                let dot = s.button.y * 0.17;
+                if tool_button(
+                    ui,
+                    r,
+                    on,
+                    |p, c, _, _| {
+                        if on {
+                            // stop: a square
+                            p.rect_filled(
+                                Rect::from_center_size(c, vec2(dot * 1.7, dot * 1.7)),
+                                2.0,
+                                RECORD_RED,
+                            );
+                        } else {
+                            p.circle_filled(c, dot, RECORD_RED);
+                        }
+                    },
+                    if on { "Stop recording" } else { "Record" },
+                    if on {
+                        tr("Stop recording")
+                    } else {
+                        tr("Record for meeting notes")
+                    },
+                ) {
+                    press.record = Some(!on);
                 }
             }
             Item::React => {
@@ -1018,11 +1058,14 @@ enum Item {
     Screen,
     Hand,
     React,
+    Record,
     Chat,
     Leave,
 }
 
-fn items(chat: bool) -> Vec<Item> {
+/// The buttons, with the conversation's (`chat`) and Record (`record`)
+/// when they show.
+fn items(chat: bool, record: bool) -> Vec<Item> {
     let mut v = vec![
         Item::Mic,
         Item::Camera,
@@ -1030,6 +1073,9 @@ fn items(chat: bool) -> Vec<Item> {
         Item::Hand,
         Item::React,
     ];
+    if record {
+        v.push(Item::Record);
+    }
     if chat {
         v.push(Item::Chat);
     }

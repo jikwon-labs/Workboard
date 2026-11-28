@@ -711,6 +711,12 @@ impl Conn {
                     Err(why) => Msg::call_denied(&why, channel).to_json(),
                 })
             }
+            Some(Msg::CallRecord { channel, on, lang }) => {
+                let h = hub.clone();
+                // reads setup files and makes a folder
+                let r = off_thread(move || h.call_record(member, channel, on, &lang)).await;
+                r.err().map(|why| denied(&why))
+            }
             Some(Msg::CreateLinkCode) => Some(hub.new_link(member, &self.device).to_json()),
             Some(Msg::Ai { id, ask, lang }) => {
                 self.ask_ai(id, ask, lang);

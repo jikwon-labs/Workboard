@@ -6303,6 +6303,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "lettre",
+ "livekit",
  "ring",
  "serde",
  "serde_json",

@@ -394,6 +394,15 @@ fn to_app() -> Vec<(&'static str, Msg)> {
                 channel: 301,
                 url: "wss://lk.example.com".into(),
                 token: "jwt".into(),
+                record: true,
+            },
+        ),
+        (
+            "call_record",
+            Msg::CallRecord {
+                channel: 301,
+                on: true,
+                lang: "ko".into(),
             },
         ),
         (

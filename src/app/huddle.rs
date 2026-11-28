@@ -145,7 +145,19 @@ pub struct HuddleRt {
     /// picked (None: the first).
     pub(super) cameras: Vec<String>,
     pub(super) camera_pick: Option<String>,
+    /// The server can record this huddle into meeting notes (its token said so).
+    pub(super) can_record: bool,
+    /// The server's recorder is in the call (`wb_net::RECORDER_IDENTITY`):
+    /// it is being recorded. The recorder isn't among `people`.
+    pub(super) recording: bool,
+    /// Record or Stop recording was pressed and the recorder hasn't come or
+    /// gone yet: what was asked for, and when.
+    pub(super) record_want: Option<(bool, std::time::Instant)>,
 }
+
+/// How long Record or Stop recording shows as pressed without the server's
+/// recorder coming or going.
+const RECORD_WAIT_SECS: u64 = 15;
 
 /// The menus over the huddle's buttons.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,6 +209,9 @@ impl Default for HuddleRt {
             opened_settings: false,
             views: HashMap::new(),
             screen_views: HashMap::new(),
+            can_record: false,
+            recording: false,
+            record_want: None,
             dock: None,
             hand: false,
             reactions: vec![],
@@ -432,9 +447,10 @@ impl App {
     }
 
     /// The server answered with a token.
-    pub(super) fn huddle_token(&mut self, channel: u64, url: String, token: String) {
+    pub(super) fn huddle_token(&mut self, channel: u64, url: String, token: String, record: bool) {
         if self.huddle.channel == Some(channel) && self.huddle.waiting {
             self.huddle.waiting = false;
+            self.huddle.can_record = record;
             self.huddle.token = Some(Join { url, token });
             if std::mem::take(&mut self.huddle.announce) {
                 self.post_huddle_card(channel);
@@ -485,6 +501,13 @@ impl App {
                 c.request_repaint_after(std::time::Duration::from_secs(1));
             }
         }
+        if self
+            .huddle
+            .record_want
+            .is_some_and(|(_, t)| t.elapsed() >= std::time::Duration::from_secs(RECORD_WAIT_SECS))
+        {
+            self.huddle.record_want = None;
+        }
         if let Some(join) = self.huddle.token.take() {
             let wake: wb_voice::Wake = match ctx {
                 Some(c) => {
@@ -524,7 +547,7 @@ impl App {
         for e in events {
             match e {
                 VoiceEvent::Joined => self.huddle.joined = true,
-                VoiceEvent::People(p) => self.huddle.people = p,
+                VoiceEvent::People(p) => self.huddle_people(p),
                 VoiceEvent::Trouble(why) => {
                     // so far only the camera says this: turn it back off
                     self.set_huddle_camera(false);
@@ -912,16 +935,66 @@ impl App {
             .unwrap_or_else(|| tr("a conversation").into())
     }
 
-    /// Who is in the huddle so far, or that it is still connecting.
+    /// Who is in the huddle so far, or that it is still connecting; that
+    /// it is being recorded first, while it is.
     pub(super) fn huddle_status(&self) -> String {
-        if self.huddle.joined {
+        let who = if self.huddle.joined {
             match self.huddle.people.len() {
                 0 | 1 => tr("Only you so far").to_string(),
                 n => trf!("{} people", n),
             }
         } else {
             tr("Connecting\u{2026}").to_string()
+        };
+        if self.huddle.recording {
+            format!("{} \u{00B7} {}", tr("Recording"), who)
+        } else {
+            who
         }
+    }
+
+    /// Who is in the call now, as the call says. The server's recorder isn't
+    /// a person: while it is there the huddle shows "Recording".
+    pub(super) fn huddle_people(&mut self, p: Vec<Person>) {
+        let (rec, people): (Vec<Person>, Vec<Person>) = p
+            .into_iter()
+            .partition(|x| wb_net::is_recorder(&x.identity));
+        self.huddle.recording = !rec.is_empty();
+        self.huddle.people = people;
+        if self
+            .huddle
+            .record_want
+            .is_some_and(|(on, _)| on == self.huddle.recording)
+        {
+            self.huddle.record_want = None;
+        }
+    }
+
+    /// Whether the huddle's Record button shows: the server can record it,
+    /// or it is being recorded (anyone in it may stop it).
+    pub(super) fn huddle_shows_record(&self) -> bool {
+        self.huddle.can_record || self.huddle.recording
+    }
+
+    /// Whether Record shows as on: being recorded, or just asked for.
+    pub(super) fn huddle_record_on(&self) -> bool {
+        self.huddle
+            .record_want
+            .map_or(self.huddle.recording, |(on, _)| on)
+    }
+
+    /// Ask the server to start or stop recording the huddle for meeting notes.
+    pub(super) fn huddle_record(&mut self, on: bool) {
+        let Some(channel) = self.huddle.channel else {
+            return;
+        };
+        let lang = if crate::i18n::is_ko() { "ko" } else { "en" };
+        self.huddle.record_want = Some((on, std::time::Instant::now()));
+        self.access_request(wb_net::Msg::CallRecord {
+            channel,
+            on,
+            lang: lang.into(),
+        });
     }
 
     /// Does what was pressed among the huddle's buttons.
@@ -943,6 +1016,9 @@ impl App {
         }
         if let Some(up) = press.hand {
             self.set_huddle_hand(up);
+        }
+        if let Some(on) = press.record {
+            self.huddle_record(on);
         }
         if let Some(e) = press.react {
             self.huddle_react(e);
@@ -1018,7 +1094,7 @@ impl App {
             Sizes::SMALL
         };
         let chat = true;
-        let buttons_h = Self::toolbar_height(inner_w, s, chat);
+        let buttons_h = Self::toolbar_height(inner_w, s, chat, self.huddle_shows_record());
         // the screen chooser goes above the card: the stage gives it room
         let menu_id = egui::Id::new("huddle_share_menu");
         let menu_h = if self.huddle.share_menu {
@@ -1093,6 +1169,8 @@ pub(super) struct HuddlePress {
     leave: bool,
     open_chat: bool,
     hand: Option<bool>,
+    /// Record (true) or Stop recording (false) was pressed.
+    record: Option<bool>,
     react: Option<String>,
     /// A menu opened, or closed (Some(None)).
     menu: Option<Option<HuddleMenu>>,

@@ -94,6 +94,7 @@ pub const T: &[(&str, &str)] = &[
     ("Microphone and speaker", "마이크 및 스피커"),
     ("Choose a camera", "카메라 선택"),
     ("Raise hand", "손 들기"),
+    ("Record for meeting notes", "녹음해서 회의록 만들기"),
     ("Lower hand", "손 내리기"),
     ("hand raised", "손 듦"),
     ("Reactions", "반응"),

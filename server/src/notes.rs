@@ -1,0 +1,1209 @@
+// Meeting notes from a huddle: someone in a huddle presses Record, the
+// server joins the call and records it, and when the recording ends it
+// writes it down (whisper.cpp on this computer), has the AI sum it up, and
+// puts the notes in a doc it posts in the conversation.
+//
+// Recording: `call_record {channel, on: true, lang}` from someone who may be
+// in the huddle. The server joins the room as `wb_net::RECORDER_IDENTITY`
+// (apps show "Recording" for it, so everyone in the call sees that it is
+// being recorded) and only listens: each participant's audio goes to its own
+// file in recordings/<id>/ in the workspace's folder, 16 kHz mono, lined up
+// with the clock (silence where they said nothing). It posts "Started
+// recording" in the conversation as the person who pressed it. The
+// recording ends with `call_record {on: false}` from anyone in the
+// conversation, when nobody else has been in the call for ALONE_SECS, after
+// MAX_SECS, or when the server stops.
+//
+// Writing it down: the participants' files are mixed into one WAV and
+// whisper.cpp (`whisper-cli`, set up in whisper.json: deploy/install-whisper.sh)
+// writes it down once, with times. Who said each part comes from the
+// separate files: the participant whose audio was loudest then. Only
+// one recording is written down at a time on the whole server (it keeps
+// the computer busy).
+//
+// Summing up: the transcript goes to the workspace's AI (ai.rs, the owner's
+// key) with a request for meeting notes (summary, decisions, action items,
+// discussion, open questions). The doc gets the notes and then the whole
+// transcript; it is a meeting note owned by the person who pressed Record,
+// open to everyone in a public channel and private to them in a DM or a
+// private channel (they can share it). The message posted in the
+// conversation links the doc and carries the notes' summary. When the AI
+// fails the doc still gets the transcript.
+//
+// The recording's files are removed as soon as the notes are written (or
+// couldn't be), and any left over are removed when the server starts. The
+// doc keeps the transcript; the audio itself isn't kept.
+
+use super::*;
+use ::livekit::prelude::*;
+use ::livekit::webrtc::audio_stream::native::NativeAudioStream;
+use std::collections::HashMap;
+use std::io::{BufWriter, Read, Write};
+use std::time::Instant;
+
+/// How whisper.cpp is set up here (written by deploy/install-whisper.sh).
+pub const WHISPER_FILE: &str = "whisper.json";
+/// Recordings being made or written down, in the workspace's folder.
+pub const RECORDINGS_DIR: &str = "recordings";
+/// The longest recording: it stops by itself then.
+pub const MAX_SECS: u64 = 3 * 3600;
+/// Nobody else in the call for this long ends the recording.
+pub const ALONE_SECS: u64 = 30;
+/// The sample rate recordings are kept in (what whisper.cpp reads).
+pub const RATE: u32 = 16_000;
+/// What LiveKit delivers; each participant's audio is taken down to RATE.
+const IN_RATE: u32 = 48_000;
+/// Loudness is measured over windows this long (ms) to tell who spoke.
+const WINDOW_MS: u64 = 100;
+/// The transcript the AI reads at most (bytes of text).
+const MAX_TRANSCRIPT: usize = 400_000;
+/// The longest doc (characters), as in mcp.rs.
+const MAX_DOC: usize = 400_000;
+/// The longest summary the conversation's message carries (characters).
+const MAX_SUMMARY: usize = 1_500;
+
+// Why a recording can't start (the app shows them in its language).
+pub const REC_NO_VOICE: &str = "Voice huddles aren't set up on this server yet.";
+pub const REC_NO_AI: &str =
+    "Meeting notes need the workspace's AI. Its owner can turn it on in Settings > AI.";
+pub const REC_NO_WHISPER: &str =
+    "This server can't write down recordings yet (whisper isn't set up on it).";
+pub const REC_FAILED: &str = "The recording couldn't start. Try again in a moment.";
+
+/// whisper.json: the whisper.cpp command and its models.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WhisperCfg {
+    /// whisper-cli, e.g. /opt/homebrew/bin/whisper-cli
+    pub command: String,
+    /// The model, e.g. .../ggml-large-v3-turbo.bin
+    pub model: String,
+    /// A voice activity model (silero), which keeps whisper from making up
+    /// words in silence; optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vad_model: Option<String>,
+    /// Threads to use; whisper.cpp's own choice when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u32>,
+}
+
+pub fn load_whisper(home: &Path) -> Option<WhisperCfg> {
+    let text = std::fs::read_to_string(home.join(WHISPER_FILE)).ok()?;
+    match serde_json::from_str::<WhisperCfg>(&text) {
+        Ok(c) if Path::new(&c.model).exists() => Some(c),
+        Ok(c) => {
+            eprintln!("meeting notes: the whisper model {} isn't there", c.model);
+            None
+        }
+        Err(e) => {
+            eprintln!("meeting notes: {} can't be read: {}", WHISPER_FILE, e);
+            None
+        }
+    }
+}
+
+/// A recording going on in a huddle.
+pub(crate) struct Recording {
+    /// true: stop it
+    stop: watch::Sender<bool>,
+}
+
+/// One participant's audio in a recording, as it is written.
+struct TrackOut {
+    file: BufWriter<std::fs::File>,
+    /// samples (at RATE) in the file so far
+    written: u64,
+    /// the remainder of the 48 kHz audio not yet taken down (under 3 samples)
+    carry: Vec<i16>,
+}
+
+/// One participant's audio file once the recording ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Track {
+    pub identity: String,
+    /// what LiveKit calls them (their display name when they joined)
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// What a recording left.
+#[derive(Clone, Debug)]
+pub struct Recorded {
+    pub tracks: Vec<Track>,
+    pub secs: u64,
+}
+
+/// Who started a recording and where its notes go.
+#[derive(Clone, Debug)]
+struct Job {
+    member: u64,
+    channel: u64,
+    lang: String,
+    /// when it started (seconds since 1970)
+    started: i64,
+    dir: PathBuf,
+}
+
+/// Only one recording is written down at a time on the whole server.
+static WRITING: Mutex<()> = Mutex::new(());
+
+impl Hub {
+    /// Whether this workspace's huddles can be recorded into meeting notes:
+    /// voice, whisper and the AI are all set up.
+    pub(crate) fn can_record(&self) -> bool {
+        self.record_problem().is_none()
+    }
+
+    fn record_problem(&self) -> Option<&'static str> {
+        if load_livekit(self.setup_home(LIVEKIT_FILE)).is_none() {
+            return Some(REC_NO_VOICE);
+        }
+        if self.ai.locked().is_none() {
+            return Some(REC_NO_AI);
+        }
+        if load_whisper(self.setup_home(WHISPER_FILE)).is_none() {
+            return Some(REC_NO_WHISPER);
+        }
+        None
+    }
+
+    /// The conversation `channel` when `member` may be in its huddle.
+    fn huddle_channel(&self, member: u64, channel: u64) -> Result<Value, String> {
+        let g = self.state();
+        let canon = g
+            .canon
+            .as_deref()
+            .ok_or("There's no workspace on the server yet.")?;
+        let ch = array_at(canon, "channels")
+            .iter()
+            .find(|c| c.get("id").and_then(|i| i.as_u64()) == Some(channel))
+            .ok_or("That conversation isn't on the server yet. Try again in a moment.")?;
+        if wb_sync::closed_to(ch, member) {
+            return Err("You're not in that conversation.".into());
+        }
+        Ok(ch.clone())
+    }
+
+    /// `call_record`: start or stop recording `channel`'s huddle.
+    pub(crate) fn call_record(
+        self: &Arc<Self>,
+        member: u64,
+        channel: u64,
+        on: bool,
+        lang: &str,
+    ) -> Result<(), String> {
+        self.huddle_channel(member, channel)?;
+        if !on {
+            if let Some(r) = self.recordings.locked().get(&channel) {
+                let _ = r.stop.send(true);
+            }
+            return Ok(());
+        }
+        if let Some(why) = self.record_problem() {
+            return Err(why.into());
+        }
+        let cfg = load_livekit(self.setup_home(LIVEKIT_FILE)).ok_or(REC_NO_VOICE)?;
+        let mut recordings = self.recordings.locked();
+        if recordings.contains_key(&channel) {
+            // already being recorded: pressing it twice does nothing
+            return Ok(());
+        }
+        let started = now_ms() / 1000;
+        let dir = self
+            .home
+            .join(RECORDINGS_DIR)
+            .join(format!("{}-{}", channel, started));
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            eprintln!("meeting notes: can't make {}: {}", dir.display(), e);
+            REC_FAILED.to_string()
+        })?;
+        let token = call_token(
+            &cfg,
+            &self.room(channel),
+            wb_net::RECORDER_IDENTITY,
+            &say(lang, "Recording"),
+            started,
+        );
+        let (stop_tx, stop_rx) = watch::channel(false);
+        recordings.insert(channel, Arc::new(Recording { stop: stop_tx }));
+        drop(recordings);
+        println!(
+            "meeting notes: member {} started recording the huddle of {}",
+            member, channel
+        );
+        self.post_as(
+            member,
+            channel,
+            say(
+                lang,
+                "Started recording this huddle. The meeting notes will follow when it ends.",
+            ),
+        );
+        let job = Job {
+            member,
+            channel,
+            lang: lang.to_string(),
+            started,
+            dir: dir.clone(),
+        };
+        let hub = self.clone();
+        let server_stop = self.stop.clone();
+        let alone = self.record_alone;
+        tokio::spawn(async move {
+            let r = record(
+                cfg.url,
+                token,
+                dir,
+                stop_rx,
+                server_stop,
+                alone,
+                Duration::from_secs(MAX_SECS),
+            )
+            .await;
+            hub.recordings.locked().remove(&channel);
+            let h = hub.clone();
+            // writing it down takes minutes: off the async threads
+            std::thread::spawn(move || h.write_notes(job, r));
+        });
+        Ok(())
+    }
+
+    /// Post `text` in `channel` as `member` (as mcp.rs's send_message does).
+    fn post_as(self: &Arc<Self>, member: u64, channel: u64, text: String) -> bool {
+        let now = now_ms() / 1000;
+        let w = schedule::Waiting {
+            member,
+            item: wb_net::ScheduledMsg {
+                id: wb_sync::random_u64() >> 12,
+                channel,
+                parent: None,
+                text,
+                at: now,
+                mentions: vec![],
+            },
+        };
+        let part = {
+            let g = self.state();
+            g.canon
+                .as_deref()
+                .and_then(|c| schedule::with_message(c, &w, now))
+        };
+        match part {
+            Some(p) => !self.push(member, "notes", p),
+            None => false,
+        }
+    }
+
+    /// After a recording: write it down, sum it up, make the doc and post
+    /// it. Runs on its own thread; always removes the recording's files.
+    fn write_notes(self: &Arc<Self>, job: Job, recorded: Result<Recorded, String>) {
+        let r = self.notes_from(&job, recorded);
+        let _ = std::fs::remove_dir_all(&job.dir);
+        let lang = job.lang.as_str();
+        match r {
+            Ok(Some((doc, title, summary))) => {
+                let mut text = format!(
+                    "{} [{}](workboard://doc/{})",
+                    say(lang, "Meeting notes:"),
+                    title,
+                    doc
+                );
+                if !summary.is_empty() {
+                    text.push_str("\n\n");
+                    text.push_str(&summary);
+                }
+                self.post_as(job.member, job.channel, text);
+            }
+            Ok(None) => {
+                self.post_as(
+                    job.member,
+                    job.channel,
+                    say(
+                        lang,
+                        "Nothing was said in the recording, so there are no meeting notes.",
+                    ),
+                );
+            }
+            Err(why) => {
+                eprintln!("meeting notes for {}: {}", job.channel, why);
+                self.post_as(
+                    job.member,
+                    job.channel,
+                    say(
+                        lang,
+                        "The meeting notes couldn't be written from the recording.",
+                    ),
+                );
+            }
+        }
+    }
+
+    /// The doc made from a recording: (its id, title, summary for the
+    /// message); None when nothing was said.
+    fn notes_from(
+        self: &Arc<Self>,
+        job: &Job,
+        recorded: Result<Recorded, String>,
+    ) -> Result<Option<(u64, String, String)>, String> {
+        let recorded = recorded?;
+        if recorded.tracks.is_empty() {
+            return Ok(None);
+        }
+        let whisper =
+            load_whisper(self.setup_home(WHISPER_FILE)).ok_or("whisper isn't set up any more")?;
+        let _one = WRITING.locked();
+        let began = Instant::now();
+        let samples: Vec<Vec<i16>> = recorded
+            .tracks
+            .iter()
+            .map(|t| read_pcm(&t.path))
+            .collect::<Result<_, _>>()?;
+        let wav = job.dir.join("mix.wav");
+        write_wav(&wav, &mix(&samples)).map_err(|e| format!("can't write the mix: {}", e))?;
+        let segments = transcribe(&whisper, &wav, &job.lang)?;
+        let energy: Vec<Vec<f32>> = samples.iter().map(|s| loudness(s)).collect();
+        let names = self.speaker_names(&recorded.tracks);
+        let lines = attribute(&segments, &energy, &names);
+        println!(
+            "meeting notes: wrote down {}s of the huddle of {} in {}s ({} parts)",
+            recorded.secs,
+            job.channel,
+            began.elapsed().as_secs(),
+            lines.len()
+        );
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        let transcript = transcript_text(&lines);
+        let channel_name = self
+            .huddle_channel(job.member, job.channel)
+            .map(|c| channel_label(&c, &self.names()))
+            .unwrap_or_default();
+        let notes = match self.ai.locked().clone() {
+            Some(ai) => sum_up(&ai, &transcript, &channel_name, &job.lang),
+            None => Err("the AI was turned off".to_string()),
+        };
+        let notes = match notes {
+            Ok(n) => Some(n),
+            Err(why) => {
+                // the transcript is still worth keeping
+                eprintln!("meeting notes for {}: no summary: {}", job.channel, why);
+                None
+            }
+        };
+        let title = notes_title(&job.lang, &channel_name, job.started);
+        let body = doc_body(&job.lang, notes.as_deref(), &transcript);
+        let summary = notes.as_deref().map(first_section).unwrap_or_default();
+        let private = self
+            .huddle_channel(job.member, job.channel)
+            .map(|c| {
+                c.get("kind").and_then(|k| k.as_str()) == Some("Direct")
+                    || c.get("private").and_then(|p| p.as_bool()) == Some(true)
+            })
+            .unwrap_or(true);
+        let id = self.make_notes_doc(job.member, &title, &body, private)?;
+        Ok(Some((id, title, summary)))
+    }
+
+    /// Display names of the members, by id.
+    fn names(&self) -> HashMap<u64, String> {
+        let g = self.state();
+        array_at(g.canon.as_deref().unwrap_or(&Value::Null), "members")
+            .iter()
+            .filter_map(|m| Some((m.get("id")?.as_u64()?, wb_sync::json::shown_name(m))))
+            .collect()
+    }
+
+    /// What to call each track's speaker: the member's name now, else what
+    /// LiveKit called them.
+    fn speaker_names(&self, tracks: &[Track]) -> Vec<String> {
+        let names = self.names();
+        tracks
+            .iter()
+            .map(|t| {
+                wb_net::identity_member(&t.identity)
+                    .and_then(|m| names.get(&m).cloned())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| t.name.clone())
+            })
+            .collect()
+    }
+
+    /// Add the meeting notes doc as `member`; its id.
+    fn make_notes_doc(
+        self: &Arc<Self>,
+        member: u64,
+        title: &str,
+        body: &str,
+        private: bool,
+    ) -> Result<u64, String> {
+        let id = wb_sync::random_u64() >> 12;
+        let now = now_ms() / 1000;
+        let doc = json!({
+            "id": id,
+            "space": null,
+            "owner": member,
+            "private": private,
+            "archived": false,
+            "meeting_note": true,
+            "parent": null,
+            "title": title,
+            "body": body,
+            "created": now,
+            "updated": now,
+            "versions": [{"id": wb_sync::random_u64() >> 12, "by": member, "at": now, "title": title, "body": body}],
+        });
+        self.mcp_edit(member, move |w| {
+            wb_sync::json::array_at_mut(w, "docs")
+                .ok_or("The workspace has no docs place.")?
+                .push(doc);
+            Ok(())
+        })?;
+        Ok(id)
+    }
+}
+
+use wb_sync::json::array_at;
+
+/// "#general", or the people's names for a DM.
+fn channel_label(ch: &Value, names: &HashMap<u64, String>) -> String {
+    if ch.get("kind").and_then(|k| k.as_str()) == Some("Direct") {
+        let people: Vec<String> = array_at(ch, "members")
+            .iter()
+            .filter_map(|m| names.get(&m.as_u64()?).cloned())
+            .collect();
+        return people.join(", ");
+    }
+    format!("#{}", ch.get("name").and_then(|n| n.as_str()).unwrap_or(""))
+}
+
+// --------------------------------------------------------------- recording
+
+/// Record the huddle at `url` (joining with `token`) into one file per
+/// participant in `dir`, until `stop` says so, the server stops, nobody
+/// else has been there for `alone`, or `max` has passed.
+pub async fn record(
+    url: String,
+    token: String,
+    dir: PathBuf,
+    mut stop: watch::Receiver<bool>,
+    mut server_stop: watch::Receiver<bool>,
+    alone: Duration,
+    max: Duration,
+) -> Result<Recorded, String> {
+    let mut options = RoomOptions::default();
+    // audio only: video and screens would come all the way here for nothing
+    options.auto_subscribe = false;
+    let (room, mut events) = Room::connect(&url, &token, options)
+        .await
+        .map_err(|e| format!("couldn't join the huddle: {}", e))?;
+    let start = Instant::now();
+    let mut outs: HashMap<String, (Track, Arc<Mutex<TrackOut>>)> = HashMap::new();
+    let mut tasks = vec![];
+    for p in room.remote_participants().values() {
+        for publication in p.track_publications().values() {
+            if publication.kind() == TrackKind::Audio {
+                publication.set_subscribed(true);
+            }
+        }
+    }
+    let mut alone_since: Option<Instant> = None;
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut failed = None;
+    loop {
+        tokio::select! {
+            ev = events.recv() => match ev {
+                None => break,
+                Some(RoomEvent::Disconnected { reason }) => {
+                    failed = Some(format!("left the huddle ({:?})", reason));
+                    break;
+                }
+                Some(RoomEvent::TrackPublished { publication, .. }) => {
+                    if publication.kind() == TrackKind::Audio {
+                        publication.set_subscribed(true);
+                    }
+                }
+                Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(t), participant, .. }) => {
+                    let id = participant.identity().to_string();
+                    if !outs.contains_key(&id) {
+                        let path = dir.join(format!("track-{}.pcm", outs.len()));
+                        let file = match std::fs::File::create(&path) {
+                            Ok(f) => f,
+                            Err(e) => {
+                                failed = Some(format!("can't write {}: {}", path.display(), e));
+                                break;
+                            }
+                        };
+                        let track = Track { identity: id.clone(), name: participant.name(), path };
+                        let out = TrackOut { file: BufWriter::new(file), written: 0, carry: vec![] };
+                        outs.insert(id.clone(), (track, Arc::new(Mutex::new(out))));
+                    }
+                    let out = outs[&id].1.clone();
+                    tasks.push(tokio::spawn(take_down(t, out, start)));
+                }
+                _ => {}
+            },
+            _ = tick.tick() => {
+                if room.remote_participants().keys().any(|i| !wb_net::is_recorder(i.as_str())) {
+                    alone_since = None;
+                } else if alone_since.get_or_insert_with(Instant::now).elapsed() >= alone {
+                    break;
+                }
+                if start.elapsed() >= max {
+                    break;
+                }
+            }
+            r = stop.changed() => if r.is_err() || *stop.borrow() { break },
+            r = server_stop.changed() => if r.is_err() || *server_stop.borrow() { break },
+        }
+    }
+    for t in &tasks {
+        t.abort();
+    }
+    let _ = room.close().await;
+    let secs = start.elapsed().as_secs();
+    let mut tracks = vec![];
+    for (track, out) in outs.into_values() {
+        let mut o = out.locked();
+        // everyone's file runs to the end, so they line up when mixed
+        let end = secs * RATE as u64;
+        let pad = end.saturating_sub(o.written);
+        let _ = write_silence(&mut o, pad);
+        o.file
+            .flush()
+            .map_err(|e| format!("can't write {}: {}", track.path.display(), e))?;
+        tracks.push(track);
+    }
+    if let Some(why) = failed {
+        // what was recorded until then still counts
+        eprintln!("meeting notes: the recording ended early: {}", why);
+        if tracks.is_empty() {
+            return Err(why);
+        }
+    }
+    tracks.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Recorded { tracks, secs })
+}
+
+/// Write one participant's audio as it arrives, lined up with the clock:
+/// where nothing came (muted, joined later) the file gets silence.
+async fn take_down(track: RemoteAudioTrack, out: Arc<Mutex<TrackOut>>, start: Instant) {
+    use futures_util::StreamExt;
+    let mut stream = NativeAudioStream::new(track.rtc_track(), IN_RATE as i32, 1);
+    while let Some(frame) = stream.next().await {
+        let mut o = out.locked();
+        let samples = down_sample(&mut o.carry, &frame.data);
+        let n = samples.len() as u64;
+        let now = (start.elapsed().as_millis() as u64) * RATE as u64 / 1000;
+        let at = now.saturating_sub(n);
+        // more than a tenth of a second missing: fill it with silence
+        if at > o.written + RATE as u64 / 10 {
+            let gap = at - o.written;
+            if write_silence(&mut o, gap).is_err() {
+                return;
+            }
+        }
+        let mut bytes = Vec::with_capacity(samples.len() * 2);
+        for s in &samples {
+            bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        if o.file.write_all(&bytes).is_err() {
+            return;
+        }
+        o.written += n;
+    }
+}
+
+fn write_silence(o: &mut TrackOut, samples: u64) -> std::io::Result<()> {
+    let zeros = [0u8; 4096];
+    let mut left = samples * 2;
+    while left > 0 {
+        let n = left.min(zeros.len() as u64) as usize;
+        o.file.write_all(&zeros[..n])?;
+        left -= n as u64;
+    }
+    o.written += samples;
+    Ok(())
+}
+
+/// 48 kHz to 16 kHz: the mean of each three samples (`carry` keeps what
+/// didn't make a whole three until the next frame).
+pub fn down_sample(carry: &mut Vec<i16>, data: &[i16]) -> Vec<i16> {
+    carry.extend_from_slice(data);
+    let k = (IN_RATE / RATE) as usize;
+    let whole = carry.len() / k * k;
+    let out = carry[..whole]
+        .chunks(k)
+        .map(|c| (c.iter().map(|s| *s as i32).sum::<i32>() / k as i32) as i16)
+        .collect();
+    carry.drain(..whole);
+    out
+}
+
+// ------------------------------------------------------- writing it down
+
+fn read_pcm(path: &Path) -> Result<Vec<i16>, String> {
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_to_end(&mut bytes))
+        .map_err(|e| format!("can't read {}: {}", path.display(), e))?;
+    Ok(bytes
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .collect())
+}
+
+/// Everyone's audio added together (held within range).
+pub fn mix(tracks: &[Vec<i16>]) -> Vec<i16> {
+    let len = tracks.iter().map(|t| t.len()).max().unwrap_or(0);
+    (0..len)
+        .map(|i| {
+            let sum: i32 = tracks
+                .iter()
+                .filter_map(|t| t.get(i))
+                .map(|s| *s as i32)
+                .sum();
+            sum.clamp(i16::MIN as i32, i16::MAX as i32) as i16
+        })
+        .collect()
+}
+
+/// A 16-bit mono WAV file at RATE.
+pub fn write_wav(path: &Path, samples: &[i16]) -> std::io::Result<()> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut w = BufWriter::new(std::fs::File::create(path)?);
+    w.write_all(b"RIFF")?;
+    w.write_all(&(36 + data_len).to_le_bytes())?;
+    w.write_all(b"WAVEfmt ")?;
+    w.write_all(&16u32.to_le_bytes())?;
+    w.write_all(&1u16.to_le_bytes())?; // PCM
+    w.write_all(&1u16.to_le_bytes())?; // mono
+    w.write_all(&RATE.to_le_bytes())?;
+    w.write_all(&(RATE * 2).to_le_bytes())?;
+    w.write_all(&2u16.to_le_bytes())?;
+    w.write_all(&16u16.to_le_bytes())?;
+    w.write_all(b"data")?;
+    w.write_all(&data_len.to_le_bytes())?;
+    for s in samples {
+        w.write_all(&s.to_le_bytes())?;
+    }
+    w.flush()
+}
+
+/// How loud a track is in each WINDOW_MS window (root mean square, 0..1).
+pub fn loudness(samples: &[i16]) -> Vec<f32> {
+    let n = (RATE as u64 * WINDOW_MS / 1000) as usize;
+    samples
+        .chunks(n)
+        .map(|c| {
+            let sum: f32 = c.iter().map(|s| (*s as f32 / 32768.0).powi(2)).sum();
+            (sum / c.len() as f32).sqrt()
+        })
+        .collect()
+}
+
+/// A part whisper wrote down: from and to (ms into the recording), and what was said.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Segment {
+    pub from: u64,
+    pub to: u64,
+    pub text: String,
+}
+
+/// Run whisper.cpp on `wav`; the parts it wrote down.
+pub fn transcribe(cfg: &WhisperCfg, wav: &Path, lang: &str) -> Result<Vec<Segment>, String> {
+    let out_base = wav.with_extension("");
+    let language = match lang {
+        "ko" | "en" | "ja" => lang,
+        _ => "auto",
+    };
+    let wav_s = wav.to_string_lossy().to_string();
+    let out_s = out_base.to_string_lossy().to_string();
+    let threads = cfg.threads.map(|t| t.to_string());
+    let mut args: Vec<&str> = vec![
+        "-m", &cfg.model, "-f", &wav_s, "-l", language, "-oj", "-of", &out_s, "-np",
+    ];
+    if let Some(t) = &threads {
+        args.extend(["-t", t]);
+    }
+    if let Some(v) = &cfg.vad_model {
+        args.extend(["--vad", "-vm", v]);
+    }
+    let out = crate::curl::run(&cfg.command, &args, b"")?;
+    if !out.status.success() {
+        return Err(format!(
+            "whisper failed ({:?}): {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .rev()
+                .take(5)
+                .collect::<Vec<_>>()
+                .join(" / ")
+        ));
+    }
+    let json_path = out_base.with_extension("json");
+    let text = std::fs::read(&json_path)
+        .map_err(|e| format!("whisper wrote no {}: {}", json_path.display(), e))?;
+    parse_whisper(&String::from_utf8_lossy(&text))
+}
+
+/// The parts in whisper.cpp's JSON output (`-oj`).
+pub fn parse_whisper(text: &str) -> Result<Vec<Segment>, String> {
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| format!("whisper's output can't be read: {}", e))?;
+    Ok(array_at(&v, "transcription")
+        .iter()
+        .filter_map(|s| {
+            let text = s.get("text")?.as_str()?.trim().to_string();
+            let from = s["offsets"]["from"].as_u64()?;
+            let to = s["offsets"]["to"].as_u64()?;
+            (!text.is_empty() && !is_noise(&text)).then_some(Segment { from, to, text })
+        })
+        .collect())
+}
+
+/// What whisper writes for sounds rather than words: "[Music]", "(웃음)".
+fn is_noise(text: &str) -> bool {
+    let t = text.trim();
+    (t.starts_with('[') && t.ends_with(']')) || (t.starts_with('(') && t.ends_with(')'))
+}
+
+/// A line of the transcript: when (ms), who, what.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub at: u64,
+    pub who: String,
+    pub text: String,
+}
+
+/// Who said each part: the track loudest over its time (`energy` per track
+/// per WINDOW_MS, `names` per track). Parts in a row by the same person
+/// become one line.
+pub fn attribute(segments: &[Segment], energy: &[Vec<f32>], names: &[String]) -> Vec<Line> {
+    let mut lines: Vec<Line> = vec![];
+    let mut last: Option<usize> = None;
+    for s in segments {
+        let (a, b) = (
+            (s.from / WINDOW_MS) as usize,
+            ((s.to + WINDOW_MS - 1) / WINDOW_MS) as usize,
+        );
+        let loudest = energy
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let sum: f32 = e.iter().skip(a).take(b.saturating_sub(a).max(1)).sum();
+                (i, sum)
+            })
+            .filter(|(_, sum)| *sum > 0.0)
+            .max_by(|x, y| x.1.total_cmp(&y.1))
+            .map(|(i, _)| i);
+        let who = loudest.or(last);
+        last = who;
+        let name = who
+            .and_then(|i| names.get(i).cloned())
+            .unwrap_or_else(|| "?".into());
+        match lines.last_mut() {
+            Some(l) if l.who == name => {
+                l.text.push(' ');
+                l.text.push_str(&s.text);
+            }
+            _ => lines.push(Line {
+                at: s.from,
+                who: name,
+                text: s.text.clone(),
+            }),
+        }
+    }
+    lines
+}
+
+/// "[mm:ss] Name: what they said", a line each ("[h:mm:ss]" past an hour).
+pub fn transcript_text(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|l| format!("[{}] {}: {}", clock(l.at), l.who, l.text))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
+// ------------------------------------------------------------- summing up
+
+/// The meeting notes the AI writes from `transcript` (markdown).
+pub fn sum_up(
+    ai: &ai::AiSetup,
+    transcript: &str,
+    channel: &str,
+    lang: &str,
+) -> Result<String, String> {
+    let body = notes_request(&ai.model, transcript, channel, lang);
+    let mut out = String::new();
+    let usage = ai
+        .claude
+        .stream(&body, &mut |t| out.push_str(t), &|| false)?;
+    println!(
+        "AI: meeting notes, {} tokens in ({} cached), {} out",
+        usage.input, usage.cached, usage.output
+    );
+    let out = out.trim().to_string();
+    if out.is_empty() {
+        return Err("the AI wrote nothing".into());
+    }
+    Ok(out)
+}
+
+/// The request for meeting notes.
+pub fn notes_request(model: &str, transcript: &str, channel: &str, lang: &str) -> Value {
+    let headings = if lang == "ko" {
+        "## 요약, ## 결정한 것, ## 할 일, ## 논의한 내용, ## 남은 질문"
+    } else {
+        "## Summary, ## Decisions, ## Action items, ## Discussion, ## Open questions"
+    };
+    let system = format!(
+        "You write meeting notes from the transcript of a team's voice call in Workboard, \
+         a work app. The transcript was written down by speech recognition: it has \
+         mistakes, so read past them, and fix names and words that are clearly misheard. \
+         Each line is \"[time] Name: what they said\"; the names come from who was \
+         loudest, so a line now and then may be under the wrong name.\n\n\
+         Write the notes in markdown with these headings, in this order: {}. \
+         Under Summary: two to four sentences on what the call was about and where it \
+         ended. Decisions: what was decided, one bullet each. Action items: \
+         \"- [ ] Name: what to do\" with the date when one was said. Discussion: the \
+         topics in the order they came up, a short ### heading each with bullets of \
+         what was said. Open questions: what was left unanswered. Leave out a section \
+         that would be empty, except Summary. Write only what was said: no guesses, no \
+         advice, nothing about the transcript's quality. No title above the first \
+         heading, and nothing after the notes. {}",
+        headings,
+        match lang {
+            "ko" => "Write in Korean.",
+            _ => "Write in the language of the transcript.",
+        }
+    );
+    let transcript = cut_bytes(transcript, MAX_TRANSCRIPT);
+    let user = format!(
+        "The call was in {}.\n\n<transcript>\n{}\n</transcript>",
+        if channel.is_empty() {
+            "a conversation"
+        } else {
+            channel
+        },
+        transcript
+    );
+    ai::request(
+        model,
+        vec![json!({"type": "text", "text": system})],
+        vec![json!({"role": "user", "content": user})],
+        "medium",
+        None,
+    )
+}
+
+fn cut_bytes(s: &str, n: usize) -> &str {
+    if s.len() <= n {
+        return s;
+    }
+    let mut end = n;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// "Meeting notes: #general, 2026-11-29 14:05" in the server's time zone.
+pub fn notes_title(lang: &str, channel: &str, started: i64) -> String {
+    use chrono::TimeZone;
+    let when = chrono::Local
+        .timestamp_opt(started, 0)
+        .single()
+        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_default();
+    let label = if lang == "ko" {
+        "회의록"
+    } else {
+        "Meeting notes"
+    };
+    if channel.is_empty() {
+        format!("{}: {}", label, when)
+    } else {
+        format!("{}: {}, {}", label, channel, when)
+    }
+}
+
+/// The doc: the notes (when the AI wrote them), then the whole transcript.
+pub fn doc_body(lang: &str, notes: Option<&str>, transcript: &str) -> String {
+    let heading = if lang == "ko" {
+        "## 전체 기록"
+    } else {
+        "## Transcript"
+    };
+    let mut body = String::new();
+    match notes {
+        Some(n) => {
+            body.push_str(n.trim());
+            body.push_str("\n\n");
+        }
+        None => body.push_str(if lang == "ko" {
+            "AI 요약을 만들지 못해 받아 적은 내용만 남겼습니다.\n\n"
+        } else {
+            "The AI couldn't sum this up, so here is what was said.\n\n"
+        }),
+    }
+    body.push_str(heading);
+    body.push_str("\n\n");
+    // a line each (a blank line between, so each stays its own paragraph)
+    body.push_str(&transcript.replace('\n', "\n\n"));
+    if body.chars().count() > MAX_DOC {
+        body = body.chars().take(MAX_DOC).collect();
+    }
+    body
+}
+
+/// The text under the notes' first heading (the summary), for the message.
+pub fn first_section(notes: &str) -> String {
+    let mut out = vec![];
+    let mut inside = false;
+    for line in notes.lines() {
+        if line.starts_with("## ") {
+            if inside {
+                break;
+            }
+            inside = true;
+            continue;
+        }
+        if inside {
+            out.push(line);
+        }
+    }
+    let text = out.join("\n").trim().to_string();
+    if text.chars().count() > MAX_SUMMARY {
+        let cut: String = text.chars().take(MAX_SUMMARY).collect();
+        format!("{}\u{2026}", cut.trim_end())
+    } else {
+        text
+    }
+}
+
+/// What the server writes in the conversation, in the asker's language.
+pub fn say(lang: &str, en: &str) -> String {
+    if lang != "ko" {
+        return en.to_string();
+    }
+    match en {
+        "Recording" => "녹음 중",
+        "Started recording this huddle. The meeting notes will follow when it ends." => {
+            "이 허들을 녹음하기 시작했습니다. 끝나면 회의록을 올리겠습니다."
+        }
+        "Meeting notes:" => "회의록:",
+        "Nothing was said in the recording, so there are no meeting notes." => {
+            "녹음에 말소리가 없어 회의록을 만들지 않았습니다."
+        }
+        "The meeting notes couldn't be written from the recording." => {
+            "녹음으로 회의록을 만들지 못했습니다."
+        }
+        _ => en,
+    }
+    .to_string()
+}
+
+/// Remove recordings a stopped server left behind (none survive a restart).
+pub(crate) fn clear_leftovers(home: &Path) {
+    let dir = home.join(RECORDINGS_DIR);
+    if dir.exists() {
+        match std::fs::remove_dir_all(&dir) {
+            Ok(()) => println!("meeting notes: removed recordings left from before"),
+            Err(e) => eprintln!("meeting notes: can't remove {}: {}", dir.display(), e),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn down_sampling_keeps_what_does_not_make_three() {
+        let mut carry = vec![];
+        assert_eq!(down_sample(&mut carry, &[3, 6, 9, 30]), vec![6]);
+        assert_eq!(carry, vec![30]);
+        assert_eq!(down_sample(&mut carry, &[60, 90]), vec![60]);
+        assert!(carry.is_empty());
+    }
+
+    #[test]
+    fn a_mix_adds_everyone_and_stays_in_range() {
+        let m = mix(&[vec![100, 30_000, -30_000], vec![1, 30_000]]);
+        assert_eq!(m, vec![101, i16::MAX, -30_000]);
+    }
+
+    #[test]
+    fn a_wav_has_its_header_and_samples() {
+        let home = std::env::temp_dir().join(format!("wb-wav-{:x}", wb_sync::random_u64()));
+        std::fs::create_dir_all(&home).unwrap();
+        let p = home.join("a.wav");
+        write_wav(&p, &[1, -1, 2]).unwrap();
+        let b = std::fs::read(&p).unwrap();
+        assert_eq!(&b[..4], b"RIFF");
+        assert_eq!(&b[8..16], b"WAVEfmt ");
+        assert_eq!(u32::from_le_bytes(b[24..28].try_into().unwrap()), RATE);
+        assert_eq!(b.len(), 44 + 6);
+        assert_eq!(i16::from_le_bytes([b[46], b[47]]), -1);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn whisper_output_becomes_parts_without_sounds() {
+        let text = r#"{"systeminfo": "x", "transcription": [
+            {"timestamps": {"from": "00:00:00,000", "to": "00:00:02,500"}, "offsets": {"from": 0, "to": 2500}, "text": " 안녕하세요."},
+            {"offsets": {"from": 2500, "to": 4000}, "text": " [음악]"},
+            {"offsets": {"from": 4000, "to": 4100}, "text": "  "},
+            {"offsets": {"from": 4100, "to": 7000}, "text": " 시작할게요"}
+        ]}"#;
+        let s = parse_whisper(text).unwrap();
+        assert_eq!(
+            s,
+            vec![
+                Segment {
+                    from: 0,
+                    to: 2500,
+                    text: "안녕하세요.".into()
+                },
+                Segment {
+                    from: 4100,
+                    to: 7000,
+                    text: "시작할게요".into()
+                },
+            ]
+        );
+        assert!(parse_whisper("not json").is_err());
+    }
+
+    #[test]
+    fn the_loudest_track_said_each_part_and_runs_join_up() {
+        // two tracks, 100 ms windows: Ann talks for the first second, Bo after
+        let mut ann = vec![0.0f32; 30];
+        let mut bo = vec![0.0f32; 30];
+        for w in ann.iter_mut().take(10) {
+            *w = 0.5;
+        }
+        for w in bo.iter_mut().skip(10) {
+            *w = 0.4;
+        }
+        // Bo's microphone hears Ann a little too
+        for w in bo.iter_mut().take(10) {
+            *w = 0.05;
+        }
+        let names = vec!["Ann".to_string(), "Bo".to_string()];
+        let seg = |from, to, t: &str| Segment {
+            from,
+            to,
+            text: t.into(),
+        };
+        let lines = attribute(
+            &[
+                seg(0, 400, "Hi."),
+                seg(400, 950, "Let's start."),
+                seg(1000, 2000, "Sure."),
+                // silence everywhere: whoever spoke last
+                seg(3500, 3900, "Okay."),
+            ],
+            &[ann, bo],
+            &names,
+        );
+        assert_eq!(
+            lines,
+            vec![
+                Line {
+                    at: 0,
+                    who: "Ann".into(),
+                    text: "Hi. Let's start.".into()
+                },
+                Line {
+                    at: 1000,
+                    who: "Bo".into(),
+                    text: "Sure. Okay.".into()
+                },
+            ]
+        );
+        assert_eq!(
+            transcript_text(&lines),
+            "[00:00] Ann: Hi. Let's start.\n[00:01] Bo: Sure. Okay."
+        );
+        assert_eq!(clock(3_725_000), "1:02:05");
+    }
+
+    #[test]
+    fn loudness_is_measured_per_window() {
+        let mut s = vec![0i16; RATE as usize / 10];
+        s.extend(vec![16384i16; RATE as usize / 10]);
+        let l = loudness(&s);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0], 0.0);
+        assert!((l[1] - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_doc_has_the_notes_then_the_transcript() {
+        let notes = "## 요약\n회의 요약입니다.\n둘째 줄.\n\n## 할 일\n- [ ] Ann: 보고서";
+        let body = doc_body("ko", Some(notes), "[00:00] Ann: 안녕\n[00:03] Bo: 네");
+        assert!(body.starts_with("## 요약\n"));
+        assert!(body.contains("## 전체 기록\n\n[00:00] Ann: 안녕\n\n[00:03] Bo: 네"));
+        assert_eq!(first_section(notes), "회의 요약입니다.\n둘째 줄.");
+        let no_ai = doc_body("en", None, "[00:00] Ann: hi");
+        assert!(no_ai.starts_with("The AI couldn't sum this up"));
+        assert!(no_ai.contains("## Transcript"));
+        let long = format!("## Summary\n{}", "a".repeat(MAX_SUMMARY + 10));
+        assert_eq!(first_section(&long).chars().count(), MAX_SUMMARY + 1);
+    }
+
+    #[test]
+    fn the_request_asks_for_notes_in_the_language() {
+        let b = notes_request("claude-opus-5-5", "[00:00] Ann: 안녕", "#general", "ko");
+        let system = b["system"][0]["text"].as_str().unwrap();
+        assert!(system.contains("## 요약, ## 결정한 것, ## 할 일"));
+        assert!(system.contains("Write in Korean."));
+        let user = b["messages"][0]["content"].as_str().unwrap();
+        assert!(user.contains("#general"));
+        assert!(user.contains("<transcript>\n[00:00] Ann: 안녕\n</transcript>"));
+        assert_eq!(b["stream"], true);
+        let en = notes_request("m", "x", "", "en");
+        assert!(en["system"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("## Summary"));
+    }
+
+    #[test]
+    fn titles_and_messages_follow_the_language() {
+        let t = notes_title("ko", "#general", 0);
+        assert!(t.starts_with("회의록: #general, "), "{}", t);
+        assert!(notes_title("en", "", 0).starts_with("Meeting notes: "));
+        assert_eq!(say("ko", "Recording"), "녹음 중");
+        assert_eq!(say("en", "Recording"), "Recording");
+        assert_eq!(say("ko", "something else"), "something else");
+    }
+
+    #[test]
+    fn whisper_setup_needs_its_model() {
+        let home = std::env::temp_dir().join(format!("wb-whisper-{:x}", wb_sync::random_u64()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(load_whisper(&home), None);
+        let model = home.join("model.bin");
+        let cfg = json!({"command": "whisper-cli", "model": model});
+        std::fs::write(home.join(WHISPER_FILE), cfg.to_string()).unwrap();
+        assert_eq!(load_whisper(&home), None, "no model file yet");
+        std::fs::write(&model, b"m").unwrap();
+        let c = load_whisper(&home).unwrap();
+        assert_eq!(c.command, "whisper-cli");
+        assert_eq!(c.vad_model, None);
+        let _ = std::fs::remove_dir_all(home);
+    }
+}

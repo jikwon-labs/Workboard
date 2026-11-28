@@ -310,6 +310,15 @@ ClickUp Brain 처럼 팀 서버가 Anthropic Claude 에게 물어 앱의 AI 도�
 - **앱.** 서버가 `ai_ready` 를 보낸 워크스페이스에서만 AI 도구가 보인다(연결이 잠깐 끊긴 동안에는 그대로 두고, 그동안 요청은 바로 실패를 알린다). 요청마다 작업(job)을 두고, 보여 주는 창이나 AI 페이지가 없어지면 서버에 `ai_stop` 을 보낸다. 연결이 끊기면 진행 중인 답은 "연결이 끊겼다"로 끝난다. 글쓰기 답을 넣을 때 그 사이 글이 바뀌었으면(선택한 부분이 그 자리에 없고, 옮겨 간 곳이 한 군데로 정해지지 않으면) 넣지 않고 복사하라고 알린다. AI 대화는 앱을 닫거나 다른 워크스페이스를 열면 사라진다(다른 워크스페이스의 서버로 이전 대화가 가지 않게).
 - **검증:** 서버 단위 13개(SSE 읽기, 요청 모양, 한국어 단어, 질문 문맥과 숨김, 긴 대화는 오래된 차례부터 빼기, 문서가 많아도 작업 목록이 남음, 요약, 글쓰기·하위 작업, 한도, 설정, `base_url`, 로컬 가짜 API 를 상대로 한 실제 curl 스트리밍·오류·끊김·중단), 서버 통합 3개(`the_ai_answers_in_pieces_from_what_the_asker_may_see`: 조각 전달, 비공개 채널 거절, 질문 문맥 분리, 실패; `an_ai_answer_stops_when_the_app_stops_it_or_leaves`; `ai_requests_without_an_ai_or_beyond_the_hour_are_turned_down`), 앱 단위 4개(답 넣기 위치, 하위 작업 읽기, 인용 링크), UI 클릭 12개(`src/app/ui_tests/ai.rs`: 서버 없음, 질문·인용 링크·이어 묻기·제안, 실패 후 다시, 요약과 중단, 스레드, 문서 글쓰기 3가지, 빈 페이지 초안, 하위 작업·설명 초안, 연결 끊김, 한국어, 메시지 인용, 다른 워크스페이스는 대화를 못 봄). 가짜 Anthropic API(SSE)를 띄워 실제 서버·앱으로 모든 화면을 확인했다(2026-11-21).
 
+### MCP 연결 (2026-11-29)
+
+Claude Code 같은 AI 도구가 팀 서버의 `/mcp`(다른 워크스페이스는 `/w/<id>/mcp`)로 한 사람으로서 워크스페이스를 읽고 쓴다. 사람이 앱(설정 > MCP 연결)에서 만든 키(`wbm_` + 64자리 16진수)로 들어오고, 서버는 sha256 만 `server.json` 의 `mcp` 에 둔다. 사용법·도구 목록은 [`docs/mcp.md`](mcp.md). 코드: `server/src/mcp.rs`(맨 위에 규칙), 메시지 `mcp_keys` / `mcp_key_add` / `mcp_key_remove` / `mcp_key_list`(`wb_net::McpKeyInfo`), 앱 `src/app/mcp_keys.rs`.
+
+- **읽기**는 그 사람의 사본(`copy_for`)에서만 한다. **쓰기**는 정본을 복사해 바꾸고, 정본의 지문을 다시 계산한 뒤 `wb_sync::stamp` 로 필드별 시각을 찍어 `wb_sync::delta` 로 바뀐 부분만 `Hub::push(member, "mcp", ...)` 에 넣는다. 그래서 권한(`guard_push`), 알림, 보내는 웹훅, 모두에게 가는 변경분이 앱의 push 와 똑같다. 메시지는 예약 전송과 같은 `schedule::with_message` 를 쓴다.
+- **지우는 도구는 없다**(사용자 결정). 작업 만들기·바꾸기·댓글, 메시지·스레드 답글, 문서 만들기·바꾸기(전 글은 버전으로 남김), 화이트보드 만들기·메모/도형/선 더하기·바꾸기까지.
+- 키를 끄거나(`mcp_key_remove`) 그 사람의 접근을 없애면(`revoke`) 바로 401. 키 하나에 1분 120번(`CALLS_A_MINUTE`), 한 사람 20개(`MAX_KEYS`). 마지막 사용 시각은 1분에 한 번만 적는다.
+- **검증:** 서버 단위 5개(헤더, JSON-RPC 알림·오류, 쓰기 도구는 쓰기 키에만·지우기 도구 없음, 색·우선순위, 화이트보드 선 연결), 서버 통합 `mcp_keys_read_and_write_as_their_person`(키 발급·해시만 저장, 401, initialize·tools/list, 비공개 채널 안 보임, 검색, 읽기 키 거절, 작업 만들기·동시에 다른 필드 고친 것 유지·상태 바꾸기, 댓글 멘션, 메시지·스레드, 문서 버전, 화이트보드, 보기만 스페이스 거절, 키 끄기·접근 제거), UI 클릭 `an_mcp_key_made_in_settings_writes_what_the_app_reads`(설정에서 키 만들기 → 그 키로 쓴 작업·화이트보드·문서·메시지를 Mac 앱이 자기 모델로 읽음 → 끄기).
+
 ### 새로 들어온 사람 알리기 (2026-11-24)
 
 초대된 사람(멤버 항목이 `invited: true`)이 처음 접속하면 서버가 그 사람을 들어온 것으로 바꾸면서(`Hub::joined`), 그 사람 이름으로 팀에 알린다(`server/src/joins.rs`). Mac·iPhone 어느 쪽으로 들어와도 같다.

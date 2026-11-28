@@ -1,0 +1,2406 @@
+// MCP (Model Context Protocol): AI tools such as Claude Code reach the
+// workspace through the server's /mcp address (or /w/<id>/mcp), as one
+// person, with a key that person made in the app (Settings > MCP
+// connections).
+//
+// Keys: `Msg::McpKeyAdd` makes one; its secret ("wbm_" and 64 hex digits)
+// goes back once in `Msg::McpKeyList` and the server keeps only its sha256
+// (server.json `mcp`). A key reads, or also writes when made so. Removing
+// it (`Msg::McpKeyRemove`) or removing its person's access ends it. At most
+// MAX_KEYS a person, CALLS_A_MINUTE calls a key.
+//
+// Transport: MCP's streamable HTTP, without its optional parts. Each POST
+// carries one JSON-RPC message with `Authorization: Bearer <key>`; a
+// request is answered with one JSON body, a notification with 202. There
+// is no event stream to GET and no session to keep: every call stands on
+// its own.
+//
+// What a key sees is what its person's app gets (`wb_sync::hidden_from`):
+// not other people's DMs, private channels, Personal spaces or private
+// docs, nor spaces shared without them. Writing goes through the same
+// merge an app's push does (`Hub::push`), so space permissions, iPhone
+// pushes, outgoing webhooks and everyone's update all apply, and what it
+// changes is stamped field by field (`wb_sync::stamp`) like an app's edit.
+// There is no tool that deletes anything: tasks, messages, docs and
+// whiteboards are made and changed, never removed. Changes are their
+// person's, in the task history like their own.
+
+use super::*;
+use std::borrow::Cow;
+use wb_net::McpKeyInfo;
+use wb_sync::json::{array_at, text_field, u64_field};
+
+/// Keys one person may have at once.
+pub const MAX_KEYS: usize = 20;
+/// Calls one key may make in a minute.
+pub const CALLS_A_MINUTE: u32 = 120;
+/// What a key's secret starts with.
+pub const KEY_PREFIX: &str = "wbm_";
+/// The longest text a tool writes (a message, comment, description; a doc
+/// may be longer).
+const MAX_TEXT: usize = 40_000;
+const MAX_DOC: usize = 400_000;
+/// Protocol versions this server speaks, newest first.
+const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// A key as kept: what its person is told, whose it is, and the sha256 of
+/// its secret.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct McpKey {
+    #[serde(flatten)]
+    pub info: McpKeyInfo,
+    pub member: u64,
+    pub token: String,
+}
+
+impl Hub {
+    /// `member`'s keys, newest first.
+    pub(crate) fn mcp_keys(&self, member: u64) -> Vec<McpKeyInfo> {
+        let g = self.state();
+        let mut v: Vec<McpKeyInfo> = g
+            .saved
+            .mcp
+            .iter()
+            .filter(|k| k.member == member)
+            .map(|k| k.info.clone())
+            .collect();
+        v.sort_by_key(|k| std::cmp::Reverse((k.created, k.id)));
+        v
+    }
+
+    /// A new key for `member`: their keys and its secret.
+    pub(crate) fn mcp_key_add(
+        &self,
+        member: u64,
+        name: &str,
+        write: bool,
+    ) -> Result<(Vec<McpKeyInfo>, String), String> {
+        let secret = format!("{}{}", KEY_PREFIX, hex(&random_bytes::<32>()));
+        {
+            let mut g = self.state();
+            if !member_exists(g.canon.as_deref(), member) {
+                return Err("You aren't in this workspace.".into());
+            }
+            if g.saved.mcp.iter().filter(|k| k.member == member).count() >= MAX_KEYS {
+                return Err(format!("You can have at most {} keys.", MAX_KEYS));
+            }
+            let mut name: String = name.trim().chars().take(60).collect();
+            if name.is_empty() {
+                name = "MCP".into();
+            }
+            g.saved.mcp.push(McpKey {
+                info: McpKeyInfo {
+                    id: wb_sync::random_u64() >> 12,
+                    name,
+                    write,
+                    created: now_ms(),
+                    used: None,
+                },
+                member,
+                token: hash_token(&secret),
+            });
+            g.dirty = true;
+        }
+        Ok((self.mcp_keys(member), secret))
+    }
+
+    /// Turn `member`'s key `id` off; their keys.
+    pub(crate) fn mcp_key_remove(&self, member: u64, id: u64) -> Vec<McpKeyInfo> {
+        {
+            let mut g = self.state();
+            let before = g.saved.mcp.len();
+            g.saved
+                .mcp
+                .retain(|k| !(k.member == member && k.info.id == id));
+            if g.saved.mcp.len() != before {
+                g.dirty = true;
+            }
+        }
+        self.mcp_keys(member)
+    }
+
+    /// The key whose secret is `secret`, noted as used now (at most once a
+    /// minute, so a busy key doesn't rewrite server.json on every call).
+    fn mcp_key_for(&self, secret: &str) -> Option<McpKey> {
+        if !secret.starts_with(KEY_PREFIX) {
+            return None;
+        }
+        let h = hash_token(secret);
+        let mut g = self.state();
+        let now = now_ms();
+        let i = g.saved.mcp.iter().position(|k| same(&k.token, &h))?;
+        if g.saved.mcp[i].info.used.is_none_or(|u| now - u > 60_000) {
+            g.saved.mcp[i].info.used = Some(now);
+            g.dirty = true;
+        }
+        Some(g.saved.mcp[i].clone())
+    }
+
+    /// Whether key `id` may make another call this minute.
+    fn mcp_call_allowed(&self, id: u64) -> bool {
+        let minute = now_ms() / 60_000;
+        let mut calls = self.mcp_calls.locked();
+        calls.retain(|_, (m, _)| *m == minute);
+        let e = calls.entry(id).or_insert((minute, 0));
+        e.1 += 1;
+        e.1 <= CALLS_A_MINUTE
+    }
+
+    /// Change the team's copy as `member` with `f` (given the whole copy;
+    /// check what they may see before): stamped as an app stamps its edit
+    /// and merged through `push`. What `f` returned, or why not.
+    fn mcp_edit<R>(
+        self: &Arc<Self>,
+        member: u64,
+        f: impl FnOnce(&mut Value) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let canon = self
+            .state()
+            .canon
+            .clone()
+            .ok_or("The workspace isn't set up on this server yet.")?;
+        let mut new = (*canon).clone();
+        let r = f(&mut new)?;
+        wb_sync::fill_activity_ids(&mut new);
+        wb_sync::fill_board_ids(&mut new);
+        // the team's copy keeps no fingerprints: work them out, then note
+        // what differs from them as changed now, field by field
+        let mut meta = wb_sync::json::meta_of(&canon);
+        meta.rehash = true;
+        wb_sync::refill_hashes(&mut meta, &canon);
+        wb_sync::stamp(&new, &mut meta, now_ms());
+        wb_sync::json::set_meta(&mut new, &meta);
+        let part =
+            wb_sync::delta(&wb_sync::Summary::of(&canon), &new).ok_or("That changes nothing.")?;
+        if self.push(member, "mcp", part) {
+            return Err("The server turned that down: you may not change it.".into());
+        }
+        Ok(r)
+    }
+}
+
+// ------------------------------------------------------------------ HTTP
+
+/// The key in an `Authorization: Bearer` header.
+fn bearer_key(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, rest) = v.trim().split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| rest.trim())
+}
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn json_response(status: StatusCode, body: &Value) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+/// POST /mcp: one JSON-RPC message from an AI tool.
+pub(crate) async fn mcp_route(
+    State(hub): State<Arc<Hub>>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    let key = bearer_key(&headers).map(|s| s.to_string());
+    let res = tokio::task::spawn_blocking(move || {
+        let Some(key) = key.as_deref().and_then(|k| hub.mcp_key_for(k)) else {
+            let mut r = json_response(
+                StatusCode::UNAUTHORIZED,
+                &json!({"error": "Send a Workboard MCP key: Authorization: Bearer wbm_... (Settings > MCP connections in the app)."}),
+            );
+            r.headers_mut().insert(
+                header::WWW_AUTHENTICATE,
+                axum::http::HeaderValue::from_static("Bearer realm=\"workboard\""),
+            );
+            return r;
+        };
+        if !hub.mcp_call_allowed(key.info.id) {
+            return json_response(
+                StatusCode::TOO_MANY_REQUESTS,
+                &rpc_error(
+                    Value::Null,
+                    -32000,
+                    &format!(
+                        "Too many calls: at most {} a minute for one key.",
+                        CALLS_A_MINUTE
+                    ),
+                ),
+            );
+        }
+        let msg: Value = match serde_json::from_slice(&body) {
+            Ok(v) => v,
+            Err(_) => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    &rpc_error(Value::Null, -32700, "Parse error"),
+                )
+            }
+        };
+        match answer(&hub, &key, &msg) {
+            Some(a) => json_response(StatusCode::OK, &a),
+            // a notification or a response: nothing to say back
+            None => StatusCode::ACCEPTED.into_response(),
+        }
+    })
+    .await;
+    res.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// GET or DELETE /mcp: this server keeps no event stream or session.
+pub(crate) async fn mcp_other_route() -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, "POST")],
+        "POST JSON-RPC messages here",
+    )
+        .into_response()
+}
+
+/// The answer to one JSON-RPC message, None for a notification.
+pub fn answer_message(
+    hub_answer: impl FnOnce(&str, &Value) -> Result<Value, (i64, String)>,
+    msg: &Value,
+) -> Option<Value> {
+    let id = msg.get("id").cloned()?;
+    let Some(method) = msg.get("method").and_then(|m| m.as_str()) else {
+        return Some(rpc_error(id, -32600, "Invalid request"));
+    };
+    let params = msg.get("params").cloned().unwrap_or(json!({}));
+    Some(match hub_answer(method, &params) {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, why)) => rpc_error(id, code, &why),
+    })
+}
+
+fn answer(hub: &Arc<Hub>, key: &McpKey, msg: &Value) -> Option<Value> {
+    answer_message(
+        |method, params| match method {
+            "initialize" => {
+                let asked = params
+                    .get("protocolVersion")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let version = VERSIONS
+                    .iter()
+                    .find(|v| **v == asked)
+                    .copied()
+                    .unwrap_or(VERSIONS[1]);
+                Ok(json!({
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {"listChanged": false}},
+                    "serverInfo": {"name": "workboard", "title": "Workboard", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": INSTRUCTIONS,
+                }))
+            }
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({"tools": tool_list(key.info.write)})),
+            "tools/call" => {
+                let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                let args = if args.is_object() { args } else { json!({}) };
+                let out = call(hub, key, name, &args);
+                eprintln!(
+                    "mcp: member {} key {} {} {}",
+                    key.member,
+                    key.info.id,
+                    name,
+                    if out.is_ok() { "ok" } else { "refused" }
+                );
+                Ok(match out {
+                    Ok(v) => json!({
+                        "content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}],
+                        "structuredContent": v,
+                        "isError": false,
+                    }),
+                    Err(why) => json!({
+                        "content": [{"type": "text", "text": why}],
+                        "isError": true,
+                    }),
+                })
+            }
+            _ => Err((-32601, format!("Method not found: {}", method))),
+        },
+        msg,
+    )
+}
+
+const INSTRUCTIONS: &str = "Workboard is a team's tasks, chat, docs and whiteboards. You act as the person whose key this is: what you write is theirs, and you see what they see. Start with get_workspace to learn the ids of people, spaces, lists, channels and whiteboards, then search, list_tasks or read_messages. Nothing can be deleted through these tools. Dates are YYYY-MM-DD in the server's time zone.";
+
+// ------------------------------------------------------------------ tools
+
+fn tool(name: &str, description: &str, props: Value, required: &[&str], read_only: bool) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {"type": "object", "properties": props, "required": required},
+        "annotations": {
+            "readOnlyHint": read_only,
+            "destructiveHint": false,
+            "idempotentHint": read_only,
+            "openWorldHint": false,
+        },
+    })
+}
+
+/// The tools a key gets: reading always, writing when it may.
+pub fn tool_list(write: bool) -> Vec<Value> {
+    let id = |what: &str| json!({"type": "integer", "description": what});
+    let text = |what: &str| json!({"type": "string", "description": what});
+    let ids =
+        |what: &str| json!({"type": "array", "items": {"type": "integer"}, "description": what});
+    let strings =
+        |what: &str| json!({"type": "array", "items": {"type": "string"}, "description": what});
+    let mut v = vec![
+        tool("get_workspace", "The workspace at a glance: you (the key's person), people, spaces with their folders, lists and statuses, conversations and whiteboards, with their ids. Call it first.", json!({}), &[], true),
+        tool("search", "Find tasks, docs, chat messages and whiteboards by words (any language). Best matches first.", json!({
+            "query": text("Words to look for"),
+            "limit": id("At most this many results (default 20, at most 50)"),
+        }), &["query"], true),
+        tool("list_tasks", "Tasks, filtered. With no filter: the open tasks of the whole workspace. Use assignee \"me\" for the key person's own work.", json!({
+            "list_id": id("Only this list"),
+            "space_id": id("Only this space"),
+            "assignee": json!({"description": "A person's id, or \"me\"", "type": ["integer", "string"]}),
+            "status": text("Only this status (as the list names it)"),
+            "include_closed": json!({"type": "boolean", "description": "Also tasks that are done or closed (default false)"}),
+            "due_before": text("Due on or before this day, YYYY-MM-DD"),
+            "due_after": text("Due on or after this day, YYYY-MM-DD"),
+            "limit": id("At most this many (default 50, at most 200)"),
+        }), &[], true),
+        tool("get_task", "One task in full: description, status, people, dates, tags, checklist, subtasks, comments and history.", json!({
+            "task_id": id("The task"),
+        }), &["task_id"], true),
+        tool("list_docs", "Docs (and their sub pages), newest change first.", json!({
+            "space_id": id("Only docs in this space"),
+        }), &[], true),
+        tool("get_doc", "One doc: its title and whole text (Markdown-like), where it is and its sub pages.", json!({
+            "doc_id": id("The doc"),
+        }), &["doc_id"], true),
+        tool("read_messages", "A conversation's messages, oldest first (the newest ones unless before_id is given), or one thread with its replies.", json!({
+            "channel_id": id("The channel or direct message"),
+            "thread_id": id("Read this message's thread instead"),
+            "before_id": id("Only messages older than this one (to page back)"),
+            "limit": id("At most this many (default 30, at most 200)"),
+        }), &["channel_id"], true),
+        tool("get_whiteboard", "One whiteboard: its sticky notes, shapes (boxes, diamonds, tables...) and lines, with positions and ids.", json!({
+            "whiteboard_id": id("The whiteboard"),
+        }), &["whiteboard_id"], true),
+    ];
+    if !write {
+        return v;
+    }
+    let priority = json!({"type": "string", "enum": ["urgent", "high", "normal", "low", "none"], "description": "Priority"});
+    let note = json!({"type": "object", "properties": {
+        "text": {"type": "string"},
+        "x": {"type": "number"}, "y": {"type": "number"},
+        "width": {"type": "number"}, "height": {"type": "number"},
+        "color": {"type": "string", "description": "yellow, red, blue, green, purple or #rrggbb"},
+    }, "required": ["text"]});
+    let shape = json!({"type": "object", "properties": {
+        "key": {"type": "string", "description": "A name for this shape, so lines in the same call can point at it"},
+        "kind": {"type": "string", "enum": ["rect", "pill", "diamond", "ellipse", "text", "table"], "description": "rect by default; a table's text is its name, then a column a line"},
+        "text": {"type": "string"},
+        "x": {"type": "number"}, "y": {"type": "number"},
+        "width": {"type": "number"}, "height": {"type": "number"},
+        "color": {"type": "string", "description": "black, red, blue, green, yellow, purple or #rrggbb"},
+        "filled": {"type": "boolean"},
+    }, "required": ["text"]});
+    let line = json!({"type": "object", "properties": {
+        "from": {"type": ["integer", "string"], "description": "A shape's id, or the key of a shape made in this call"},
+        "to": {"type": ["integer", "string"], "description": "Likewise"},
+        "text": {"type": "string"},
+        "arrow": {"type": "boolean", "description": "An arrow head at the `to` end (default true)"},
+        "dashed": {"type": "boolean"},
+        "elbow": {"type": "boolean", "description": "Right angles instead of a straight line"},
+    }, "required": ["from", "to"]});
+    let items = json!({
+        "notes": {"type": "array", "items": note, "description": "Sticky notes"},
+        "shapes": {"type": "array", "items": shape, "description": "Boxes and labels"},
+        "lines": {"type": "array", "items": line, "description": "Lines between shapes"},
+    });
+    let mut board_props = items.clone();
+    board_props["name"] = text("The whiteboard's name");
+    let mut add_props = items;
+    add_props["whiteboard_id"] = id("The whiteboard");
+    v.extend([
+        tool("create_task", "Make a task in a list, as the key's person.", json!({
+            "list_id": id("The list it goes in"),
+            "name": text("Its name"),
+            "description": text("What it is about"),
+            "status": text("A status of its list (else the first one)"),
+            "priority": priority,
+            "assignees": ids("People's ids"),
+            "due": text("Due day, YYYY-MM-DD"),
+            "start": text("Start day, YYYY-MM-DD"),
+            "tags": strings("Tags"),
+            "checklist": strings("Checklist items"),
+            "parent_task_id": id("Make it a subtask of this task (in the same list)"),
+        }), &["list_id", "name"], false),
+        tool("update_task", "Change a task: only the fields given change. Lists of people and tags replace the old ones. Tasks can't be deleted.", json!({
+            "task_id": id("The task"),
+            "name": text("New name"),
+            "description": text("New description (replaces it)"),
+            "status": text("A status of its list"),
+            "priority": priority,
+            "assignees": ids("Everyone it is assigned to now"),
+            "due": text("Due day, YYYY-MM-DD, or \"\" for none"),
+            "start": text("Start day, YYYY-MM-DD, or \"\" for none"),
+            "tags": strings("All its tags now"),
+            "list_id": id("Move it to this list"),
+            "add_checklist": strings("Checklist items to add"),
+            "check": ids("Checklist items to tick (0 is the first)"),
+            "uncheck": ids("Checklist items to untick"),
+        }), &["task_id"], false),
+        tool("add_comment", "Comment on a task, as the key's person. @Name mentions notify.", json!({
+            "task_id": id("The task"),
+            "text": text("The comment"),
+        }), &["task_id", "text"], false),
+        tool("send_message", "Post a message in a channel or direct message, or reply in a thread, as the key's person. @Name mentions notify.", json!({
+            "channel_id": id("The conversation"),
+            "text": text("The message"),
+            "thread_id": id("Reply in this message's thread"),
+        }), &["channel_id", "text"], false),
+        tool("create_doc", "Write a new doc (or a sub page of one).", json!({
+            "title": text("Its title"),
+            "body": text("Its text"),
+            "space_id": id("The space it belongs to (else the workspace's)"),
+            "parent_doc_id": id("Make it a sub page of this doc"),
+        }), &["title"], false),
+        tool("update_doc", "Change a doc's title or text, or add to its end. The text before is kept in its version history.", json!({
+            "doc_id": id("The doc"),
+            "title": text("New title"),
+            "body": text("New text (replaces all of it)"),
+            "append": text("Text to add at the end"),
+        }), &["doc_id"], false),
+        tool("create_whiteboard", "Make a whiteboard, with notes, shapes and lines on it if given. Positions are board points (x right, y down); left out, things are laid out in rows.", board_props, &["name"], false),
+        tool("add_to_whiteboard", "Put sticky notes, shapes and lines on a whiteboard. Left out, positions go below what is there.", add_props, &["whiteboard_id"], false),
+        tool("update_whiteboard_item", "Change a note's or shape's text, place, size or colour, or a line's words.", json!({
+            "whiteboard_id": id("The whiteboard"),
+            "item_id": id("The note, shape or line"),
+            "text": text("New text"),
+            "x": {"type": "number"}, "y": {"type": "number"},
+            "width": {"type": "number"}, "height": {"type": "number"},
+            "color": text("New colour"),
+        }), &["whiteboard_id", "item_id"], false),
+    ]);
+    v
+}
+
+/// What a call reads: the person's copy of the workspace.
+struct View<'a> {
+    member: u64,
+    manages: bool,
+    copy: Cow<'a, Value>,
+    names: HashMap<u64, String>,
+}
+
+use std::collections::HashMap;
+
+impl View<'_> {
+    fn name(&self, id: u64) -> String {
+        self.names
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| format!("person {}", id))
+    }
+
+    fn people(&self, ids: &[Value]) -> Vec<Value> {
+        ids.iter()
+            .filter_map(|v| v.as_u64())
+            .map(|i| json!({"id": i, "name": self.name(i)}))
+            .collect()
+    }
+
+    fn tasks(&self) -> impl Iterator<Item = &Value> {
+        array_at(&self.copy, "tasks")
+            .iter()
+            .filter(|t| t["archived"] != true)
+    }
+
+    fn task(&self, id: u64) -> Result<&Value, String> {
+        array_at(&self.copy, "tasks")
+            .iter()
+            .find(|t| u64_field(t, "id") == Some(id))
+            .ok_or_else(|| format!("There's no task {} (or you can't see it).", id))
+    }
+
+    /// The space that holds list `list`, and its folder's name if any.
+    fn space_of_list(&self, list: u64) -> Option<(&Value, Option<String>, String)> {
+        for s in array_at(&self.copy, "spaces") {
+            for l in array_at(s, "lists") {
+                if u64_field(l, "id") == Some(list) {
+                    return Some((s, None, text_field(l, "name")));
+                }
+            }
+            for f in array_at(s, "folders") {
+                for l in array_at(f, "lists") {
+                    if u64_field(l, "id") == Some(list) {
+                        return Some((s, Some(text_field(f, "name")), text_field(l, "name")));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// "Space / Folder / List" for list `list`.
+    fn list_path(&self, list: u64) -> String {
+        match self.space_of_list(list) {
+            Some((s, f, l)) => match f {
+                Some(f) => format!("{} / {} / {}", text_field(s, "name"), f, l),
+                None => format!("{} / {}", text_field(s, "name"), l),
+            },
+            None => String::new(),
+        }
+    }
+
+    /// The statuses tasks of list `list` may have: (name, kind).
+    fn statuses(&self, list: u64) -> Vec<(String, String)> {
+        let from = |s: &Value| -> Vec<(String, String)> {
+            array_at(s, "statuses")
+                .iter()
+                .map(|x| (text_field(x, "name"), text_field(x, "kind")))
+                .collect()
+        };
+        match self.space_of_list(list).map(|(s, _, _)| from(s)) {
+            Some(v) if !v.is_empty() => v,
+            _ => vec![
+                ("to do".into(), "Open".into()),
+                ("in progress".into(), "Custom".into()),
+                ("complete".into(), "Closed".into()),
+            ],
+        }
+    }
+
+    fn closed(&self, t: &Value) -> bool {
+        let list = u64_field(t, "list_id").unwrap_or(0);
+        let st = text_field(t, "status");
+        self.statuses(list)
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(&st))
+            .is_some_and(|(_, k)| k == "Done" || k == "Closed")
+    }
+
+    /// What the person may do in the space holding list `list`.
+    fn level_in_list(&self, list: u64) -> Option<wb_sync::Level> {
+        let (s, _, _) = self.space_of_list(list)?;
+        wb_sync::space_level(s, self.member, self.manages)
+    }
+
+    fn channel(&self, id: u64) -> Result<&Value, String> {
+        array_at(&self.copy, "channels")
+            .iter()
+            .find(|c| u64_field(c, "id") == Some(id))
+            .ok_or_else(|| format!("There's no conversation {} (or you can't see it).", id))
+    }
+
+    fn channel_title(&self, c: &Value) -> String {
+        if c["kind"] == "Direct" {
+            let others: Vec<String> = array_at(c, "members")
+                .iter()
+                .filter_map(|m| m.as_u64())
+                .filter(|m| *m != self.member)
+                .map(|m| self.name(m))
+                .collect();
+            if others.is_empty() {
+                "Direct message with yourself".into()
+            } else {
+                format!("Direct message with {}", others.join(", "))
+            }
+        } else {
+            format!("#{}", text_field(c, "name"))
+        }
+    }
+
+    fn doc(&self, id: u64) -> Result<&Value, String> {
+        array_at(&self.copy, "docs")
+            .iter()
+            .find(|d| u64_field(d, "id") == Some(id))
+            .ok_or_else(|| format!("There's no doc {} (or you can't see it).", id))
+    }
+
+    fn whiteboard(&self, id: u64) -> Result<&Value, String> {
+        array_at(&self.copy, "extra.whiteboards")
+            .iter()
+            .find(|d| u64_field(d, "id") == Some(id))
+            .ok_or_else(|| format!("There's no whiteboard {}.", id))
+    }
+
+    fn space_name(&self, id: u64) -> String {
+        array_at(&self.copy, "spaces")
+            .iter()
+            .find(|s| u64_field(s, "id") == Some(id))
+            .map(|s| text_field(s, "name"))
+            .unwrap_or_default()
+    }
+
+    /// What the person may do with doc `d`: in a space by its level, else
+    /// anything (docs outside spaces are everyone's).
+    fn may_edit_doc(&self, d: &Value) -> bool {
+        match u64_field(d, "space") {
+            Some(s) => array_at(&self.copy, "spaces")
+                .iter()
+                .find(|x| u64_field(x, "id") == Some(s))
+                .and_then(|x| wb_sync::space_level(x, self.member, self.manages))
+                .is_some_and(|l| l >= wb_sync::Level::Edit),
+            None => true,
+        }
+    }
+}
+
+fn when(ts: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local
+        .timestamp_opt(ts, 0)
+        .single()
+        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+fn priority_name(p: u64) -> &'static str {
+    match p {
+        1 => "urgent",
+        2 => "high",
+        3 => "normal",
+        4 => "low",
+        _ => "none",
+    }
+}
+
+/// The app's priority labels, for history lines.
+fn priority_label(p: u64) -> &'static str {
+    match p {
+        1 => "Urgent",
+        2 => "High",
+        3 => "Normal",
+        4 => "Low",
+        _ => "No Priority",
+    }
+}
+
+fn priority_of(v: &Value) -> Result<u64, String> {
+    if let Some(n) = v.as_u64() {
+        return if n <= 4 {
+            Ok(n)
+        } else {
+            Err("A priority is urgent, high, normal, low or none.".into())
+        };
+    }
+    match v.as_str().unwrap_or("").trim().to_lowercase().as_str() {
+        "urgent" => Ok(1),
+        "high" => Ok(2),
+        "normal" => Ok(3),
+        "low" => Ok(4),
+        "none" | "" => Ok(0),
+        _ => Err("A priority is urgent, high, normal, low or none.".into()),
+    }
+}
+
+fn day_of(v: &Value, what: &str) -> Result<Option<String>, String> {
+    let s = v.as_str().unwrap_or("").trim();
+    if s.is_empty() || v.is_null() {
+        return Ok(None);
+    }
+    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .map(|d| Some(d.format("%Y-%m-%d").to_string()))
+        .map_err(|_| format!("{} is a day written YYYY-MM-DD.", what))
+}
+
+/// A day as the app writes it in a task's history: "Today", "Fri",
+/// "Nov 16", "1/5/27".
+fn history_day(day: &str) -> String {
+    use chrono::Datelike;
+    let Ok(d) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") else {
+        return day.to_string();
+    };
+    let t = chrono::Local::now().date_naive();
+    match (d - t).num_days() {
+        0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        -1 => "Yesterday".into(),
+        2..=6 => d.format("%a").to_string(),
+        _ if d.year() == t.year() => d.format("%b %-d").to_string(),
+        _ => d.format("%-m/%-d/%y").to_string(),
+    }
+}
+
+fn arg_u64(args: &Value, key: &str) -> Option<u64> {
+    let v = args.get(key)?;
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+fn need_u64(args: &Value, key: &str) -> Result<u64, String> {
+    arg_u64(args, key).ok_or_else(|| format!("{} is needed (a number).", key))
+}
+
+fn arg_text(args: &Value, key: &str) -> Option<String> {
+    args.get(key)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+fn need_text(args: &Value, key: &str, max: usize) -> Result<String, String> {
+    let t = arg_text(args, key).unwrap_or_default();
+    let t = t.trim();
+    if t.is_empty() {
+        return Err(format!("{} is needed.", key));
+    }
+    if t.chars().count() > max {
+        return Err(format!("{} is too long (at most {} characters).", key, max));
+    }
+    Ok(t.to_string())
+}
+
+fn arg_list(args: &Value, key: &str) -> Option<Vec<Value>> {
+    args.get(key).and_then(|v| v.as_array()).cloned()
+}
+
+fn new_id() -> u64 {
+    wb_sync::random_u64() >> 12
+}
+
+fn now_s() -> i64 {
+    now_ms() / 1000
+}
+
+/// Run tool `name` for `key`'s person.
+fn call(hub: &Arc<Hub>, key: &McpKey, name: &str, args: &Value) -> Result<Value, String> {
+    let member = key.member;
+    let (canon, manages) = {
+        let g = hub.state();
+        (g.canon.clone(), g.saved.role_of(member).manages())
+    };
+    let canon = canon.ok_or("The workspace isn't set up on this server yet.")?;
+    if !member_exists(Some(&canon), member) {
+        return Err("This key's person isn't in the workspace any more.".into());
+    }
+    let copy = match copy_for(&canon, member, manages) {
+        Some((v, _)) => Cow::Owned(v),
+        None => Cow::Borrowed(&*canon),
+    };
+    let names = array_at(&copy, "members")
+        .iter()
+        .filter_map(|m| {
+            let n = wb_sync::json::shown_name(m);
+            Some((u64_field(m, "id")?, n))
+        })
+        .collect();
+    let v = View {
+        member,
+        manages,
+        copy,
+        names,
+    };
+    let writes = matches!(
+        name,
+        "create_task"
+            | "update_task"
+            | "add_comment"
+            | "send_message"
+            | "create_doc"
+            | "update_doc"
+            | "create_whiteboard"
+            | "add_to_whiteboard"
+            | "update_whiteboard_item"
+    );
+    if writes && !key.info.write {
+        return Err(
+            "This key only reads. Make a key that may write in Settings > MCP connections.".into(),
+        );
+    }
+    match name {
+        "get_workspace" => get_workspace(&v),
+        "search" => search(&v, args),
+        "list_tasks" => list_tasks(&v, args),
+        "get_task" => get_task(&v, args),
+        "list_docs" => list_docs(&v, args),
+        "get_doc" => get_doc(&v, args),
+        "read_messages" => read_messages(&v, args),
+        "get_whiteboard" => get_whiteboard(&v, args),
+        "create_task" => create_task(hub, &v, args),
+        "update_task" => update_task(hub, &v, args),
+        "add_comment" => add_comment(hub, &v, args),
+        "send_message" => send_message(hub, &v, args),
+        "create_doc" => create_doc(hub, &v, args),
+        "update_doc" => update_doc(hub, &v, args),
+        "create_whiteboard" => create_whiteboard(hub, &v, args),
+        "add_to_whiteboard" => add_to_whiteboard(hub, &v, args),
+        "update_whiteboard_item" => update_whiteboard_item(hub, &v, args),
+        _ => Err(format!("There's no tool called {}.", name)),
+    }
+}
+
+// ------------------------------------------------------------- reading
+
+fn get_workspace(v: &View) -> Result<Value, String> {
+    let people: Vec<Value> = array_at(&v.copy, "members")
+        .iter()
+        .filter_map(|m| {
+            let id = u64_field(m, "id")?;
+            let mut p = json!({"id": id, "name": v.name(id)});
+            for k in ["title", "email"] {
+                let s = text_field(m, k);
+                if !s.is_empty() {
+                    p[k] = json!(s);
+                }
+            }
+            Some(p)
+        })
+        .collect();
+    let list_json = |l: &Value| json!({"id": u64_field(l, "id"), "name": text_field(l, "name")});
+    let spaces: Vec<Value> = array_at(&v.copy, "spaces")
+        .iter()
+        .filter(|s| s["archived"] != true)
+        .map(|s| {
+            let mut o = json!({
+                "id": u64_field(s, "id"),
+                "name": text_field(s, "name"),
+                "statuses": array_at(s, "statuses").iter().map(|x| text_field(x, "name")).collect::<Vec<_>>(),
+                "lists": array_at(s, "lists").iter().filter(|l| l["archived"] != true).map(list_json).collect::<Vec<_>>(),
+                "folders": array_at(s, "folders").iter().filter(|f| f["archived"] != true).map(|f| json!({
+                    "id": u64_field(f, "id"),
+                    "name": text_field(f, "name"),
+                    "lists": array_at(f, "lists").iter().filter(|l| l["archived"] != true).map(list_json).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            });
+            if u64_field(s, "private_owner").is_some() {
+                o["personal"] = json!(true);
+            }
+            if let Some(l) = wb_sync::space_level(s, v.member, v.manages) {
+                if l < wb_sync::Level::Edit {
+                    o["you_may"] = json!(match l {
+                        wb_sync::Level::Comment => "comment",
+                        _ => "view",
+                    });
+                }
+            }
+            o
+        })
+        .collect();
+    let channels: Vec<Value> = array_at(&v.copy, "channels")
+        .iter()
+        .map(|c| {
+            let mut o = json!({
+                "id": u64_field(c, "id"),
+                "name": v.channel_title(c),
+                "kind": if c["kind"] == "Direct" { "direct" } else { "channel" },
+            });
+            if c["private"] == true {
+                o["private"] = json!(true);
+            }
+            let topic = text_field(c, "topic");
+            if !topic.is_empty() {
+                o["topic"] = json!(topic);
+            }
+            o
+        })
+        .collect();
+    let boards: Vec<Value> = array_at(&v.copy, "extra.whiteboards")
+        .iter()
+        .map(|b| json!({"id": u64_field(b, "id"), "name": text_field(b, "name")}))
+        .collect();
+    let docs = array_at(&v.copy, "docs")
+        .iter()
+        .filter(|d| d["archived"] != true)
+        .count();
+    Ok(json!({
+        "workspace": text_field(&v.copy, "workspace"),
+        "you": {"id": v.member, "name": v.name(v.member)},
+        "today": chrono::Local::now().format("%Y-%m-%d (%A)").to_string(),
+        "people": people,
+        "spaces": spaces,
+        "channels": channels,
+        "whiteboards": boards,
+        "docs": docs,
+        "open_tasks": v.tasks().filter(|t| !v.closed(t)).count(),
+    }))
+}
+
+fn task_summary(v: &View, t: &Value) -> Value {
+    let list = u64_field(t, "list_id").unwrap_or(0);
+    let mut o = json!({
+        "id": u64_field(t, "id"),
+        "name": text_field(t, "name"),
+        "status": text_field(t, "status"),
+        "list_id": list,
+        "list": v.list_path(list),
+    });
+    let who = v.people(array_at(t, "assignees"));
+    if !who.is_empty() {
+        o["assignees"] = json!(who);
+    }
+    let p = u64_field(t, "priority").unwrap_or(0);
+    if p != 0 {
+        o["priority"] = json!(priority_name(p));
+    }
+    for k in ["due", "start"] {
+        if let Some(d) = t.get(k).and_then(|d| d.as_str()) {
+            o[k] = json!(d);
+        }
+    }
+    if let Some(p) = u64_field(t, "parent") {
+        o["parent_task_id"] = json!(p);
+    }
+    o
+}
+
+/// One line of text an item is found by, lower case.
+fn found_by(parts: &[&str]) -> String {
+    parts.join("\n").to_lowercase()
+}
+
+fn snippet(text: &str, words: &[String]) -> String {
+    let low = text.to_lowercase();
+    let at = words.iter().filter_map(|w| low.find(w.as_str())).min();
+    let chars: Vec<char> = text.chars().collect();
+    let start_byte = at.unwrap_or(0);
+    // the char index of that byte, then some before it
+    let start = text[..start_byte.min(text.len())]
+        .chars()
+        .count()
+        .saturating_sub(60);
+    let s: String = chars.iter().skip(start).take(220).collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if start > 0 {
+        format!("…{}", s)
+    } else {
+        s
+    }
+}
+
+fn search(v: &View, args: &Value) -> Result<Value, String> {
+    let q = need_text(args, "query", 1_000)?;
+    let limit = arg_u64(args, "limit").unwrap_or(20).clamp(1, 50) as usize;
+    let mut words = crate::ai::terms(&q);
+    if words.is_empty() {
+        words = vec![q.to_lowercase()];
+    }
+    // (score, newest, result)
+    let mut found: Vec<(usize, i64, Value)> = vec![];
+    let mut consider = |text: String, at: i64, shown: &str, mut r: Value| {
+        let n = words.iter().filter(|w| text.contains(w.as_str())).count();
+        if n > 0 {
+            r["snippet"] = json!(snippet(shown, &words));
+            found.push((n, at, r));
+        }
+    };
+    for t in v.tasks() {
+        let comments: Vec<String> = array_at(t, "activity")
+            .iter()
+            .filter(|a| a["comment"] == true)
+            .map(|a| text_field(a, "text"))
+            .collect();
+        let tags: Vec<&str> = array_at(t, "tags")
+            .iter()
+            .filter_map(|x| x.as_str())
+            .collect();
+        let name = text_field(t, "name");
+        let desc = text_field(t, "description");
+        let all = format!(
+            "{}\n{}\n{}\n{}",
+            name,
+            desc,
+            tags.join(" "),
+            comments.join("\n")
+        );
+        let mut r = task_summary(v, t);
+        r["kind"] = json!("task");
+        consider(
+            found_by(&[&all]),
+            t["updated"].as_i64().unwrap_or(0),
+            &all,
+            r,
+        );
+    }
+    for d in array_at(&v.copy, "docs")
+        .iter()
+        .filter(|d| d["archived"] != true)
+    {
+        let title = text_field(d, "title");
+        let body = text_field(d, "body");
+        consider(
+            found_by(&[&title, &body]),
+            d["updated"].as_i64().unwrap_or(0),
+            &format!("{}\n{}", title, body),
+            json!({"kind": "doc", "id": u64_field(d, "id"), "title": title}),
+        );
+    }
+    for c in array_at(&v.copy, "channels") {
+        let ch = u64_field(c, "id").unwrap_or(0);
+        let title = v.channel_title(c);
+        for m in array_at(c, "messages") {
+            if m.get("thread_of").is_some() {
+                continue;
+            }
+            let top = u64_field(m, "id").unwrap_or(0);
+            for (msg, thread) in std::iter::once((m, None))
+                .chain(array_at(m, "replies").iter().map(|r| (r, Some(top))))
+            {
+                let text = text_field(msg, "text");
+                let mut r = json!({
+                    "kind": "message",
+                    "id": u64_field(msg, "id"),
+                    "channel_id": ch,
+                    "channel": title,
+                    "author": v.name(u64_field(msg, "author").unwrap_or(0)),
+                    "at": when(msg["ts"].as_i64().unwrap_or(0)),
+                });
+                if let Some(t) = thread {
+                    r["thread_id"] = json!(t);
+                }
+                consider(
+                    found_by(&[&text]),
+                    msg["ts"].as_i64().unwrap_or(0),
+                    &text,
+                    r,
+                );
+            }
+        }
+    }
+    for b in array_at(&v.copy, "extra.whiteboards") {
+        let mut texts = vec![text_field(b, "name")];
+        for k in ["notes", "shapes", "lines"] {
+            texts.extend(array_at(b, k).iter().map(|x| text_field(x, "text")));
+        }
+        let all = texts.join("\n");
+        consider(
+            found_by(&[&all]),
+            0,
+            &all,
+            json!({"kind": "whiteboard", "id": u64_field(b, "id"), "name": text_field(b, "name")}),
+        );
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    let total = found.len();
+    let results: Vec<Value> = found.into_iter().take(limit).map(|f| f.2).collect();
+    Ok(json!({"results": results, "found": total}))
+}
+
+fn list_tasks(v: &View, args: &Value) -> Result<Value, String> {
+    let list = arg_u64(args, "list_id");
+    let space = arg_u64(args, "space_id");
+    let assignee = match args.get("assignee") {
+        Some(a)
+            if a.as_str()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("me")) =>
+        {
+            Some(v.member)
+        }
+        Some(a) => a
+            .as_u64()
+            .or_else(|| a.as_str().and_then(|s| s.trim().parse().ok())),
+        None => None,
+    };
+    let status = arg_text(args, "status").map(|s| s.trim().to_lowercase());
+    let closed_too = args["include_closed"] == true;
+    let before = day_of(args.get("due_before").unwrap_or(&Value::Null), "due_before")?;
+    let after = day_of(args.get("due_after").unwrap_or(&Value::Null), "due_after")?;
+    let limit = arg_u64(args, "limit").unwrap_or(50).clamp(1, 200) as usize;
+    let in_space = |t: &Value| -> bool {
+        let Some(s) = space else { return true };
+        v.space_of_list(u64_field(t, "list_id").unwrap_or(0))
+            .is_some_and(|(x, _, _)| u64_field(x, "id") == Some(s))
+    };
+    let mut tasks: Vec<&Value> = v
+        .tasks()
+        .filter(|t| list.is_none_or(|l| u64_field(t, "list_id") == Some(l)))
+        .filter(|t| in_space(t))
+        .filter(|t| {
+            assignee.is_none_or(|a| {
+                array_at(t, "assignees")
+                    .iter()
+                    .any(|x| x.as_u64() == Some(a))
+            })
+        })
+        .filter(|t| {
+            status
+                .as_ref()
+                .is_none_or(|s| text_field(t, "status").to_lowercase() == *s)
+        })
+        .filter(|t| closed_too || status.is_some() || !v.closed(t))
+        .filter(|t| {
+            let due = t.get("due").and_then(|d| d.as_str());
+            before
+                .as_ref()
+                .is_none_or(|b| due.is_some_and(|d| d <= b.as_str()))
+                && after
+                    .as_ref()
+                    .is_none_or(|a| due.is_some_and(|d| d >= a.as_str()))
+        })
+        .collect();
+    // due soonest first (none last), then the newest change
+    tasks.sort_by_key(|t| {
+        (
+            t.get("due")
+                .and_then(|d| d.as_str())
+                .map(|d| d.to_string())
+                .unwrap_or_else(|| "9999".into()),
+            std::cmp::Reverse(t["updated"].as_i64().unwrap_or(0)),
+        )
+    });
+    let total = tasks.len();
+    Ok(json!({
+        "tasks": tasks.iter().take(limit).map(|t| task_summary(v, t)).collect::<Vec<_>>(),
+        "found": total,
+    }))
+}
+
+fn get_task(v: &View, args: &Value) -> Result<Value, String> {
+    let id = need_u64(args, "task_id")?;
+    let t = v.task(id)?;
+    let mut o = task_summary(v, t);
+    o["description"] = json!(text_field(t, "description"));
+    let tags: Vec<&str> = array_at(t, "tags")
+        .iter()
+        .filter_map(|x| x.as_str())
+        .collect();
+    if !tags.is_empty() {
+        o["tags"] = json!(tags);
+    }
+    let watchers = v.people(array_at(t, "watchers"));
+    if !watchers.is_empty() {
+        o["watchers"] = json!(watchers);
+    }
+    let checklist: Vec<Value> = array_at(t, "checklist")
+        .iter()
+        .enumerate()
+        .map(|(i, c)| json!({"index": i, "text": text_field(c, "text"), "done": c["done"] == true}))
+        .collect();
+    if !checklist.is_empty() {
+        o["checklist"] = json!(checklist);
+    }
+    let subtasks: Vec<Value> = v
+        .tasks()
+        .filter(|s| u64_field(s, "parent") == Some(id))
+        .map(|s| json!({"id": u64_field(s, "id"), "name": text_field(s, "name"), "status": text_field(s, "status")}))
+        .collect();
+    if !subtasks.is_empty() {
+        o["subtasks"] = json!(subtasks);
+    }
+    if let Some(m) = u64_field(t, "estimate_min") {
+        o["estimate_minutes"] = json!(m);
+    }
+    if t["archived"] == true {
+        o["archived"] = json!(true);
+    }
+    if t["milestone"] == true {
+        o["milestone"] = json!(true);
+    }
+    let activity = array_at(t, "activity");
+    let comments: Vec<Value> = activity
+        .iter()
+        .filter(|a| a["comment"] == true)
+        .map(|a| {
+            json!({
+                "id": u64_field(a, "id"),
+                "author": v.name(u64_field(a, "author").unwrap_or(0)),
+                "at": when(a["ts"].as_i64().unwrap_or(0)),
+                "text": text_field(a, "text"),
+            })
+        })
+        .collect();
+    let n = comments.len();
+    o["comments"] = json!(comments
+        .into_iter()
+        .skip(n.saturating_sub(50))
+        .collect::<Vec<_>>());
+    let history: Vec<String> = activity
+        .iter()
+        .filter(|a| a["comment"] != true)
+        .map(|a| {
+            format!(
+                "{} {} {}",
+                when(a["ts"].as_i64().unwrap_or(0)),
+                v.name(u64_field(a, "author").unwrap_or(0)),
+                text_field(a, "text")
+            )
+        })
+        .collect();
+    let n = history.len();
+    o["history"] = json!(history
+        .into_iter()
+        .skip(n.saturating_sub(30))
+        .collect::<Vec<_>>());
+    o["statuses_of_its_list"] = json!(v
+        .statuses(u64_field(t, "list_id").unwrap_or(0))
+        .into_iter()
+        .map(|s| s.0)
+        .collect::<Vec<_>>());
+    o["created"] = json!(when(t["created"].as_i64().unwrap_or(0)));
+    o["updated"] = json!(when(t["updated"].as_i64().unwrap_or(0)));
+    Ok(o)
+}
+
+fn list_docs(v: &View, args: &Value) -> Result<Value, String> {
+    let space = arg_u64(args, "space_id");
+    let mut docs: Vec<&Value> = array_at(&v.copy, "docs")
+        .iter()
+        .filter(|d| d["archived"] != true)
+        .filter(|d| space.is_none_or(|s| u64_field(d, "space") == Some(s)))
+        .collect();
+    docs.sort_by_key(|d| std::cmp::Reverse(d["updated"].as_i64().unwrap_or(0)));
+    Ok(json!({"docs": docs.iter().map(|d| {
+        let mut o = json!({
+            "id": u64_field(d, "id"),
+            "title": text_field(d, "title"),
+            "updated": when(d["updated"].as_i64().unwrap_or(0)),
+        });
+        if let Some(s) = u64_field(d, "space") {
+            o["space"] = json!(v.space_name(s));
+        }
+        if let Some(p) = u64_field(d, "parent") {
+            o["parent_doc_id"] = json!(p);
+        }
+        o
+    }).collect::<Vec<_>>()}))
+}
+
+fn get_doc(v: &View, args: &Value) -> Result<Value, String> {
+    let id = need_u64(args, "doc_id")?;
+    let d = v.doc(id)?;
+    let mut o = json!({
+        "id": id,
+        "title": text_field(d, "title"),
+        "body": text_field(d, "body"),
+        "owner": v.name(u64_field(d, "owner").unwrap_or(0)),
+        "updated": when(d["updated"].as_i64().unwrap_or(0)),
+        "you_may_edit": v.may_edit_doc(d),
+    });
+    if let Some(s) = u64_field(d, "space") {
+        o["space"] = json!(v.space_name(s));
+    }
+    if let Some(p) = u64_field(d, "parent") {
+        o["parent_doc_id"] = json!(p);
+    }
+    let subs: Vec<Value> = array_at(&v.copy, "docs")
+        .iter()
+        .filter(|x| u64_field(x, "parent") == Some(id) && x["archived"] != true)
+        .map(|x| json!({"id": u64_field(x, "id"), "title": text_field(x, "title")}))
+        .collect();
+    if !subs.is_empty() {
+        o["sub_pages"] = json!(subs);
+    }
+    Ok(o)
+}
+
+fn message_json(v: &View, m: &Value) -> Value {
+    let mut o = json!({
+        "id": u64_field(m, "id"),
+        "author": match m.get("bot").and_then(|b| b.as_str()) {
+            Some(b) => b.to_string(),
+            None => v.name(u64_field(m, "author").unwrap_or(0)),
+        },
+        "at": when(m["ts"].as_i64().unwrap_or(0)),
+        "text": text_field(m, "text"),
+    });
+    if let Some(t) = m.get("post_title").and_then(|t| t.as_str()) {
+        o["post_title"] = json!(t);
+    }
+    let n = array_at(m, "replies").len();
+    if n > 0 {
+        o["replies"] = json!(n);
+    }
+    let a = array_at(m, "attachments").len();
+    if a > 0 {
+        o["attachments"] = json!(a);
+    }
+    let reactions: Vec<String> = array_at(m, "reactions")
+        .iter()
+        .map(|r| format!("{} {}", text_field(r, "emoji"), array_at(r, "users").len()))
+        .collect();
+    if !reactions.is_empty() {
+        o["reactions"] = json!(reactions);
+    }
+    if m.get("edited").is_some_and(|e| !e.is_null()) {
+        o["edited"] = json!(true);
+    }
+    if let Some(p) = m.get("poll") {
+        o["poll"] = json!(array_at(p, "options"));
+    }
+    o
+}
+
+fn read_messages(v: &View, args: &Value) -> Result<Value, String> {
+    let ch = need_u64(args, "channel_id")?;
+    let c = v.channel(ch)?;
+    let limit = arg_u64(args, "limit").unwrap_or(30).clamp(1, 200) as usize;
+    let mut msgs: Vec<&Value> = array_at(c, "messages")
+        .iter()
+        .filter(|m| m.get("thread_of").is_none())
+        .collect();
+    msgs.sort_by_key(|m| (m["ts"].as_i64().unwrap_or(0), u64_field(m, "id")));
+    if let Some(t) = arg_u64(args, "thread_id") {
+        let top = msgs
+            .iter()
+            .find(|m| u64_field(m, "id") == Some(t))
+            .ok_or_else(|| format!("There's no message {} in that conversation.", t))?;
+        let mut replies: Vec<&Value> = array_at(top, "replies").iter().collect();
+        replies.sort_by_key(|m| m["ts"].as_i64().unwrap_or(0));
+        let n = replies.len();
+        return Ok(json!({
+            "conversation": v.channel_title(c),
+            "message": message_json(v, top),
+            "replies": replies.iter().skip(n.saturating_sub(limit)).map(|r| message_json(v, r)).collect::<Vec<_>>(),
+        }));
+    }
+    if let Some(b) = arg_u64(args, "before_id") {
+        if let Some(i) = msgs.iter().position(|m| u64_field(m, "id") == Some(b)) {
+            msgs.truncate(i);
+        }
+    }
+    let n = msgs.len();
+    let shown: Vec<Value> = msgs
+        .iter()
+        .skip(n.saturating_sub(limit))
+        .map(|m| message_json(v, m))
+        .collect();
+    Ok(json!({
+        "conversation": v.channel_title(c),
+        "messages": shown,
+        "older": n.saturating_sub(limit),
+    }))
+}
+
+fn get_whiteboard(v: &View, args: &Value) -> Result<Value, String> {
+    let id = need_u64(args, "whiteboard_id")?;
+    let b = v.whiteboard(id)?;
+    let xy = |p: &Value, i: usize| p.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let notes: Vec<Value> = array_at(b, "notes")
+        .iter()
+        .map(|n| {
+            let size = &n["size"];
+            let (w, h) = if xy(size, 0) > 0.0 && xy(size, 1) > 0.0 {
+                (xy(size, 0), xy(size, 1))
+            } else {
+                (160.0, 120.0)
+            };
+            json!({"id": u64_field(n, "id"), "text": text_field(n, "text"),
+                "x": xy(&n["pos"], 0), "y": xy(&n["pos"], 1), "width": w, "height": h})
+        })
+        .collect();
+    let shapes: Vec<Value> = array_at(b, "shapes")
+        .iter()
+        .map(|s| {
+            json!({"id": u64_field(s, "id"), "kind": text_field(s, "kind"), "text": text_field(s, "text"),
+                "x": xy(&s["pos"], 0), "y": xy(&s["pos"], 1),
+                "width": xy(&s["size"], 0), "height": xy(&s["size"], 1)})
+        })
+        .collect();
+    let lines: Vec<Value> = array_at(b, "lines")
+        .iter()
+        .map(|l| {
+            let mut o = json!({"id": u64_field(l, "id")});
+            for k in ["from", "to"] {
+                if let Some(x) = u64_field(l, k).filter(|x| *x != 0) {
+                    o[k] = json!(x);
+                }
+            }
+            let t = text_field(l, "text");
+            if !t.is_empty() {
+                o["text"] = json!(t);
+            }
+            o
+        })
+        .collect();
+    Ok(json!({
+        "id": id,
+        "name": text_field(b, "name"),
+        "notes": notes,
+        "shapes": shapes,
+        "lines": lines,
+        "drawn_strokes": array_at(b, "strokes").len(),
+    }))
+}
+
+// ------------------------------------------------------------- writing
+
+/// A history line, as the app writes one.
+fn line(author: u64, text: String) -> Value {
+    json!({"ts": now_s(), "author": author, "text": text, "comment": false})
+}
+
+fn about_line(v: &View, author: u64, what: &str, who: u64) -> Value {
+    let mut l = line(author, format!("{} {}", what, v.name(who)));
+    l["target"] = json!(who);
+    l
+}
+
+/// The people in `ids` (each once), checked to be in the workspace.
+fn people_of(v: &View, ids: &[Value]) -> Result<Vec<u64>, String> {
+    let mut out = vec![];
+    for i in ids {
+        let id = i
+            .as_u64()
+            .ok_or("People are given by their ids (numbers).")?;
+        if !v.names.contains_key(&id) {
+            return Err(format!("There's nobody with id {}.", id));
+        }
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+fn tags_of(list: &[Value]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for t in list.iter().filter_map(|t| t.as_str()) {
+        let t = t.trim().to_lowercase();
+        if !t.is_empty() && !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// The status of list `list` called `name` (as written there), or why not.
+fn status_in(v: &View, list: u64, name: &str) -> Result<(String, String), String> {
+    let all = v.statuses(list);
+    all.iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "That list's statuses are: {}.",
+                all.iter()
+                    .map(|s| s.0.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+}
+
+fn may_edit_list(v: &View, list: u64) -> Result<(), String> {
+    match v.level_in_list(list) {
+        None => Err(format!("There's no list {} (or you can't see it).", list)),
+        Some(l) if l < wb_sync::Level::Edit => {
+            Err("You may only look at that space, not change it.".into())
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+fn find_mut<'a>(w: &'a mut Value, path: &str, id: u64) -> Result<&'a mut Value, String> {
+    wb_sync::json::array_at_mut(w, path)
+        .and_then(|a| a.iter_mut().find(|x| u64_field(x, "id") == Some(id)))
+        .ok_or_else(|| "It changed on the server meanwhile; try again.".to_string())
+}
+
+fn people_names(v: &View) -> Vec<(u64, String)> {
+    v.names.iter().map(|(i, n)| (*i, n.clone())).collect()
+}
+
+fn mentions_in(v: &View, text: &str, conversation: &[u64]) -> Vec<u64> {
+    let people = people_names(v);
+    let refs: Vec<(u64, &str)> = people.iter().map(|(i, n)| (*i, n.as_str())).collect();
+    wb_sync::mentions::chat_mentions(text, &refs, &[], conversation, &|_| false, v.member, &[])
+}
+
+fn create_task(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let list = need_u64(args, "list_id")?;
+    may_edit_list(v, list)?;
+    let name = need_text(args, "name", 1_000)?;
+    let description: String = arg_text(args, "description")
+        .unwrap_or_default()
+        .chars()
+        .take(MAX_TEXT)
+        .collect();
+    let status = match arg_text(args, "status").filter(|s| !s.trim().is_empty()) {
+        Some(s) => status_in(v, list, &s)?,
+        None => v.statuses(list).into_iter().next().unwrap_or_default(),
+    };
+    let priority = match args.get("priority") {
+        Some(p) => priority_of(p)?,
+        None => 3,
+    };
+    let assignees = people_of(v, &arg_list(args, "assignees").unwrap_or_default())?;
+    let due = day_of(args.get("due").unwrap_or(&Value::Null), "due")?;
+    let start = day_of(args.get("start").unwrap_or(&Value::Null), "start")?;
+    let tags = tags_of(&arg_list(args, "tags").unwrap_or_default());
+    let checklist: Vec<Value> = arg_list(args, "checklist")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| c.as_str())
+        .map(|c| c.trim())
+        .filter(|c| !c.is_empty())
+        .map(|c| json!({"text": c, "done": false}))
+        .collect();
+    let parent = arg_u64(args, "parent_task_id");
+    if let Some(p) = parent {
+        let pt = v.task(p)?;
+        if u64_field(pt, "list_id") != Some(list) {
+            return Err("A subtask goes in its parent's list.".into());
+        }
+    }
+    let me = v.member;
+    let now = now_s();
+    let mut activity = vec![line(me, "created this task".into())];
+    activity.extend(
+        assignees
+            .iter()
+            .filter(|a| **a != me)
+            .map(|a| about_line(v, me, "assigned to", *a)),
+    );
+    let id = new_id();
+    let done = matches!(status.1.as_str(), "Done" | "Closed");
+    let task = json!({
+        "id": id,
+        "list_id": list,
+        "parent": parent,
+        "name": name,
+        "description": description,
+        "status": status.0,
+        "priority": priority,
+        "assignees": assignees,
+        "start": start,
+        "due": due,
+        "tags": tags,
+        "checklist": checklist,
+        "activity": activity,
+        "time_entries": [],
+        "timer_started": null,
+        "estimate_min": null,
+        "created": now,
+        "updated": now,
+        "order": array_at(&v.copy, "tasks").iter().filter_map(|t| t["order"].as_i64()).max().unwrap_or(0) + 1,
+        "custom": {},
+        "recur": null,
+        "archived": false,
+        "done_at": if done { json!(now) } else { Value::Null },
+        "closed_at": if status.1 == "Closed" { json!(now) } else { Value::Null },
+    });
+    let summary = {
+        let mut t = task_summary(v, &task);
+        t["created"] = json!(true);
+        t
+    };
+    hub.mcp_edit(me, |w| {
+        wb_sync::json::array_at_mut(w, "tasks")
+            .ok_or("The workspace has no tasks place.")?
+            .push(task);
+        Ok(())
+    })?;
+    Ok(summary)
+}
+
+fn update_task(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let id = need_u64(args, "task_id")?;
+    let old = v.task(id)?.clone();
+    let old_list = u64_field(&old, "list_id").unwrap_or(0);
+    may_edit_list(v, old_list)?;
+    let me = v.member;
+    let mut t = old.clone();
+    let mut lines: Vec<Value> = vec![];
+    if let Some(l) = arg_u64(args, "list_id").filter(|l| *l != old_list) {
+        may_edit_list(v, l)?;
+        t["list_id"] = json!(l);
+        // a status the new list doesn't have becomes its first
+        let st = text_field(&t, "status");
+        if status_in(v, l, &st).is_err() {
+            t["status"] = json!(v
+                .statuses(l)
+                .first()
+                .map(|s| s.0.clone())
+                .unwrap_or_default());
+        }
+        // a subtask moved away is no longer one
+        if t.get("parent").is_some_and(|p| !p.is_null()) {
+            t["parent"] = Value::Null;
+        }
+    }
+    let list = u64_field(&t, "list_id").unwrap_or(old_list);
+    if let Some(n) = arg_text(args, "name") {
+        let n = n.trim().to_string();
+        if n.is_empty() || n.chars().count() > 1_000 {
+            return Err("A task's name can't be empty (or longer than 1000 characters).".into());
+        }
+        if n != text_field(&old, "name") {
+            lines.push(line(me, format!("renamed this task to \"{}\"", n)));
+            t["name"] = json!(n);
+        }
+    }
+    if let Some(d) = arg_text(args, "description") {
+        let d: String = d.chars().take(MAX_TEXT).collect();
+        if d != text_field(&old, "description") {
+            lines.push(line(me, "updated the description".into()));
+            t["description"] = json!(d);
+        }
+    }
+    if let Some(s) = arg_text(args, "status").filter(|s| !s.trim().is_empty()) {
+        let (name, kind) = status_in(v, list, &s)?;
+        let was = text_field(&old, "status");
+        if name != was {
+            let was_kind = v
+                .statuses(old_list)
+                .into_iter()
+                .find(|x| x.0.eq_ignore_ascii_case(&was))
+                .map(|x| x.1)
+                .unwrap_or_default();
+            lines.push(line(
+                me,
+                format!(
+                    "changed status from {} to {}",
+                    was.to_uppercase(),
+                    name.to_uppercase()
+                ),
+            ));
+            let done = |k: &str| k == "Done" || k == "Closed";
+            if done(&kind) && !done(&was_kind) {
+                t["done_at"] = json!(now_s());
+            } else if !done(&kind) {
+                t["done_at"] = Value::Null;
+            }
+            if kind == "Closed" && was_kind != "Closed" {
+                t["closed_at"] = json!(now_s());
+            } else if kind != "Closed" {
+                t["closed_at"] = Value::Null;
+            }
+            t["status"] = json!(name);
+        }
+    }
+    if let Some(p) = args.get("priority") {
+        let p = priority_of(p)?;
+        if Some(p) != u64_field(&old, "priority") {
+            lines.push(line(me, format!("set priority to {}", priority_label(p))));
+            t["priority"] = json!(p);
+        }
+    }
+    for (key, what) in [("due", "due date"), ("start", "start date")] {
+        if let Some(d) = args.get(key) {
+            let d = day_of(d, key)?;
+            let was = old.get(key).and_then(|x| x.as_str()).map(|s| s.to_string());
+            if d != was {
+                lines.push(line(
+                    me,
+                    format!(
+                        "changed {} to {}",
+                        what,
+                        d.as_deref()
+                            .map(history_day)
+                            .unwrap_or_else(|| "none".into())
+                    ),
+                ));
+                t[key] = json!(d);
+                // a time of day goes with its date
+                let time = format!("{}_time", key);
+                if t.get(&time).is_some_and(|x| !x.is_null()) && d.is_none() {
+                    t[time.as_str()] = Value::Null;
+                }
+            }
+        }
+    }
+    if let Some(a) = arg_list(args, "assignees") {
+        let now = people_of(v, &a)?;
+        let was: Vec<u64> = array_at(&old, "assignees")
+            .iter()
+            .filter_map(|x| x.as_u64())
+            .collect();
+        for x in now.iter().filter(|x| !was.contains(x)) {
+            lines.push(about_line(v, me, "assigned to", *x));
+        }
+        for x in was.iter().filter(|x| !now.contains(x)) {
+            lines.push(about_line(v, me, "removed assignee", *x));
+        }
+        if now != was {
+            t["assignees"] = json!(now);
+        }
+    }
+    if let Some(tags) = arg_list(args, "tags") {
+        let now = tags_of(&tags);
+        let was: Vec<String> = array_at(&old, "tags")
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect();
+        for x in now.iter().filter(|x| !was.contains(x)) {
+            lines.push(line(me, format!("added tag {}", x)));
+        }
+        for x in was.iter().filter(|x| !now.contains(x)) {
+            lines.push(line(me, format!("removed tag {}", x)));
+        }
+        if now != was {
+            t["tags"] = json!(now);
+        }
+    }
+    {
+        let checklist = t["checklist"].as_array_mut();
+        let mut items: Vec<Value> = checklist.map(|c| c.clone()).unwrap_or_default();
+        for (key, done) in [("check", true), ("uncheck", false)] {
+            for i in arg_list(args, key).unwrap_or_default() {
+                let i = i
+                    .as_u64()
+                    .ok_or("Checklist items are given by index (0 is the first).")?
+                    as usize;
+                let item = items
+                    .get_mut(i)
+                    .ok_or_else(|| format!("The checklist has no item {}.", i))?;
+                item["done"] = json!(done);
+            }
+        }
+        for c in arg_list(args, "add_checklist").unwrap_or_default() {
+            if let Some(c) = c.as_str().map(|c| c.trim()).filter(|c| !c.is_empty()) {
+                items.push(json!({"text": c, "done": false}));
+            }
+        }
+        t["checklist"] = json!(items);
+    }
+    if t == old {
+        return Err("That changes nothing.".into());
+    }
+    if let Some(a) = t["activity"].as_array_mut() {
+        a.extend(lines);
+    }
+    t["updated"] = json!(now_s());
+    let summary = task_summary(v, &t);
+    hub.mcp_edit(me, move |w| {
+        *find_mut(w, "tasks", id)? = t;
+        Ok(())
+    })?;
+    Ok(summary)
+}
+
+fn add_comment(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let id = need_u64(args, "task_id")?;
+    let t = v.task(id)?;
+    let list = u64_field(t, "list_id").unwrap_or(0);
+    match v.level_in_list(list) {
+        Some(l) if l >= wb_sync::Level::Comment => {}
+        _ => return Err("You may only look at that task, not comment on it.".into()),
+    }
+    let text = need_text(args, "text", MAX_TEXT)?;
+    let me = v.member;
+    let cid = new_id();
+    let mut c = json!({"ts": now_s(), "author": me, "text": text, "comment": true, "id": cid});
+    let mentions = {
+        let people = people_names(v);
+        let refs: Vec<(u64, &str)> = people.iter().map(|(i, n)| (*i, n.as_str())).collect();
+        wb_sync::mentions::mentioned_ids(&text, &refs, &[])
+    };
+    if !mentions.is_empty() {
+        c["mentions"] = json!(mentions);
+    }
+    hub.mcp_edit(me, move |w| {
+        let t = find_mut(w, "tasks", id)?;
+        if let Some(a) = t["activity"].as_array_mut() {
+            a.push(c);
+        } else {
+            t["activity"] = json!([c]);
+        }
+        Ok(())
+    })?;
+    Ok(json!({"comment_id": cid, "task_id": id}))
+}
+
+fn send_message(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let ch = need_u64(args, "channel_id")?;
+    let c = v.channel(ch)?;
+    let text = need_text(args, "text", MAX_TEXT)?;
+    let parent = arg_u64(args, "thread_id");
+    if let Some(p) = parent {
+        if !array_at(c, "messages")
+            .iter()
+            .any(|m| u64_field(m, "id") == Some(p))
+        {
+            return Err(format!(
+                "There's no message {} in that conversation to reply to.",
+                p
+            ));
+        }
+    }
+    let conversation: Vec<u64> = {
+        let m: Vec<u64> = array_at(c, "members")
+            .iter()
+            .filter_map(|x| x.as_u64())
+            .collect();
+        if m.is_empty() {
+            v.names.keys().copied().collect()
+        } else {
+            m
+        }
+    };
+    let id = new_id();
+    let now = now_s();
+    let w = schedule::Waiting {
+        member: v.member,
+        item: wb_net::ScheduledMsg {
+            id,
+            channel: ch,
+            parent,
+            text: text.clone(),
+            at: now,
+            mentions: mentions_in(v, &text, &conversation),
+        },
+    };
+    let part = {
+        let g = hub.state();
+        g.canon
+            .as_deref()
+            .and_then(|c| schedule::with_message(c, &w, now))
+    }
+    .ok_or("That conversation changed on the server meanwhile; try again.")?;
+    if hub.push(v.member, "mcp", part) {
+        return Err("The server turned that down: you may not post there.".into());
+    }
+    let mut out = json!({"message_id": id, "channel_id": ch});
+    if let Some(p) = parent {
+        out["thread_id"] = json!(p);
+    }
+    Ok(out)
+}
+
+/// A version of a doc's text (`Doc::versions`), written by `by` now.
+fn doc_version(by: u64, title: &str, body: &str) -> Value {
+    json!({"id": new_id(), "by": by, "at": now_s(), "title": title, "body": body})
+}
+
+fn create_doc(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let title = need_text(args, "title", 500)?;
+    let body = arg_text(args, "body").unwrap_or_default();
+    if body.chars().count() > MAX_DOC {
+        return Err(format!("A doc's text is at most {} characters.", MAX_DOC));
+    }
+    let mut space = arg_u64(args, "space_id");
+    let parent = arg_u64(args, "parent_doc_id");
+    if let Some(p) = parent {
+        let pd = v.doc(p)?;
+        // a sub page is in its parent's space
+        space = u64_field(pd, "space");
+    }
+    if let Some(s) = space {
+        let sp = array_at(&v.copy, "spaces")
+            .iter()
+            .find(|x| u64_field(x, "id") == Some(s))
+            .ok_or_else(|| format!("There's no space {} (or you can't see it).", s))?;
+        if wb_sync::space_level(sp, v.member, v.manages).is_none_or(|l| l < wb_sync::Level::Edit) {
+            return Err("You may only look at that space, not write in it.".into());
+        }
+    }
+    let id = new_id();
+    let now = now_s();
+    let mut doc = json!({
+        "id": id,
+        "space": space,
+        "owner": v.member,
+        "private": false,
+        "archived": false,
+        "meeting_note": false,
+        "parent": parent,
+        "title": title,
+        "body": body,
+        "created": now,
+        "updated": now,
+    });
+    if !body.trim().is_empty() {
+        doc["versions"] = json!([doc_version(v.member, &title, &body)]);
+    }
+    hub.mcp_edit(v.member, move |w| {
+        wb_sync::json::array_at_mut(w, "docs")
+            .ok_or("The workspace has no docs place.")?
+            .push(doc);
+        Ok(())
+    })?;
+    Ok(json!({"doc_id": id, "title": title}))
+}
+
+fn update_doc(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let id = need_u64(args, "doc_id")?;
+    let old = v.doc(id)?.clone();
+    if !v.may_edit_doc(&old) {
+        return Err("You may only read that doc, not change it.".into());
+    }
+    let (old_title, old_body) = (text_field(&old, "title"), text_field(&old, "body"));
+    let mut title = old_title.clone();
+    let mut body = old_body.clone();
+    if let Some(t) = arg_text(args, "title") {
+        let t = t.trim().to_string();
+        if t.is_empty() || t.chars().count() > 500 {
+            return Err("A doc's title can't be empty (or longer than 500 characters).".into());
+        }
+        title = t;
+    }
+    if let Some(b) = arg_text(args, "body") {
+        body = b;
+    }
+    if let Some(a) = arg_text(args, "append").filter(|a| !a.trim().is_empty()) {
+        if !body.is_empty() && !body.ends_with('\n') {
+            body.push('\n');
+        }
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(a.trim_end());
+    }
+    if body.chars().count() > MAX_DOC {
+        return Err(format!("A doc's text is at most {} characters.", MAX_DOC));
+    }
+    if title == old_title && body == old_body {
+        return Err("That changes nothing.".into());
+    }
+    let me = v.member;
+    // the text before is kept as a version (when no version reads so yet)
+    // and so is the new one, so either can be restored
+    let latest = array_at(&old, "versions")
+        .iter()
+        .max_by_key(|x| (x["at"].as_i64().unwrap_or(0), u64_field(x, "id")))
+        .map(|x| (text_field(x, "title"), text_field(x, "body")));
+    let mut add = vec![];
+    if !old_body.trim().is_empty() && latest != Some((old_title.clone(), old_body.clone())) {
+        let mut before = doc_version(0, &old_title, &old_body);
+        before["at"] = json!(old["updated"].as_i64().unwrap_or(now_s()).min(now_s() - 1));
+        add.push(before);
+    }
+    add.push(doc_version(me, &title, &body));
+    hub.mcp_edit(me, move |w| {
+        let d = find_mut(w, "docs", id)?;
+        d["title"] = json!(title);
+        d["body"] = json!(body);
+        d["updated"] = json!(now_s());
+        match d["versions"].as_array_mut() {
+            Some(vs) => {
+                vs.extend(add);
+                // the newest DOC_VERSIONS_KEPT (50), as the app keeps them
+                if vs.len() > 50 {
+                    vs.sort_by_key(|x| (x["at"].as_i64().unwrap_or(0), u64_field(x, "id")));
+                    let n = vs.len();
+                    vs.drain(..n - 50);
+                }
+            }
+            None => d["versions"] = json!(add),
+        }
+        Ok(())
+    })?;
+    Ok(json!({"doc_id": id, "updated": true}))
+}
+
+// ---------------------------------------------------------- whiteboards
+
+const PEN: [[u8; 3]; 6] = [
+    [32, 32, 32],
+    [0xd3, 0x3d, 0x44],
+    [8, 128, 234],
+    [41, 151, 100],
+    [0xf8, 0xae, 0x00],
+    [0x5f, 0x55, 0xee],
+];
+
+/// A colour by name or #rrggbb; `default` when none is given.
+fn color_of(v: Option<&Value>, default: [u8; 3]) -> Result<[u8; 3], String> {
+    let Some(s) = v.and_then(|c| c.as_str()).map(|s| s.trim().to_lowercase()) else {
+        return Ok(default);
+    };
+    if s.is_empty() {
+        return Ok(default);
+    }
+    let named = match s.as_str() {
+        "black" | "gray" | "grey" => Some(PEN[0]),
+        "red" => Some(PEN[1]),
+        "blue" => Some(PEN[2]),
+        "green" => Some(PEN[3]),
+        "yellow" | "orange" => Some(PEN[4]),
+        "purple" | "violet" => Some(PEN[5]),
+        _ => None,
+    };
+    if let Some(c) = named {
+        return Ok(c);
+    }
+    let hexs = s.trim_start_matches('#');
+    if hexs.len() == 6 {
+        if let Ok(n) = u32::from_str_radix(hexs, 16) {
+            return Ok([(n >> 16) as u8, (n >> 8) as u8, n as u8]);
+        }
+    }
+    Err(format!(
+        "{} isn't a colour: use a name (red, blue...) or #rrggbb.",
+        s
+    ))
+}
+
+fn num(v: &Value, key: &str) -> Option<f32> {
+    v.get(key)
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+        .map(|x| x.clamp(-100_000.0, 100_000.0) as f32)
+}
+
+/// The lowest edge of what is on a board (0 for an empty one).
+fn board_bottom(b: &Value) -> f32 {
+    let f = |p: &Value, i: usize| p.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+    let mut y: f32 = 0.0;
+    for n in array_at(b, "notes") {
+        let h = if f(&n["size"], 1) > 0.0 {
+            f(&n["size"], 1)
+        } else {
+            120.0
+        };
+        y = y.max(f(&n["pos"], 1) + h);
+    }
+    for s in array_at(b, "shapes") {
+        y = y.max(f(&s["pos"], 1) + f(&s["size"], 1));
+    }
+    for s in array_at(b, "strokes") {
+        for p in array_at(s, "points") {
+            y = y.max(f(p, 1));
+        }
+    }
+    y
+}
+
+/// The notes, shapes and lines `args` asks for, for board `b`: (notes,
+/// shapes, lines, the new ids by kind).
+fn board_items(
+    b: &Value,
+    args: &Value,
+) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>, Value), String> {
+    let notes_in = arg_list(args, "notes").unwrap_or_default();
+    let shapes_in = arg_list(args, "shapes").unwrap_or_default();
+    let lines_in = arg_list(args, "lines").unwrap_or_default();
+    if notes_in.len() + shapes_in.len() + lines_in.len() > 500 {
+        return Err("At most 500 things at once.".into());
+    }
+    let shape_ids: Vec<u64> = array_at(b, "shapes")
+        .iter()
+        .filter_map(|s| u64_field(s, "id"))
+        .collect();
+    // where things without a place go: rows under what is there
+    let top = if array_at(b, "notes").is_empty()
+        && array_at(b, "shapes").is_empty()
+        && array_at(b, "strokes").is_empty()
+    {
+        0.0
+    } else {
+        board_bottom(b) + 60.0
+    };
+    let mut slot = 0usize;
+    let mut next_place = |w: f32, h: f32| -> [f32; 2] {
+        let col = slot % 4;
+        let row = slot / 4;
+        slot += 1;
+        let _ = h;
+        [col as f32 * (w.max(160.0) + 40.0), top + row as f32 * 200.0]
+    };
+    let mut notes = vec![];
+    let mut note_ids = vec![];
+    for n in &notes_in {
+        let text = n.get("text").and_then(|t| t.as_str()).unwrap_or("").trim();
+        if text.chars().count() > 5_000 {
+            return Err("A note is at most 5000 characters.".into());
+        }
+        let (w, h) = (num(n, "width"), num(n, "height"));
+        let size = match (w, h) {
+            (Some(w), Some(h)) if w > 0.0 && h > 0.0 => [w, h],
+            _ => [0.0, 0.0],
+        };
+        let pos = match (num(n, "x"), num(n, "y")) {
+            (Some(x), Some(y)) => [x, y],
+            _ => next_place(size[0].max(160.0), size[1].max(120.0)),
+        };
+        let id = new_id();
+        let mut o =
+            json!({"id": id, "pos": pos, "text": text, "color": color_of(n.get("color"), PEN[4])?});
+        if size[0] > 0.0 {
+            o["size"] = json!(size);
+        }
+        notes.push(o);
+        note_ids.push(id);
+    }
+    let mut shapes = vec![];
+    let mut shape_new = vec![];
+    let mut keys: HashMap<String, u64> = HashMap::new();
+    for s in &shapes_in {
+        let text = s
+            .get("text")
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if text.chars().count() > 5_000 {
+            return Err("A shape's text is at most 5000 characters.".into());
+        }
+        let kind = s
+            .get("kind")
+            .and_then(|k| k.as_str())
+            .unwrap_or("rect")
+            .trim()
+            .to_lowercase();
+        if !["rect", "pill", "diamond", "ellipse", "text", "table"].contains(&kind.as_str()) {
+            return Err("A shape is rect, pill, diamond, ellipse, text or table.".into());
+        }
+        let lines = text.lines().count().max(1) as f32;
+        let longest = text.lines().map(|l| l.chars().count()).max().unwrap_or(4) as f32;
+        let auto = if kind == "table" {
+            [
+                (longest * 8.0 + 32.0).clamp(160.0, 420.0),
+                32.0 + 26.0 * lines,
+            ]
+        } else {
+            [
+                (longest * 8.0 + 40.0).clamp(140.0, 360.0),
+                (24.0 * lines + 40.0).max(70.0),
+            ]
+        };
+        let size = [
+            num(s, "width").filter(|w| *w > 0.0).unwrap_or(auto[0]),
+            num(s, "height").filter(|h| *h > 0.0).unwrap_or(auto[1]),
+        ];
+        let pos = match (num(s, "x"), num(s, "y")) {
+            (Some(x), Some(y)) => [x, y],
+            _ => next_place(size[0], size[1]),
+        };
+        let id = new_id();
+        if let Some(k) = s.get("key").and_then(|k| k.as_str()) {
+            keys.insert(k.to_string(), id);
+        }
+        let mut o = json!({"id": id, "kind": kind, "pos": pos, "size": size, "text": text, "color": color_of(s.get("color"), PEN[0])?});
+        if s["filled"] == true {
+            o["filled"] = json!(true);
+        }
+        shapes.push(o);
+        shape_new.push(id);
+    }
+    let end = |x: Option<&Value>| -> Result<u64, String> {
+        match x {
+            Some(Value::String(k)) => keys
+                .get(k)
+                .copied()
+                .ok_or_else(|| format!("No shape in this call has the key {}.", k)),
+            Some(x) => {
+                let id = x.as_u64().ok_or("A line's ends are shape ids or keys.")?;
+                if shape_ids.contains(&id) || shape_new.contains(&id) {
+                    Ok(id)
+                } else {
+                    Err(format!("The whiteboard has no shape {}.", id))
+                }
+            }
+            None => Err("A line needs from and to.".into()),
+        }
+    };
+    let mut lines = vec![];
+    let mut line_ids = vec![];
+    for l in &lines_in {
+        let (from, to) = (end(l.get("from"))?, end(l.get("to"))?);
+        let id = new_id();
+        let mut o = json!({"id": id, "from": from, "to": to, "a": [0.0, 0.0], "b": [0.0, 0.0], "color": color_of(l.get("color"), PEN[0])?});
+        if l["arrow"] != false {
+            o["arrow"] = json!(true);
+        }
+        for k in ["dashed", "elbow"] {
+            if l[k] == true {
+                o[k] = json!(true);
+            }
+        }
+        if let Some(t) = l
+            .get("text")
+            .and_then(|t| t.as_str())
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+        {
+            o["text"] = json!(t);
+        }
+        lines.push(o);
+        line_ids.push(id);
+    }
+    Ok((
+        notes,
+        shapes,
+        lines,
+        json!({"notes": note_ids, "shapes": shape_new, "lines": line_ids, "shape_keys": keys}),
+    ))
+}
+
+fn create_whiteboard(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let name = need_text(args, "name", 200)?;
+    let id = new_id();
+    let empty = json!({"id": id, "name": name, "strokes": [], "notes": []});
+    let (notes, shapes, lines, made) = board_items(&empty, args)?;
+    let mut b = json!({"id": id, "name": name, "strokes": [], "notes": notes, "owner": v.member});
+    if !shapes.is_empty() {
+        b["shapes"] = json!(shapes);
+    }
+    if !lines.is_empty() {
+        b["lines"] = json!(lines);
+    }
+    hub.mcp_edit(v.member, move |w| {
+        match wb_sync::json::array_at_mut(w, "extra.whiteboards") {
+            Some(a) => a.push(b),
+            None => wb_sync::json::set_path(w, "extra.whiteboards", json!([b])),
+        }
+        Ok(())
+    })?;
+    Ok(json!({"whiteboard_id": id, "made": made}))
+}
+
+fn add_to_whiteboard(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let id = need_u64(args, "whiteboard_id")?;
+    let b = v.whiteboard(id)?;
+    let (notes, shapes, lines, made) = board_items(b, args)?;
+    if notes.is_empty() && shapes.is_empty() && lines.is_empty() {
+        return Err("Give notes, shapes or lines to put on it.".into());
+    }
+    hub.mcp_edit(v.member, move |w| {
+        let b = find_mut(w, "extra.whiteboards", id)?;
+        for (key, items) in [("notes", notes), ("shapes", shapes), ("lines", lines)] {
+            if items.is_empty() {
+                continue;
+            }
+            match b[key].as_array_mut() {
+                Some(a) => a.extend(items),
+                None => b[key] = json!(items),
+            }
+        }
+        Ok(())
+    })?;
+    Ok(json!({"whiteboard_id": id, "made": made}))
+}
+
+fn update_whiteboard_item(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
+    let id = need_u64(args, "whiteboard_id")?;
+    let item = need_u64(args, "item_id")?;
+    let b = v.whiteboard(id)?;
+    let (key, old) = ["notes", "shapes", "lines"]
+        .iter()
+        .find_map(|k| {
+            array_at(b, k)
+                .iter()
+                .find(|x| u64_field(x, "id") == Some(item))
+                .map(|x| (*k, x.clone()))
+        })
+        .ok_or_else(|| format!("The whiteboard has no note, shape or line {}.", item))?;
+    let mut new = old.clone();
+    if let Some(t) = arg_text(args, "text") {
+        if t.chars().count() > 5_000 {
+            return Err("At most 5000 characters.".into());
+        }
+        new["text"] = json!(t.trim());
+    }
+    if key != "lines" {
+        if let (Some(x), Some(y)) = (num(args, "x"), num(args, "y")) {
+            new["pos"] = json!([x, y]);
+        } else if num(args, "x").is_some() || num(args, "y").is_some() {
+            let p = &old["pos"];
+            let f = |i: usize| p.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+            new["pos"] = json!([
+                num(args, "x").unwrap_or(f(0)),
+                num(args, "y").unwrap_or(f(1))
+            ]);
+        }
+        if let (Some(w), Some(h)) = (num(args, "width"), num(args, "height")) {
+            if w > 0.0 && h > 0.0 {
+                new["size"] = json!([w, h]);
+            }
+        }
+    }
+    if args.get("color").is_some() {
+        new["color"] = json!(color_of(args.get("color"), PEN[0])?);
+    }
+    if new == old {
+        return Err("That changes nothing.".into());
+    }
+    hub.mcp_edit(v.member, move |w| {
+        let b = find_mut(w, "extra.whiteboards", id)?;
+        let x = wb_sync::json::array_at_mut(b, key)
+            .and_then(|a| a.iter_mut().find(|x| u64_field(x, "id") == Some(item)))
+            .ok_or("It changed on the server meanwhile; try again.")?;
+        *x = new;
+        Ok(())
+    })?;
+    Ok(json!({"whiteboard_id": id, "item_id": item, "updated": true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_read_from_a_bearer_header() {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(header::AUTHORIZATION, "Bearer wbm_abc".parse().unwrap());
+        assert_eq!(bearer_key(&h), Some("wbm_abc"));
+        h.insert(header::AUTHORIZATION, "bearer  wbm_x ".parse().unwrap());
+        assert_eq!(bearer_key(&h), Some("wbm_x"));
+        h.insert(header::AUTHORIZATION, "Basic abc".parse().unwrap());
+        assert_eq!(bearer_key(&h), None);
+    }
+
+    #[test]
+    fn notifications_get_no_answer_and_errors_keep_the_id() {
+        let ok = |_: &str, _: &Value| Ok(json!({}));
+        assert_eq!(
+            answer_message(
+                ok,
+                &json!({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            ),
+            None
+        );
+        let a = answer_message(
+            |_, _| Err((-32601, "nope".into())),
+            &json!({"jsonrpc": "2.0", "id": 7, "method": "x"}),
+        )
+        .unwrap();
+        assert_eq!(a["id"], 7);
+        assert_eq!(a["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn write_tools_are_only_listed_for_keys_that_write() {
+        let names = |w: bool| -> Vec<String> {
+            tool_list(w)
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let read = names(false);
+        let all = names(true);
+        assert!(read.contains(&"search".to_string()));
+        assert!(!read.contains(&"create_task".to_string()));
+        assert!(all.contains(&"create_task".to_string()));
+        assert!(all.contains(&"add_to_whiteboard".to_string()));
+        // nothing deletes
+        assert!(all
+            .iter()
+            .all(|n| !n.contains("delete") && !n.contains("remove")));
+        for t in tool_list(true) {
+            assert_eq!(t["annotations"]["destructiveHint"], false);
+            assert_eq!(t["inputSchema"]["type"], "object");
+        }
+    }
+
+    #[test]
+    fn colours_and_priorities_read_as_the_app_keeps_them() {
+        assert_eq!(color_of(Some(&json!("blue")), PEN[0]), Ok(PEN[2]));
+        assert_eq!(color_of(Some(&json!("#102030")), PEN[0]), Ok([16, 32, 48]));
+        assert_eq!(color_of(None, PEN[4]), Ok(PEN[4]));
+        assert!(color_of(Some(&json!("mauve-ish")), PEN[0]).is_err());
+        assert_eq!(priority_of(&json!("High")), Ok(2));
+        assert_eq!(priority_of(&json!(4)), Ok(4));
+        assert!(priority_of(&json!("asap")).is_err());
+    }
+
+    #[test]
+    fn lines_tie_to_shapes_by_key_or_id() {
+        let b = json!({"id": 1, "name": "b", "strokes": [], "notes": [], "shapes": [
+            {"id": 50, "kind": "rect", "pos": [0.0, 0.0], "size": [100.0, 60.0], "text": "old", "color": [0, 0, 0]}
+        ]});
+        let (notes, shapes, lines, made) = board_items(&b, &json!({
+            "notes": [{"text": "idea"}],
+            "shapes": [{"key": "a", "text": "Start"}, {"key": "b", "kind": "diamond", "text": "Ok?"}],
+            "lines": [{"from": "a", "to": "b"}, {"from": 50, "to": "a", "arrow": false, "text": "back"}],
+        }))
+        .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(shapes.len(), 2);
+        assert_eq!(lines[0]["from"], shapes[0]["id"]);
+        assert_eq!(lines[0]["arrow"], true);
+        assert_eq!(lines[1]["from"], 50);
+        assert!(lines[1].get("arrow").is_none());
+        assert_eq!(made["lines"].as_array().unwrap().len(), 2);
+        // placed under what is there
+        assert!(notes[0]["pos"][1].as_f64().unwrap() > 60.0);
+        assert!(board_items(&b, &json!({"lines": [{"from": 999, "to": 50}]})).is_err());
+        assert!(board_items(&b, &json!({"lines": [{"from": "zz", "to": 50}]})).is_err());
+    }
+}

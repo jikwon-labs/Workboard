@@ -495,6 +495,7 @@ fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         seen: Mutex::new(Default::default()),
         read_pending: Mutex::new(Default::default()),
         read_quiet: Duration::from_secs(10),
+        mcp_calls: Mutex::new(Default::default()),
     }
 }
 

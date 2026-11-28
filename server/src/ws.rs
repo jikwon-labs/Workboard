@@ -616,6 +616,30 @@ impl Conn {
                 .to_json(),
             ),
             Some(Msg::Integrations) => Some(self.integrations(hub, member)),
+            Some(Msg::McpKeys) => Some(
+                Msg::McpKeyList {
+                    keys: hub.mcp_keys(member),
+                    token: None,
+                }
+                .to_json(),
+            ),
+            Some(Msg::McpKeyAdd { name, write }) => {
+                Some(match hub.mcp_key_add(member, &name, write) {
+                    Ok((keys, token)) => Msg::McpKeyList {
+                        keys,
+                        token: Some(token),
+                    }
+                    .to_json(),
+                    Err(why) => denied(&why),
+                })
+            }
+            Some(Msg::McpKeyRemove { id }) => Some(
+                Msg::McpKeyList {
+                    keys: hub.mcp_key_remove(member, id),
+                    token: None,
+                }
+                .to_json(),
+            ),
             Some(Msg::HookAdd { hook }) => {
                 Some(self.integrations_after(hub, member, hub.add_hook(member, hook)))
             }

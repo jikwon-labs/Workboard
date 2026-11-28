@@ -324,6 +324,7 @@ impl App {
                     if let Some(net) = &self.sync_rt.net {
                         net.send(wb_net::Msg::ScheduledList);
                         net.send(wb_net::Msg::Integrations);
+                        net.send(wb_net::Msg::McpKeys);
                     }
                 }
                 NetEvent::Update { .. } => unreachable!("taken in above"),
@@ -395,6 +396,12 @@ impl App {
                 }
                 NetEvent::Integrations { hooks, commands } => {
                     self.sync_rt.integrations = Some((hooks, commands))
+                }
+                NetEvent::McpKeys { keys, token } => {
+                    self.sync_rt.mcp_keys = Some(keys);
+                    if token.is_some() {
+                        self.sync_rt.mcp_secret = token;
+                    }
                 }
                 NetEvent::AiReady(model) => self.ai_ready_now(model),
                 NetEvent::AiOff => self.ai_off_now(),

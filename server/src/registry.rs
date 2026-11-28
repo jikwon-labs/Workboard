@@ -596,6 +596,18 @@ async fn w_hook(
     }
 }
 
+async fn w_mcp(
+    State(r): State<Arc<Registry>>,
+    UrlPath(id): UrlPath<String>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    match r.hub(&id) {
+        Some(h) => crate::mcp::mcp_route(State(h), headers, body).await,
+        None => r.missing(&id),
+    }
+}
+
 async fn w_health(
     State(r): State<Arc<Registry>>,
     UrlPath(id): UrlPath<String>,
@@ -619,5 +631,11 @@ pub(crate) fn routes(r: Arc<Registry>) -> Router {
         .route("/w/{id}/join", get(w_join))
         .route("/w/{id}/health", get(w_health))
         .route("/w/{id}/hooks/{token}", axum::routing::post(w_hook))
+        .route(
+            "/w/{id}/mcp",
+            axum::routing::post(w_mcp)
+                .get(crate::mcp::mcp_other_route)
+                .delete(crate::mcp::mcp_other_route),
+        )
         .with_state(r)
 }

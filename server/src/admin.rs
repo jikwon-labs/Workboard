@@ -210,8 +210,9 @@ impl Hub {
             .collect();
         g.saved.push = push;
         g.saved.invites.retain(|_, i| i.member != who);
-        // and the password that would let them back in
+        // and the password that would let them back in, and their MCP keys
         g.saved.accounts.remove(&who);
+        g.saved.mcp.retain(|k| k.member != who);
         // removing access also takes back admin rights
         g.saved.set_role(who, Role::Member);
         g.dirty = true;

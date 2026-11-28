@@ -97,6 +97,10 @@ pub struct Saved {
     /// Slash commands owners and admins added (hooks.rs).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<crate::hooks::Slash>,
+    /// Each person's MCP keys (mcp.rs): tokens an AI tool reaches the
+    /// workspace with as them, at /mcp.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<crate::mcp::McpKey>,
     /// member -> their own reading state and notification choices, kept in
     /// step between their devices (mine.rs, `wb_sync::mine`). Saved in
     /// mine.json, on its own: it changes whenever someone opens a

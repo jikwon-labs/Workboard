@@ -69,6 +69,7 @@ pub mod ai;
 mod files;
 pub use files::{collect_garbage, file_name_ok, parse_range, FILES_DIR, FILE_KEEP_DAYS, MAX_FILE};
 pub mod mail;
+pub mod mcp;
 pub use mail::{load_mail, MailCfg, MAIL_FILE, OUTBOX_DIR};
 pub mod push;
 pub use push::{load_apns, ApnsCfg, APNS_FILE};
@@ -661,6 +662,8 @@ struct Hub {
     read_pending: Mutex<BTreeMap<u64, notify::ReadPending>>,
     /// how long that waits for a quiet moment (Options::read_push_quiet)
     read_quiet: Duration,
+    /// MCP key id -> (the minute, calls in it) (mcp.rs)
+    mcp_calls: Mutex<std::collections::HashMap<u64, (i64, u32)>>,
 }
 
 /// A number for a run of the server (`Hub::epoch`): random, and under
@@ -752,6 +755,7 @@ impl Hub {
             closed: watch::channel(false).0,
             read_pending: Mutex::new(Default::default()),
             read_quiet: options.read_push_quiet,
+            mcp_calls: Mutex::new(Default::default()),
         })
     }
 
@@ -1138,6 +1142,12 @@ pub async fn serve_on(
         .route("/files/{file}", get(files::get_file).put(files::put_file))
         .route("/auth/forgot", axum::routing::post(forgot_route))
         .route("/hooks/{token}", axum::routing::post(hook_route))
+        .route(
+            "/mcp",
+            axum::routing::post(mcp::mcp_route)
+                .get(mcp::mcp_other_route)
+                .delete(mcp::mcp_other_route),
+        )
         .route("/join", get(join_route))
         .route("/privacy", get(privacy_route))
         .with_state(hub.clone())

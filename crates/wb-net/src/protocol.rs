@@ -267,6 +267,24 @@ pub struct CommandInfo {
     pub url: String,
 }
 
+/// One of a person's MCP keys (server/src/mcp.rs): a token that lets an AI
+/// tool such as Claude Code reach the workspace as them at the server's
+/// /mcp address. The token itself is shown once, when it is made
+/// (`Msg::McpKeyList`'s `token`); the server keeps only its sha256.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct McpKeyInfo {
+    pub id: u64,
+    pub name: String,
+    /// May also change things (make and change tasks, send messages, write
+    /// docs and whiteboards); else only reads. Never deletes anything.
+    #[serde(default)]
+    pub write: bool,
+    /// When it was made and last used (milliseconds).
+    pub created: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<i64>,
+}
+
 /// A chat message the server keeps until `at` (seconds) and then posts as
 /// its writer's ("Schedule message").
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -653,6 +671,26 @@ pub enum Msg {
         name: String,
         #[serde(default)]
         text: String,
+    },
+    /// My MCP keys, please (answered with `mcp_key_list`). Servers from
+    /// before them ignore it.
+    McpKeys,
+    /// Make me an MCP key (answered with `mcp_key_list`, whose `token` is
+    /// the new key's secret: the only time it is shown).
+    McpKeyAdd {
+        name: String,
+        #[serde(default)]
+        write: bool,
+    },
+    /// Turn my MCP key `id` off for good.
+    McpKeyRemove {
+        id: u64,
+    },
+    /// The asker's MCP keys, newest first.
+    McpKeyList {
+        keys: Vec<McpKeyInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
     },
     /// The asker's scheduled messages, soonest first.
     Scheduled {

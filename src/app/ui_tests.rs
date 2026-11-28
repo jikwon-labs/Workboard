@@ -29,6 +29,7 @@ mod layout_audit_screens;
 mod layout_tests;
 mod live;
 mod look;
+mod mcp;
 mod media;
 mod meetings;
 mod mini;

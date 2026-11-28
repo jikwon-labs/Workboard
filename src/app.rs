@@ -37,6 +37,7 @@ mod kept;
 mod listview;
 mod live;
 mod login;
+mod mcp_keys;
 mod menus;
 mod mini;
 mod more;

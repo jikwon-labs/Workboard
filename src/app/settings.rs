@@ -22,13 +22,14 @@ pub enum SettingsTab {
     WorkTogether,
     MySettings,
     Notifications,
+    Mcp,
     Themes,
     Language,
     KeyboardShortcuts,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 16] = [
+    pub const ALL: [SettingsTab; 17] = [
         SettingsTab::General,
         SettingsTab::People,
         SettingsTab::Spaces,
@@ -42,6 +43,7 @@ impl SettingsTab {
         SettingsTab::WorkTogether,
         SettingsTab::MySettings,
         SettingsTab::Notifications,
+        SettingsTab::Mcp,
         SettingsTab::Themes,
         SettingsTab::Language,
         SettingsTab::KeyboardShortcuts,
@@ -64,6 +66,7 @@ impl SettingsTab {
             SettingsTab::WorkTogether => "Work together",
             SettingsTab::MySettings => "My settings",
             SettingsTab::Notifications => "Notifications",
+            SettingsTab::Mcp => "MCP connections",
             SettingsTab::Themes => "Themes",
             SettingsTab::Language => "Language",
             SettingsTab::KeyboardShortcuts => "Keyboard shortcuts",
@@ -76,7 +79,7 @@ impl SettingsTab {
         match self {
             General | People | Spaces | Trash | Ai => "Admin",
             Apps | CustomFields | TagManager | Templates | Automations | WorkTogether => "Features",
-            MySettings | Notifications | Themes | Language | KeyboardShortcuts => "Personal",
+            MySettings | Notifications | Mcp | Themes | Language | KeyboardShortcuts => "Personal",
         }
     }
 
@@ -219,6 +222,13 @@ impl App {
             }
             "AI" => {
                 self.ai_key_settings(&mut bui);
+                return;
+            }
+            "MCP connections" => {
+                egui::ScrollArea::vertical()
+                    .id_salt("settings_mcp")
+                    .auto_shrink([false, false])
+                    .show(&mut bui, |ui| self.mcp_settings(ui));
                 return;
             }
             _ => {}

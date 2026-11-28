@@ -4,7 +4,7 @@ Rust + egui 데스크톱 업무 앱(작업·채팅·문서·허들)과 팀 서�
 
 - `src/` 앱 (`src/app/*` 화면, `src/i18n/ko_*.rs` 한국어 표), `server/` 팀 서버(`workboard-server`)
 - `crates/wb-sync` 동기화, `crates/wb-net` 서버 통신, `crates/wb-voice` LiveKit 허들
-- 문서: `docs/testing.md`(테스트), `docs/server-design.md`(서버), `docs/release/README.md`(배포), `deploy/README.md`(Mac mini 운영)
+- 문서: `docs/testing.md`(테스트), `docs/server-design.md`(서버), `docs/mcp.md`(MCP 연결), `docs/release/README.md`(배포), `deploy/README.md`(Mac mini 운영)
 
 ## 명령
 

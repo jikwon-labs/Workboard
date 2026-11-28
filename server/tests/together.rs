@@ -61,6 +61,8 @@ struct App {
     scheduled: Option<Vec<wb_net::ScheduledMsg>>,
     /// the webhooks and commands, from the last `integrations` answer
     integrations: Option<(Vec<wb_net::HookInfo>, Vec<wb_net::CommandInfo>)>,
+    /// my MCP keys and the secret of the one just made, from the last answer
+    mcp: Option<(Vec<wb_net::McpKeyInfo>, Option<String>)>,
     /// account email from the welcome, then from `account` answers
     email: Option<String>,
     /// (member, emailed to, mail error) for each invite answer
@@ -165,6 +167,7 @@ impl App {
             here: vec![],
             scheduled: None,
             integrations: None,
+            mcp: None,
             email: None,
             mailed: vec![],
             updates: vec![],
@@ -355,6 +358,7 @@ impl App {
                 Event::Integrations { hooks, commands } => {
                     self.integrations = Some((hooks, commands))
                 }
+                Event::McpKeys { keys, token } => self.mcp = Some((keys, token)),
                 Event::AiReady(model) => self.ai_model = Some(model),
                 Event::AiOff => self.ai_model = None,
                 Event::AiKey(hint) => self.ai_key = Some(hint),
@@ -7731,4 +7735,453 @@ fn my_reading_state_travels_as_only_what_changed() {
 /// An entry of my reading state as the server keeps it (from A's copy of it).
 fn resolve_entry(a: &App, key: &str) -> Value {
     a.mine.as_ref().unwrap()["read"][key].clone()
+}
+
+// ------------------------------------------------------------------- MCP
+
+/// One JSON-RPC call to /mcp with `key`: (HTTP status, answer).
+fn mcp_call(port: u16, key: Option<&str>, method: &str, params: Value) -> (u16, Value) {
+    use std::io::{Read, Write};
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+    let auth = key
+        .map(|k| format!("Authorization: Bearer {}\r\n", k))
+        .unwrap_or_default();
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(format!("POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}", auth, body.len(), body).as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let (h, b) = out.split_once("\r\n\r\n").unwrap();
+    let status: u16 = h.split(' ').nth(1).unwrap().parse().unwrap();
+    // a body may come chunked: take the JSON in it
+    let b = match (b.find('{'), b.rfind('}')) {
+        (Some(i), Some(j)) => &b[i..=j],
+        _ => "null",
+    };
+    (status, serde_json::from_str(b).unwrap_or(Value::Null))
+}
+
+/// A tool's answer: (is it an error, what it gave back or its message).
+fn mcp_tool(port: u16, key: &str, name: &str, args: Value) -> (bool, Value) {
+    let (status, a) = mcp_call(
+        port,
+        Some(key),
+        "tools/call",
+        json!({"name": name, "arguments": args}),
+    );
+    assert_eq!(status, 200, "{a}");
+    let r = &a["result"];
+    let err = r["isError"] == true;
+    let out = if err {
+        r["content"][0]["text"].clone()
+    } else {
+        r["structuredContent"].clone()
+    };
+    (err, out)
+}
+
+/// A workspace with a space everyone has, one shared with Bo to look at
+/// only, and a private channel without Bo.
+fn mcp_workspace() -> Value {
+    let mut d = workspace();
+    let statuses = json!([
+        {"name": "to do", "color": [1, 1, 1], "kind": "Open"},
+        {"name": "doing", "color": [2, 2, 2], "kind": "Custom"},
+        {"name": "done", "color": [3, 3, 3], "kind": "Closed"}
+    ]);
+    d["spaces"] = json!([
+        {"id": 30, "name": "Work", "color": [1, 2, 3], "statuses": statuses, "folders": [],
+         "lists": [{"id": 31, "name": "Launch"}]},
+        {"id": 40, "name": "Plans", "color": [1, 2, 3], "statuses": statuses, "folders": [],
+         "lists": [{"id": 41, "name": "Secret plan"}],
+         "sharing": {"everyone": false, "people": [{"member": 2, "level": "view"}]}}
+    ]);
+    d["tasks"][0]["list_id"] = json!(31);
+    d["tasks"][0]["status"] = json!("to do");
+    d["tasks"][1]["list_id"] = json!(31);
+    d["tasks"][1]["status"] = json!("to do");
+    d["channels"].as_array_mut().unwrap().push(json!(
+        {"id": 20, "name": "owners", "kind": "Channel", "topic": "", "private": true, "members": [1],
+         "messages": [{"id": 21, "author": 1, "text": "owners only", "ts": 2}], "last_read": 0}
+    ));
+    d
+}
+
+/// Claude Code (or any MCP client) reaches the workspace as a person with
+/// a key they made: it reads what they see, and a key that writes makes
+/// and changes tasks, comments, messages, docs and whiteboards that reach
+/// everyone as that person's. A read-only key can't write, nothing outside
+/// what the person may change is changed, and a removed key (or a person
+/// whose access is removed) gets nothing.
+#[test]
+fn mcp_keys_read_and_write_as_their_person() {
+    let home = TempHome::new("mcp");
+    let server = Server::start_at(&home, 0);
+    let port = server.port;
+    let mut a = App::connect(port, Some(mcp_workspace()));
+    a.wait("A's copy on the server", |_| true);
+    a.until("A is the owner", |a| a.role == Some(Role::Owner));
+    let code = a.invite(2, Role::Member);
+    let mut b = App::join(port, &code);
+    b.wait("B gets the team's copy", |d| {
+        task_names(d) == ["Plan", "Ship"]
+    });
+
+    // Bo makes a key that writes and one that reads
+    b.client.send(Msg::McpKeyAdd {
+        name: "Claude Code".into(),
+        write: true,
+    });
+    b.until("the key's secret", |b| {
+        b.mcp.as_ref().is_some_and(|m| m.1.is_some())
+    });
+    let write_key = b.mcp.as_ref().unwrap().1.clone().unwrap();
+    let write_id = b.mcp.as_ref().unwrap().0[0].id;
+    assert!(write_key.starts_with("wbm_"));
+    b.client.send(Msg::McpKeyAdd {
+        name: "Reader".into(),
+        write: false,
+    });
+    b.until("two keys", |b| {
+        b.mcp.as_ref().is_some_and(|m| m.0.len() == 2)
+    });
+    let read_key = b.mcp.as_ref().unwrap().1.clone().unwrap();
+    let saved = workboard_server::load_saved(&home).unwrap_or_default();
+    assert!(
+        saved
+            .mcp
+            .iter()
+            .all(|k| k.token != write_key && k.token != read_key),
+        "only hashes are kept"
+    );
+
+    // without a key, or with a wrong one: nothing
+    assert_eq!(mcp_call(port, None, "tools/list", json!({})).0, 401);
+    assert_eq!(
+        mcp_call(port, Some("wbm_nope"), "tools/list", json!({})).0,
+        401
+    );
+
+    // the handshake and the tools
+    let (status, init) = mcp_call(
+        port,
+        Some(&write_key),
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}
+        }),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(init["result"]["serverInfo"]["name"], "workboard");
+    let tools = |key: &str| -> Vec<String> {
+        mcp_call(port, Some(key), "tools/list", json!({})).1["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(tools(&write_key).contains(&"create_task".to_string()));
+    assert!(!tools(&read_key).contains(&"create_task".to_string()));
+
+    // reading: what Bo sees, not the private channel
+    let (err, ws) = mcp_tool(port, &read_key, "get_workspace", json!({}));
+    assert!(!err, "{ws}");
+    assert_eq!(ws["you"]["id"], 2);
+    let channels: Vec<u64> = ws["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(channels, [10], "not the private channel");
+    assert_eq!(ws["spaces"][1]["you_may"], "view");
+    let (err, _) = mcp_tool(port, &read_key, "read_messages", json!({"channel_id": 20}));
+    assert!(err, "the private channel isn't there for Bo");
+    let (_, found) = mcp_tool(port, &read_key, "search", json!({"query": "plan"}));
+    assert_eq!(found["results"][0]["kind"], "task");
+    assert_eq!(found["results"][0]["id"], 100);
+    let (_, msgs) = mcp_tool(port, &read_key, "read_messages", json!({"channel_id": 10}));
+    assert_eq!(msgs["messages"][0]["text"], "hi");
+
+    // a read-only key doesn't write
+    let (err, why) = mcp_tool(
+        port,
+        &read_key,
+        "create_task",
+        json!({"list_id": 31, "name": "x"}),
+    );
+    assert!(err && why.as_str().unwrap().contains("only reads"), "{why}");
+
+    // writing: a task reaches Ann as Bo's, assigned to her
+    let (err, made) = mcp_tool(
+        port,
+        &write_key,
+        "create_task",
+        json!({
+            "list_id": 31, "name": "Write release notes", "assignees": [1], "due": "2026-12-01",
+            "priority": "high", "tags": ["Docs"], "checklist": ["draft", "review"]
+        }),
+    );
+    assert!(!err, "{made}");
+    let tid = made["id"].as_u64().unwrap();
+    let task = |d: &Value| -> Option<Value> {
+        d["tasks"]
+            .as_array()?
+            .iter()
+            .find(|t| t["id"] == tid)
+            .cloned()
+    };
+    a.wait("the new task at A", |d| task(d).is_some());
+    let t = task(&a.data).unwrap();
+    assert_eq!(t["status"], "to do");
+    assert_eq!(t["priority"], 2);
+    assert_eq!(t["assignees"], json!([1]));
+    assert_eq!(t["due"], "2026-12-01");
+    assert_eq!(t["tags"], json!(["docs"]));
+    assert_eq!(t["activity"][0]["author"], 2);
+    assert_eq!(t["activity"][0]["text"], "created this task");
+    assert_eq!(t["activity"][1]["text"], "assigned to Ann");
+    assert_eq!(t["activity"][1]["target"], 1);
+
+    // changed field by field: Ann's rename at the same time stays
+    a.change(|d| {
+        let t = d["tasks"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|t| t["id"] == tid)
+            .unwrap();
+        t["name"] = json!("Write the release notes");
+    });
+    b.wait("Ann's rename at B", |d| {
+        d["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "Write the release notes")
+    });
+    let (err, out) = mcp_tool(
+        port,
+        &write_key,
+        "update_task",
+        json!({
+            "task_id": tid, "status": "Done", "check": [0], "add_checklist": ["publish"]
+        }),
+    );
+    assert!(!err, "{out}");
+    a.wait("done at A", |d| {
+        task(d).is_some_and(|t| t["status"] == "done")
+    });
+    let t = task(&a.data).unwrap();
+    assert_eq!(t["name"], "Write the release notes", "Ann's rename stays");
+    assert!(t["done_at"].is_i64() && t["closed_at"].is_i64());
+    assert_eq!(t["checklist"][0]["done"], true);
+    assert_eq!(t["checklist"][2]["text"], "publish");
+    assert!(t["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l["text"] == "changed status from TO DO to DONE"));
+    let (err, why) = mcp_tool(
+        port,
+        &write_key,
+        "update_task",
+        json!({"task_id": tid, "status": "nope"}),
+    );
+    assert!(
+        err && why.as_str().unwrap().contains("to do, doing, done"),
+        "{why}"
+    );
+
+    // a comment and a message, as Bo's
+    let (err, _) = mcp_tool(
+        port,
+        &write_key,
+        "add_comment",
+        json!({"task_id": tid, "text": "Ready for @Ann"}),
+    );
+    assert!(!err);
+    a.wait("the comment at A", |d| {
+        task(d).is_some_and(|t| {
+            t["activity"].as_array().unwrap().iter().any(|l| {
+                l["comment"] == true && l["text"] == "Ready for @Ann" && l["mentions"] == json!([1])
+            })
+        })
+    });
+    let (err, sent) = mcp_tool(
+        port,
+        &write_key,
+        "send_message",
+        json!({"channel_id": 10, "text": "Notes are up"}),
+    );
+    assert!(!err, "{sent}");
+    a.wait("the message at A", |d| {
+        message_with(d, "Notes are up").is_some()
+    });
+    assert_eq!(message_with(&a.data, "Notes are up").unwrap()["author"], 2);
+    let (err, _) = mcp_tool(
+        port,
+        &write_key,
+        "send_message",
+        json!({"channel_id": 10, "text": "in thread", "thread_id": 11}),
+    );
+    assert!(!err);
+    a.wait("the reply at A", |d| {
+        d["channels"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| {
+                m["id"] == 11
+                    && m["replies"]
+                        .as_array()
+                        .is_some_and(|r| r.iter().any(|r| r["text"] == "in thread"))
+            })
+    });
+    let (err, _) = mcp_tool(
+        port,
+        &write_key,
+        "send_message",
+        json!({"channel_id": 20, "text": "sneak"}),
+    );
+    assert!(err, "not in a channel Bo isn't in");
+
+    // a doc, changed later with its text before kept as a version
+    let (err, doc) = mcp_tool(
+        port,
+        &write_key,
+        "create_doc",
+        json!({"title": "Release", "body": "v1 notes"}),
+    );
+    assert!(!err, "{doc}");
+    let did = doc["doc_id"].as_u64().unwrap();
+    let (err, _) = mcp_tool(
+        port,
+        &write_key,
+        "update_doc",
+        json!({"doc_id": did, "append": "more"}),
+    );
+    assert!(!err);
+    a.wait("the doc at A", |d| {
+        d["docs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["id"] == did && x["body"] == "v1 notes\n\nmore")
+    });
+    let d = a.data["docs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == did)
+        .unwrap()
+        .clone();
+    assert_eq!(d["owner"], 2);
+    let versions: Vec<&str> = d["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["body"].as_str().unwrap())
+        .collect();
+    assert!(
+        versions.contains(&"v1 notes") && versions.contains(&"v1 notes\n\nmore"),
+        "{versions:?}"
+    );
+
+    // a whiteboard with a small flow on it, then a note added
+    let (err, wb) = mcp_tool(
+        port,
+        &write_key,
+        "create_whiteboard",
+        json!({
+            "name": "Release flow",
+            "shapes": [{"key": "s", "text": "Write"}, {"key": "e", "kind": "diamond", "text": "Approved?"}],
+            "lines": [{"from": "s", "to": "e", "text": "then"}]
+        }),
+    );
+    assert!(!err, "{wb}");
+    let bid = wb["whiteboard_id"].as_u64().unwrap();
+    let (err, _) = mcp_tool(
+        port,
+        &write_key,
+        "add_to_whiteboard",
+        json!({"whiteboard_id": bid, "notes": [{"text": "ask Ann", "color": "blue"}]}),
+    );
+    assert!(!err);
+    a.wait("the whiteboard at A", |d| {
+        d["extra"]["whiteboards"].as_array().is_some_and(|w| {
+            w.iter()
+                .any(|b| b["id"] == bid && b["notes"].as_array().is_some_and(|n| n.len() == 1))
+        })
+    });
+    let board = a.data["extra"]["whiteboards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == bid)
+        .unwrap()
+        .clone();
+    assert_eq!(board["shapes"].as_array().unwrap().len(), 2);
+    assert_eq!(board["lines"][0]["from"], board["shapes"][0]["id"]);
+    assert_eq!(board["lines"][0]["to"], board["shapes"][1]["id"]);
+    assert_eq!(board["owner"], 2);
+    let (_, seen) = mcp_tool(
+        port,
+        &read_key,
+        "get_whiteboard",
+        json!({"whiteboard_id": bid}),
+    );
+    assert_eq!(seen["notes"][0]["text"], "ask Ann");
+    let sid = board["shapes"][0]["id"].as_u64().unwrap();
+    let (err, _) = mcp_tool(
+        port,
+        &write_key,
+        "update_whiteboard_item",
+        json!({"whiteboard_id": bid, "item_id": sid, "text": "Write notes", "x": 500}),
+    );
+    assert!(!err);
+    a.wait("the shape changed at A", |d| {
+        d["extra"]["whiteboards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| {
+                b["id"] == bid
+                    && b["shapes"][0]["text"] == "Write notes"
+                    && b["shapes"][0]["pos"][0] == 500.0
+            })
+    });
+
+    // a space Bo may only look at stays as it is
+    let (err, why) = mcp_tool(
+        port,
+        &write_key,
+        "create_task",
+        json!({"list_id": 41, "name": "sneak"}),
+    );
+    assert!(err && why.as_str().unwrap().contains("only look"), "{why}");
+
+    // keys end: removed by Bo, or with Bo's access
+    b.client.send(Msg::McpKeyRemove { id: write_id });
+    b.until("one key left", |b| {
+        b.mcp.as_ref().is_some_and(|m| m.0.len() == 1)
+    });
+    assert_eq!(
+        mcp_call(port, Some(&write_key), "tools/list", json!({})).0,
+        401
+    );
+    assert_eq!(
+        mcp_call(port, Some(&read_key), "tools/list", json!({})).0,
+        200
+    );
+    a.client.send(Msg::Revoke { member: 2 });
+    wait_until(Duration::from_secs(10), Duration::from_millis(30), || {
+        mcp_call(port, Some(&read_key), "tools/list", json!({})).0 == 401
+    });
+    assert_eq!(
+        mcp_call(port, Some(&read_key), "tools/list", json!({})).0,
+        401
+    );
+    server.stop();
 }

@@ -112,6 +112,11 @@ pub enum Event {
         hooks: Vec<HookInfo>,
         commands: Vec<CommandInfo>,
     },
+    /// My MCP keys, and the secret of one just made (`Msg::McpKeyList`).
+    McpKeys {
+        keys: Vec<McpKeyInfo>,
+        token: Option<String>,
+    },
     /// The server can ask an AI, with this model (`Msg::AiReady`).
     AiReady(String),
     /// The AI was turned off (`Msg::AiOff`).
@@ -926,6 +931,7 @@ fn on_server_msg(
         Some(Msg::IntegrationList { hooks, commands }) => {
             emit(Event::Integrations { hooks, commands })
         }
+        Some(Msg::McpKeyList { keys, token }) => emit(Event::McpKeys { keys, token }),
         Some(Msg::AiReady { model }) => emit(Event::AiReady(model)),
         Some(Msg::AiOff) => emit(Event::AiOff),
         Some(Msg::AiKey { hint }) => emit(Event::AiKey(hint)),

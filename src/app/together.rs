@@ -204,6 +204,12 @@ pub struct SyncRt {
     pub(super) open_local: Option<String>,
     /// The server's webhooks (owners and admins) and slash commands.
     pub(super) integrations: Option<(Vec<wb_net::HookInfo>, Vec<wb_net::CommandInfo>)>,
+    /// My MCP keys (None until the server answered; older servers don't).
+    pub(super) mcp_keys: Option<Vec<wb_net::McpKeyInfo>>,
+    /// The secret of the key just made, shown until Done (mcp_keys.rs).
+    pub(super) mcp_secret: Option<String>,
+    /// What is typed for a new MCP key.
+    pub(super) mcp_form: super::mcp_keys::McpForm,
     /// My scheduled messages the server keeps (None until it answered).
     pub(super) scheduled: Option<Vec<wb_net::ScheduledMsg>>,
     /// The owner's view of the server's backups (None until asked for).

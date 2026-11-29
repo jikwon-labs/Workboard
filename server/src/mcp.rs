@@ -358,8 +358,11 @@ pub fn tool_list(write: bool) -> Vec<Value> {
         |what: &str| json!({"type": "array", "items": {"type": "string"}, "description": what});
     let mut v = vec![
         tool("get_workspace", "The workspace at a glance: you (the key's person), people, spaces with their folders, lists and statuses, conversations and whiteboards, with their ids. Call it first.", json!({}), &[], true),
-        tool("search", "Find tasks, docs, chat messages and whiteboards by words (any language). Best matches first.", json!({
+        tool("search", "Find tasks, docs, chat messages and whiteboards by words (any language). Best matches first: a title (task name, doc title, whiteboard name) that matches comes before text that does.", json!({
             "query": text("Words to look for"),
+            "kinds": json!({"type": "array", "items": {"type": "string", "enum": SEARCH_KINDS}, "description": "Only these kinds of results (default all)"}),
+            "channel_id": id("Only messages in this conversation"),
+            "space_id": id("Only tasks and docs in this space"),
             "limit": id("At most this many results (default 20, at most 50)"),
         }), &["query"], true),
         tool("list_tasks", "Tasks, filtered. With no filter: the open tasks of the whole workspace. Use assignee \"me\" for the key person's own work.", json!({
@@ -1002,9 +1005,64 @@ fn match_score(words: &[String], query: &str, title: &str, body: &str) -> usize 
     in_title * 10 + in_body + bonus
 }
 
+/// What `search` finds.
+const SEARCH_KINDS: [&str; 4] = ["task", "doc", "message", "whiteboard"];
+
+/// The kinds `search` is asked for (all when none are given). A channel
+/// holds only messages, a space only tasks and docs.
+fn search_kinds(args: &Value) -> Result<Vec<&'static str>, String> {
+    let asked: Vec<String> = match args.get("kinds") {
+        None | Some(Value::Null) => vec![],
+        Some(Value::String(k)) => vec![k.clone()],
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|k| k.as_str().map(|s| s.to_string()))
+            .collect::<Option<_>>()
+            .ok_or("kinds is a list of words: task, doc, message, whiteboard.")?,
+        Some(_) => return Err("kinds is a list of words: task, doc, message, whiteboard.".into()),
+    };
+    let mut kinds: Vec<&'static str> = vec![];
+    for k in &asked {
+        let k = k.trim().to_lowercase();
+        let k = k.strip_suffix('s').unwrap_or(&k);
+        let found = SEARCH_KINDS
+            .iter()
+            .find(|x| **x == k)
+            .ok_or_else(|| format!("{} isn't a kind: use task, doc, message or whiteboard.", k))?;
+        if !kinds.contains(found) {
+            kinds.push(found);
+        }
+    }
+    if kinds.is_empty() {
+        kinds = SEARCH_KINDS.to_vec();
+    }
+    if arg_u64(args, "channel_id").is_some() {
+        kinds.retain(|k| *k == "message");
+    }
+    if arg_u64(args, "space_id").is_some() {
+        kinds.retain(|k| *k == "task" || *k == "doc");
+    }
+    if kinds.is_empty() {
+        return Err("A channel holds only messages, and a space only tasks and docs.".into());
+    }
+    Ok(kinds)
+}
+
 fn search(v: &View, args: &Value) -> Result<Value, String> {
     let q = need_text(args, "query", 1_000)?;
     let limit = arg_u64(args, "limit").unwrap_or(20).clamp(1, 50) as usize;
+    let kinds = search_kinds(args)?;
+    let channel = arg_u64(args, "channel_id");
+    let space = arg_u64(args, "space_id");
+    if let Some(c) = channel {
+        v.channel(c)?;
+    }
+    let in_space = |list: u64| {
+        space.is_none_or(|s| {
+            v.space_of_list(list)
+                .is_some_and(|(x, _, _)| u64_field(x, "id") == Some(s))
+        })
+    };
     let mut words = crate::ai::terms(&q);
     if words.is_empty() {
         words = vec![q.to_lowercase()];
@@ -1019,7 +1077,11 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
         }
     };
     let score = |title: &str, body: &str| match_score(&words, &query, &found_by(&[title]), body);
-    for t in v.tasks() {
+    for t in v
+        .tasks()
+        .filter(|_| kinds.contains(&"task"))
+        .filter(|t| in_space(u64_field(t, "list_id").unwrap_or(0)))
+    {
         let comments: Vec<String> = array_at(t, "activity")
             .iter()
             .filter(|a| a["comment"] == true)
@@ -1049,7 +1111,9 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
     }
     for d in array_at(&v.copy, "docs")
         .iter()
+        .filter(|_| kinds.contains(&"doc"))
         .filter(|d| d["archived"] != true)
+        .filter(|d| space.is_none_or(|s| u64_field(d, "space") == Some(s)))
     {
         let title = text_field(d, "title");
         let body = text_field(d, "body");
@@ -1060,7 +1124,11 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
             json!({"kind": "doc", "id": u64_field(d, "id"), "title": title}),
         );
     }
-    for c in array_at(&v.copy, "channels") {
+    for c in array_at(&v.copy, "channels")
+        .iter()
+        .filter(|_| kinds.contains(&"message"))
+        .filter(|c| channel.is_none_or(|x| u64_field(c, "id") == Some(x)))
+    {
         let ch = u64_field(c, "id").unwrap_or(0);
         let title = v.channel_title(c);
         // a channel's name helps its messages that match (less than an
@@ -1101,7 +1169,10 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
             }
         }
     }
-    for b in array_at(&v.copy, "extra.whiteboards") {
+    for b in array_at(&v.copy, "extra.whiteboards")
+        .iter()
+        .filter(|_| kinds.contains(&"whiteboard"))
+    {
         let name = text_field(b, "name");
         let mut texts = vec![name.clone()];
         for k in ["notes", "shapes", "lines"] {
@@ -2505,6 +2576,64 @@ mod tests {
         assert_eq!(&ids[..4], &[50, 31, 40, 103]);
         assert_eq!(kinds_of(&r)[3..7], ["message"; 4]);
         assert_eq!(ids[7], 30);
+    }
+
+    #[test]
+    fn search_keeps_to_the_kinds_channel_and_space_asked_for() {
+        let mut d = team();
+        dm(&mut d).push(msg(100, 2, 9_000, "plan for launch"));
+        d["channels"][0]["messages"] = json!([msg(101, 2, 9_001, "launch plan")]);
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 30, "list_id": 11, "name": "Launch plan", "status": "to do"}),
+        );
+        push(
+            &mut d,
+            "docs",
+            json!({"id": 40, "title": "Launch", "body": "", "space": 10}),
+        );
+        push(
+            &mut d,
+            "docs",
+            json!({"id": 41, "title": "Launch notes", "body": ""}),
+        );
+        push(
+            &mut d,
+            "extra.whiteboards",
+            json!({"id": 50, "name": "Launch"}),
+        );
+        let v = view_of(d, 1);
+        let s = |a: Value| search(&v, &a).unwrap();
+        assert_eq!(
+            kinds_of(&s(json!({"query": "launch", "kinds": ["task"]}))),
+            ["task"]
+        );
+        let docs_boards = s(json!({"query": "launch", "kinds": ["doc", "whiteboards"]}));
+        assert_eq!(docs_boards["found"], 3);
+        assert!(!kinds_of(&docs_boards).contains(&"message".to_string()));
+        let general = s(json!({"query": "launch", "channel_id": 20}));
+        assert_eq!(general["found"], 1);
+        assert_eq!(general["results"][0]["id"], 101);
+        let space = s(json!({"query": "launch", "space_id": 10}));
+        let ids: Vec<u64> = space["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ids, [40, 30]);
+        assert!(search(&v, &json!({"query": "x", "kinds": ["people"]})).is_err());
+        assert!(search(
+            &v,
+            &json!({"query": "x", "kinds": ["doc"], "channel_id": 20})
+        )
+        .is_err());
+        assert!(search(&v, &json!({"query": "x", "channel_id": 999})).is_err());
+        let list = tool_list(false);
+        let schema = &list.iter().find(|t| t["name"] == "search").unwrap()["inputSchema"];
+        assert!(schema["properties"]["kinds"].is_object());
+        assert!(schema["properties"]["space_id"].is_object());
     }
 
     #[test]

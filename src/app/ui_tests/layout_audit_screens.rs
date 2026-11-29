@@ -1414,6 +1414,20 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
             channel: general(a),
             form: Default::default(),
         }),
+        ("integrations picker", |a| {
+            on_server(a);
+            Modal::Integrations {
+                channel: general(a),
+                form: Box::new(crate::app::integrations::IntegrationForm {
+                    pick: true,
+                    ..Default::default()
+                }),
+            }
+        }),
+        ("add apps", |a| {
+            on_server(a);
+            Modal::AddApps
+        }),
         ("new goal", |a| {
             a.open_new_goal(None);
             a.modal.take().unwrap()

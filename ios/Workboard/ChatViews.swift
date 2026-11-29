@@ -3,7 +3,8 @@ import SwiftUI
 import WorkboardKit
 
 /// Chat: unread conversations first, then channels and direct messages,
-/// each in a card. The "+" starts a direct message.
+/// each in a card, then Apps on a team server (AppsViews.swift). The "+"
+/// starts a direct message.
 struct ChatListView: View {
     @Environment(SyncClient.self) private var client
     @Environment(Notifier.self) private var notifier
@@ -11,6 +12,7 @@ struct ChatListView: View {
     @State private var newDM = false
     @State private var showDrafts = false
     @State private var showScheduled = false
+    @State private var addApps = false
 
     var body: some View {
         let me = client.me ?? 0
@@ -43,6 +45,9 @@ struct ChatListView: View {
             section("Unread", unread)
             section("Channels", channels)
             section("Direct messages", dms)
+            if client.settings.meFromServer {
+                appsSection
+            }
         }
         .calmList()
         .calmBar(String(localized: "Chat"))
@@ -67,6 +72,25 @@ struct ChatListView: View {
         .sheet(isPresented: $newDM) { NewDMSheet() }
         .sheet(isPresented: $showDrafts) { DraftsSheet() }
         .sheet(isPresented: $showScheduled) { ScheduledSheet() }
+        .sheet(isPresented: $addApps) { AddAppsSheet() }
+    }
+
+    /// Webhooks, slash commands and my MCP keys, with Add apps on its heading.
+    var appsSection: some View {
+        Section {
+            ForEach(client.sideApps) { app in
+                NavigationLink { AppDestination(kind: app.kind, channel: app.channel) } label: { AppRow(app: app) }
+                    .accessibilityIdentifier("app-\(app.name)")
+            }
+        } header: {
+            HStack {
+                CalmHeader("Apps")
+                Spacer()
+                Button { addApps = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Add apps")
+                    .accessibilityIdentifier("addAppsButton")
+            }
+        }
     }
 
     @ViewBuilder
@@ -1821,10 +1845,13 @@ struct WorkflowsView: View {
     }
 }
 
-/// A channel's webhooks and the workspace's slash commands (owners and admins).
+/// A channel's webhooks and the workspace's slash commands (owners and
+/// admins; others read what the commands do). From Apps it has a channel
+/// picker, as no channel was chosen first.
 struct IntegrationsView: View {
     @Environment(SyncClient.self) private var client
-    let channelId: UInt64
+    @State private var channelId: UInt64
+    var pickChannel = false
     @State private var inName = ""
     @State private var outName = ""
     @State private var outURL = ""
@@ -1833,8 +1860,50 @@ struct IntegrationsView: View {
     @State private var cmdURL = ""
     @State private var cmdAbout = ""
 
+    init(channelId: UInt64, pickChannel: Bool = false) {
+        _channelId = State(initialValue: channelId)
+        self.pickChannel = pickChannel
+    }
+
     var body: some View {
+        Group {
+            if client.myRole?.manages ?? false {
+                manage
+            } else {
+                readOnly
+            }
+        }
+        .navigationTitle("Integrations")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { client.askIntegrations() }
+    }
+
+    /// For members: who sets these up, and what the commands do.
+    var readOnly: some View {
         Form {
+            Section {
+                ForEach(client.commands) { c in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("/" + c.name).font(.subheadline.weight(.semibold).monospaced())
+                        if !c.description.isEmpty { Text(c.description).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            } header: { Text("Slash commands (whole workspace)") } footer: {
+                Text("Webhooks and slash commands are set up by an owner or admin of a team server.")
+            }
+        }
+    }
+
+    var manage: some View {
+        Form {
+            if pickChannel {
+                Picker("Channel", selection: $channelId) {
+                    ForEach(client.view.visibleChannels(me: client.me ?? 0).filter { $0.kind == .channel }) { c in
+                        Text(verbatim: "#" + c.name).tag(c.id)
+                    }
+                }
+                .accessibilityIdentifier("integrationsChannel")
+            }
             Section {
                 ForEach(client.hooks.filter { $0.channel == channelId && $0.kind == "in" }) { h in
                     VStack(alignment: .leading, spacing: 2) {
@@ -1879,8 +1948,5 @@ struct IntegrationsView: View {
                     .disabled(cmdName.isBlank || cmdURL.isBlank)
             } header: { Text("Slash commands (whole workspace)") }
         }
-        .navigationTitle("Integrations")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { client.askIntegrations() }
     }
 }

@@ -16,6 +16,7 @@ use std::path::PathBuf;
 #[cfg(test)]
 mod account_tests;
 mod ai;
+mod apps;
 mod board;
 mod chat;
 mod chat_gallery;

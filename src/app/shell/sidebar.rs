@@ -1,5 +1,6 @@
 // The Home sidebar: its top row, the fixed rows (Inbox, Replies, My Tasks...),
-// Favorites, Spaces, Channels and Direct Messages, and the Personal List.
+// Favorites, Spaces, Channels, Direct Messages and Apps, and the Personal
+// List.
 
 use super::*;
 
@@ -128,6 +129,8 @@ impl App {
 
                     // Direct Messages
                     self.sidebar_dms(ui, t, filter);
+                    // Apps: webhooks, slash commands, MCP keys
+                    self.sidebar_apps(ui, tc, filter);
                     // room under the last row once the list is taller than
                     // the sidebar, so its end scrolls clear of the edge and
                     // the unread pill; a list that fits gets none, or the

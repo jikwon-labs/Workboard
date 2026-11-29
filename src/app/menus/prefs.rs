@@ -277,6 +277,7 @@ impl App {
             "Favorites",
             "Channels",
             "Direct Messages",
+            "Apps",
         ] {
             let mut on = !self.data.extra.hidden_nav.iter().any(|r| r == label);
             if check(ui, &mut on, tr(label)).changed() {

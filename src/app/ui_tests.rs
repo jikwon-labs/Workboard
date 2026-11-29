@@ -9,6 +9,7 @@ use egui::Pos2;
 use workboard_server::testing::temp_home;
 
 mod ai;
+mod apps;
 mod archived;
 mod audit_sweep;
 mod channel_order;

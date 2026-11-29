@@ -251,6 +251,8 @@ pub(super) enum Modal {
         name: String,
         display: String,
     },
+    /// The sidebar Apps' "+": the kinds of app to connect (apps.rs).
+    AddApps,
 }
 
 pub const ROLES: [(&str, &str); 4] = [
@@ -1545,6 +1547,7 @@ impl App {
             Modal::NewWorkspace { .. } => tr("Create Workspace").into(),
             Modal::Profile { .. } => tr("Edit profile").into(),
             Modal::MemberName { .. } => tr("Change name").into(),
+            Modal::AddApps => tr("Add apps").into(),
             Modal::SetStatus { .. } => tr("Set status").into(),
             Modal::Themes => tr("Themes").into(),
             Modal::Shortcuts => tr("Keyboard shortcuts").into(),
@@ -1801,8 +1804,9 @@ impl App {
             Modal::Scheduled => close = self.scheduled_body(ui),
             Modal::Workflows { form } => close = self.workflows_body(ui, t, form),
             Modal::Integrations { channel, form } => {
-                close = self.integrations_body(ui, t, *channel, form)
+                close = self.integrations_body(ui, t, channel, form)
             }
+            Modal::AddApps => close = self.add_apps_body(ui, t),
             Modal::ScheduleAt { date, time } => close = self.schedule_at_body(ui, t, date, time),
             Modal::Camera { thread } => close = self.camera_body(ui, t, *thread),
             Modal::NewPoll(d) => close = self.new_poll_body(ui, t, d),

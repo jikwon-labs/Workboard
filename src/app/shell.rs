@@ -11,6 +11,7 @@ use egui::{Pos2, Response};
 mod compact;
 mod header;
 mod narrow;
+mod side_apps;
 mod side_channels;
 mod side_tree;
 mod sidebar;

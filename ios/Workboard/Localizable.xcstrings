@@ -9374,6 +9374,136 @@
           }
         }
       }
+    },
+    "Apps": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱"
+          }
+        }
+      }
+    },
+    "Add apps": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱 추가"
+          }
+        }
+      }
+    },
+    "Connect other services and tools to this workspace.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 서비스와 도구를 이 워크스페이스에 연결합니다."
+          }
+        }
+      }
+    },
+    "Incoming webhook": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "받는 웹훅"
+          }
+        }
+      }
+    },
+    "Another service posts messages to a channel": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 서비스가 채널에 메시지를 올립니다"
+          }
+        }
+      }
+    },
+    "Outgoing webhook": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내는 웹훅"
+          }
+        }
+      }
+    },
+    "A channel's messages go to another service": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "채널의 메시지를 다른 서비스로 보냅니다"
+          }
+        }
+      }
+    },
+    "Slash command": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "/ 명령"
+          }
+        }
+      }
+    },
+    "\"/name\" in any message box asks another service": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메시지 칸에 \"/이름\" 을 쓰면 다른 서비스에 요청합니다"
+          }
+        }
+      }
+    },
+    "Claude Code (MCP)": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code (MCP)"
+          }
+        }
+      }
+    },
+    "Let an AI tool use this workspace as you": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 도구가 나 대신 이 워크스페이스를 쓰게 합니다"
+          }
+        }
+      }
+    },
+    "Make a channel first.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 채널을 만드세요."
+          }
+        }
+      }
+    },
+    "Webhooks and slash commands are set up by an owner or admin of a team server.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "웹훅과 / 명령은 팀 서버의 소유자나 관리자가 설정합니다."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

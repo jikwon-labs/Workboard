@@ -10,6 +10,10 @@
 // the channel's incoming webhooks (an address to post to) and outgoing
 // webhooks (an address its messages go to), and the workspace's slash
 // commands.
+//
+// Apps, as Slack's sidebar shows them: the sidebar's Apps section lists the
+// webhooks, slash commands and my MCP keys, and its "+" opens Add apps,
+// which leads to the window each kind is made in.
 
 use super::*;
 use wb_net::{CommandInfo, HookInfo};
@@ -206,20 +210,38 @@ impl App {
         }
     }
 
-    /// The Integrations window for channel `ch`. True when it should close.
+    /// The Integrations window for channel `ch` (with a channel picker over
+    /// it when opened from Apps). True when it should close.
     pub(super) fn integrations_body(
         &mut self,
         ui: &mut Ui,
         t: &Theme,
-        ch: u64,
+        ch: &mut u64,
         form: &mut IntegrationForm,
     ) -> bool {
         if !self.on_server() || !self.i_manage() {
             ui.label(tr(
                 "Webhooks and slash commands are set up by an owner or admin of a team server.",
             ));
+            // what the workspace's commands do, for everyone to read
+            let commands = self.server_commands();
+            if self.on_server() && !commands.is_empty() {
+                ui.add_space(10.0);
+                ui.label(RichText::new(tr("Slash commands (whole workspace)")).strong());
+                for c in &commands {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("/{}", c.name)).strong().monospace());
+                        ui.label(RichText::new(&c.description).small().color(t.text2));
+                    });
+                }
+            }
             return false;
         }
+        if form.pick {
+            self.app_channel_picker(ui, ch);
+            ui.add_space(8.0);
+        }
+        let ch = *ch;
         let (hooks, commands) = self.sync_rt.integrations.clone().unwrap_or_default();
         ui.label(RichText::new(tr("Incoming webhooks")).strong());
         ui.label(
@@ -377,6 +399,9 @@ impl App {
 /// What is typed in the Integrations window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct IntegrationForm {
+    /// Show a channel picker over the window (opened from Apps, where no
+    /// channel was chosen first).
+    pub pick: bool,
     pub in_name: String,
     pub out_name: String,
     pub out_url: String,

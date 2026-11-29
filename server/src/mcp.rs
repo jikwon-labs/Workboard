@@ -501,7 +501,23 @@ struct View<'a> {
 
 use std::collections::HashMap;
 
-impl View<'_> {
+impl<'a> View<'a> {
+    fn new(copy: Cow<'a, Value>, member: u64, manages: bool) -> View<'a> {
+        let names = array_at(&copy, "members")
+            .iter()
+            .filter_map(|m| {
+                let n = wb_sync::json::shown_name(m);
+                Some((u64_field(m, "id")?, n))
+            })
+            .collect();
+        View {
+            member,
+            manages,
+            copy,
+            names,
+        }
+    }
+
     fn name(&self, id: u64) -> String {
         self.names
             .get(&id)
@@ -784,19 +800,7 @@ fn call(hub: &Arc<Hub>, key: &McpKey, name: &str, args: &Value) -> Result<Value,
         Some((v, _)) => Cow::Owned(v),
         None => Cow::Borrowed(&*canon),
     };
-    let names = array_at(&copy, "members")
-        .iter()
-        .filter_map(|m| {
-            let n = wb_sync::json::shown_name(m);
-            Some((u64_field(m, "id")?, n))
-        })
-        .collect();
-    let v = View {
-        member,
-        manages,
-        copy,
-        names,
-    };
+    let v = View::new(copy, member, manages);
     let writes = matches!(
         name,
         "create_task"
@@ -974,6 +978,30 @@ fn snippet(text: &str, words: &[String]) -> String {
     }
 }
 
+/// How well an item matches the words looked for (0: not at all). A word
+/// in its title (a task's or whiteboard's name, a doc's title) counts ten
+/// times one only in its text; a title that is the whole query, or starts
+/// with it, comes before any other. `title` and `body` are lower case.
+fn match_score(words: &[String], query: &str, title: &str, body: &str) -> usize {
+    let in_title = words.iter().filter(|w| title.contains(w.as_str())).count();
+    let in_body = words
+        .iter()
+        .filter(|w| !title.contains(w.as_str()) && body.contains(w.as_str()))
+        .count();
+    if in_title + in_body == 0 {
+        return 0;
+    }
+    let title = title.trim();
+    let bonus = if !query.is_empty() && title == query {
+        100
+    } else if !query.is_empty() && title.starts_with(query) {
+        50
+    } else {
+        0
+    };
+    in_title * 10 + in_body + bonus
+}
+
 fn search(v: &View, args: &Value) -> Result<Value, String> {
     let q = need_text(args, "query", 1_000)?;
     let limit = arg_u64(args, "limit").unwrap_or(20).clamp(1, 50) as usize;
@@ -981,15 +1009,16 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
     if words.is_empty() {
         words = vec![q.to_lowercase()];
     }
+    let query = q.trim().to_lowercase();
     // (score, newest, result)
     let mut found: Vec<(usize, i64, Value)> = vec![];
-    let mut consider = |text: String, at: i64, shown: &str, mut r: Value| {
-        let n = words.iter().filter(|w| text.contains(w.as_str())).count();
-        if n > 0 {
+    let mut consider = |score: usize, at: i64, shown: &str, mut r: Value| {
+        if score > 0 {
             r["snippet"] = json!(snippet(shown, &words));
-            found.push((n, at, r));
+            found.push((score, at, r));
         }
     };
+    let score = |title: &str, body: &str| match_score(&words, &query, &found_by(&[title]), body);
     for t in v.tasks() {
         let comments: Vec<String> = array_at(t, "activity")
             .iter()
@@ -1012,7 +1041,7 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
         let mut r = task_summary(v, t);
         r["kind"] = json!("task");
         consider(
-            found_by(&[&all]),
+            score(&name, &found_by(&[&all])),
             t["updated"].as_i64().unwrap_or(0),
             &all,
             r,
@@ -1025,7 +1054,7 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
         let title = text_field(d, "title");
         let body = text_field(d, "body");
         consider(
-            found_by(&[&title, &body]),
+            score(&title, &found_by(&[&title, &body])),
             d["updated"].as_i64().unwrap_or(0),
             &format!("{}\n{}", title, body),
             json!({"kind": "doc", "id": u64_field(d, "id"), "title": title}),
@@ -1034,6 +1063,13 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
     for c in array_at(&v.copy, "channels") {
         let ch = u64_field(c, "id").unwrap_or(0);
         let title = v.channel_title(c);
+        // a channel's name helps its messages that match (less than an
+        // item's own title); a direct message's "name" is only its people
+        let channel_name = if c["kind"] == "Direct" {
+            String::new()
+        } else {
+            text_field(c, "name").to_lowercase()
+        };
         for m in array_at(c, "messages") {
             if m.get("thread_of").is_some() {
                 continue;
@@ -1043,6 +1079,13 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
                 .chain(array_at(m, "replies").iter().map(|r| (r, Some(top))))
             {
                 let text = text_field(msg, "text");
+                let mut s = match_score(&words, &query, "", &found_by(&[&text]));
+                if s > 0 {
+                    s += 5 * words
+                        .iter()
+                        .filter(|w| channel_name.contains(w.as_str()))
+                        .count();
+                }
                 let mut r = json!({
                     "kind": "message",
                     "id": u64_field(msg, "id"),
@@ -1054,28 +1097,25 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
                 if let Some(t) = thread {
                     r["thread_id"] = json!(t);
                 }
-                consider(
-                    found_by(&[&text]),
-                    msg["ts"].as_i64().unwrap_or(0),
-                    &text,
-                    r,
-                );
+                consider(s, msg["ts"].as_i64().unwrap_or(0), &text, r);
             }
         }
     }
     for b in array_at(&v.copy, "extra.whiteboards") {
-        let mut texts = vec![text_field(b, "name")];
+        let name = text_field(b, "name");
+        let mut texts = vec![name.clone()];
         for k in ["notes", "shapes", "lines"] {
             texts.extend(array_at(b, k).iter().map(|x| text_field(x, "text")));
         }
         let all = texts.join("\n");
         consider(
-            found_by(&[&all]),
+            score(&name, &found_by(&[&all])),
             0,
             &all,
-            json!({"kind": "whiteboard", "id": u64_field(b, "id"), "name": text_field(b, "name")}),
+            json!({"kind": "whiteboard", "id": u64_field(b, "id"), "name": name}),
         );
     }
+    // best first; the newest of equals first
     found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
     let total = found.len();
     let results: Vec<Value> = found.into_iter().take(limit).map(|f| f.2).collect();
@@ -2378,6 +2418,93 @@ mod tests {
         assert_eq!(priority_of(&json!("High")), Ok(2));
         assert_eq!(priority_of(&json!(4)), Ok(4));
         assert!(priority_of(&json!("asap")).is_err());
+    }
+
+    /// A small workspace: me (1) and Mina (2), a space with a list, a
+    /// channel and a direct message.
+    fn team() -> Value {
+        json!({
+            "workspace": "T",
+            "members": [{"id": 1, "name": "Me"}, {"id": 2, "name": "Mina"}],
+            "spaces": [{"id": 10, "name": "Work", "lists": [{"id": 11, "name": "Todo"}], "folders": [],
+                "statuses": [{"name": "to do", "kind": "Open"}, {"name": "complete", "kind": "Closed"}]}],
+            "tasks": [],
+            "docs": [],
+            "channels": [
+                {"id": 20, "name": "general", "kind": "Channel", "members": [], "messages": []},
+                {"id": 21, "name": "", "kind": "Direct", "members": [1, 2], "messages": []},
+            ],
+            "extra": {"whiteboards": []},
+        })
+    }
+
+    fn view_of(data: Value, member: u64) -> View<'static> {
+        View::new(Cow::Owned(data), member, false)
+    }
+
+    fn push(data: &mut Value, path: &str, item: Value) {
+        wb_sync::json::array_at_mut(data, path).unwrap().push(item);
+    }
+
+    /// The direct message's messages.
+    fn dm(data: &mut Value) -> &mut Vec<Value> {
+        data["channels"][1]["messages"].as_array_mut().unwrap()
+    }
+
+    fn msg(id: u64, author: u64, ts: i64, text: &str) -> Value {
+        json!({"id": id, "author": author, "ts": ts, "text": text})
+    }
+
+    fn kinds_of(r: &Value) -> Vec<String> {
+        r["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["kind"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn title_matches_come_before_newer_text_matches() {
+        let mut d = team();
+        // newest first: messages, then a task mentioning it, then the titles
+        for i in 0..4 {
+            dm(&mut d).push(msg(100 + i, 2, 9_000 + i as i64, "학생 테이블 얘기"));
+        }
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 30, "list_id": 11, "name": "Resume", "status": "to do",
+            "description": "학생 저거 좀", "updated": 8_000}),
+        );
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 31, "list_id": 11, "name": "학생 ERD", "status": "to do", "updated": 10}),
+        );
+        push(
+            &mut d,
+            "docs",
+            json!({"id": 40, "title": "첫 DB 설계 연습 — 학생 표 하나 만들기", "body": "...", "updated": 5}),
+        );
+        push(
+            &mut d,
+            "extra.whiteboards",
+            json!({"id": 50, "name": "학생", "notes": [], "shapes": []}),
+        );
+        let v = view_of(d, 1);
+        let r = search(&v, &json!({"query": "학생"})).unwrap();
+        let ids: Vec<u64> = r["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["id"].as_u64().unwrap())
+            .collect();
+        // the name that is the query, then one starting with it, then a title
+        // holding it, and only then text, newest first
+        assert_eq!(&ids[..4], &[50, 31, 40, 103]);
+        assert_eq!(kinds_of(&r)[3..7], ["message"; 4]);
+        assert_eq!(ids[7], 30);
     }
 
     #[test]

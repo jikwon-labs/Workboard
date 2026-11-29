@@ -43,9 +43,9 @@ public enum DocVersions {
     }
 
     static func newestRaw(_ doc: JSON) -> [JSON] {
-        (doc["versions"]?.array ?? []).sorted {
-            (($0["at"]?.int ?? 0), ($0["id"]?.uint ?? 0)) > (($1["at"]?.int ?? 0), ($1["id"]?.uint ?? 0))
-        }
+        // (a named key: as one expression Swift 6.1 gave up type-checking it)
+        func key(_ v: JSON) -> (Int64, UInt64) { (v["at"]?.int ?? 0, v["id"]?.uint ?? 0) }
+        return (doc["versions"]?.array ?? []).sorted { key($0) > key($1) }
     }
 
     /// Drop versions past `kept` and older than `days` before `now`, keeping the newest.

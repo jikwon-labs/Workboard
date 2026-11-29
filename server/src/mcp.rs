@@ -381,7 +381,7 @@ pub fn tool_list(write: bool) -> Vec<Value> {
         tool("list_docs", "Docs (and their sub pages), newest change first.", json!({
             "space_id": id("Only docs in this space"),
         }), &[], true),
-        tool("get_doc", "One doc: its title and whole text (Markdown-like), where it is and its sub pages.", json!({
+        tool("get_doc", "One doc: its title and whole text (Markdown-like), where it is and its sub pages. A link to a task reads [task:<id> Its name]; get_task takes that id.", json!({
             "doc_id": id("The doc"),
         }), &["doc_id"], true),
         tool("read_messages", "A conversation's messages, oldest first (the newest ones unless before_id is given), or one thread with its replies.", json!({
@@ -1115,7 +1115,7 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
         .filter(|d| d["archived"] != true)
         .filter(|d| space.is_none_or(|s| u64_field(d, "space") == Some(s)))
     {
-        let title = text_field(d, "title");
+        let title = clean_title(&text_field(d, "title"));
         let body = text_field(d, "body");
         consider(
             score(&title, &found_by(&[&title, &body])),
@@ -1359,7 +1359,7 @@ fn list_docs(v: &View, args: &Value) -> Result<Value, String> {
     Ok(json!({"docs": docs.iter().map(|d| {
         let mut o = json!({
             "id": u64_field(d, "id"),
-            "title": text_field(d, "title"),
+            "title": clean_title(&text_field(d, "title")),
             "updated": when(d["updated"].as_i64().unwrap_or(0)),
         });
         if let Some(s) = u64_field(d, "space") {
@@ -1377,8 +1377,8 @@ fn get_doc(v: &View, args: &Value) -> Result<Value, String> {
     let d = v.doc(id)?;
     let mut o = json!({
         "id": id,
-        "title": text_field(d, "title"),
-        "body": text_field(d, "body"),
+        "title": clean_title(&text_field(d, "title")),
+        "body": name_task_links(v, &text_field(d, "body")),
         "owner": v.name(u64_field(d, "owner").unwrap_or(0)),
         "updated": when(d["updated"].as_i64().unwrap_or(0)),
         "you_may_edit": v.may_edit_doc(d),
@@ -1392,12 +1392,91 @@ fn get_doc(v: &View, args: &Value) -> Result<Value, String> {
     let subs: Vec<Value> = array_at(&v.copy, "docs")
         .iter()
         .filter(|x| u64_field(x, "parent") == Some(id) && x["archived"] != true)
-        .map(|x| json!({"id": u64_field(x, "id"), "title": text_field(x, "title")}))
+        .map(|x| json!({"id": u64_field(x, "id"), "title": clean_title(&text_field(x, "title"))}))
         .collect();
     if !subs.is_empty() {
         o["sub_pages"] = json!(subs);
     }
     Ok(o)
+}
+
+/// A doc's title without the Markdown heading marks it was sometimes
+/// written with ("# Plan" is "Plan"); one that is nothing but marks stays.
+fn clean_title(t: &str) -> String {
+    let c = t.trim().trim_start_matches('#').trim();
+    if c.is_empty() {
+        t.trim().to_string()
+    } else {
+        c.to_string()
+    }
+}
+
+/// The task links in a doc's text (`[task:<id>]`, as the app's doc page
+/// writes them) with the name of each task the person can see after its id
+/// (`[task:<id> Name]`), so an AI knows what they point at and can still
+/// get_task them. Links to tasks they can't see stay as they are.
+fn name_task_links(v: &View, body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(i) = rest.find("[task:") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 6..];
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let named = (digits > 0 && after[digits..].starts_with(']'))
+            .then(|| after[..digits].parse::<u64>().ok())
+            .flatten()
+            .and_then(|id| v.task(id).ok().map(|t| (id, text_field(t, "name"))));
+        match named {
+            Some((id, name)) => {
+                let name: String = name
+                    .chars()
+                    .map(|c| match c {
+                        '[' => '(',
+                        ']' => ')',
+                        c if c.is_control() => ' ',
+                        c => c,
+                    })
+                    .collect();
+                out.push_str(&format!("[task:{} {}]", id, name.trim()));
+                rest = &after[digits + 1..];
+            }
+            None => {
+                out.push_str("[task:");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A doc's text as the app keeps it: task links an AI wrote back with
+/// their names (`[task:<id> Name]`, as get_doc shows them) are only the id
+/// again, which is what the app's doc page reads.
+fn unname_task_links(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(i) = rest.find("[task:") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 6..];
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let close = after[digits..]
+            .find([']', '\n'])
+            .filter(|_| digits > 0 && after[digits..].starts_with(' '))
+            .filter(|j| after[digits + j..].starts_with(']'));
+        match close {
+            Some(j) => {
+                out.push_str(&format!("[task:{}]", &after[..digits]));
+                rest = &after[digits + j + 1..];
+            }
+            None => {
+                out.push_str("[task:");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn message_json(v: &View, m: &Value) -> Value {
@@ -1970,8 +2049,11 @@ fn doc_version(by: u64, title: &str, body: &str) -> Value {
 }
 
 fn create_doc(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
-    let title = need_text(args, "title", 500)?;
-    let body = arg_text(args, "body").unwrap_or_default();
+    let title = clean_title(&need_text(args, "title", 500)?);
+    if title.starts_with('#') {
+        return Err("title is needed.".into());
+    }
+    let body = unname_task_links(&arg_text(args, "body").unwrap_or_default());
     if body.chars().count() > MAX_DOC {
         return Err(format!("A doc's text is at most {} characters.", MAX_DOC));
     }
@@ -2028,16 +2110,19 @@ fn update_doc(hub: &Arc<Hub>, v: &View, args: &Value) -> Result<Value, String> {
     let mut title = old_title.clone();
     let mut body = old_body.clone();
     if let Some(t) = arg_text(args, "title") {
-        let t = t.trim().to_string();
-        if t.is_empty() || t.chars().count() > 500 {
+        let t = clean_title(&t);
+        if t.is_empty() || t.starts_with('#') || t.chars().count() > 500 {
             return Err("A doc's title can't be empty (or longer than 500 characters).".into());
         }
         title = t;
     }
     if let Some(b) = arg_text(args, "body") {
-        body = b;
+        body = unname_task_links(&b);
     }
-    if let Some(a) = arg_text(args, "append").filter(|a| !a.trim().is_empty()) {
+    if let Some(a) = arg_text(args, "append")
+        .filter(|a| !a.trim().is_empty())
+        .map(|a| unname_task_links(&a))
+    {
         if !body.is_empty() && !body.ends_with('\n') {
             body.push('\n');
         }
@@ -2634,6 +2719,64 @@ mod tests {
         let schema = &list.iter().find(|t| t["name"] == "search").unwrap()["inputSchema"];
         assert!(schema["properties"]["kinds"].is_object());
         assert!(schema["properties"]["space_id"].is_object());
+    }
+
+    #[test]
+    fn doc_titles_lose_heading_marks_and_task_links_get_names() {
+        let mut d = team();
+        // Mina's Personal space, which I can't see
+        push(
+            &mut d,
+            "spaces",
+            json!({"id": 12, "name": "Mina's", "private_owner": 2,
+            "lists": [{"id": 13, "name": "Hers"}], "folders": []}),
+        );
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 30, "list_id": 11, "name": "Write the [draft]", "status": "to do"}),
+        );
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 31, "list_id": 13, "name": "Secret", "status": "to do"}),
+        );
+        push(
+            &mut d,
+            "docs",
+            json!({"id": 40, "title": "# Interview questions", "updated": 1,
+            "body": "See [task:30] and [task:31], [task:999], [task:abc] and [task:30"}),
+        );
+        push(
+            &mut d,
+            "docs",
+            json!({"id": 41, "title": "## Sub", "parent": 40, "body": ""}),
+        );
+        let copy = crate::canon::copy_for(&d, 1, false).unwrap().0;
+        let v = view_of(copy, 1);
+        let doc = get_doc(&v, &json!({"doc_id": 40})).unwrap();
+        assert_eq!(doc["title"], "Interview questions");
+        assert_eq!(
+            doc["body"],
+            "See [task:30 Write the (draft)] and [task:31], [task:999], [task:abc] and [task:30"
+        );
+        assert_eq!(doc["sub_pages"][0]["title"], "Sub");
+        let docs = list_docs(&v, &json!({})).unwrap();
+        assert!(docs["docs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|x| !x["title"].as_str().unwrap().starts_with('#')));
+        assert_eq!(clean_title("#"), "#");
+        // what an AI writes back is what the app reads
+        assert_eq!(
+            unname_task_links("a [task:30 Write the (draft)] b [task:31] [task: x] [task:7 y\n]"),
+            "a [task:30] b [task:31] [task: x] [task:7 y\n]"
+        );
+        assert_eq!(
+            unname_task_links(&name_task_links(&v, "[task:30]")),
+            "[task:30]"
+        );
     }
 
     #[test]

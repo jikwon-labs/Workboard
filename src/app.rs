@@ -1327,6 +1327,8 @@ impl App {
                 Some("whiteboards") => Section::Whiteboards,
                 Some("meetings") => Section::Meetings,
                 Some("posts") => Section::Posts,
+                Some("artifacts") => Section::Artifacts,
+                Some("skills") => Section::Skills,
                 _ => Section::Home,
             },
             recent: vec![],
@@ -3148,7 +3150,12 @@ impl App {
                 }
                 let page = egui::Frame::new().fill(t.bg);
                 match self.section {
-                    Section::Home | Section::Chat | Section::Posts | Section::Meetings
+                    Section::Home
+                    | Section::Chat
+                    | Section::Posts
+                    | Section::Meetings
+                    | Section::Artifacts
+                    | Section::Skills
                         if self.page_covered() =>
                     {
                         // a compact window's home screen fills it: no page
@@ -3219,6 +3226,18 @@ impl App {
                         egui::CentralPanel::default()
                             .frame(page)
                             .show_inside(ui, |ui| fade_in(ui, key, |ui| self.posts_page(ui)));
+                    }
+                    Section::Artifacts => {
+                        self.sidebar(ui);
+                        egui::CentralPanel::default()
+                            .frame(page)
+                            .show_inside(ui, |ui| fade_in(ui, key, |ui| self.artifacts_page(ui)));
+                    }
+                    Section::Skills => {
+                        self.sidebar(ui);
+                        egui::CentralPanel::default()
+                            .frame(page)
+                            .show_inside(ui, |ui| fade_in(ui, key, |ui| self.skills_page(ui)));
                     }
                     Section::Meetings => {
                         self.sidebar(ui);

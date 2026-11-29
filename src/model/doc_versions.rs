@@ -215,6 +215,7 @@ mod tests {
             wiki: None,
             views: vec![],
             versions: vec![],
+            ai: String::new(),
         });
         (d, id)
     }

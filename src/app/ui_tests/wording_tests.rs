@@ -101,23 +101,15 @@ fn a_new_workspace_leaves_out_online_only_tools_but_saved_ones_keep_theirs() {
     };
     let d = Data::blank("Mine", owner.clone());
     assert_eq!(d.extra.pinned_tools, ["create_task"]);
-    assert!(d.extra.hidden_nav.iter().any(|x| x == "Skills"));
-    assert!(d.extra.hidden_nav.iter().any(|x| x == "Artifacts"));
+    // Skills and Artifacts work with the AI: they are in the sidebar
+    assert!(d.extra.hidden_nav.is_empty());
     let mut h = Ui1::with_data(d.clone());
     h.settle();
-    assert!(
-        !h.has("Skills") && !h.has("Artifacts"),
-        "not in the sidebar"
-    );
+    assert!(h.has("Skills") && h.has("Artifacts"), "in the sidebar");
     assert!(
         !h.has("Record a Clip") && !h.has("Talk to Text"),
         "not pinned"
     );
-    // Customize still offers them
-    h.app.modal = Some(Modal::CustomizeSidebar);
-    h.settle();
-    h.click("Skills");
-    assert!(!h.app.data.extra.hidden_nav.iter().any(|x| x == "Skills"));
     // a file saved before keeps what it had; one from before the fields existed gets the old defaults
     let mut v = serde_json::to_value(&d).unwrap();
     v["extra"]["pinned_tools"] = serde_json::json!(["create_task", "clip", "stt"]);
@@ -131,6 +123,36 @@ fn a_new_workspace_leaves_out_online_only_tools_but_saved_ones_keep_theirs() {
     let old: Data = serde_json::from_value(v).unwrap();
     assert_eq!(old.extra.pinned_tools, ["create_task", "clip", "stt"]);
     assert!(old.extra.hidden_nav.is_empty());
+}
+
+/// A workspace made while Skills and Artifacts needed a service Workboard
+/// didn't have hid them; opened now, they are back in the sidebar, once.
+/// What else the person hid stays hidden, and hiding them again sticks.
+#[test]
+fn skills_and_artifacts_come_back_once_in_older_workspaces() {
+    let owner = Member {
+        id: 1,
+        name: "Me".into(),
+        role: "Owner".into(),
+        ..Default::default()
+    };
+    let mut v = serde_json::to_value(Data::blank("Mine", owner)).unwrap();
+    v["extra"]["hidden_nav"] = serde_json::json!(["Skills", "Artifacts", "Posts"]);
+    v["extra"].as_object_mut().unwrap().remove("ai_pages_shown");
+    let mut d: Data = serde_json::from_value(v).unwrap();
+    assert!(d.show_ai_pages_again());
+    assert_eq!(d.extra.hidden_nav, ["Posts"]);
+    let mut h = Ui1::with_data(d.clone());
+    h.settle();
+    assert!(h.has("Skills") && h.has("Artifacts") && !h.has("Posts"));
+    // hidden again from Customize, they stay hidden
+    h.app.modal = Some(Modal::CustomizeSidebar);
+    h.settle();
+    h.click("Skills");
+    let mut d = h.app.data.clone();
+    assert!(d.extra.hidden_nav.iter().any(|x| x == "Skills"));
+    assert!(!d.show_ai_pages_again(), "only once");
+    assert!(d.extra.hidden_nav.iter().any(|x| x == "Skills"));
 }
 
 #[test]

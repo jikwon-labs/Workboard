@@ -190,6 +190,7 @@ impl App {
             wiki: None,
             views: vec![],
             versions: vec![],
+            ai: String::new(),
             parent: Some(parent),
             title: trf!("Page {}", n),
             body: String::new(),

@@ -657,6 +657,21 @@ pub struct AiChatTurn {
     pub ts: i64,
 }
 
+/// A skill: an instruction for the AI saved with a name, for the whole
+/// workspace to run (the Skills page asks it on the AI page). Anyone can
+/// add one; who made it, and the workspace's owners and admins, change or
+/// delete it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct AiSkill {
+    pub id: u64,
+    pub name: String,
+    /// what is asked when it runs
+    pub prompt: String,
+    /// who made it
+    pub by: u64,
+    pub created: i64,
+}
+
 impl AiChat {
     /// When it was last asked something (for the newest-first order).
     pub fn last_ts(&self) -> i64 {
@@ -931,6 +946,9 @@ pub struct Extra {
     /// that fills in the list finds nothing new.
     #[serde(default)]
     pub ai_chats: Vec<AiChat>,
+    /// Saved AI instructions (the Skills page), shared with the team.
+    #[serde(default)]
+    pub ai_skills: Vec<AiSkill>,
     pub dashboards: Vec<Dashboard>,
     pub notepad: String,
     pub apps: ClickApps,
@@ -941,6 +959,11 @@ pub struct Extra {
     pub rail_items: Vec<String>,
     /// Sidebar items the person hid.
     pub hidden_nav: Vec<String>,
+    /// Skills and Artifacts were put back in the sidebar once they worked
+    /// (`Data::show_ai_pages_again`). False in files from before: their
+    /// new workspaces hid both as tools needing an online service.
+    #[serde(default)]
+    pub ai_pages_shown: bool,
     /// Sidebar sections folded shut by clicking their heading.
     pub folded_nav: Vec<String>,
     /// My own categories of channels in the sidebar, in my order. Only
@@ -1075,6 +1098,7 @@ impl Default for Extra {
             bookmarks: vec![],
             bookmarks_shared: true,
             ai_chats: vec![],
+            ai_skills: vec![],
             dashboards: vec![],
             notepad: String::new(),
             apps: ClickApps::default(),
@@ -1082,6 +1106,7 @@ impl Default for Extra {
             pinned_tools: vec!["create_task".into(), "clip".into(), "stt".into()],
             rail_items: vec!["Planner".into(), "AI".into(), "Teams".into()],
             hidden_nav: vec![],
+            ai_pages_shown: true,
             folded_nav: vec![],
             channel_groups: vec![],
             hidden_views: vec![],

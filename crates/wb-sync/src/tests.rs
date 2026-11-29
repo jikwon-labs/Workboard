@@ -982,6 +982,32 @@ fn ai_chats_reach_the_team_only_when_shared() {
 }
 
 #[test]
+fn ai_skills_are_the_teams() {
+    let (mut a, _, _, _) = pair(json!([]));
+    a["extra"]["ai_skills"] = json!([
+        {"id": 7, "name": "Weekly report", "prompt": "Sum up the week.", "by": 1, "created": 1}
+    ]);
+    let mut ma = meta_of(&a);
+    save(&mut a, &mut ma, 20);
+    // a teammate gets it
+    let mut b = json!({"extra": {"ai_skills": []}});
+    merge(&mut b, &[shareable(&a)]);
+    assert_eq!(b["extra"]["ai_skills"][0]["prompt"], "Sum up the week.");
+    // changed here, it changes there; deleted here, it goes there too
+    a["extra"]["ai_skills"][0]["prompt"] = json!("Sum up the week by person.");
+    save(&mut a, &mut ma, 30);
+    merge(&mut b, &[shareable(&a)]);
+    assert_eq!(
+        b["extra"]["ai_skills"][0]["prompt"],
+        "Sum up the week by person."
+    );
+    a["extra"]["ai_skills"] = json!([]);
+    save(&mut a, &mut ma, 40);
+    merge(&mut b, &[shareable(&a)]);
+    assert!(b["extra"]["ai_skills"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn copies_from_older_apps_are_told_apart() {
     let new = json!({"app": "0.1.7", "extra": {"sync": {"v": META_V}}});
     assert_eq!(older_app(&new, "0.1.7"), None);

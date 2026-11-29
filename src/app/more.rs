@@ -1057,6 +1057,10 @@ impl App {
                 "Delete the AI chat \"{}\"? This can't be undone. If you shared it, it goes for everyone.",
                 name
             ),
+            "ai_skill" => trf!(
+                "Delete the skill \"{}\"? It goes for everyone in this workspace.",
+                name
+            ),
             "team" => trf!("Delete the team \"{}\"? It goes to Trash.", name),
             "invite" => trf!(
                 "Cancel the invite for {}? Their invite code stops working and they leave the list.",
@@ -1100,6 +1104,11 @@ impl App {
         if kind == "ai_chat" {
             // a chat doesn't go to Trash: it is the AI's answers, asked again easily
             self.ai_delete_chat(id);
+            return;
+        }
+        if kind == "ai_skill" {
+            // a few lines of instructions, written again easily
+            self.delete_skill(id);
             return;
         }
         let x = &self.data.extra;

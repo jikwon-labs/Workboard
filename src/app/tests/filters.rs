@@ -726,6 +726,7 @@ fn search_leaves_out_archived_lists_and_other_peoples_private_docs() {
             wiki: None,
             views: vec![],
             versions: vec![],
+            ai: String::new(),
             parent: None,
             title: title.into(),
             body: String::new(),

@@ -370,6 +370,8 @@ impl App {
                 "My Tasks" => self.section == Section::Home && self.loc == Location::MyTasks,
                 "Posts" => self.section == Section::Posts,
                 "Meetings" => self.section == Section::Meetings,
+                "Skills" => self.section == Section::Skills,
+                "Artifacts" => self.section == Section::Artifacts,
                 _ => false,
             };
             let unread = match label {
@@ -512,8 +514,8 @@ impl App {
                             }
                             "Posts" => self.section = Section::Posts,
                             "Meetings" => self.section = Section::Meetings,
-                            "Skills" => self.modal = Some(super::menus::unavailable("Skills")),
-                            _ => self.modal = Some(super::menus::unavailable("Artifacts")),
+                            "Skills" => self.section = Section::Skills,
+                            _ => self.section = Section::Artifacts,
                         }
                     }
                 }

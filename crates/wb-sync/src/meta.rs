@@ -23,6 +23,8 @@ pub const SHARED: &[&str] = &[
     // AI page conversations: only shared ones reach the team, the rest are
     // marked `personal` and stay on the asker's computer
     "extra.ai_chats",
+    // saved AI instructions (the Skills page), everyone's to run
+    "extra.ai_skills",
 ];
 
 /// Single settings that belong to the whole team (not lists of items): the

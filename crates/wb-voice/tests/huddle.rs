@@ -647,6 +647,7 @@ fn a_recorded_huddle_becomes_meeting_notes() {
     );
     assert_eq!(doc["owner"], 1);
     assert_eq!(doc["private"], false, "a public channel's notes are open");
+    assert_eq!(doc["ai"], "notes", "listed on the Artifacts page");
     let id = doc["id"].as_u64().unwrap();
     until_saved(&home, "the notes are linked in the conversation", |t| {
         messages_in(t, 10).iter().any(|m| {

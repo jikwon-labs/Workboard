@@ -224,6 +224,73 @@ fn ai_shared_chat(a: &mut App, mine: bool) {
     a.section = Section::Ai;
 }
 
+/// Docs the AI made, with long titles: a chat saved as a doc and a
+/// huddle's meeting notes.
+fn ai_artifacts(a: &mut App) {
+    let me = a.data.me;
+    for (i, (title, ai, private)) in [
+        (
+            "이번 주 general 채널에서 무슨 일이 있었는지 정리해 줘, 마감이 가까운 작업도 같이",
+            "chat",
+            true,
+        ),
+        (
+            "회의록: #general, 2026년 11월 29일 오후 3:00 주간 회의와 출시 일정 점검",
+            "notes",
+            false,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.data.docs.push(Doc {
+            id: 950 + i as u64,
+            space: None,
+            owner: me,
+            private,
+            archived: false,
+            meeting_note: ai == "notes",
+            wiki: None,
+            views: vec![],
+            versions: vec![],
+            ai: ai.into(),
+            parent: None,
+            title: title.into(),
+            body: "요약".into(),
+            created: crate::model::now_ts() - 3600 * i as i64,
+            updated: crate::model::now_ts(),
+            tags: vec![],
+        });
+    }
+}
+
+/// Skills with a long name and instructions: mine, and a teammate's.
+fn ai_skills(a: &mut App) {
+    let me = a.data.me;
+    let other = a
+        .data
+        .members
+        .iter()
+        .find(|m| m.id != me)
+        .map_or(me, |m| m.id);
+    a.data.extra.ai_skills = vec![
+        crate::model::AiSkill {
+            id: 960,
+            name: "주간 보고서: 팀이 끝낸 일, 진행 중인 일, 기한이 지난 일을 사람별로".into(),
+            prompt: "이번 주를 짧은 보고서로 써 줘. 팀이 끝낸 일, 진행 중인 일, 기한이 지난 일을 사람별로 묶어서. 마지막에 다음 주에 할 일도 정리해 줘.".into(),
+            by: me,
+            created: 1,
+        },
+        crate::model::AiSkill {
+            id: 961,
+            name: "놓친 것 따라잡기".into(),
+            prompt: "내가 있는 채널에서 지난 이틀 동안 나온 중요한 메시지와 결정을 요약해 줘.".into(),
+            by: other,
+            created: 2,
+        },
+    ];
+}
+
 fn home_list(a: &mut App) {
     a.section = Section::Home;
     a.loc = Location::List(first_list(a));
@@ -1194,6 +1261,42 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
     // a kept chat of mine shared with the team, and a teammate's
     x("ai chat shared", app(|a| ai_shared_chat(a, true)));
     x("ai chat teammate", app(|a| ai_shared_chat(a, false)));
+    // Artifacts and Skills, empty and with long names
+    x("artifacts empty", app(|a| a.section = Section::Artifacts));
+    x(
+        "artifacts with docs",
+        app(|a| {
+            ai_artifacts(a);
+            a.section = Section::Artifacts;
+        }),
+    );
+    x("skills empty", app(|a| a.section = Section::Skills));
+    x(
+        "skills with skills",
+        app(|a| {
+            ai_on(a);
+            ai_skills(a);
+            a.section = Section::Skills;
+        }),
+    );
+    x(
+        "skills without ai",
+        app(|a| {
+            ai_skills(a);
+            a.section = Section::Skills;
+        }),
+    );
+    x(
+        "modal new skill",
+        app(|a| {
+            a.section = Section::Skills;
+            a.modal = Some(Modal::AiSkill(crate::app::ai::SkillDraft {
+                id: Some(1),
+                name: "주간 보고".into(),
+                prompt: "이번 주를 짧은 보고서로 써 줘. 팀이 끝낸 일, 진행 중인 일, 기한이 지난 일을 사람별로 묶어서.".into(),
+            }));
+        }),
+    );
     x(
         "modal share ai chat",
         app(|a| {

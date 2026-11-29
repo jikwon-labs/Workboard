@@ -16,6 +16,10 @@ pub enum Section {
     People,
     Posts,
     Meetings,
+    /// What the AI made (ai/library.rs), under Home.
+    Artifacts,
+    /// The team's saved AI instructions (ai/library.rs), under Home.
+    Skills,
     Goals,
     Forms,
     Whiteboards,

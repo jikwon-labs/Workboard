@@ -445,6 +445,8 @@ impl Hub {
             "private": private,
             "archived": false,
             "meeting_note": true,
+            // the AI wrote it: listed on the apps' Artifacts page
+            "ai": "notes",
             "parent": null,
             "title": title,
             "body": body,

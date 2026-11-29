@@ -986,7 +986,11 @@ impl App {
                         Some(Section::Home) => {
                             matches!(
                                 self.section,
-                                Section::Home | Section::Posts | Section::Meetings
+                                Section::Home
+                                    | Section::Posts
+                                    | Section::Meetings
+                                    | Section::Artifacts
+                                    | Section::Skills
                             ) || (self.section == Section::Chat
                                 && !pinned_sections.contains(&Section::Chat))
                         }

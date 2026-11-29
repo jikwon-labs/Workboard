@@ -154,6 +154,7 @@ impl Data {
                 d.refill_hashes();
                 d.keep_old_bookmarks_personal();
                 d.keep_slack_under_me_personal();
+                d.show_ai_pages_again();
             }
             None => Self::keep_unreadable(file, &s),
         }
@@ -442,13 +443,27 @@ impl Data {
             ..Default::default()
         });
         d.extra.demo_removed = true;
-        // a new workspace leaves out what needs an online service Workboard
-        // doesn't have (Customize brings them back); files saved before keep
-        // their own choices, and files without these fields keep the old
-        // defaults (`Extra::default`)
+        // a new workspace leaves out the top bar tools that need an online
+        // service Workboard doesn't have (Customize brings them back); files
+        // saved before keep their own choices, and files without this field
+        // keep the old default (`Extra::default`)
         d.extra.pinned_tools = vec!["create_task".into()];
-        d.extra.hidden_nav = vec!["Skills".into(), "Artifacts".into()];
         d
+    }
+
+    /// A file from before Skills and Artifacts worked: a new workspace then
+    /// hid both from the sidebar as tools needing an online service. They
+    /// come back once (the AI makes them work now); hidden again after
+    /// that, they stay hidden. True when that happened.
+    pub fn show_ai_pages_again(&mut self) -> bool {
+        if self.extra.ai_pages_shown {
+            return false;
+        }
+        self.extra
+            .hidden_nav
+            .retain(|n| n != "Skills" && n != "Artifacts");
+        self.extra.ai_pages_shown = true;
+        true
     }
 
     pub fn path() -> PathBuf {
@@ -467,6 +482,7 @@ impl Data {
                 d.refill_hashes();
                 d.keep_old_bookmarks_personal();
                 d.keep_slack_under_me_personal();
+                d.show_ai_pages_again();
                 // move the earlier default colours to the measured ones
                 for sp in &mut d.spaces {
                     for st in &mut sp.statuses {

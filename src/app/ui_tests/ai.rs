@@ -834,9 +834,14 @@ fn a_chat_is_saved_as_a_private_doc() {
     );
     // shown as read: the answer's words, the task as a link
     assert!(h.texts().iter().any(|t| t.contains("Agreed in #general.")));
-    // in the Docs list
+    // in the Docs list, and on the Artifacts page as made by the AI
     h.open_docs_list();
     assert!(h.has("Doc Who owns the launch?"));
+    assert_eq!(d.ai, "chat");
+    h.click("Rail Home");
+    h.click_side("Artifacts", false);
+    assert_eq!(h.app.section, Section::Artifacts);
+    assert!(h.has("Artifact Who owns the launch?"));
     // hidden from teammates until shared
     let v = serde_json::to_value(&h.app.data).unwrap();
     let hidden = crate::sync::hidden_from(&v, 999, false);
@@ -991,4 +996,253 @@ fn without_a_server_settings_ai_says_where_ai_works() {
         .painted_text("AI works in workspaces on a team server. Put this workspace on one in Work together, then add a key here.")
         .is_empty());
     assert!(!h.has("AI key") && !h.has("Save AI key"));
+}
+
+/// A doc for the Artifacts tests: `ai` says what the AI made it from
+/// ("" for one a person wrote).
+fn push_doc(h: &mut Ui1, id: u64, title: &str, ai: &str, owner: u64, private: bool, created: i64) {
+    h.app.data.docs.push(Doc {
+        id,
+        space: None,
+        owner,
+        private,
+        archived: false,
+        meeting_note: ai == "notes",
+        wiki: None,
+        views: vec![],
+        versions: vec![],
+        ai: ai.into(),
+        parent: None,
+        title: title.into(),
+        body: "Notes".into(),
+        created,
+        updated: created,
+        tags: vec![],
+    });
+}
+
+/// Artifacts, from the sidebar, lists the docs the AI made that I can
+/// open, newest first: my chat saved as a doc and the team's huddle notes,
+/// not a teammate's private one or a doc someone wrote. A click opens the
+/// doc. Nothing made yet, it says how something gets there.
+#[test]
+fn artifacts_lists_what_the_ai_made_and_opens_it() {
+    let mut h = Ui1::new();
+    h.settle();
+    h.click_side("Artifacts", false);
+    assert_eq!(h.app.section, Section::Artifacts);
+    assert!(!h.painted_text("Nothing made by AI yet").is_empty());
+
+    let me = h.app.data.me;
+    let other = h.app.data.members.iter().find(|m| m.id != me).unwrap().id;
+    let now = crate::model::now_ts();
+    push_doc(
+        &mut h,
+        81_001,
+        "Launch questions",
+        "chat",
+        me,
+        true,
+        now - 7200,
+    );
+    push_doc(
+        &mut h,
+        81_002,
+        "Meeting notes: #general",
+        "notes",
+        other,
+        false,
+        now - 60,
+    );
+    push_doc(&mut h, 81_003, "Their own chat", "chat", other, true, now);
+    push_doc(&mut h, 81_004, "Written by hand", "", me, false, now);
+    h.settle();
+    assert!(h.has("Artifact Launch questions"));
+    assert!(h.has("Artifact Meeting notes: #general"));
+    assert!(
+        !h.has("Artifact Their own chat"),
+        "a teammate's private doc"
+    );
+    assert!(!h.has("Artifact Written by hand"), "not made by the AI");
+    assert!(
+        h.rect("Artifact Meeting notes: #general").top()
+            < h.rect("Artifact Launch questions").top(),
+        "newest first"
+    );
+    assert!(
+        shown_containing(&h, "Meeting notes from a huddle").is_some(),
+        "what made each"
+    );
+    h.click("Artifact Launch questions");
+    assert_eq!(h.app.section, Section::Docs);
+    assert_eq!(h.app.doc_open, Some(81_001));
+}
+
+/// The confirm dialog's Delete button (the dialog is named for its title).
+fn click_delete_button(h: &mut Ui1) {
+    let r = h
+        .tree
+        .iter()
+        .filter(|(n, r)| n == "Delete" && r.height() < 40.0)
+        .map(|(_, r)| *r)
+        .next_back()
+        .expect("a Delete button");
+    h.click_at(r.center());
+}
+
+/// The skills in the copy the team server keeps: (id, name).
+fn skills_on_server(server: &TestServer) -> Vec<(u64, String)> {
+    let file = server.home.join(workboard_server::WORKSPACE_FILE);
+    let v: serde_json::Value = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    v["extra"]["ai_skills"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| Some((s["id"].as_u64()?, s["name"].as_str()?.to_string())))
+        .collect()
+}
+
+/// Skills, from the sidebar: New skill saves a name and instructions for
+/// the whole team (the server gets it). Run asks them on the AI page as a
+/// new chat. Who made a skill changes and deletes it; a teammate's is
+/// only theirs (and the owners' and admins') to change.
+#[test]
+fn skills_are_saved_for_the_team_and_run_on_the_ai_page() {
+    let (mut h, server, fake) = on_ai_server("Two tasks are still open.");
+    h.click("Rail Home");
+    h.click_side("Skills", false);
+    assert_eq!(h.app.section, Section::Skills);
+    assert!(!h.painted_text("No skills yet").is_empty());
+    assert!(h.has("Example skill Weekly report"));
+
+    h.click("New skill");
+    assert!(matches!(h.app.modal, Some(Modal::AiSkill(_))));
+    h.click("Skill name");
+    h.type_text("Release check");
+    h.click("Create skill");
+    assert!(
+        h.app.data.extra.ai_skills.is_empty() && h.app.modal.is_some(),
+        "instructions are needed as well"
+    );
+    h.click("Skill instructions");
+    h.type_text("List the open tasks for the release.");
+    h.click("Create skill");
+    assert!(h.app.modal.is_none());
+    let s = h.app.data.extra.ai_skills[0].clone();
+    assert_eq!(s.name, "Release check");
+    assert_eq!(s.prompt, "List the open tasks for the release.");
+    assert_eq!(s.by, h.app.data.me);
+    assert!(h.has("Skill Release check"));
+    // shared with the team
+    send(&mut h);
+    crate::app::tests::net_until(&mut h.app, "the skill on the server", |_| {
+        skills_on_server(&server).contains(&(s.id, "Release check".into()))
+    });
+    h.settle();
+
+    // Run: a new chat on the AI page, asking the instructions
+    h.click("Run Release check");
+    assert_eq!(h.app.section, Section::Ai);
+    h.net_until("the answer", |h| answered(h, 1));
+    let msgs = fake.asked().last().unwrap()["messages"].clone();
+    assert_eq!(msgs.as_array().unwrap().len(), 1, "a chat of its own");
+    // the server puts what the person can see before the question
+    assert!(msgs[0]["content"]
+        .as_str()
+        .unwrap()
+        .ends_with("Question: List the open tasks for the release."));
+    assert!(shown_containing(&h, "Two tasks are still open.").is_some());
+
+    // Edit: the dialog has what was saved
+    h.click("Rail Home");
+    h.click_side("Skills", false);
+    h.click("Edit skill");
+    match &h.app.modal {
+        Some(Modal::AiSkill(d)) => {
+            assert_eq!(d.id, Some(s.id));
+            assert_eq!(d.name, "Release check");
+        }
+        _ => panic!("no skill dialog"),
+    }
+    h.click("Skill instructions");
+    h.key(egui::Key::End);
+    h.type_text(" Say who has each.");
+    h.click("Save");
+    assert_eq!(
+        h.app.data.extra.ai_skills[0].prompt,
+        "List the open tasks for the release. Say who has each."
+    );
+    assert_eq!(h.app.data.extra.ai_skills.len(), 1);
+
+    // a teammate's skill: run by everyone, changed only by who may
+    let other = h
+        .app
+        .data
+        .members
+        .iter()
+        .find(|m| m.id != h.app.data.me)
+        .unwrap()
+        .id;
+    h.app.data.extra.ai_skills.push(crate::model::AiSkill {
+        id: 82_001,
+        name: "Catch up".into(),
+        prompt: "What happened today?".into(),
+        by: other,
+        created: 1,
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    h.settle();
+    assert!(h.has("Run Catch up"));
+    let edits = |h: &Ui1| h.tree.iter().filter(|(n, _)| n == "Edit skill").count();
+    assert_eq!(edits(&h), 1, "only mine");
+    h.app.sync_rt.role = Some(wb_net::Role::Admin);
+    h.settle();
+    assert_eq!(edits(&h), 2, "an admin changes anyone's");
+
+    // Delete asks first, then it goes
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    h.settle();
+    h.click("Delete skill");
+    assert!(matches!(
+        h.app.modal,
+        Some(Modal::ConfirmRemove {
+            kind: "ai_skill",
+            ..
+        })
+    ));
+    click_delete_button(&mut h);
+    assert!(h.app.modal.is_none());
+    let left: Vec<u64> = h.app.data.extra.ai_skills.iter().map(|s| s.id).collect();
+    assert_eq!(left, [82_001]);
+    assert!(!h.has("Skill Release check"));
+}
+
+/// An example on an empty Skills page fills in the New skill dialog.
+/// Without the AI, skills are written and kept but Run does nothing, and
+/// the page says where AI works.
+#[test]
+fn without_ai_skills_are_written_but_not_run() {
+    let mut h = Ui1::new();
+    h.settle();
+    h.click_side("Skills", false);
+    h.click("Example skill Weekly report");
+    match &h.app.modal {
+        Some(Modal::AiSkill(d)) => {
+            assert_eq!(d.id, None);
+            assert_eq!(d.name, "Weekly report");
+            assert!(d.prompt.starts_with("Write a short report of this week"));
+        }
+        _ => panic!("no skill dialog"),
+    }
+    h.click("Create skill");
+    assert_eq!(h.app.data.extra.ai_skills.len(), 1);
+    assert!(h.has("Skill Weekly report"));
+    h.click("Run Weekly report");
+    assert_eq!(h.app.section, Section::Skills, "Run is off");
+    assert!(!h
+        .painted_text("AI answers questions about this workspace, sums up conversations and helps with writing. It works in workspaces on a team server whose owner has turned it on.")
+        .is_empty());
 }

@@ -399,6 +399,11 @@ pub struct Doc {
     /// both stay, even when one person's body lost to the other's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<DocVersion>,
+    /// What the AI made it from, for the Artifacts page: "chat" (an AI chat
+    /// saved as a doc) or "notes" (a recorded huddle's meeting notes, by the
+    /// team server). Empty for docs people wrote; once set it stays.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai: String,
 }
 
 /// One person's recent opens of a doc (see `Doc::views`).

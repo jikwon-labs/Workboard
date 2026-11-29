@@ -366,6 +366,7 @@ fn docs_delete_keeps_sub_pages_and_restore_brings_them_back() {
         wiki: None,
         views: vec![],
         versions: vec![],
+        ai: String::new(),
         parent: Some(424242),
         title: "Old".into(),
         body: String::new(),

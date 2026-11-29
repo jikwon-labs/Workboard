@@ -15,6 +15,10 @@ use super::*;
 use std::collections::BTreeMap;
 use wb_net::{AiAsk, AiTurn, Msg};
 
+/// The Artifacts and Skills pages.
+mod library;
+pub(super) use library::SkillDraft;
+
 /// Earlier questions and answers a question takes along (as many as the
 /// server reads).
 use wb_net::AI_MAX_HISTORY as MAX_HISTORY;
@@ -979,6 +983,7 @@ impl App {
                 wiki: None,
                 views: vec![],
                 versions: vec![],
+                ai: "chat".into(),
                 parent: None,
                 title: if c.title.trim().is_empty() {
                     tr("Untitled").into()

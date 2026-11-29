@@ -133,6 +133,8 @@ pub(super) enum Modal {
     ShareAiChat {
         id: u64,
     },
+    /// New skill, or Edit skill (the Skills page, ai/library.rs).
+    AiSkill(super::ai::SkillDraft),
     SwitchUser,
     NewDashboard {
         name: String,
@@ -1156,6 +1158,7 @@ impl App {
                 wiki: None,
                 views: vec![],
                 versions: vec![],
+                ai: String::new(),
                 parent: None,
                 title: tr("Untitled").into(),
                 body: String::new(),
@@ -1325,7 +1328,8 @@ impl App {
                         })
                     }
                     "Whiteboard" => self.new_whiteboard(),
-                    "Artifact" => self.modal = Some(unavailable("Artifacts")),
+                    // what the AI makes starts in a chat (Save as doc)
+                    "Artifact" => self.ai_open_chat(None),
                     _ => self.modal = Some(unavailable("Clips")),
                 }
                 close_popup(ui);
@@ -1575,6 +1579,8 @@ impl App {
             Modal::SlackImport(_) => tr("Import from Slack").into(),
             Modal::Bookmark { .. } => tr("Add bookmark").into(),
             Modal::ShareAiChat { .. } => tr("Share with the team").into(),
+            Modal::AiSkill(d) if d.id.is_some() => tr("Edit skill").into(),
+            Modal::AiSkill(_) => tr("New skill").into(),
             Modal::SwitchUser => tr("Switch person").into(),
             Modal::Ai(d) => d.title.clone(),
             Modal::NewDashboard { .. } => tr("Create Dashboard").into(),
@@ -1602,6 +1608,8 @@ impl App {
                 tr("Cancel invite")
             } else if *kind == "ai_chat" {
                 tr("Delete chat")
+            } else if *kind == "ai_skill" {
+                tr("Delete skill")
             } else {
                 tr("Delete")
             }
@@ -1818,6 +1826,7 @@ impl App {
             Modal::Bookmark { title, url } => close = self.bookmark_body(ui, t, title, url),
             Modal::Ai(d) => close = self.ai_dialog_body(ui, t, d),
             Modal::ShareAiChat { id } => close = self.share_ai_chat_body(ui, t, *id),
+            Modal::AiSkill(d) => close = self.skill_body(ui, t, d),
             Modal::SwitchUser if self.on_server() => close = self.switch_user_on_server_body(ui, t),
             Modal::SwitchUser => close = self.switch_user_body(ui, t),
             Modal::ConfirmRemove { kind, id, name } => {

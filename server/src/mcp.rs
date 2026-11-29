@@ -384,7 +384,7 @@ pub fn tool_list(write: bool) -> Vec<Value> {
         tool("get_doc", "One doc: its title and whole text (Markdown-like), where it is and its sub pages. A link to a task reads [task:<id> Its name]; get_task takes that id.", json!({
             "doc_id": id("The doc"),
         }), &["doc_id"], true),
-        tool("read_messages", "A conversation's messages, oldest first (the newest ones unless before_id is given), or one thread with its replies.", json!({
+        tool("read_messages", "A conversation's messages, oldest first (the newest ones unless before_id is given), or one thread with its replies. Attached files are listed by name, kind and size.", json!({
             "channel_id": id("The channel or direct message"),
             "thread_id": id("Read this message's thread instead"),
             "before_id": id("Only messages older than this one (to page back)"),
@@ -1479,6 +1479,27 @@ fn unname_task_links(body: &str) -> String {
     out
 }
 
+/// What a message's attachment is (`Attachment` in the app): its name,
+/// kind and size, as the message keeps them. No address to fetch it: that
+/// may reach past what the key may see.
+fn attachment_json(a: &Value) -> Value {
+    // the app's MediaKind: a missing kind is a picture, an unknown one a file
+    let kind = match a.get("kind").and_then(|k| k.as_str()) {
+        None | Some("Image") => "image",
+        Some("Video") => "video",
+        Some("Audio") => "audio",
+        Some(_) => "file",
+    };
+    let mut o = json!({"name": text_field(a, "name"), "kind": kind});
+    if let Some(b) = u64_field(a, "bytes").filter(|b| *b > 0) {
+        o["bytes"] = json!(b);
+    }
+    if let Some(s) = a["secs"].as_f64().filter(|s| *s > 0.0) {
+        o["seconds"] = json!(s.round() as i64);
+    }
+    o
+}
+
 fn message_json(v: &View, m: &Value) -> Value {
     let mut o = json!({
         "id": u64_field(m, "id"),
@@ -1496,9 +1517,10 @@ fn message_json(v: &View, m: &Value) -> Value {
     if n > 0 {
         o["replies"] = json!(n);
     }
-    let a = array_at(m, "attachments").len();
-    if a > 0 {
-        o["attachments"] = json!(a);
+    let files = array_at(m, "attachments");
+    if !files.is_empty() {
+        o["attachments"] = json!(files.len());
+        o["files"] = json!(files.iter().map(attachment_json).collect::<Vec<_>>());
     }
     let reactions: Vec<String> = array_at(m, "reactions")
         .iter()
@@ -2776,6 +2798,43 @@ mod tests {
         assert_eq!(
             unname_task_links(&name_task_links(&v, "[task:30]")),
             "[task:30]"
+        );
+    }
+
+    #[test]
+    fn messages_list_their_files() {
+        let mut d = team();
+        let mut m = msg(100, 2, 10, "look");
+        m["attachments"] = json!([
+            {"file": "aa", "name": "plan.png", "kind": "Image", "bytes": 2048, "w": 10, "h": 10},
+            {"file": "bb", "name": "demo.mov", "kind": "Video", "bytes": 9000, "secs": 12.4, "thumb": "cc"},
+            {"file": "dd", "name": "notes.pdf", "kind": "File", "bytes": 30},
+            {"file": "ee", "name": "old.jpg"},
+        ]);
+        let mut reply = msg(101, 1, 11, "thanks");
+        reply["attachments"] =
+            json!([{"file": "ff", "name": "a.md", "kind": "Spreadsheet", "bytes": 5}]);
+        m["replies"] = json!([reply]);
+        dm(&mut d).push(m);
+        let v = view_of(d, 1);
+        let r = read_messages(&v, &json!({"channel_id": 21})).unwrap();
+        let first = &r["messages"][0];
+        assert_eq!(first["attachments"], 4);
+        assert_eq!(
+            first["files"],
+            json!([
+                {"name": "plan.png", "kind": "image", "bytes": 2048},
+                {"name": "demo.mov", "kind": "video", "bytes": 9000, "seconds": 12},
+                {"name": "notes.pdf", "kind": "file", "bytes": 30},
+                {"name": "old.jpg", "kind": "image"},
+            ])
+        );
+        // no way to fetch them
+        assert!(!first["files"].to_string().contains("aa"));
+        let t = read_messages(&v, &json!({"channel_id": 21, "thread_id": 100})).unwrap();
+        assert_eq!(
+            t["replies"][0]["files"][0],
+            json!({"name": "a.md", "kind": "file", "bytes": 5})
         );
     }
 

@@ -2233,6 +2233,15 @@ fn workboard_links_are_read_back() {
         parse_link("workboard://inbox"),
         Some(Link::Loc(Location::Inbox))
     );
+    assert_eq!(
+        parse_link("workboard://whiteboard/11"),
+        Some(Link::Whiteboard(11))
+    );
+    assert_eq!(
+        parse_link(&super::nav::whiteboard_link(12)),
+        Some(Link::Whiteboard(12))
+    );
+    assert_eq!(parse_link("workboard://whiteboard"), None);
     assert_eq!(parse_link("workboard://task/abc"), None);
     assert_eq!(parse_link("workboard://task"), None);
     assert_eq!(parse_link("workboard://task/1/2"), None);

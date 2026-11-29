@@ -24,10 +24,11 @@ pub(crate) enum Link {
     Task(u64),
     Loc(Location),
     Doc(u64),
+    Whiteboard(u64),
 }
 
-/// Reads a workboard:// link: workboard://task/ID, doc/ID, list/ID,
-/// folder/ID, space/ID, and the fixed pages (home, inbox, replies, assigned, my-tasks,
+/// Reads a workboard:// link: workboard://task/ID, doc/ID, whiteboard/ID,
+/// list/ID, folder/ID, space/ID, and the fixed pages (home, inbox, replies, assigned, my-tasks,
 /// today, everything). Spaces around the link and a trailing slash or
 /// punctuation are ignored.
 pub(crate) fn parse_link(s: &str) -> Option<Link> {
@@ -45,6 +46,7 @@ pub(crate) fn parse_link(s: &str) -> Option<Link> {
     Some(match (kind.as_str(), id) {
         ("task", _) => Link::Task(num()?),
         ("doc", _) => Link::Doc(num()?),
+        ("whiteboard", _) => Link::Whiteboard(num()?),
         ("list", _) => Link::Loc(Location::List(num()?)),
         ("folder", _) => Link::Loc(Location::Folder(num()?)),
         ("space", _) => Link::Loc(Location::Space(num()?)),
@@ -83,6 +85,11 @@ pub(crate) fn task_link(id: u64) -> String {
 /// The workboard:// link of a doc (read back by `parse_link`).
 pub(crate) fn doc_link(id: u64) -> String {
     format!("workboard://doc/{}", id)
+}
+
+/// The workboard:// link of a whiteboard (read back by `parse_link`).
+pub(crate) fn whiteboard_link(id: u64) -> String {
+    format!("workboard://whiteboard/{}", id)
 }
 
 /// The doc name being typed after a "[[" at the end of `text`: what follows
@@ -735,6 +742,14 @@ impl App {
                 .iter()
                 .find(|d| d.id == id)
                 .map(|d| self.doc_shown(d)),
+            // every whiteboard in the workspace is open to all its people
+            Link::Whiteboard(id) => self
+                .data
+                .extra
+                .whiteboards
+                .iter()
+                .any(|w| w.id == id)
+                .then_some(true),
         }
     }
 
@@ -754,6 +769,14 @@ impl App {
                     tr("Untitled").to_string()
                 } else {
                     d.title.clone()
+                }
+            }
+            Link::Whiteboard(id) => {
+                let w = self.data.extra.whiteboards.iter().find(|w| w.id == id)?;
+                if w.name.trim().is_empty() {
+                    tr("Untitled").to_string()
+                } else {
+                    w.name.clone()
                 }
             }
             // the fixed pages have English names in the code; the others
@@ -801,6 +824,11 @@ impl App {
                 self.open_task = None;
                 self.section = Section::Docs;
                 self.doc_open = Some(id);
+            }
+            (Some(Link::Whiteboard(id)), Some(true)) => {
+                self.open_task = None;
+                self.section = Section::Whiteboards;
+                self.sweep.wb.open = Some(id);
             }
             (_, Some(false)) => self.toast(tr("This link points to something archived or private")),
             _ => self.toast(tr("This link can't be opened in this Workspace")),

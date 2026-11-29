@@ -2382,3 +2382,48 @@ fn whiteboard_zoom_bar_keeps_clear_of_the_name_bar() {
         }
     }
 }
+
+#[test]
+fn copy_link_puts_the_board_on_the_clipboard_and_the_link_opens_it() {
+    let mut h = Ui1::new();
+    let wid = shared_board(&mut h);
+    h.click("Board menu");
+    h.click("Copy link");
+    let url = format!("workboard://whiteboard/{}", wid);
+    assert_eq!(h.copied.as_deref(), Some(url.as_str()));
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Link copied")
+    );
+    // comments and messages read it with the same parser, and name the board
+    assert_eq!(
+        crate::app::comments::parse_link(&format!("{}, see", url)).map(|x| x.0),
+        Some(crate::app::nav::Link::Whiteboard(wid))
+    );
+    let name = board_of(&h, wid).name;
+    assert_eq!(
+        h.app.link_title(crate::app::nav::Link::Whiteboard(wid)),
+        Some(name.clone())
+    );
+    // opened from somewhere else, the link brings the board up
+    h.app.section = Section::Home;
+    h.app.sweep.wb.open = None;
+    h.settle();
+    assert!(h.app.open_link(&url));
+    h.settle();
+    assert_eq!(
+        (h.app.section, h.app.sweep.wb.open),
+        (Section::Whiteboards, Some(wid))
+    );
+    // pasted into search, it finds the board
+    let rows = h.app.search_rows(&url, 0);
+    assert!(
+        rows.iter()
+            .any(|r| r.2 == name
+                && matches!(r.4, crate::app::more::Hit::Whiteboard(id) if id == wid)),
+        "{:?}",
+        rows.iter().map(|r| &r.2).collect::<Vec<_>>()
+    );
+    // a board that is gone is not opened
+    assert!(!h.app.open_link("workboard://whiteboard/999999999"));
+}

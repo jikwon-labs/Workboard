@@ -172,6 +172,32 @@ final class MoreAppsUITests: WorkboardUITestCase {
         XCTAssertTrue(board.label.contains("1 strokes") && board.label.contains("1 notes"), board.label)
     }
 
+    func testABoardsCopiedLinkOpensIt() {
+        let a = launch("whiteboards")
+        let new = a.buttons["newBoardButton"]
+        waitEnabled(new)
+        let rows = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'board-'"))
+        let before = rows.count
+        new.tap()
+        let more = expectation(for: NSPredicate(format: "count == %d", before + 1), evaluatedWith: rows)
+        wait(for: [more], timeout: 5)
+        let board = rows.element(boundBy: before)
+        let id = String(board.identifier.dropFirst("board-".count))
+        board.tap()
+        let copy = a.buttons["boardCopyLink"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        copy.tap()
+        XCTAssertTrue(a.staticTexts["Link copied"].waitForExistence(timeout: 3))
+        // the link, opened from outside the app, brings the same board up
+        // with Whiteboards under it
+        a.terminate()
+        let b = launchFresh(["-wbOpenURL", "workboard://whiteboard/\(id)"])
+        XCTAssertTrue(b.segmentedControls["boardTool"].waitForExistence(timeout: 10))
+        XCTAssertTrue(b.buttons["boardCopyLink"].exists)
+        b.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(b.buttons["board-\(id)"].waitForExistence(timeout: 10))
+    }
+
     func testATaskTemplateMakesATaskWithItsChecklist() {
         let a = launch("templates")
         let tp = a.buttons["template-builtin:bug-report"]

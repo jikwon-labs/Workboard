@@ -9,15 +9,17 @@
 //   -wbOpen channel:301  a place (inbox, today, upcoming, chats, docs,
 //                        tools, search), or task:ID, doc:ID,
 //                        thread:CHANNEL:MESSAGE, list:SPACE:LIST, app:NAME,
-//                        goal:ID, meeting:ID, settings
-//   -wbOpenURL URL       open a link at launch, as if tapped (workboard://join?...)
+//                        goal:ID, meeting:ID, whiteboard:ID, settings
+//   -wbOpenURL URL       open a link at launch, as if tapped (workboard://join?...,
+//                        workboard://whiteboard/ID)
 //   -wbNoPasswordAutoFill YES  no saved or strong passwords offered in the
 //                        sign-in fields (UI tests type passwords themselves)
 //   -wbAskTimeout 2      seconds to wait for the server's answer to an access
 //                        or backup request (15 by default)
 //
 // Links: workboard://join?server=HOST[:PORT]&code=XXXX-XXXX-XXXX&email=...
-// (the URL scheme is registered in Config/Info.plist) opens the invite form.
+// (the URL scheme is registered in Config/Info.plist) opens the invite form;
+// workboard://whiteboard/ID (the Mac's and this app's Copy link) opens that board.
 
 import SwiftUI
 import UIKit
@@ -64,7 +66,7 @@ struct WorkboardApp: App {
             return true
         }
         let nav = Nav(open: args.string(forKey: "wbOpen"))
-        if let u = args.string(forKey: "wbOpenURL") { nav.openedLink = InviteLink.parse(u) }
+        if let u = args.string(forKey: "wbOpenURL") { nav.openURL(u) }
         _nav = State(initialValue: nav)
     }
 
@@ -82,9 +84,7 @@ struct WorkboardApp: App {
                 .tint(Appearance.color(accent))
                 .preferredColorScheme(Appearance.scheme(appearance))
                 .onAppear(perform: wire)
-                .onOpenURL { url in
-                    if let link = InviteLink.parse(url.absoluteString) { nav.openedLink = link }
-                }
+                .onOpenURL { url in nav.openURL(url.absoluteString) }
                 .task { await client.openSaved() }
                 .task { await notifier.refresh() }
                 // the copy is saved a moment after changes; leaving the app
@@ -158,6 +158,7 @@ final class Nav {
         case app(String)
         case goal(UInt64)
         case meeting(UInt64)
+        case whiteboard(UInt64)
     }
 
     var path: [Route] = []
@@ -178,7 +179,7 @@ final class Nav {
 
     /// `open`: inbox, today, upcoming, chats, docs, tools, search,
     /// channel:ID, thread:CHANNEL:MESSAGE, task:ID, list:SPACE:LIST, doc:ID,
-    /// app:NAME, goal:ID, meeting:ID or settings.
+    /// app:NAME, goal:ID, meeting:ID, whiteboard:ID or settings.
     init(open: String? = nil) {
         guard let open else { return }
         if let p = Place(rawValue: open) { path = [.place(p)]; return }
@@ -195,7 +196,27 @@ final class Nav {
         case ("app", _) where parts.count == 2: path = [.place(.tools), .app(parts[1])]
         case ("goal", 1): path = [.place(.tools), .app("goals"), .goal(ids[0])]
         case ("meeting", 1): path = [.place(.tools), .app("meetings"), .meeting(ids[0])]
+        case ("whiteboard", 1): path = Nav.path(to: .whiteboard(ids[0]))
         default: break
+        }
+    }
+
+    /// A link opened from outside the app or tapped in it: an invite (for
+    /// RootView to act on), or a link to one thing in the workspace.
+    func openURL(_ s: String) {
+        if let link = InviteLink.parse(s) {
+            openedLink = link
+        } else if let item = ItemLink.parse(s) {
+            showSettings = false
+            path = Nav.path(to: item)
+        }
+    }
+
+    /// The screens a link to one thing opens, with the ones above it so "<"
+    /// goes where the thing lives.
+    static func path(to link: ItemLink) -> [Route] {
+        switch link {
+        case .whiteboard(let id): return [.place(.tools), .app("whiteboards"), .whiteboard(id)]
         }
     }
 

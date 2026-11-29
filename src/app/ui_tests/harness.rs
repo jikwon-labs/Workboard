@@ -29,6 +29,8 @@ pub(super) struct Ui1 {
     /// what the frames since the last `close_window` asked of the main
     /// window (Close, CancelClose...)
     pub(super) commands: Vec<egui::ViewportCommand>,
+    /// the text the app last put on the clipboard
+    pub(super) copied: Option<String>,
     /// the window's close button is pressed in the next frame
     pub(super) close_next: bool,
     /// screen pixels per point, as the system reports it (2 on a Retina Mac)
@@ -88,6 +90,7 @@ impl Ui1 {
             cursor: egui::CursorIcon::Default,
             focused: true,
             commands: vec![],
+            copied: None,
             close_next: false,
             ppp: if real { 2.0 } else { 1.0 },
             textures: real.then(Default::default),
@@ -142,6 +145,11 @@ impl Ui1 {
             keep_textures(store, &out.textures_delta);
         }
         self.cursor = out.platform_output.cursor_icon;
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = c {
+                self.copied = Some(text.clone());
+            }
+        }
         if let Some(v) = out.viewport_output.get(&egui::ViewportId::ROOT) {
             self.commands.extend(v.commands.iter().cloned());
         }

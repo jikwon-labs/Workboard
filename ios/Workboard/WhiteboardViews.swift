@@ -56,6 +56,8 @@ struct WhiteboardCanvas: View {
     @State private var editing: StickyView?
     @State private var noteText = ""
     @State private var confirmClear = false
+    /// "Link copied" shows for a moment after Copy link.
+    @State private var linkCopied = false
 
     var body: some View {
         let board = client.data.flatMap { client.view.whiteboards($0).first { $0.id == boardId } }
@@ -84,8 +86,26 @@ struct WhiteboardCanvas: View {
                 .clipped()
             }
         }
+        .overlay(alignment: .bottom) {
+            if linkCopied {
+                Text("Link copied")
+                    .font(.callout)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 24)
+                    .accessibilityIdentifier("linkCopied")
+            }
+        }
         .navigationTitle(board?.name ?? "Whiteboard")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { copyLink() } label: { Image(systemName: "link") }
+                    .accessibilityLabel("Copy link")
+                    .accessibilityIdentifier("boardCopyLink")
+            }
+        }
         .alert("Note", isPresented: Binding(isPresent: $editing)) {
             TextField("Text", text: $noteText)
             Button("Delete", role: .destructive) {
@@ -127,6 +147,17 @@ struct WhiteboardCanvas: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// The board's link on the clipboard, the same the Mac copies: tapped in
+    /// a message or opened on another device, it opens this board.
+    func copyLink() {
+        UIPasteboard.general.string = ItemLink.whiteboard(boardId).url
+        linkCopied = true
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            linkCopied = false
+        }
     }
 
     func draw(_ ctx: GraphicsContext, _ pts: [[Double]], _ c: [Int], _ w: Double) {

@@ -434,6 +434,14 @@ impl App {
             self.sweep.wb.view.remove(&wid);
             close_popup(ui);
         }
+        if menu_row_named(ui, t, "Copy link", tr("Copy link"), false, |p, c| {
+            line_icon(p, Icon::Link, c, t.text2);
+        })
+        .clicked()
+        {
+            self.copy_link(ui, crate::app::nav::whiteboard_link(wid));
+            close_popup(ui);
+        }
         let sql = self
             .data
             .extra

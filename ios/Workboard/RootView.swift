@@ -136,6 +136,7 @@ extension View {
             case .app(let name): AppPage(name: name)
             case .goal(let id): GoalDetailView(goalId: id)
             case .meeting(let id): MeetingDetailView(meetingId: id)
+            case .whiteboard(let id): WhiteboardCanvas(boardId: id)
             }
         }
     }

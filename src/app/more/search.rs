@@ -131,6 +131,20 @@ impl App {
                         Hit::Doc(id),
                     )
                 }),
+                super::nav::Link::Whiteboard(id) => self
+                    .data
+                    .extra
+                    .whiteboards
+                    .iter()
+                    .find(|w| w.id == id)
+                    .map(|w| {
+                        (
+                            Some(Icon::Whiteboards),
+                            w.name.clone(),
+                            tr("Whiteboard").into(),
+                            Hit::Whiteboard(id),
+                        )
+                    }),
             };
             match hit {
                 // archived, or in someone else's Personal space

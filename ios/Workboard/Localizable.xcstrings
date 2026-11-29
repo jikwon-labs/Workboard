@@ -9504,6 +9504,26 @@
           }
         }
       }
+    },
+    "Copy link": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "링크 복사"
+          }
+        }
+      }
+    },
+    "Link copied": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "링크를 복사했습니다"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

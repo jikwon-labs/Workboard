@@ -1372,9 +1372,14 @@ impl App {
             d.insert_temp(tab_id, post);
             d.insert_temp(find_id, find.clone());
         });
-        // Cmd+Enter sends (taken before the box sees it as a new line)
-        let send_key = right_ui.memory(|m| m.has_focus(comment_id))
-            && right_ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
+        // Enter (or Cmd+Enter) sends a comment, Shift+Enter is a new line;
+        // taken before the box sees it as a new line. A post is longer
+        // writing: Enter starts a new line and Cmd+Enter posts, as on the
+        // Posts page.
+        let send_key = (!post && super::chat::take_enter(&right_ui, comment_id))
+            || (right_ui.memory(|m| m.has_focus(comment_id))
+                && right_ui
+                    .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)));
         let names = self.mention_names();
         let tc = t.clone();
         let mut lay = |ui: &Ui, s: &str, w: f32| super::chat::mention_layout(ui, s, w, &names, &tc);

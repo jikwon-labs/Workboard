@@ -152,6 +152,47 @@ fn comment_send_with_cmd_enter_then_react_edit_reply_delete() {
 }
 
 #[test]
+fn enter_sends_a_comment_and_shift_enter_breaks_the_line() {
+    let mut h = Ui1::new();
+    let id = h.open_clean_task();
+    h.click("Comment box");
+    h.type_text("Line one");
+    h.key_with(egui::Key::Enter, egui::Modifiers::SHIFT);
+    h.type_text("Line two");
+    assert!(h.comments(id).is_empty(), "Shift+Enter does not send");
+    h.key(egui::Key::Enter);
+    let c = h.comments(id);
+    assert_eq!(c.len(), 1, "Enter sends");
+    assert_eq!(c[0].text, "Line one\nLine two");
+    assert!(h.app.comment.text.is_empty(), "no stray line break is left");
+    // the reply box sends on Enter too
+    h.click("Comment actions");
+    h.click("Reply");
+    h.type_text("A reply");
+    h.key(egui::Key::Enter);
+    let c = h.comments(id);
+    assert_eq!(c.len(), 2);
+    assert_eq!(c[1].text, "A reply");
+    // and editing saves on Enter
+    h.click_side("Comment actions", false);
+    h.click("Edit");
+    h.type_text(" more");
+    h.key(egui::Key::Enter);
+    assert_eq!(h.comments(id)[0].text, "Line one\nLine two more");
+    // a post is longer writing: Enter is a new line there, Cmd+Enter posts
+    h.click("Post");
+    h.click("Comment box");
+    h.type_text("Para one");
+    h.key(egui::Key::Enter);
+    h.type_text("Para two");
+    assert_eq!(h.comments(id).len(), 2, "Enter doesn't send a post");
+    h.key_with(egui::Key::Enter, egui::Modifiers::COMMAND);
+    let c = h.comments(id);
+    assert_eq!(c.len(), 3, "Cmd+Enter posts");
+    assert_eq!(c[2].text, "Para one\nPara two");
+}
+
+#[test]
 fn comment_assign_and_resolve_shows_in_assigned_comments() {
     let mut h = Ui1::new();
     let id = h.open_clean_task();

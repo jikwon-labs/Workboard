@@ -250,10 +250,12 @@ impl App {
                             self.comment_card(ui, &t, r, &names, &mut editing, &mut acts);
                         }
                         if let Some((_, text)) = replying.as_mut().filter(|(p, _)| *p == a.id) {
-                            let send_key = ui.memory(|m| m.has_focus(reply_id))
-                                && ui.input_mut(|i| {
-                                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
-                                });
+                            // Enter (or Cmd+Enter) sends, Shift+Enter is a new line
+                            let send_key = super::chat::take_enter(ui, reply_id)
+                                || (ui.memory(|m| m.has_focus(reply_id))
+                                    && ui.input_mut(|i| {
+                                        i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                                    }));
                             let r = ui.add(
                                 field_multi(text)
                                     .id(reply_id)
@@ -546,10 +548,12 @@ impl App {
                 match editing.as_mut().filter(|(id, _)| *id == a.id) {
                     Some((_, text)) => {
                         let edit_box = ui.id().with("comment_edit_box");
-                        let save_key = ui.memory(|m| m.has_focus(edit_box))
-                            && ui.input_mut(|i| {
-                                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
-                            });
+                        // Enter (or Cmd+Enter) saves, Shift+Enter is a new line
+                        let save_key = super::chat::take_enter(ui, edit_box)
+                            || (ui.memory(|m| m.has_focus(edit_box))
+                                && ui.input_mut(|i| {
+                                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                                }));
                         let r = ui.add(
                             field_multi(text)
                                 .id(edit_box)

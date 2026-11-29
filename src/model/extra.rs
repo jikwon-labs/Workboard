@@ -940,8 +940,9 @@ pub struct Extra {
     /// (`Data::keep_old_bookmarks_personal`).
     #[serde(default)]
     pub bookmarks_shared: bool,
-    /// AI page conversations: mine stay on this computer until I share
-    /// one (`AiChat::personal`); shared ones are everyone's to read.
+    /// AI page conversations: mine go only to my own devices (`sync::mine`)
+    /// until I share one (`AiChat::personal`); shared ones are everyone's
+    /// to read.
     /// Written even when empty, like the other shared lists, so a merge
     /// that fills in the list finds nothing new.
     #[serde(default)]

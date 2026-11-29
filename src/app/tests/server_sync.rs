@@ -1492,6 +1492,91 @@ fn my_categories_of_channels_go_between_my_devices() {
     });
 }
 
+/// The AI chats I haven't shared go to my other devices (and nobody
+/// else's): one made on the Mac shows on the other device, a question asked
+/// there shows on the Mac, and one deleted there goes from the Mac too.
+#[test]
+fn my_ai_chats_go_between_my_devices() {
+    use crate::model::{AiChat, AiChatTurn};
+    use crate::sync::mine::{collect, resolve};
+    let server = TestServer::start();
+    let addr = format!("127.0.0.1:{}", server.port);
+    let mut a = app();
+    a.connect_server(&addr, "").unwrap();
+    net_until(&mut a, "the server keeps my state", |a| a.sync_rt.mine_ok);
+    let mut other = Phone::link(&mut a, &addr);
+
+    let me = a.data.me;
+    let turn = |id: u64, q: &str| AiChatTurn {
+        id,
+        question: q.into(),
+        answer: "Friday.".into(),
+        ts: now_ts(),
+    };
+    let mine_id = a.data.new_id();
+    a.data.extra.ai_chats.push(AiChat {
+        id: mine_id,
+        title: "When is the launch?".into(),
+        by: me,
+        created: now_ts(),
+        turns: vec![turn(1, "When is the launch?")],
+        personal: true,
+    });
+    // a shared one goes to the team the usual way, not here
+    let shared_id = a.data.new_id();
+    a.data.extra.ai_chats.push(AiChat {
+        id: shared_id,
+        title: "Shared".into(),
+        by: me,
+        created: now_ts(),
+        turns: vec![turn(2, "Shared")],
+        personal: false,
+    });
+    a.send_mine();
+    other.until("my other device gets the chat", |v| {
+        v.ai_chats
+            .get(&mine_id)
+            .is_some_and(|c| c["turns"][0]["question"] == "When is the launch?")
+    });
+    assert!(!resolve(other.mine.as_ref().unwrap())
+        .ai_chats
+        .contains_key(&shared_id));
+
+    // a second question there: the Mac's chat has it too
+    let known = other.mine.clone().unwrap();
+    let mut v = resolve(&known);
+    let c = v.ai_chats.get_mut(&mine_id).unwrap();
+    c["turns"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::to_value(turn(3, "And the venue?")).unwrap());
+    let later = chrono::Utc::now().timestamp_millis() + 1000;
+    let known = collect(&v, &known, later);
+    other.client.send(wb_net::Msg::Mine {
+        data: known.clone(),
+    });
+    net_until(&mut a, "the Mac takes the new question", |a| {
+        a.ai_chat(mine_id).is_some_and(|c| c.turns.len() == 2)
+    });
+    assert_eq!(
+        a.ai_chat(mine_id).unwrap().turns[1].question,
+        "And the venue?"
+    );
+
+    // deleted there: gone from the Mac, and the shared one stays
+    v.ai_chats.remove(&mine_id);
+    other.client.send(wb_net::Msg::Mine {
+        data: collect(&v, &known, later + 1000),
+    });
+    net_until(&mut a, "the Mac drops the deleted chat", |a| {
+        a.ai_chat(mine_id).is_none()
+    });
+    assert!(a.ai_chat(shared_id).is_some());
+    // and the Mac doesn't send it back
+    a.send_mine();
+    other.until("still gone", |v| !v.ai_chats.contains_key(&mine_id));
+}
+
 /// Two computers on one goal through a server: what one records reaches
 /// the other with its history and milestone, edits to different parts of
 /// it both stay (a rename and a tick, or two different targets, with both

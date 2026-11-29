@@ -21,9 +21,11 @@
 // workspace (`wb_sync::hidden_from`, the same as their copy): an overview of
 // all of it, and the tasks, docs and messages that best match the question,
 // within CONTEXT_CHARS. The answer cites them as [task:ID], [doc:ID] and
-// [msg:CHANNEL:ID], which the app turns into links. Nothing is kept: neither
-// the questions nor the answers. The server log gets one line per request
-// with its kind, who asked and the tokens it used.
+// [msg:CHANNEL:ID], which the app turns into links. Nothing is kept here:
+// neither the questions nor the answers. (The app keeps the AI page's chats;
+// one its asker hasn't shared comes back only as part of their own state,
+// `mine`, so their other devices have it.) The server log gets one line per
+// request with its kind, who asked and the tokens it used.
 //
 // Sending: one HTTPS POST to api.anthropic.com/v1/messages per request,
 // streamed (server-sent events), through the system's curl like push.rs and

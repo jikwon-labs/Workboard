@@ -21,7 +21,7 @@ pub const SHARED: &[&str] = &[
     "extra.teams",
     "extra.bookmarks",
     // AI page conversations: only shared ones reach the team, the rest are
-    // marked `personal` and stay on the asker's computer
+    // marked `personal` and go only to the asker's own devices (`mine`)
     "extra.ai_chats",
     // saved AI instructions (the Skills page), everyone's to run
     "extra.ai_skills",

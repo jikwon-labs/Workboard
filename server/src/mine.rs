@@ -1,6 +1,6 @@
-// Each person's own reading state and notification choices, kept in step
-// between their devices (`wb_sync::mine`): the server keeps the merged state
-// of every member in server.json and sends it only to that member's
+// Each person's own reading state, notification choices and unshared AI
+// chats, kept in step between their devices (`wb_sync::mine`): the server
+// keeps the merged state of every member and sends it only to that member's
 // connections.
 
 use super::*;
@@ -55,8 +55,17 @@ impl Hub {
             g.mine_dirty = true;
             (merged, part)
         };
-        // their phones that aren't connected hear of it in a moment
-        self.read_changed(member, &part);
+        // their phones that aren't connected hear of it in a moment (not of
+        // AI chats: the iPhone app has none)
+        if part.get("ai_chats").is_some() {
+            let mut reading = part.clone();
+            if let Some(o) = reading.as_object_mut() {
+                o.remove("ai_chats");
+            }
+            self.read_changed(member, &reading);
+        } else {
+            self.read_changed(member, &part);
+        }
         // nobody listening is fine
         let _ = self.mines.send((member, merged, Some(Arc::new(part))));
         None

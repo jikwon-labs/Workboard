@@ -760,8 +760,8 @@ impl App {
     }
 
     /// Puts each answered question of the AI page into its chat, kept in
-    /// the workspace file on this computer (and shared with the team once
-    /// its chat is).
+    /// the workspace file and on my other devices (and shared with the
+    /// team once its chat is).
     fn ai_keep_answers(&mut self) {
         let done: Vec<usize> = (0..self.ai.chat.len())
             .filter(|&i| {

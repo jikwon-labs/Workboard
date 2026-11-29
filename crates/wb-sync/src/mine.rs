@@ -1,6 +1,6 @@
-// One person's own reading state and notification choices, kept in step
-// between that person's devices (a Mac and an iPhone) through the team
-// server, and never shown to anyone else.
+// One person's own reading state, notification choices and AI chats, kept
+// in step between that person's devices (a Mac and an iPhone) through the
+// team server, and never shown to anyone else.
 //
 // Each app turns what it has into a small "view" (`MineView`): where it has
 // read up to in each conversation, its Inbox rows moved to Later or Cleared,
@@ -19,7 +19,10 @@
 //   the newest change wins, so clearing one row on the Mac and another on the
 //   iPhone keeps both;
 // - settings (`set`, each whole: notifications, "Pause notifications", the
-//   sidebar's categories of channels): the newest change wins.
+//   sidebar's categories of channels): the newest change wins;
+// - AI chats I haven't shared (`ai_chats`, chat by chat, each whole): the
+//   newest change wins; a deleted (or shared) one stays as `gone`, so a
+//   device that still has it doesn't bring it back.
 // A tie goes to the side that already had it (the server's copy on the
 // server, the server's copy in the app), so the first device to bring a
 // value keeps it. What a device has before it ever agreed with the server
@@ -53,6 +56,9 @@ pub struct MineView {
     pub replies_read: BTreeSet<String>,
     /// setting -> value; a setting this device doesn't have is left out
     pub settings: BTreeMap<String, Value>,
+    /// chat id -> my AI chat that only I can see (`extra.ai_chats` with
+    /// `personal`), as the workspace file has it
+    pub ai_chats: BTreeMap<u64, Value>,
 }
 
 impl MineView {
@@ -93,8 +99,29 @@ impl MineView {
                 v.settings.insert(k.to_string(), setting_value(k, s));
             }
         }
+        let me = data.get("me").and_then(|m| m.as_u64());
+        for c in extra
+            .and_then(|e| e.get("ai_chats"))
+            .and_then(|l| l.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if is_my_own_chat(c, me) {
+                if let Some(id) = c.get("id").and_then(|i| i.as_u64()) {
+                    v.ai_chats.insert(id, c.clone());
+                }
+            }
+        }
         v
     }
+}
+
+/// Whether AI chat `c` (as the workspace file has it) is one of `me`'s
+/// that only they can see: those are kept in step between their devices.
+pub fn is_my_own_chat(c: &Value, me: Option<u64>) -> bool {
+    c.get("personal").and_then(|p| p.as_bool()) == Some(true)
+        && me.is_some()
+        && c.get("by").and_then(|b| b.as_u64()) == me
 }
 
 /// A setting as it is kept in step: `notify` without what stays on each
@@ -120,7 +147,19 @@ fn ts(e: &Value) -> i64 {
 }
 
 /// The parts this version knows; others (from a newer app) pass along.
-const PARTS: &[&str] = &["read", "replies_seen", "inbox", "replies_read", "set"];
+const PARTS: &[&str] = &[
+    "read",
+    "replies_seen",
+    "inbox",
+    "replies_read",
+    "set",
+    "ai_chats",
+];
+
+/// The most one `mine` message should carry (bytes of JSON): `split` cuts
+/// a bigger one, such as the first one with many long AI chats, into
+/// several. Well under what the server takes (4 MB).
+pub const MAX_SEND: usize = 1024 * 1024;
 
 /// Nothing agreed with the server yet.
 fn fresh(known: &Value) -> bool {
@@ -208,13 +247,73 @@ pub fn collect(view: &MineView, known: &Value, now: i64) -> Value {
         }
     }
 
+    // AI chats: every chat either side knows; one this device no longer
+    // has as its own went (deleted or shared)
+    let known_ai = obj(known, "ai_chats").cloned().unwrap_or_default();
+    let mut ai_chats = known_ai.clone();
+    let keys: BTreeSet<String> = known_ai
+        .keys()
+        .filter(|k| k.parse::<u64>().is_ok())
+        .cloned()
+        .chain(view.ai_chats.keys().map(|k| k.to_string()))
+        .collect();
+    for k in keys {
+        let here = k.parse::<u64>().ok().and_then(|id| view.ai_chats.get(&id));
+        let there = known_ai.get(&k).and_then(|e| e.get("chat"));
+        if here != there {
+            let entry = match here {
+                Some(c) => json!({"chat": c, "at": now}),
+                None => json!({"gone": true, "at": now}),
+            };
+            ai_chats.insert(k, entry);
+        }
+    }
+
     let mut out = known.as_object().cloned().unwrap_or_default();
     out.insert("read".into(), Value::Object(read));
     out.insert("replies_seen".into(), json!(replies_seen));
     out.insert("inbox".into(), Value::Object(inbox));
     out.insert("replies_read".into(), Value::Object(replies_read));
     out.insert("set".into(), Value::Object(set));
+    // only once there are any: the shape stays as the iPhone app gives it
+    if !ai_chats.is_empty() {
+        out.insert("ai_chats".into(), Value::Object(ai_chats));
+    }
     Value::Object(out)
+}
+
+/// `part` (a state, whole or only what changed) as messages of at most
+/// about `max` bytes each: everything but the AI chats in the first, then
+/// the AI chats a few at a time. Merging them one after another is the
+/// same as merging `part`, since a merge goes entry by entry. A chat
+/// bigger than `max` goes in a message of its own.
+pub fn split(part: &Value, max: usize) -> Vec<Value> {
+    let size = |v: &Value| serde_json::to_string(v).map_or(0, |s| s.len());
+    let chats = match obj(part, "ai_chats") {
+        Some(c) if size(part) > max => c.clone(),
+        _ => return vec![part.clone()],
+    };
+    let mut rest = part.as_object().cloned().unwrap_or_default();
+    rest.remove("ai_chats");
+    let mut out = vec![];
+    if !rest.is_empty() {
+        out.push(Value::Object(rest));
+    }
+    let mut batch = Map::new();
+    let mut batch_size = 0;
+    for (k, e) in chats {
+        let n = k.len() + size(&e) + 4;
+        if !batch.is_empty() && batch_size + n > max {
+            out.push(json!({ "ai_chats": std::mem::take(&mut batch) }));
+            batch_size = 0;
+        }
+        batch_size += n;
+        batch.insert(k, e);
+    }
+    if !batch.is_empty() {
+        out.push(json!({ "ai_chats": batch }));
+    }
+    out
 }
 
 /// The part of `state` that `base` doesn't have: the read positions, rows
@@ -288,8 +387,16 @@ pub fn merge(base: &mut Value, other: &Value) -> bool {
                 .unwrap_or(0),
         );
     b.insert("replies_seen".into(), json!(seen));
-    // the newest change per row or setting
-    for part in ["inbox", "replies_read", "set"] {
+    // the newest change per row, setting or chat
+    for part in ["inbox", "replies_read", "set", "ai_chats"] {
+        // no AI chats on either side: none in the shape either (it stays
+        // as the iPhone app gives it, and nothing goes round for it)
+        if part == "ai_chats"
+            && !b.contains_key(part)
+            && obj(other, part).is_none_or(|o| o.is_empty())
+        {
+            continue;
+        }
         let mine = b.entry(part).or_insert_with(|| json!({})).as_object_mut();
         if let (Some(mine), Some(o)) = (mine, obj(other, part)) {
             for (k, v) in o {
@@ -337,6 +444,11 @@ pub fn resolve(mine: &Value) -> MineView {
     for (k, e) in obj(mine, "set").into_iter().flatten() {
         if let Some(val) = e.get("value") {
             v.settings.insert(k.clone(), val.clone());
+        }
+    }
+    for (k, e) in obj(mine, "ai_chats").into_iter().flatten() {
+        if let (Ok(id), Some(c)) = (k.parse::<u64>(), e.get("chat")) {
+            v.ai_chats.insert(id, c.clone());
         }
     }
     v
@@ -621,6 +733,98 @@ mod tests {
             collect(&v, &json!({}), 1000)["set"]["muted_until"]["at"],
             json!(0)
         );
+    }
+
+    fn chat(id: u64, turns: &[&str]) -> Value {
+        let turns: Vec<Value> = turns
+            .iter()
+            .map(|q| json!({"id": 1, "question": q, "answer": "a", "ts": 1}))
+            .collect();
+        json!({"id": id, "title": "t", "by": 1, "created": 1, "turns": turns, "personal": true})
+    }
+
+    #[test]
+    fn my_ai_chats_reach_my_other_device_and_a_deleted_one_stays_gone() {
+        // the Mac asks something: a chat of its own
+        let mut mac = view();
+        mac.ai_chats.insert(7, chat(7, &["q1"]));
+        let mac_known = collect(&mac, &agreed(), 1000);
+        let mut server = json!({});
+        assert!(merge(&mut server, &mac_known));
+        // the other Mac, which had none, gets it
+        let other_known = agreed();
+        let mut other = collect(&view(), &other_known, 1500);
+        merge(&mut other, &server);
+        assert_eq!(resolve(&other).ai_chats.get(&7), Some(&chat(7, &["q1"])));
+        let other_known = other;
+        // a second question there replaces the chat on the server
+        let mut there = resolve(&other_known);
+        there.ai_chats.insert(7, chat(7, &["q1", "q2"]));
+        merge(&mut server, &collect(&there, &other_known, 2000));
+        assert_eq!(resolve(&server).ai_chats[&7], chat(7, &["q1", "q2"]));
+        // the first Mac deletes it later: gone, also for a device that
+        // still has it as it was
+        mac.ai_chats.clear();
+        let sent = collect(&mac, &mac_known, 3000);
+        assert_eq!(sent["ai_chats"]["7"], json!({"gone": true, "at": 3000}));
+        merge(&mut server, &sent);
+        assert!(resolve(&server).ai_chats.is_empty());
+        merge(&mut server, &collect(&there, &other_known, 2500));
+        assert!(resolve(&server).ai_chats.is_empty(), "not brought back");
+        // the same chat made again later (unshared) comes back
+        mac.ai_chats.insert(7, chat(7, &["q1"]));
+        merge(&mut server, &collect(&mac, &sent, 4000));
+        assert!(resolve(&server).ai_chats.contains_key(&7));
+    }
+
+    #[test]
+    fn no_ai_chats_leave_the_shape_as_it_was() {
+        let mut v = view();
+        v.read.insert(1, 10);
+        let known = collect(&v, &agreed(), 1000);
+        assert!(known.get("ai_chats").is_none());
+        let mut server = known.clone();
+        assert!(!merge(&mut server, &known));
+        assert!(!merge(&mut server, &json!({"ai_chats": {}})));
+        assert!(server.get("ai_chats").is_none());
+    }
+
+    #[test]
+    fn only_my_own_unshared_chats_are_kept_in_step() {
+        let mut shared = chat(2, &["q"]);
+        shared["personal"] = json!(false);
+        let mut theirs = chat(3, &["q"]);
+        theirs["by"] = json!(9);
+        let data = json!({"me": 1, "extra": {"ai_chats": [chat(1, &["q"]), shared, theirs]}});
+        let v = MineView::of_data(&data);
+        assert_eq!(v.ai_chats.keys().collect::<Vec<_>>(), [&1]);
+    }
+
+    #[test]
+    fn a_big_state_goes_in_pieces_that_merge_like_the_whole() {
+        let long = "x".repeat(400);
+        let mut v = view();
+        v.read.insert(1, 10);
+        v.settings.insert("muted_until".into(), json!(0));
+        for id in 0..20 {
+            v.ai_chats.insert(id, chat(id, &[&long]));
+        }
+        let state = collect(&v, &agreed(), 1000);
+        // small enough: as it is
+        assert_eq!(split(&state, 1 << 20), vec![state.clone()]);
+        let pieces = split(&state, 2000);
+        assert!(pieces.len() > 3, "{} pieces", pieces.len());
+        assert!(pieces[0].get("ai_chats").is_none());
+        assert!(pieces[1..].iter().all(|p| {
+            p.as_object().unwrap().len() == 1 && serde_json::to_string(p).unwrap().len() <= 2000
+        }));
+        let mut whole = json!({});
+        merge(&mut whole, &state);
+        let mut partly = json!({});
+        for p in &pieces {
+            merge(&mut partly, p);
+        }
+        assert_eq!(whole, partly);
     }
 
     #[test]

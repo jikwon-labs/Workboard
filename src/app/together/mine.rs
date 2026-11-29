@@ -1,11 +1,12 @@
 // My reading state and notification choices kept in step with my other
 // devices (an iPhone, another Mac) through the team server: where I've read
 // up to in each conversation, Inbox rows moved to Later or Cleared, replies
-// marked read, my notification settings and my categories of channels in
-// the sidebar (`sync::mine`).
+// marked read, my notification settings, my categories of channels in
+// the sidebar and the AI chats I haven't shared (`sync::mine`).
 
 use super::*;
 use crate::sync::mine::{self, MineView};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How often (seconds) my reading state is looked at for changes to send.
 const MINE_EVERY: f64 = 1.0;
@@ -35,7 +36,32 @@ impl App {
             "channel_groups".into(),
             serde_json::to_value(&e.channel_groups).unwrap_or_default(),
         );
+        for c in self.my_own_ai_chats() {
+            if let Ok(c) = serde_json::to_value(c) {
+                v.ai_chats.insert(c_id(&c), c);
+            }
+        }
         v
+    }
+
+    /// My AI chats that only I can see: kept in step with my other devices.
+    fn my_own_ai_chats(&self) -> impl Iterator<Item = &crate::model::AiChat> {
+        let me = self.data.me;
+        self.data
+            .extra
+            .ai_chats
+            .iter()
+            .filter(move |c| c.personal && c.by == me)
+    }
+
+    /// Sends `part` (my state, whole or what changed) in messages small
+    /// enough for the server (`mine::split`).
+    fn send_mine_part(&self, part: &serde_json::Value) {
+        if let Some(net) = &self.sync_rt.net {
+            for p in mine::split(part, mine::MAX_SEND) {
+                net.send(NetMsg::Mine { data: p });
+            }
+        }
     }
 
     /// A fingerprint of what `mine_view` is made of, worked out without
@@ -68,6 +94,9 @@ impl App {
         e.mine_sync.is_null().hash(&mut h);
         let _ = serde_json::to_writer(Feed(&mut h), &e.notify);
         let _ = serde_json::to_writer(Feed(&mut h), &e.channel_groups);
+        for c in self.my_own_ai_chats() {
+            let _ = serde_json::to_writer(Feed(&mut h), c);
+        }
         h.finish()
     }
 
@@ -88,9 +117,9 @@ impl App {
 
     /// Send what changed here since my devices last agreed.
     pub(crate) fn send_mine(&mut self) {
-        let Some(net) = &self.sync_rt.net else {
+        if self.sync_rt.net.is_none() {
             return;
-        };
+        }
         let known = &self.data.extra.mine_sync;
         let out = mine::collect(
             &self.mine_view(),
@@ -102,9 +131,7 @@ impl App {
         }
         // only what changed: the server merges entry by entry (and has the
         // rest, or gets it back after the next welcome; see take_mine)
-        net.send(NetMsg::Mine {
-            data: mine::changes(&out, known),
-        });
+        self.send_mine_part(&mine::changes(&out, known));
         self.data.extra.mine_sync = out;
         self.save_soon();
     }
@@ -136,13 +163,9 @@ impl App {
         let newer_here = merged != theirs;
         self.data.extra.mine_sync = merged.clone();
         if newer_here {
-            if let Some(net) = &self.sync_rt.net {
-                // what the server lacks: also what a send that never
-                // arrived (the connection broke) had
-                net.send(NetMsg::Mine {
-                    data: mine::changes(&merged, &theirs),
-                });
-            }
+            // what the server lacks: also what a send that never arrived
+            // (the connection broke) had
+            self.send_mine_part(&mine::changes(&merged, &theirs));
         }
         // what the next look compares against moved: look again
         self.sync_rt.mine_print = None;
@@ -230,6 +253,59 @@ impl App {
                 }
             }
         }
+        if self.apply_my_ai_chats(&v.ai_chats) {
+            changed = true;
+        }
         changed
     }
+
+    /// Takes in my AI chats as my devices agreed on them: the view has every
+    /// one this computer has (`collect` put them in), so one missing from it
+    /// was deleted or shared on another device since. True when anything
+    /// changed.
+    fn apply_my_ai_chats(&mut self, want: &BTreeMap<u64, serde_json::Value>) -> bool {
+        let me = self.data.me;
+        let mut changed = false;
+        let chats = &mut self.data.extra.ai_chats;
+        let before = chats.len();
+        chats.retain(|c| !(c.personal && c.by == me) || want.contains_key(&c.id));
+        let gone = chats.len() != before;
+        for (id, c) in want {
+            let Ok(c) = serde_json::from_value::<crate::model::AiChat>(c.clone()) else {
+                continue;
+            };
+            if !(c.personal && c.by == me && c.id == *id) {
+                continue;
+            }
+            match chats.iter_mut().find(|h| h.id == *id) {
+                // shared meanwhile: the team's copy stays
+                Some(h) if !h.personal => {}
+                Some(h) => {
+                    if *h != c {
+                        *h = c;
+                        changed = true;
+                    }
+                }
+                None => {
+                    chats.push(c);
+                    changed = true;
+                }
+            }
+        }
+        if gone {
+            changed = true;
+            let ids: BTreeSet<u64> = chats.iter().map(|c| c.id).collect();
+            if self.ai.open.is_some_and(|o| !ids.contains(&o))
+                && !self.ai.chat.iter().any(|q| Some(q.chat) == self.ai.open)
+            {
+                self.ai.open = None;
+            }
+        }
+        changed
+    }
+}
+
+/// The id in an AI chat as JSON.
+fn c_id(c: &serde_json::Value) -> u64 {
+    c.get("id").and_then(|i| i.as_u64()).unwrap_or(0)
 }

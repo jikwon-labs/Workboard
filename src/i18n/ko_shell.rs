@@ -26,6 +26,17 @@ pub const T: &[(&str, &str)] = &[
     ("Create a Channel", "채널 만들기"),
     ("channel-name", "채널-이름"),
     ("Add Channel", "채널 추가"),
+    // a channel's right-click menu and my categories of channels
+    ("Move to category", "카테고리로 옮기기"),
+    ("New category", "새 카테고리"),
+    ("Remove from category", "카테고리에서 빼기"),
+    ("Rename category", "카테고리 이름 바꾸기"),
+    ("Delete category", "카테고리 삭제"),
+    ("category-name", "카테고리 이름"),
+    (
+        "Only the owner of this workspace can change the order of channels.",
+        "채널 순서는 이 워크스페이스의 소유자만 바꿀 수 있습니다.",
+    ),
     // the red pill at the bottom of the sidebar when unread channels or
     // DMs are scrolled out of view below
     ("Unread messages", "안 읽은 메시지"),

@@ -4,13 +4,15 @@
 // Here: the workspace (`Data`) and the thread that writes it to disk. In
 // model/: the shapes (types.rs, task.rs, extra.rs), a task's history lines
 // (history.rs), a doc's earlier texts (doc_versions.rs), loading and saving
-// (persist.rs), lookups (query.rs) and the example workspace (demo.rs). All of
+// (persist.rs), lookups (query.rs), the order and my categories of channels
+// (channel_order.rs) and the example workspace (demo.rs). All of
 // it is reachable as `crate::model::*`.
 
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod channel_order;
 mod demo;
 mod doc_versions;
 mod extra;

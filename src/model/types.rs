@@ -700,6 +700,12 @@ pub struct Channel {
     /// back to missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_channel: Option<bool>,
+    /// Its place in the sidebar's list of channels, the same for everyone
+    /// (see `Data::channels_in_order`): lower first. Left out until the
+    /// workspace's owner first moves a channel; only the owner changes it
+    /// (the server keeps it too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<i64>,
 }
 
 impl Channel {

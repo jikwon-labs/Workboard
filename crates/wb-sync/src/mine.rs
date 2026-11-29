@@ -18,7 +18,8 @@
 // - Inbox rows (`inbox`) and replies marked read (`replies_read`): row by row,
 //   the newest change wins, so clearing one row on the Mac and another on the
 //   iPhone keeps both;
-// - settings (`set`, each whole): the newest change wins.
+// - settings (`set`, each whole: notifications, "Pause notifications", the
+//   sidebar's categories of channels): the newest change wins.
 // A tie goes to the side that already had it (the server's copy on the
 // server, the server's copy in the app), so the first device to bring a
 // value keeps it. What a device has before it ever agreed with the server
@@ -31,8 +32,10 @@
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The settings kept in step, each as one value (`set`).
-pub const MINE_SETTINGS: &[&str] = &["notify", "muted_until"];
+/// The settings kept in step, each as one value (`set`). `channel_groups`:
+/// my categories of channels in the Mac app's sidebar (the iPhone app has
+/// none and leaves it out).
+pub const MINE_SETTINGS: &[&str] = &["notify", "muted_until", "channel_groups"];
 
 /// Fields of `notify` that stay on each device: the clock notices it has
 /// already shown (each device shows its own) and those it handed to the

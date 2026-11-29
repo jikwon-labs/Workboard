@@ -1325,6 +1325,29 @@ struct Phone {
 }
 
 impl Phone {
+    /// Signed in with the code my Mac `a` shows, and heard from the server.
+    fn link(a: &mut App, addr: &str) -> Phone {
+        a.ask_phone_link();
+        net_until(a, "a code for my phone", |a| a.sync_rt.phone.is_some());
+        let code = a.sync_rt.phone.as_ref().unwrap().code.clone();
+        let mut phone = Phone {
+            client: wb_net::Client::start(
+                addr,
+                wb_net::SignIn {
+                    device: "phone1".into(),
+                    link_code: Some(code),
+                    app: Some("test".into()),
+                    sync: Some(crate::sync::META_V),
+                    ..Default::default()
+                },
+                std::sync::Arc::new(|| {}),
+            ),
+            mine: None,
+        };
+        phone.until("the phone hears what the server keeps", |_| true);
+        phone
+    }
+
     fn pump(&mut self) {
         for e in self.client.events() {
             if let wb_net::Event::Mine(m) = e {
@@ -1360,24 +1383,7 @@ fn my_reading_state_goes_between_my_mac_and_my_phone() {
     a.connect_server(&addr, "").unwrap();
     net_until(&mut a, "the server keeps my state", |a| a.sync_rt.mine_ok);
 
-    a.ask_phone_link();
-    net_until(&mut a, "a code for my phone", |a| a.sync_rt.phone.is_some());
-    let code = a.sync_rt.phone.as_ref().unwrap().code.clone();
-    let mut phone = Phone {
-        client: wb_net::Client::start(
-            &addr,
-            wb_net::SignIn {
-                device: "phone1".into(),
-                link_code: Some(code),
-                app: Some("test".into()),
-                sync: Some(crate::sync::META_V),
-                ..Default::default()
-            },
-            std::sync::Arc::new(|| {}),
-        ),
-        mine: None,
-    };
-    phone.until("the phone hears what the server keeps", |_| true);
+    let mut phone = Phone::link(&mut a, &addr);
 
     // on the Mac: clear an Inbox row, read a conversation, turn off DMs
     let ch = a.data.channels[0].id;
@@ -1445,6 +1451,45 @@ fn my_reading_state_goes_between_my_mac_and_my_phone() {
     let before = a.data.extra.mine_sync.clone();
     a.send_mine();
     assert_eq!(a.data.extra.mine_sync, before);
+}
+
+/// My categories of channels in the sidebar go to my other devices through
+/// the server, and a change made on another one comes back to the Mac.
+#[test]
+fn my_categories_of_channels_go_between_my_devices() {
+    use crate::sync::mine::{collect, resolve};
+    let server = TestServer::start();
+    let addr = format!("127.0.0.1:{}", server.port);
+    let mut a = app();
+    a.connect_server(&addr, "").unwrap();
+    net_until(&mut a, "the server keeps my state", |a| a.sync_rt.mine_ok);
+    let mut phone = Phone::link(&mut a, &addr);
+
+    let ch = a.data.channels[0].id;
+    a.data.add_channel_group("Projects", Some(ch));
+    a.send_mine();
+    phone.until("my other device gets the category", |v| {
+        v.settings.get("channel_groups").is_some_and(|g| {
+            g[0]["name"] == serde_json::json!("Projects")
+                && g[0]["channels"] == serde_json::json!([ch])
+        })
+    });
+
+    // renamed on the other device: renamed on the Mac
+    let known = phone.mine.clone().unwrap();
+    let mut v = resolve(&known);
+    v.settings.get_mut("channel_groups").unwrap()[0]["name"] = serde_json::json!("Work");
+    let later = chrono::Utc::now().timestamp_millis() + 1000;
+    phone.client.send(wb_net::Msg::Mine {
+        data: collect(&v, &known, later),
+    });
+    net_until(&mut a, "the Mac takes the rename", |a| {
+        a.data
+            .extra
+            .channel_groups
+            .first()
+            .is_some_and(|g| g.name == "Work" && g.channels == [ch])
+    });
 }
 
 /// Two computers on one goal through a server: what one records reaches

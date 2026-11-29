@@ -551,6 +551,9 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
     public let lastRead: Int64
     /// Made with "Make Private": only its members see it.
     public let isPrivate: Bool
+    /// Its place in the list of channels, the same for everyone (set by the
+    /// workspace's owner on the Mac; see `inTeamOrder`).
+    public let pos: Int64?
 
     /// A message after the read position (not imported): who wrote it.
     struct Later: Hashable, Sendable {
@@ -569,6 +572,7 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
     /// that didn't change keep their views.
     init(_ j: JSON, reusing prev: (json: JSON, view: ChannelView)?) {
         isPrivate = j["private"]?.bool ?? false
+        pos = j["pos"]?.int
         id = j["id"]?.uint ?? 0
         name = j["name"]?.string ?? ""
         kind = ChannelKind(rawValue: j["kind"]?.string ?? "") ?? .channel
@@ -588,6 +592,20 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
         let read = j["last_read"]?.int ?? 0
         lastRead = read
         afterRead = messages.filter { !$0.imported && $0.ts > read }.map { Later(author: $0.author, id: $0.id) }
+    }
+
+    /// Channels in the order the workspace's owner gave them (`pos`, the
+    /// same on every device, as Data::channels_in_order on the Mac), then
+    /// the ones without a place, by name.
+    public static func inTeamOrder(_ cs: [ChannelView]) -> [ChannelView] {
+        cs.sorted { a, b in
+            switch (a.pos, b.pos) {
+            case let (x?, y?) where x != y: return x < y
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return a.name < b.name
+            }
+        }
     }
 
     /// Messages from others newer than this person's read position

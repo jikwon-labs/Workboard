@@ -1,8 +1,8 @@
 // The window shell measured from the person's running ClickUp: black icon
 // rail, light top bar with back/forward and search, the Home sidebar (with
-// Channels and Direct Messages; sidebar.rs, side_tree.rs) and the page header
-// with coloured view tabs and pill toolbar (header.rs). The List and Board
-// views are in listview.rs and board.rs. See MECHANICS.md.
+// Channels and Direct Messages; sidebar.rs, side_tree.rs, side_channels.rs)
+// and the page header with coloured view tabs and pill toolbar (header.rs).
+// The List and Board views are in listview.rs and board.rs. See MECHANICS.md.
 
 use super::*;
 use chrono::Datelike;
@@ -11,6 +11,7 @@ use egui::{Pos2, Response};
 mod compact;
 mod header;
 mod narrow;
+mod side_channels;
 mod side_tree;
 mod sidebar;
 

@@ -603,6 +603,21 @@ pub struct TemplateTask {
     pub priority: u8,
 }
 
+/// One of my categories of channels in the sidebar (`Extra::channel_groups`).
+/// A channel is in one category at most; the ones in none show first, right
+/// under the Channels heading. Inside a category channels keep the team's
+/// order (`Data::channels_in_order`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct ChannelGroup {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub channels: Vec<u64>,
+    /// Folded shut by clicking its name.
+    #[serde(default)]
+    pub folded: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Bookmark {
     pub id: u64,
@@ -928,6 +943,10 @@ pub struct Extra {
     pub hidden_nav: Vec<String>,
     /// Sidebar sections folded shut by clicking their heading.
     pub folded_nav: Vec<String>,
+    /// My own categories of channels in the sidebar, in my order. Only
+    /// mine (never in the copy others get), kept in step with my other
+    /// devices (together/mine.rs).
+    pub channel_groups: Vec<ChannelGroup>,
     pub hidden_views: Vec<String>,
     /// The tabs over each channel in my order, by channel id: "Channel" and
     /// view names ("List"). A channel not here has the usual row. Only mine.
@@ -1064,6 +1083,7 @@ impl Default for Extra {
             rail_items: vec!["Planner".into(), "AI".into(), "Teams".into()],
             hidden_nav: vec![],
             folded_nav: vec![],
+            channel_groups: vec![],
             hidden_views: vec![],
             channel_tabs: Default::default(),
             chat_header_views: vec!["pinned".into(), "files".into()],

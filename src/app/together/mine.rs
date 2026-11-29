@@ -1,7 +1,8 @@
 // My reading state and notification choices kept in step with my other
 // devices (an iPhone, another Mac) through the team server: where I've read
 // up to in each conversation, Inbox rows moved to Later or Cleared, replies
-// marked read, and my notification settings (`sync::mine`).
+// marked read, my notification settings and my categories of channels in
+// the sidebar (`sync::mine`).
 
 use super::*;
 use crate::sync::mine::{self, MineView};
@@ -30,6 +31,10 @@ impl App {
             .insert("notify".into(), mine::setting_value("notify", &notify));
         v.settings
             .insert("muted_until".into(), serde_json::json!(e.muted_until));
+        v.settings.insert(
+            "channel_groups".into(),
+            serde_json::to_value(&e.channel_groups).unwrap_or_default(),
+        );
         v
     }
 
@@ -62,6 +67,7 @@ impl App {
         // what my devices agreed on, started over (a workspace joined)
         e.mine_sync.is_null().hash(&mut h);
         let _ = serde_json::to_writer(Feed(&mut h), &e.notify);
+        let _ = serde_json::to_writer(Feed(&mut h), &e.channel_groups);
         h.finish()
     }
 
@@ -214,6 +220,14 @@ impl App {
             if m != e.muted_until {
                 e.muted_until = m;
                 changed = true;
+            }
+        }
+        if let Some(g) = v.settings.get("channel_groups") {
+            if let Ok(g) = serde_json::from_value::<Vec<crate::model::ChannelGroup>>(g.clone()) {
+                if g != e.channel_groups {
+                    e.channel_groups = g;
+                    changed = true;
+                }
             }
         }
         changed

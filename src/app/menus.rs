@@ -2575,6 +2575,16 @@ impl App {
                 if tab == 0 {
                     chans.sort_by(|a, b| b.2.cmp(&a.2));
                     chans.truncate(8);
+                } else {
+                    // in the sidebar's order, the same for everyone
+                    let rank: HashMap<u64, usize> = app
+                        .data
+                        .channels_in_order()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| (c.id, i))
+                        .collect();
+                    chans.sort_by_key(|c| rank.get(&c.0).copied().unwrap_or(usize::MAX));
                 }
                 ui.label(
                     RichText::new(if tab == 0 {

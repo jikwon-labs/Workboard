@@ -29,7 +29,8 @@
 // as (`extra.slack_map`, set by Import from Slack). Admins may do all of
 // that, but the owner's own entry stays the owner's (`guard_entries`) and
 // only the owner renames or recolours the workspace (`OWNER_VALUES`) or
-// renames a channel (`guard_channel_names`). And
+// renames a channel or changes the order of channels (`guard_channel_names`).
+// And
 // chat messages and task comments stay their authors' (`guard_authors`): a
 // plain member can't write as someone else or change or delete what someone
 // else wrote.
@@ -481,9 +482,14 @@ impl Cx {
     }
 }
 
+/// What only the owner changes in the team's channels: their names and
+/// their order in the sidebar (`pos`).
+pub const OWNER_CHANNEL_KEYS: &[&str] = &["name", "pos"];
+
 impl Cx {
-    /// Not the owner: the team's channels keep their names. A channel they
-    /// make they name; afterwards only the owner renames it.
+    /// Not the owner: the team's channels keep their names and their order
+    /// (`OWNER_CHANNEL_KEYS`). A channel they make they name; afterwards
+    /// only the owner renames or moves it.
     fn guard_channel_names(&mut self, canon: &Value, data: &mut Value) {
         let team: HashMap<u64, &Value> = array_at(canon, "channels")
             .iter()
@@ -493,25 +499,27 @@ impl Cx {
         for c in array_at_mut(data, "channels").into_iter().flatten() {
             let Some(id) = written_id(c) else { continue };
             let Some(t) = team.get(&id) else { continue };
-            // (a copy that leaves the field out changes nothing)
-            if c.get("name").is_none_or(|n| Some(n) == t.get("name")) {
-                continue;
-            }
-            let change = self.their_change(id);
-            match (t.get("name"), c.as_object_mut()) {
-                (Some(n), Some(o)) => {
-                    o.insert("name".into(), n.clone());
+            for key in OWNER_CHANNEL_KEYS {
+                // (a copy that leaves the field out changes nothing)
+                if c.get(*key).is_none_or(|n| Some(n) == t.get(*key)) {
+                    continue;
                 }
-                (None, Some(o)) => {
-                    o.remove("name");
+                let change = self.their_change(id);
+                match (t.get(*key), c.as_object_mut()) {
+                    (Some(n), Some(o)) => {
+                        o.insert(key.to_string(), n.clone());
+                    }
+                    (None, Some(o)) => {
+                        o.remove(*key);
+                    }
+                    _ => {}
                 }
-                _ => {}
+                if let Some(f) = self.dmeta.fields.get_mut(&id) {
+                    f.remove(*key);
+                }
+                self.out.bump.entry(id).or_insert((change, 0));
+                self.out.refused = true;
             }
-            if let Some(f) = self.dmeta.fields.get_mut(&id) {
-                f.remove("name");
-            }
-            self.out.bump.entry(id).or_insert((change, 0));
-            self.out.refused = true;
         }
     }
 

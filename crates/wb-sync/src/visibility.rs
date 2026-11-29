@@ -24,6 +24,8 @@ pub(crate) const PERSONAL_EXTRA: &[&str] = &[
     "pinned_tools",
     "rail_items",
     "hidden_nav",
+    // my own categories of channels in the sidebar
+    "channel_groups",
     "hidden_views",
     "channel_tabs",
     "chat_header_views",

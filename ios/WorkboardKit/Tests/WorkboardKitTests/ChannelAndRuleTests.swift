@@ -27,6 +27,26 @@ final class ChannelAndRuleTests: XCTestCase {
         XCTAssertFalse(WorkspaceView(d).visibleChannels(me: 3).contains { $0.id == 900 })
     }
 
+    func testChannelsGoInTheOrderTheOwnerGaveThem() {
+        var d = SampleWorkspace.make()
+        Edits.createChannel(&d, name: "Alpha", isPrivate: false, me: 1, id: 900, ts: 1)
+        Edits.createChannel(&d, name: "Zulu", isPrivate: false, me: 1, id: 901, ts: 1)
+        let names = { (d: JSON) in
+            ChannelView.inTeamOrder(WorkspaceView(d).channels.filter { $0.kind == .channel }).map(\.id)
+        }
+        let before = names(d)
+        XCTAssertEqual(before.firstIndex(of: 900)! < before.firstIndex(of: 901)!, true, "by name without places")
+        // the owner put #zulu first and #alpha second; the rest keep coming after, by name
+        var cs = d["channels"]!.array!
+        for i in cs.indices {
+            if cs[i]["id"]?.uint == 901 { cs[i]["pos"] = 0 }
+            if cs[i]["id"]?.uint == 900 { cs[i]["pos"] = 1 }
+        }
+        d["channels"] = .array(cs)
+        XCTAssertEqual(Array(names(d).prefix(2)), [901, 900])
+        XCTAssertEqual(names(d).count, before.count)
+    }
+
     func testChannelNameAndTopic() {
         var d = SampleWorkspace.make()
         XCTAssertTrue(Edits.renameChannel(&d, channel: 302, to: "Brand Design"))

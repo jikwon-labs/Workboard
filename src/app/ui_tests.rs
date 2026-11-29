@@ -11,6 +11,7 @@ use workboard_server::testing::temp_home;
 mod ai;
 mod archived;
 mod audit_sweep;
+mod channel_order;
 mod chat;
 mod comments;
 mod doc_versions;

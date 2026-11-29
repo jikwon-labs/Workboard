@@ -30,7 +30,8 @@ public struct MineView: Equatable, Sendable {
 }
 
 public enum Mine {
-    /// The settings kept in step (wb_sync::mine::MINE_SETTINGS).
+    /// The settings kept in step (wb_sync::mine::MINE_SETTINGS, but for the
+    /// Mac's categories of channels, which this app doesn't have).
     public static let settingKeys = ["notify", "muted_until"]
     /// Fields of notify each device keeps for itself.
     public static let notifyLocal = ["fired"]

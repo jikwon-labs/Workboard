@@ -1095,6 +1095,11 @@ struct SideUi {
     scroll_to: Option<f32>,
     /// "Show all" under AI Chats: every chat, not only the newest few.
     ai_all: bool,
+    /// The field for a new category of channels: its name so far and the
+    /// channel that goes in it (shell/side_channels.rs).
+    new_group: Option<(String, Option<u64>)>,
+    /// The category of channels being renamed, and its name so far.
+    renaming_group: Option<(u64, String)>,
 }
 
 impl App {

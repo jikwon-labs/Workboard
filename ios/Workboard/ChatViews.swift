@@ -20,7 +20,7 @@ struct ChatListView: View {
         let isUnread = { (c: ChannelView) in !quiet(c) && c.unread(me: me) > 0 }
         let byLast = { (a: ChannelView, b: ChannelView) in (a.messages.last?.ts ?? 0) > (b.messages.last?.ts ?? 0) }
         let unread = all.filter(isUnread).sorted(by: byLast)
-        let channels = all.filter { $0.kind == .channel && !isUnread($0) }.sorted { $0.name < $1.name }
+        let channels = ChannelView.inTeamOrder(all.filter { $0.kind == .channel && !isUnread($0) })
         let dms = all.filter { $0.kind == .direct && !isUnread($0) }.sorted(by: byLast)
         List {
             CalmTitle(place: .chats)

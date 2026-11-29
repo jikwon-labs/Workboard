@@ -5224,6 +5224,63 @@ fn only_the_owner_renames_a_channel() {
     server.stop();
 }
 
+/// Only the workspace's owner changes the order of the channels (`pos`,
+/// the same in everyone's sidebar): not a plain member, not an admin.
+#[test]
+fn only_the_owner_orders_the_channels() {
+    let home = TempHome::new("chanorder");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b) = two_apps(server.port);
+    a.change(|d| {
+        d["channels"].as_array_mut().unwrap().push(json!({"id": 9200, "name": "news", "kind": "Channel", "topic": "", "creator": 1, "members": [], "messages": [], "last_read": 0}));
+    });
+    b.wait("#news reaches Bo", |d| channel(d, 9200).is_some());
+    let set_pos = |news: i64, general: i64| {
+        move |d: &mut Value| {
+            for c in d["channels"].as_array_mut().unwrap() {
+                if c["id"] == 9200 {
+                    c["pos"] = json!(news);
+                    c["topic"] = json!(format!("topic {news}"));
+                } else if c["id"] == 10 {
+                    c["pos"] = json!(general);
+                }
+            }
+        }
+    };
+    let placed = |news: i64, general: i64, topic: &'static str| {
+        move |d: &Value| {
+            channel(d, 9200).is_some_and(|c| c["pos"] == news && c["topic"] == topic)
+                && channel(d, 10).is_some_and(|c| c["pos"] == general)
+        }
+    };
+    // the owner puts #news first
+    a.change(set_pos(0, 1));
+    b.wait("the owner's order reaches Bo", placed(0, 1, "topic 0"));
+    // Bo moves it back down: only the topic goes through
+    b.change(set_pos(2, 1));
+    a.wait(
+        "the topic reaches Ann, not the order",
+        placed(0, 1, "topic 2"),
+    );
+    b.wait("Bo gets the order back", placed(0, 1, "topic 2"));
+    // nor as an admin
+    a.client.send(Msg::SetRole {
+        member: 2,
+        role: Role::Admin,
+    });
+    b.until("B learns it is admin", |b| b.role == Some(Role::Admin));
+    b.change(set_pos(3, 1));
+    a.wait(
+        "an admin's topic reaches Ann, not the order",
+        placed(0, 1, "topic 3"),
+    );
+    b.wait("the admin gets the order back", placed(0, 1, "topic 3"));
+    // the owner moves it again
+    a.change(set_pos(4, 1));
+    b.wait("the owner's new order reaches Bo", placed(4, 1, "topic 4"));
+    server.stop();
+}
+
 // ---- spaces shared with chosen people
 
 /// A team space and "Plans", shared with Bo (2) at `level` only, with a

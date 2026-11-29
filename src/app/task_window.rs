@@ -320,14 +320,26 @@ impl App {
                     // a real menu, like the one a task's right click opens:
                     // rows without a frame each
                     click_menu(&r, |ui| {
-                        if ui.button(tr("Move to...")).clicked() {
+                        tighten(ui);
+                        ui.set_min_width(220.0);
+                        if menu_item(ui, &t, Icon::Link, tr("Copy link")).clicked() {
+                            self.copy_link(ui, nav::task_link(tid));
+                            ui.close_menu();
+                        }
+                        if menu_item(ui, &t, Icon::Hash, tr("Copy ID")).clicked() {
+                            ui.ctx().copy_text(tid.to_string());
+                            self.toast(tr("Task ID copied"));
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if menu_item(ui, &t, Icon::ArrowRight, tr("Move to...")).clicked() {
                             self.modal = Some(Modal::MoveTasks {
                                 ids: vec![tid],
                                 query: String::new(),
                             });
                             ui.close_menu();
                         }
-                        if ui.button(tr("Make subtask of...")).clicked() {
+                        if menu_item(ui, &t, Icon::Subtasks, tr("Make subtask of...")).clicked() {
                             self.modal = Some(Modal::PickTask {
                                 task: tid,
                                 mode: TaskPick::Parent,
@@ -335,18 +347,22 @@ impl App {
                             });
                             ui.close_menu();
                         }
-                        if task.parent.is_some() && ui.button(tr("Make top-level task")).clicked() {
+                        if task.parent.is_some()
+                            && menu_item(ui, &t, Icon::ArrowUpLeft, tr("Make top-level task"))
+                                .clicked()
+                        {
                             task.parent = None;
                             self.make_top_level(tid);
                             ui.close_menu();
                         }
-                        if ui.button(tr("Duplicate")).clicked() {
+                        if menu_item(ui, &t, Icon::Copy, tr("Duplicate")).clicked() {
                             if let Some(n) = self.duplicate_task(tid) {
                                 self.actions.push(Action::Open(n));
                             }
                             ui.close_menu();
                         }
-                        if ui.button(tr("Remind me")).clicked() {
+                        ui.separator();
+                        if menu_item(ui, &t, Icon::Alarm, tr("Remind me")).clicked() {
                             self.modal = Some(Modal::reminder(
                                 task.name.clone(),
                                 today() + Duration::days(1),
@@ -354,25 +370,18 @@ impl App {
                             self.reminder_about = (Some(task.id), None);
                             ui.close_menu();
                         }
-                        if ui.button(tr("Copy ID")).clicked() {
-                            ui.ctx().copy_text(tid.to_string());
-                            self.toast(tr("Task ID copied"));
+                        let (timer_icon, timer_label) = if self.data.is_my_timer(&task) {
+                            (Icon::Stop, tr("Stop timer"))
+                        } else {
+                            (Icon::Play, tr("Start timer"))
+                        };
+                        if menu_item(ui, &t, timer_icon, timer_label).clicked() {
+                            self.actions.push(Action::ToggleTimer(tid));
                             ui.close_menu();
                         }
-                        if ui
-                            .button(if task.archived {
-                                tr("Unarchive")
-                            } else {
-                                tr("Archive")
-                            })
-                            .clicked()
+                        if self.may_manage()
+                            && menu_item(ui, &t, Icon::Templates, tr("Save as template")).clicked()
                         {
-                            let a = !task.archived;
-                            self.set_archived(&[tid], a);
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if self.may_manage() && ui.button(tr("Save as template")).clicked() {
                             let id = self.data.new_id();
                             self.data.extra.templates.push(TaskTemplate {
                                 id,
@@ -388,25 +397,18 @@ impl App {
                             self.dirty = true;
                             ui.close_menu();
                         }
-                        if ui.button(tr("Copy link")).clicked() {
-                            self.copy_link(ui, nav::task_link(tid));
+                        ui.separator();
+                        let (arch_icon, arch_label) = if task.archived {
+                            (Icon::Undo, tr("Unarchive"))
+                        } else {
+                            (Icon::Archive, tr("Archive"))
+                        };
+                        if menu_item(ui, &t, arch_icon, arch_label).clicked() {
+                            let a = !task.archived;
+                            self.set_archived(&[tid], a);
                             ui.close_menu();
                         }
-                        if ui
-                            .button(if self.data.is_my_timer(&task) {
-                                tr("Stop timer")
-                            } else {
-                                tr("Start timer")
-                            })
-                            .clicked()
-                        {
-                            self.actions.push(Action::ToggleTimer(tid));
-                            ui.close_menu();
-                        }
-                        if ui
-                            .button(RichText::new(tr("Delete task")).color(t.danger))
-                            .clicked()
-                        {
+                        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete task")).clicked() {
                             self.actions.push(Action::DeleteTask(tid));
                             ui.close_menu();
                         }

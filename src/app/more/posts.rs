@@ -391,18 +391,17 @@ impl App {
                 .unwrap_or_else(|| tr("#  Channel").into());
             let cr = ui.add(egui::Button::new(cl).corner_radius(13));
             popup(ui, &cr, ui.id().with("pf_ch"), 180.0, |ui| {
-                if ui
-                    .selectable_label(self.post.f_channel.is_none(), tr("All channels"))
-                    .clicked()
-                {
+                tighten(ui);
+                let all = self.post.f_channel.is_none();
+                if menu_pick(ui, &t, Some(Icon::Chat), tr("All channels"), all, "").clicked() {
                     self.post.f_channel = None;
                     close_popup(ui);
                 }
                 for (id, n) in &chans {
-                    if ui
-                        .selectable_label(self.post.f_channel == Some(*id), format!("# {}", n))
-                        .clicked()
-                    {
+                    let on = self.post.f_channel == Some(*id);
+                    let r = menu_pick(ui, &t, Some(Icon::Hash), n, on, "");
+                    name_it(&r, &format!("# {}", n));
+                    if r.clicked() {
                         self.post.f_channel = Some(*id);
                         close_popup(ui);
                     }
@@ -429,18 +428,23 @@ impl App {
                 .map(|m| format!("@  {}", m.1))
                 .unwrap_or_else(|| tr("@  Author").into());
             let ar = ui.add(egui::Button::new(al).corner_radius(13));
-            popup(ui, &ar, ui.id().with("pf_au"), 180.0, |ui| {
-                if ui
-                    .selectable_label(self.post.f_author.is_none(), tr("Anyone"))
-                    .clicked()
-                {
+            popup(ui, &ar, ui.id().with("pf_au"), 200.0, |ui| {
+                tighten(ui);
+                let anyone = self.post.f_author.is_none();
+                if menu_pick(ui, &t, Some(Icon::Teams), tr("Anyone"), anyone, "").clicked() {
                     self.post.f_author = None;
                     close_popup(ui);
                 }
                 for (id, n) in &members {
-                    if ui
-                        .selectable_label(self.post.f_author == Some(*id), n)
-                        .clicked()
+                    let on = self.post.f_author == Some(*id);
+                    let ring = t.card;
+                    let m = self.data.member(*id);
+                    if menu_pick_painted(ui, &t, n, on, |p, c| {
+                        if let Some(m) = m {
+                            paint_avatar(p, c, 9.0, m, ring)
+                        }
+                    })
+                    .clicked()
                     {
                         self.post.f_author = Some(*id);
                         close_popup(ui);
@@ -455,18 +459,20 @@ impl App {
                 .unwrap_or_else(|| tr("Type").into());
             let tyr = icon_button(ui, &t, Icon::Shapes, &tl, "Post type filter", true);
             popup(ui, &tyr, ui.id().with("pf_ty"), 180.0, |ui| {
-                if ui
-                    .selectable_label(self.post.f_type.is_none(), tr("Any type"))
-                    .clicked()
-                {
+                tighten(ui);
+                let any = self.post.f_type.is_none();
+                if menu_pick(ui, &t, Some(Icon::Shapes), tr("Any type"), any, "").clicked() {
                     self.post.f_type = None;
                     close_popup(ui);
                 }
-                for k in ["Announcement", "Update", "Idea", "Question"] {
-                    if ui
-                        .selectable_label(self.post.f_type.as_deref() == Some(k), tr(k))
-                        .clicked()
-                    {
+                for (icon, k) in [
+                    (Icon::Megaphone, "Announcement"),
+                    (Icon::Refresh, "Update"),
+                    (Icon::Sparkle, "Idea"),
+                    (Icon::Help, "Question"),
+                ] {
+                    let on = self.post.f_type.as_deref() == Some(k);
+                    if menu_pick(ui, &t, Some(icon), tr(k), on, "").clicked() {
                         self.post.f_type = Some(k.to_string());
                         close_popup(ui);
                     }

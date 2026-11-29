@@ -18,8 +18,16 @@ impl App {
                 let hidden: Vec<String> = self.data.extra.hidden_cards.clone();
                 let add = ui.add_enabled(!hidden.is_empty(), egui::Button::new(tr("+ Add card")));
                 popup(ui, &add, egui::Id::new("ov_add_card"), 180.0, |ui| {
+                    tighten(ui);
                     for c in &hidden {
-                        let b = ui.button(tr(c));
+                        let icon = match c.as_str() {
+                            "Recent" => Icon::Clock,
+                            "Docs" => Icon::Docs,
+                            "Bookmarks" => Icon::Bookmark,
+                            "Folders" => Icon::Folder,
+                            _ => Icon::List,
+                        };
+                        let b = menu_item(ui, &t, icon, tr(c));
                         name_it(&b, &format!("Add card {}", c));
                         if b.clicked() {
                             self.data.extra.hidden_cards.retain(|x| x != c);

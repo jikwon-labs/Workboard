@@ -325,17 +325,13 @@ impl App {
                             ),
                         );
                     }
-                    popup(
-                        ui,
-                        &resp,
-                        ui.id().with("crumb_list_pop"),
-                        200.0,
-                        |ui| match menu {
-                            CrumbMenu::List(lid) => self.list_manage_menu(ui, &t, lid),
-                            CrumbMenu::Folder(fid) => self.folder_menu(ui, fid, false),
-                            CrumbMenu::Space(sid) => self.space_menu(ui, sid, false),
-                        },
-                    );
+                    // a real menu, like the sidebar's "...": rows with icons,
+                    // and "Create new" or "Color" open beside it
+                    click_menu(&resp, |ui| match menu {
+                        CrumbMenu::List(lid) => self.list_manage_menu(ui, &t, lid),
+                        CrumbMenu::Folder(fid) => self.folder_menu(ui, fid, false),
+                        CrumbMenu::Space(sid) => self.space_menu(ui, sid, false),
+                    });
                     let cv = cr.center();
                     ui.painter().line_segment(
                         [cv + vec2(-3.5, -1.5), cv + vec2(0.0, 2.0)],
@@ -439,9 +435,7 @@ impl App {
                         t.text2,
                     );
                     if let Location::List(lid) = self.loc {
-                        popup(ui, &r, ui.id().with("manage_pop"), 200.0, |ui| {
-                            self.list_manage_menu(ui, &t, lid);
-                        });
+                        click_menu(&r, |ui| self.list_manage_menu(ui, &t, lid));
                     }
                 }
                 if hb(ui, "\u{1F465}  Share").clicked() {
@@ -481,30 +475,30 @@ impl App {
 
     /// What a List can do: shown by Manage and by the List's crumb.
     fn list_manage_menu(&mut self, ui: &mut Ui, t: &Theme, lid: u64) {
-        if ui.button(tr("Rename list")).clicked() {
+        tighten(ui);
+        ui.set_min_width(200.0);
+        if menu_item(ui, t, Icon::Edit, tr("Rename list")).clicked() {
             self.actions.push(Action::StartRename(Target::List(lid)));
-            close_popup(ui);
+            ui.close_menu();
         }
         if let Some(sid) = self.data.space_of_list(lid).map(|s| s.id) {
-            if ui.button(tr("Edit statuses")).clicked() {
+            if menu_item(ui, t, Icon::Status, tr("Edit statuses")).clicked() {
                 self.actions.push(Action::EditStatuses(sid));
-                close_popup(ui);
+                ui.close_menu();
             }
         }
-        if self.may_manage() && ui.button(tr("Custom fields")).clicked() {
+        if self.may_manage() && menu_item(ui, t, Icon::Fields, tr("Custom fields")).clicked() {
             self.modal = Some(Modal::custom_fields());
-            close_popup(ui);
+            ui.close_menu();
         }
-        if ui.button(tr("Export to CSV")).clicked() {
+        if menu_item(ui, t, Icon::Download, tr("Export to CSV")).clicked() {
             self.toast(self.export_csv());
-            close_popup(ui);
+            ui.close_menu();
         }
-        if ui
-            .button(RichText::new(tr("Delete list")).color(t.danger))
-            .clicked()
-        {
+        ui.separator();
+        if menu_item_danger(ui, t, Icon::Trash, tr("Delete list")).clicked() {
             self.actions.push(Action::AskDelete(Target::List(lid)));
-            close_popup(ui);
+            ui.close_menu();
         }
     }
 
@@ -790,10 +784,11 @@ impl App {
                     };
                     if grouped {
                         let r = chip(ui, &group_label, &group_shown, "", false, true, Icon::List);
-                        popup(ui, &r, ui.id().with("group_pop"), 160.0, |ui| {
+                        popup(ui, &r, ui.id().with("group_pop"), 180.0, |ui| {
+                            tighten(ui);
                             for g in GroupBy::ALL {
-                                if ui
-                                    .selectable_label(self.prefs.group_by == g, tr(g.label()))
+                                let on = self.prefs.group_by == g;
+                                if menu_pick(ui, &t, Some(g.icon()), tr(g.label()), on, "")
                                     .clicked()
                                 {
                                     self.prefs.group_by = g;
@@ -960,18 +955,22 @@ impl App {
                             Icon::Person,
                         );
                         let data = self.data.clone();
-                        popup(ui, &ar, ui.id().with("asg_filter"), 200.0, |ui| {
-                            if ui
-                                .selectable_label(self.assignee_filter.is_none(), tr("Everyone"))
+                        popup(ui, &ar, ui.id().with("asg_filter"), 220.0, |ui| {
+                            tighten(ui);
+                            let everyone = self.assignee_filter.is_none();
+                            if menu_pick(ui, &t, Some(Icon::Teams), tr("Everyone"), everyone, "")
                                 .clicked()
                             {
                                 self.assignee_filter = None;
                                 close_popup(ui);
                             }
                             for m in &data.members {
-                                if ui
-                                    .selectable_label(self.assignee_filter == Some(m.id), m.shown())
-                                    .clicked()
+                                let on = self.assignee_filter == Some(m.id);
+                                let ring = t.card;
+                                if menu_pick_painted(ui, &t, m.shown(), on, |p, c| {
+                                    paint_avatar(p, c, 9.0, m, ring)
+                                })
+                                .clicked()
                                 {
                                     self.assignee_filter = Some(m.id);
                                     close_popup(ui);
@@ -1025,10 +1024,11 @@ impl App {
                             false,
                             Icon::Sort,
                         );
-                        popup(ui, &sr, ui.id().with("sort_pop"), 160.0, |ui| {
+                        popup(ui, &sr, ui.id().with("sort_pop"), 180.0, |ui| {
+                            tighten(ui);
                             for s in SortBy::ALL {
-                                if ui
-                                    .selectable_label(self.prefs.sort_by == s, tr(s.label()))
+                                let on = self.prefs.sort_by == s;
+                                if menu_pick(ui, &t, Some(s.icon()), tr(s.label()), on, "")
                                     .clicked()
                                 {
                                     self.prefs.sort_by = s;
@@ -1037,20 +1037,31 @@ impl App {
                             }
                             if self.prefs.sort_by != SortBy::Manual {
                                 ui.separator();
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .selectable_label(!self.prefs.sort_desc, tr("Ascending"))
-                                        .clicked()
-                                    {
-                                        self.prefs.sort_desc = false;
-                                    }
-                                    if ui
-                                        .selectable_label(self.prefs.sort_desc, tr("Descending"))
-                                        .clicked()
-                                    {
-                                        self.prefs.sort_desc = true;
-                                    }
-                                });
+                                let desc = self.prefs.sort_desc;
+                                if menu_pick(
+                                    ui,
+                                    &t,
+                                    Some(Icon::ArrowUp),
+                                    tr("Ascending"),
+                                    !desc,
+                                    "",
+                                )
+                                .clicked()
+                                {
+                                    self.prefs.sort_desc = false;
+                                }
+                                if menu_pick(
+                                    ui,
+                                    &t,
+                                    Some(Icon::ArrowDown),
+                                    tr("Descending"),
+                                    desc,
+                                    "",
+                                )
+                                .clicked()
+                                {
+                                    self.prefs.sort_desc = true;
+                                }
                             }
                         });
                     });

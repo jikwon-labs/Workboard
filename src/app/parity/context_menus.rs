@@ -18,23 +18,21 @@ impl App {
             return;
         };
         ui.set_min_width(220.0);
-        ui.horizontal(|ui| {
-            if ui.button(tr("Copy link")).clicked() {
-                self.copy_link(ui, nav::task_link(tid));
-                close_any(ui);
-            }
-            if ui.button(tr("Copy ID")).clicked() {
-                ui.ctx().copy_text(format!("{}", tid));
-                self.toast(tr("Task ID copied"));
-                close_any(ui);
-            }
-        });
-        ui.separator();
-        if ui.button(tr("Open")).clicked() {
+        if menu_item(ui, &t, Icon::PopOut, tr("Open")).clicked() {
             self.actions.push(Action::Open(tid));
             close_any(ui);
         }
-        if ui.button(tr("Rename")).clicked() {
+        if menu_item(ui, &t, Icon::Link, tr("Copy link")).clicked() {
+            self.copy_link(ui, nav::task_link(tid));
+            close_any(ui);
+        }
+        if menu_item(ui, &t, Icon::Hash, tr("Copy ID")).clicked() {
+            ui.ctx().copy_text(format!("{}", tid));
+            self.toast(tr("Task ID copied"));
+            close_any(ui);
+        }
+        ui.separator();
+        if menu_item(ui, &t, Icon::Edit, tr("Rename")).clicked() {
             if self.view == ViewKind::List
                 && self.open_task.is_none()
                 && self.row.order.contains(&tid)
@@ -48,14 +46,12 @@ impl App {
         }
         let star = format!("task:{}", tid);
         let fav = self.data.extra.starred.contains(&star);
-        if ui
-            .button(tr(if fav {
-                "Remove from Favorites"
-            } else {
-                "Add to Favorites"
-            }))
-            .clicked()
-        {
+        let fav_label = tr(if fav {
+            "Remove from Favorites"
+        } else {
+            "Add to Favorites"
+        });
+        if menu_item(ui, &t, Icon::Star, fav_label).clicked() {
             if fav {
                 self.data.extra.starred.retain(|s| *s != star);
             } else {
@@ -65,14 +61,12 @@ impl App {
             close_any(ui);
         }
         let selected = self.selected.contains(&tid);
-        if ui
-            .button(if selected {
-                tr("Deselect")
-            } else {
-                tr("Select")
-            })
-            .clicked()
-        {
+        let select_label = if selected {
+            tr("Deselect")
+        } else {
+            tr("Select")
+        };
+        if menu_item(ui, &t, Icon::Check, select_label).clicked() {
             if selected {
                 self.selected.remove(&tid);
             } else {
@@ -82,10 +76,10 @@ impl App {
         }
         ui.separator();
         let statuses = self.data.statuses_for_list(task.list_id);
-        ui.menu_button(tr("Status"), |ui| {
+        menu_sub(ui, &t, Icon::Status, tr("Status"), |ui| {
             ui.set_max_width(200.0);
             for st in &statuses {
-                if menu_row(
+                if menu_pick_painted(
                     ui,
                     &t,
                     &crate::i18n::status_text(&st.name).to_uppercase(),
@@ -102,7 +96,7 @@ impl App {
             }
         });
         if self.data.extra.apps.priorities {
-            ui.menu_button(tr("Priority"), |ui| {
+            menu_sub(ui, &t, Icon::Flag, tr("Priority"), |ui| {
                 ui.set_max_width(180.0);
                 for pr in [1u8, 2, 3, 4, 0] {
                     let col = priority_color(pr, &t);
@@ -111,7 +105,7 @@ impl App {
                     } else {
                         PRIORITIES[pr as usize].label
                     };
-                    if menu_row(ui, &t, tr(label), task.priority == pr, |p, c| {
+                    if menu_pick_painted(ui, &t, tr(label), task.priority == pr, |p, c| {
                         paint_flag(p, c + vec2(-4.0, 0.0), col, 13.0)
                     })
                     .clicked()
@@ -124,13 +118,13 @@ impl App {
                 }
             });
         }
-        ui.menu_button(tr("Assignees"), |ui| {
+        menu_sub(ui, &t, Icon::Person, tr("Assignees"), |ui| {
             ui.set_max_width(220.0);
             let members = self.data.members.clone();
             for m in &members {
                 let on = task.assignees.contains(&m.id);
                 let ring = t.card;
-                if menu_row(ui, &t, m.shown(), on, |p, c| {
+                if menu_pick_painted(ui, &t, m.shown(), on, |p, c| {
                     paint_avatar(p, c, 9.0, m, ring)
                 })
                 .clicked()
@@ -148,7 +142,7 @@ impl App {
                 }
             }
         });
-        ui.menu_button(tr("Due date"), |ui| {
+        menu_sub(ui, &t, Icon::Calendar, tr("Due date"), |ui| {
             let td = today();
             let wd = td.weekday().num_days_from_monday() as i64;
             for (label, d) in [
@@ -158,7 +152,13 @@ impl App {
                 ("2 weeks", Some(td + Duration::days(14))),
                 ("Clear", None),
             ] {
-                if ui.button(tr(label)).clicked() {
+                // the date each one is, at the right; Clear has a cross
+                let day = d.map(|d| crate::i18n::DateText::text(&d, "%b %-d"));
+                let r = match &day {
+                    Some(day) => menu_pick(ui, &t, None, tr(label), task.due == d, day),
+                    None => menu_item(ui, &t, Icon::Close, tr(label)),
+                };
+                if r.clicked() {
                     let mut e = task.clone();
                     e.due = d;
                     self.actions.push(Action::Replace(e));
@@ -166,10 +166,10 @@ impl App {
                 }
             }
         });
-        ui.menu_button(tr("Repeat"), |ui| {
+        menu_sub(ui, &t, Icon::Repeat, tr("Repeat"), |ui| {
             for (v, label) in RECUR {
                 let sel = task.recur.as_deref().unwrap_or("") == v;
-                if ui.selectable_label(sel, tr(label)).clicked() {
+                if menu_pick(ui, &t, None, tr(label), sel, "").clicked() {
                     let mut e = task.clone();
                     e.recur = if v.is_empty() {
                         None
@@ -185,7 +185,7 @@ impl App {
             }
         });
         ui.separator();
-        if ui.button(tr("Add subtask")).clicked() {
+        if menu_item(ui, &t, Icon::Subtasks, tr("Add subtask")).clicked() {
             self.actions.push(Action::Add {
                 list: task.list_id,
                 name: String::new(),
@@ -198,14 +198,14 @@ impl App {
             });
             close_any(ui);
         }
-        if ui.button(tr("Move to...")).clicked() {
+        if menu_item(ui, &t, Icon::ArrowRight, tr("Move to...")).clicked() {
             self.modal = Some(Modal::MoveTasks {
                 ids: vec![tid],
                 query: String::new(),
             });
             close_any(ui);
         }
-        if ui.button(tr("Make subtask of...")).clicked() {
+        if menu_item(ui, &t, Icon::Subtasks, tr("Make subtask of...")).clicked() {
             self.modal = Some(Modal::PickTask {
                 task: tid,
                 mode: TaskPick::Parent,
@@ -213,17 +213,19 @@ impl App {
             });
             close_any(ui);
         }
-        if task.parent.is_some() && ui.button(tr("Make top-level task")).clicked() {
+        if task.parent.is_some()
+            && menu_item(ui, &t, Icon::ArrowUpLeft, tr("Make top-level task")).clicked()
+        {
             self.make_top_level(tid);
             close_any(ui);
         }
-        if ui.button(tr("Duplicate")).clicked() {
+        if menu_item(ui, &t, Icon::Copy, tr("Duplicate")).clicked() {
             if self.duplicate_task(tid).is_some() {
                 self.toast(tr("Task duplicated"));
             }
             close_any(ui);
         }
-        if ui.button(tr("Remind me")).clicked() {
+        if menu_item(ui, &t, Icon::Alarm, tr("Remind me")).clicked() {
             self.modal = Some(Modal::reminder(
                 task.name.clone(),
                 today() + Duration::days(1),
@@ -231,18 +233,18 @@ impl App {
             self.reminder_about = (Some(task.id), None);
             close_any(ui);
         }
-        if ui
-            .button(if self.data.is_my_timer(&task) {
-                tr("Stop timer")
-            } else {
-                tr("Start timer")
-            })
-            .clicked()
-        {
+        let timing = self.data.is_my_timer(&task);
+        let (timer_icon, timer_label) = if timing {
+            (Icon::Stop, tr("Stop timer"))
+        } else {
+            (Icon::Play, tr("Start timer"))
+        };
+        if menu_item(ui, &t, timer_icon, timer_label).clicked() {
             self.actions.push(Action::ToggleTimer(tid));
             close_any(ui);
         }
-        if self.may_manage() && ui.button(tr("Save as template")).clicked() {
+        if self.may_manage() && menu_item(ui, &t, Icon::Templates, tr("Save as template")).clicked()
+        {
             let id = self.data.new_id();
             self.data.extra.templates.push(TaskTemplate {
                 id,
@@ -259,21 +261,16 @@ impl App {
             close_any(ui);
         }
         ui.separator();
-        if ui
-            .button(if task.archived {
-                tr("Unarchive")
-            } else {
-                tr("Archive")
-            })
-            .clicked()
-        {
+        let (arch_icon, arch_label) = if task.archived {
+            (Icon::Undo, tr("Unarchive"))
+        } else {
+            (Icon::Archive, tr("Archive"))
+        };
+        if menu_item(ui, &t, arch_icon, arch_label).clicked() {
             self.set_archived(&[tid], !task.archived);
             close_any(ui);
         }
-        if ui
-            .button(RichText::new(tr("Delete")).color(t.danger))
-            .clicked()
-        {
+        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
             self.actions.push(Action::DeleteTask(tid));
             close_any(ui);
         }
@@ -296,24 +293,24 @@ impl App {
         } else {
             "Add to Favorites"
         };
-        if ui.button(tr(fav)).clicked() {
+        if menu_item(ui, &t, Icon::Star, tr(fav)).clicked() {
             self.actions.push(Action::ToggleFavorite(loc));
             close_any(ui);
         }
-        if ui.button(tr("Rename")).clicked() {
+        if menu_item(ui, &t, Icon::Edit, tr("Rename")).clicked() {
             self.actions.push(Action::StartRename(Target::List(lid)));
             close_any(ui);
         }
-        if ui.button(tr("Copy link")).clicked() {
+        if menu_item(ui, &t, Icon::Link, tr("Copy link")).clicked() {
             self.copy_link(ui, nav::location_link(Location::List(lid)));
             close_any(ui);
         }
-        if ui.button(tr("List Info")).clicked() {
+        if menu_item(ui, &t, Icon::Info, tr("List Info")).clicked() {
             self.modal = Some(Modal::ListInfo { list: lid });
             close_any(ui);
         }
         let cur = self.data.list_item(lid).and_then(|l| l.color);
-        ui.menu_button(tr("Color"), |ui| {
+        menu_sub(ui, &t, Icon::Palette, tr("Color"), |ui| {
             ui.label(RichText::new(tr("List color")).small().color(t.text3));
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(190.0);
@@ -338,7 +335,7 @@ impl App {
                     }
                 }
             });
-            if cur.is_some() && ui.button(tr("No color")).clicked() {
+            if cur.is_some() && menu_item(ui, &t, Icon::Close, tr("No color")).clicked() {
                 if let Some(l) = self.data.list_item_mut(lid) {
                     l.color = None;
                     self.dirty = true;
@@ -348,28 +345,30 @@ impl App {
         });
         ui.separator();
         if create {
-            ui.menu_button(tr("Create new"), |ui| self.list_create_menu(ui, lid));
+            menu_sub(ui, &t, Icon::Plus, tr("Create new"), |ui| {
+                self.list_create_menu(ui, lid)
+            });
         }
         if let Some(sid) = self.data.space_of_list(lid).map(|s| s.id) {
-            if ui.button(tr("Task statuses")).clicked() {
+            if menu_item(ui, &t, Icon::Status, tr("Task statuses")).clicked() {
                 self.actions.push(Action::EditStatuses(sid));
                 close_any(ui);
             }
         }
-        if self.may_manage() && ui.button(tr("Custom fields")).clicked() {
+        if self.may_manage() && menu_item(ui, &t, Icon::Fields, tr("Custom fields")).clicked() {
             self.modal = Some(Modal::custom_fields());
             close_any(ui);
         }
-        if self.may_manage() && ui.button(tr("Automations")).clicked() {
+        if self.may_manage() && menu_item(ui, &t, Icon::Robot, tr("Automations")).clicked() {
             self.modal = Some(Modal::automations(Some(Location::List(lid))));
             close_any(ui);
         }
         ui.separator();
-        if ui.button(tr("Move...")).clicked() {
+        if menu_item(ui, &t, Icon::ArrowRight, tr("Move...")).clicked() {
             self.modal = Some(Modal::MoveList { list: lid });
             close_any(ui);
         }
-        if ui.button(tr("Duplicate")).clicked() {
+        if menu_item(ui, &t, Icon::Copy, tr("Duplicate")).clicked() {
             if let Some(n) = self.duplicate_list(lid) {
                 self.section = Section::Home;
                 self.loc = Location::List(n);
@@ -377,20 +376,18 @@ impl App {
             }
             close_any(ui);
         }
-        if self.may_manage() && ui.button(tr("Save as template")).clicked() {
+        if self.may_manage() && menu_item(ui, &t, Icon::Templates, tr("Save as template")).clicked()
+        {
             if self.save_list_as_template(lid).is_some() {
                 self.toast(tr("Saved as a template"));
             }
             close_any(ui);
         }
-        if ui.button(tr("Archive")).clicked() {
+        if menu_item(ui, &t, Icon::Archive, tr("Archive")).clicked() {
             self.set_list_archived(lid, true);
             close_any(ui);
         }
-        if ui
-            .button(RichText::new(tr("Delete")).color(t.danger))
-            .clicked()
-        {
+        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
             self.actions.push(Action::AskDelete(Target::List(lid)));
             close_any(ui);
         }
@@ -422,26 +419,26 @@ impl App {
         } else {
             "Add to Favorites"
         };
-        if ui.button(tr(fav)).clicked() {
+        if menu_item(ui, &t, Icon::Star, tr(fav)).clicked() {
             self.actions.push(Action::ToggleFavorite(floc));
             close_any(ui);
         }
-        if ui.button(tr("Rename")).clicked() {
+        if menu_item(ui, &t, Icon::Edit, tr("Rename")).clicked() {
             self.actions.push(Action::StartRename(Target::Folder(fid)));
             close_any(ui);
         }
-        if ui.button(tr("Copy link")).clicked() {
+        if menu_item(ui, &t, Icon::Link, tr("Copy link")).clicked() {
             self.copy_link(ui, nav::location_link(Location::Folder(fid)));
             close_any(ui);
         }
         ui.separator();
         if create {
-            ui.menu_button(tr("Create new"), |ui| {
-                if ui.button(tr("List")).clicked() {
+            menu_sub(ui, &t, Icon::Plus, tr("Create new"), |ui| {
+                if menu_item(ui, &t, Icon::List, tr("List")).clicked() {
                     self.open_new_list(Some(sid), Some(fid));
                     close_any(ui);
                 }
-                if ui.button(tr("Doc")).clicked() {
+                if menu_item(ui, &t, Icon::Docs, tr("Doc")).clicked() {
                     self.new_doc(Some(sid));
                     close_any(ui);
                 }
@@ -453,33 +450,30 @@ impl App {
             .filter(|s| s.id != sid)
             .map(|s| (s.id, s.name.clone()))
             .collect();
-        ui.menu_button(tr("Move to Space"), |ui| {
+        menu_sub(ui, &t, Icon::ArrowRight, tr("Move to Space"), |ui| {
             if others.is_empty() {
                 ui.label(RichText::new(tr("No other Space")).color(t.text3));
             }
             for (id, name) in &others {
-                if ui.button(name).clicked() {
+                if menu_item(ui, &t, Icon::Space, name).clicked() {
                     self.move_folder(fid, *id);
                     close_any(ui);
                 }
             }
         });
-        if ui.button(tr("Duplicate")).clicked() {
+        if menu_item(ui, &t, Icon::Copy, tr("Duplicate")).clicked() {
             if let Some(n) = self.duplicate_folder(fid) {
                 self.actions.push(Action::Go(Location::Folder(n)));
                 self.toast(tr("Folder duplicated"));
             }
             close_any(ui);
         }
-        if ui.button(tr("Archive")).clicked() {
+        if menu_item(ui, &t, Icon::Archive, tr("Archive")).clicked() {
             self.set_folder_archived(fid, true);
             close_any(ui);
         }
         ui.separator();
-        if ui
-            .button(RichText::new(tr("Delete")).color(t.danger))
-            .clicked()
-        {
+        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
             self.actions.push(Action::AskDelete(Target::Folder(fid)));
             close_any(ui);
         }
@@ -570,15 +564,15 @@ impl App {
         } else {
             "Add to Favorites"
         };
-        if ui.button(tr(fav)).clicked() {
+        if menu_item(ui, &t, Icon::Star, tr(fav)).clicked() {
             self.actions.push(Action::ToggleFavorite(loc));
             close_any(ui);
         }
-        if ui.button(tr("Rename")).clicked() {
+        if menu_item(ui, &t, Icon::Edit, tr("Rename")).clicked() {
             self.actions.push(Action::StartRename(Target::Space(sid)));
             close_any(ui);
         }
-        if ui.button(tr("Copy link")).clicked() {
+        if menu_item(ui, &t, Icon::Link, tr("Copy link")).clicked() {
             self.copy_link(ui, nav::location_link(Location::Space(sid)));
             close_any(ui);
         }
@@ -587,31 +581,31 @@ impl App {
             .spaces
             .iter()
             .any(|s| s.id == sid && s.private_owner.is_some());
-        if !personal && ui.button(tr("Share & permissions")).clicked() {
+        if !personal && menu_item(ui, &t, Icon::Share, tr("Share & permissions")).clicked() {
             self.open_sharing(sid);
             close_any(ui);
         }
         if create {
-            ui.menu_button(tr("Create new"), |ui| {
-                if ui.button(tr("List")).clicked() {
+            menu_sub(ui, &t, Icon::Plus, tr("Create new"), |ui| {
+                if menu_item(ui, &t, Icon::List, tr("List")).clicked() {
                     self.open_new_list(Some(sid), None);
                     close_any(ui);
                 }
-                if ui.button(tr("Folder")).clicked() {
+                if menu_item(ui, &t, Icon::Folder, tr("Folder")).clicked() {
                     self.actions.push(Action::NewFolder(sid));
                     close_any(ui);
                 }
-                if ui.button(tr("Doc")).clicked() {
+                if menu_item(ui, &t, Icon::Docs, tr("Doc")).clicked() {
                     self.new_doc(Some(sid));
                     close_any(ui);
                 }
-                if ui.button(tr("From a template")).clicked() {
+                if menu_item(ui, &t, Icon::Templates, tr("From a template")).clicked() {
                     self.open_templates(super::templates::Category::Lists, Some(sid));
                     close_any(ui);
                 }
             });
         }
-        ui.menu_button(tr("Color & Icon"), |ui| {
+        menu_sub(ui, &t, Icon::Palette, tr("Color & Icon"), |ui| {
             ui.label(RichText::new(tr("Space color")).small().color(t.text3));
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(190.0);
@@ -679,20 +673,20 @@ impl App {
                 }
             });
         });
-        if ui.button(tr("Task statuses")).clicked() {
+        if menu_item(ui, &t, Icon::Status, tr("Task statuses")).clicked() {
             self.actions.push(Action::EditStatuses(sid));
             close_any(ui);
         }
-        if self.may_manage() && ui.button(tr("Custom fields")).clicked() {
+        if self.may_manage() && menu_item(ui, &t, Icon::Fields, tr("Custom fields")).clicked() {
             self.modal = Some(Modal::custom_fields());
             close_any(ui);
         }
-        if self.may_manage() && ui.button(tr("Automations")).clicked() {
+        if self.may_manage() && menu_item(ui, &t, Icon::Robot, tr("Automations")).clicked() {
             self.modal = Some(Modal::automations(Some(Location::Space(sid))));
             close_any(ui);
         }
         ui.separator();
-        if ui.button(tr("Duplicate")).clicked() {
+        if menu_item(ui, &t, Icon::Copy, tr("Duplicate")).clicked() {
             if let Some(n) = self.duplicate_space(sid) {
                 self.actions.push(Action::Go(Location::Space(n)));
                 self.toast(tr("Space duplicated"));
@@ -705,14 +699,12 @@ impl App {
             .iter()
             .find(|s| s.id == sid)
             .is_some_and(|s| s.hidden);
-        if ui
-            .button(if hidden {
-                tr("Show Space")
-            } else {
-                tr("Hide Space")
-            })
-            .clicked()
-        {
+        let (hide_icon, hide_label) = if hidden {
+            (Icon::Eye, tr("Show Space"))
+        } else {
+            (Icon::EyeOff, tr("Hide Space"))
+        };
+        if menu_item(ui, &t, hide_icon, hide_label).clicked() {
             if let Some(s) = self.data.spaces.iter_mut().find(|s| s.id == sid) {
                 s.hidden = !hidden;
                 self.dirty = true;
@@ -730,21 +722,16 @@ impl App {
             .iter()
             .find(|s| s.id == sid)
             .is_some_and(|s| s.archived);
-        if ui
-            .button(if archived {
-                tr("Restore")
-            } else {
-                tr("Archive")
-            })
-            .clicked()
-        {
+        let (arch_icon, arch_label) = if archived {
+            (Icon::Undo, tr("Restore"))
+        } else {
+            (Icon::Archive, tr("Archive"))
+        };
+        if menu_item(ui, &t, arch_icon, arch_label).clicked() {
             self.set_space_archived(sid, !archived);
             close_any(ui);
         }
-        if ui
-            .button(RichText::new(tr("Delete")).color(t.danger))
-            .clicked()
-        {
+        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
             self.actions.push(Action::AskDelete(Target::Space(sid)));
             close_any(ui);
         }

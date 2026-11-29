@@ -268,14 +268,18 @@ impl App {
         // framed like the buttons on the right of this row
         let fr = icon_button(ui, &t, Icon::Filter, tr(label), label, true);
         popup(ui, &fr, ui.id().with("inbox_filter"), 180.0, |ui| {
-            for (i, l) in ["Everything", "Comments", "Mentions", "Assigned to me"]
-                .iter()
-                .enumerate()
+            tighten(ui);
+            for (i, (icon, l)) in [
+                (Icon::Inbox, "Everything"),
+                (Icon::Chat, "Comments"),
+                (Icon::At, "Mentions"),
+                (Icon::Person, "Assigned to me"),
+            ]
+            .iter()
+            .enumerate()
             {
-                if ui
-                    .selectable_label(self.inbox_filter == i as u8, tr(l))
-                    .clicked()
-                {
+                let on = self.inbox_filter == i as u8;
+                if menu_pick(ui, &t, Some(*icon), tr(l), on, "").clicked() {
                     self.inbox_filter = i as u8;
                     close_popup(ui);
                 }

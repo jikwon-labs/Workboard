@@ -2941,6 +2941,23 @@ impl Ui {
         }
     }
 
+    /// Workboard patch: a menu button the caller draws. `button` gets the ui
+    /// and whether its menu is open, and returns the button's response.
+    ///
+    /// Inside a menu this is a sub-menu that opens on hover (a row with an
+    /// icon and an arrow, say); elsewhere a menu that opens below on click.
+    pub fn menu_drawn<R>(
+        &mut self,
+        button: impl FnOnce(&mut Ui, bool) -> Response,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> InnerResponse<Option<R>> {
+        if let Some(menu_state) = self.menu_state.clone() {
+            menu::submenu_custom_button(self, menu_state, button, add_contents)
+        } else {
+            menu::menu_drawn_button(self, button, add_contents)
+        }
+    }
+
     /// Create a menu button with an image that when clicked will show the given menu.
     ///
     /// If called from within a menu this will instead create a button for a sub-menu.

@@ -38,6 +38,72 @@ const SLASH: [&str; 11] = [
     "Sub page",
 ];
 
+/// A row of the "/" menu: a small tile showing the kind of block (its
+/// level for a heading, a line icon for the others) and the block's name,
+/// lit when the pointer is over it or the arrow keys picked it.
+fn slash_row(ui: &mut Ui, t: &Theme, label: &str, picked: bool) -> egui::Response {
+    use super::icons::line_icon;
+    let w = ui.available_width().max(190.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+    name_it(&resp, tr(label));
+    let p = ui.painter();
+    if picked || resp.hovered() {
+        p.rect_filled(r, 6.0, t.hover);
+    }
+    let c = r.left_center() + vec2(17.0, 0.0);
+    let tile = Rect::from_center_size(c, vec2(22.0, 22.0));
+    p.rect_filled(tile, 5.0, t.bg);
+    p.rect_stroke(
+        tile,
+        5.0,
+        Stroke::new(1.0_f32, t.border),
+        egui::StrokeKind::Inside,
+    );
+    let glyph = |s: &str| {
+        p.text(
+            c,
+            Align2::CENTER_CENTER,
+            s,
+            FontId::proportional(10.5),
+            t.text2,
+        );
+    };
+    let s = Stroke::new(1.3_f32, t.text2);
+    match label {
+        "Heading 1" => glyph("H1"),
+        "Heading 2" => glyph("H2"),
+        "Heading 3" => glyph("H3"),
+        "Numbered list" => glyph("1."),
+        "Code block" => glyph("</>"),
+        "Quote" => {
+            // a bar at the left of two lines of text
+            p.line_segment([c + vec2(-5.0, -5.0), c + vec2(-5.0, 5.0)], s);
+            p.line_segment([c + vec2(-1.5, -2.5), c + vec2(5.0, -2.5)], s);
+            p.line_segment([c + vec2(-1.5, 2.5), c + vec2(3.5, 2.5)], s);
+        }
+        "Divider" => {
+            p.line_segment([c + vec2(-6.0, 0.0), c + vec2(6.0, 0.0)], s);
+        }
+        "Bulleted list" => {
+            for y in [-3.5, 0.0, 3.5] {
+                p.circle_filled(c + vec2(-4.5, y), 1.1, t.text2);
+                p.line_segment([c + vec2(-1.5, y), c + vec2(5.5, y)], s);
+            }
+        }
+        "Checklist" => line_icon(p, Icon::ChecklistSmall, c, t.text2),
+        "Table" => super::icons::line_icon_scaled(p, Icon::Table, c, t.text2, 0.75),
+        _ => super::icons::line_icon_scaled(p, Icon::Docs, c, t.text2, 0.75),
+    }
+    p.text(
+        r.left_center() + vec2(36.0, 0.0),
+        Align2::LEFT_CENTER,
+        tr(label),
+        FontId::proportional(14.0),
+        t.text,
+    );
+    resp
+}
+
 /// Byte offset of the `ci`-th character.
 fn byte_at(s: &str, ci: usize) -> usize {
     s.char_indices().nth(ci).map(|(b, _)| b).unwrap_or(s.len())
@@ -494,8 +560,9 @@ impl App {
                             egui::ScrollArea::vertical()
                                 .max_height(260.0)
                                 .show(ui, |ui| {
+                                    tighten(ui);
                                     for (tid, name) in tasks {
-                                        if ui.button(&name).clicked() {
+                                        if menu_item(ui, &t, Icon::Task, &name).clicked() {
                                             let d = &mut self.data.docs[idx];
                                             let cur: usize = ui
                                                 .data(|m| m.get_temp(body_id.with("cursor")))
@@ -945,16 +1012,9 @@ impl App {
                         if items.is_empty() {
                             ui.label(RichText::new(tr("No matching blocks")).color(t.text3));
                         }
+                        ui.spacing_mut().item_spacing.y = crate::widgets::MENU_GAP;
                         for (i, label) in items.iter().enumerate() {
-                            if ui
-                                .add(
-                                    egui::Button::new(tr(label))
-                                        .frame(i == sel)
-                                        .selected(i == sel)
-                                        .min_size(vec2(190.0, 22.0)),
-                                )
-                                .clicked()
-                            {
+                            if slash_row(ui, &t, label, i == sel).clicked() {
                                 chosen = Some(label);
                             }
                         }
@@ -2007,6 +2067,7 @@ impl App {
         let Some(d) = self.data.docs.iter().find(|d| d.id == id).cloned() else {
             return;
         };
+        let t = self.t();
         ui.set_min_width(210.0);
         if rename {
             let mut title = d.title.clone();
@@ -2028,21 +2089,19 @@ impl App {
             }
             ui.separator();
         }
-        if ui.button(tr("Open")).clicked() {
+        if menu_item(ui, &t, Icon::PopOut, tr("Open")).clicked() {
             self.doc_open = Some(id);
             self.section = Section::Docs;
             close_any(ui);
         }
         let key = format!("doc:{}", id);
         let starred = self.data.extra.starred.contains(&key);
-        if ui
-            .button(tr(if starred {
-                "Remove from Favorites"
-            } else {
-                "Add to Favorites"
-            }))
-            .clicked()
-        {
+        let fav_label = tr(if starred {
+            "Remove from Favorites"
+        } else {
+            "Add to Favorites"
+        });
+        if menu_item(ui, &t, Icon::Star, fav_label).clicked() {
             if starred {
                 self.data.extra.starred.retain(|s| s != &key);
             } else {
@@ -2051,17 +2110,18 @@ impl App {
             self.dirty = true;
             close_any(ui);
         }
-        if ui.button(tr("Copy link")).clicked() {
+        if menu_item(ui, &t, Icon::Link, tr("Copy link")).clicked() {
             self.copy_link(ui, nav::doc_link(id));
             close_any(ui);
         }
-        let vr = ui.button(tr("Version history"));
+        let vr = menu_item(ui, &t, Icon::Clock, tr("Version history"));
         name_it(&vr, "Version history");
         if vr.clicked() {
             self.open_doc_versions(id);
             close_any(ui);
         }
-        if ui.button(tr("Duplicate")).clicked() {
+        ui.separator();
+        if menu_item(ui, &t, Icon::Copy, tr("Duplicate")).clicked() {
             if let Some(n) = self.duplicate_doc(id) {
                 self.toast(tr("Doc duplicated"));
                 if self.doc_open.is_some() {
@@ -2070,13 +2130,14 @@ impl App {
             }
             close_any(ui);
         }
-        if self.may_manage() && ui.button(tr("Save as template")).clicked() {
+        if self.may_manage() && menu_item(ui, &t, Icon::Templates, tr("Save as template")).clicked()
+        {
             if self.save_doc_as_template(id).is_some() {
                 self.toast(tr("Saved as a template"));
             }
             close_any(ui);
         }
-        ui.menu_button(tr("Move to Space"), |ui| {
+        menu_sub(ui, &t, Icon::ArrowRight, tr("Move to Space"), |ui| {
             let mut spaces: Vec<(Option<u64>, String)> =
                 vec![(None, tr("Workspace (no Space)").into())];
             spaces.extend(
@@ -2085,34 +2146,35 @@ impl App {
                     .map(|s| (Some(s.id), s.name.clone())),
             );
             for (sid, name) in spaces {
-                if ui
-                    .add(egui::Button::new(name).selected(d.space == sid))
-                    .clicked()
-                {
+                let icon = if sid.is_some() {
+                    Icon::Space
+                } else {
+                    Icon::Building
+                };
+                if menu_pick(ui, &t, Some(icon), &name, d.space == sid, "").clicked() {
                     self.move_doc_to_space(id, sid);
                     close_any(ui);
                 }
             }
         });
-        if ui
-            .button(tr(if d.meeting_note {
-                "Unmark as Meeting Note"
-            } else {
-                "Mark as Meeting Note"
-            }))
-            .clicked()
-        {
+        let meeting_label = tr(if d.meeting_note {
+            "Unmark as Meeting Note"
+        } else {
+            "Mark as Meeting Note"
+        });
+        if menu_item(ui, &t, Icon::Notebook, meeting_label).clicked() {
             if let Some(x) = self.data.docs.iter_mut().find(|x| x.id == id) {
                 x.meeting_note = !x.meeting_note;
             }
             self.dirty = true;
             close_any(ui);
         }
-        let wr = ui.button(tr(if d.is_wiki() {
+        let wiki_label = tr(if d.is_wiki() {
             "Unmark as Wiki"
         } else {
             "Mark as Wiki"
-        }));
+        });
+        let wr = menu_item(ui, &t, Icon::Bookmark, wiki_label);
         name_it(
             &wr,
             if d.is_wiki() {
@@ -2129,17 +2191,16 @@ impl App {
             close_any(ui);
         }
         ui.separator();
-        if ui
-            .button(tr(if d.archived { "Unarchive" } else { "Archive" }))
-            .clicked()
-        {
+        let (arch_icon, arch_label) = if d.archived {
+            (Icon::Undo, tr("Unarchive"))
+        } else {
+            (Icon::Archive, tr("Archive"))
+        };
+        if menu_item(ui, &t, arch_icon, arch_label).clicked() {
             self.toggle_archive(id);
             close_any(ui);
         }
-        if ui
-            .button(RichText::new(tr("Delete")).color(self.t().danger))
-            .clicked()
-        {
+        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
             self.trash_doc(id);
             close_any(ui);
         }
@@ -2152,31 +2213,32 @@ impl App {
     }
 
     fn page_menu_items(&mut self, ui: &mut Ui, id: u64) {
+        let t = self.t();
         ui.set_min_width(200.0);
-        if ui.button(tr("Open")).clicked() {
+        if menu_item(ui, &t, Icon::PopOut, tr("Open")).clicked() {
             self.doc_open = Some(id);
             close_any(ui);
         }
-        if ui.button(tr("Add sub page")).clicked() {
+        if menu_item(ui, &t, Icon::Plus, tr("Add sub page")).clicked() {
             self.add_page(id);
             close_any(ui);
         }
-        if ui.button(tr("Duplicate")).clicked() {
+        if menu_item(ui, &t, Icon::Copy, tr("Duplicate")).clicked() {
             if let Some(n) = self.duplicate_doc(id) {
                 self.doc_open = Some(n);
             }
             close_any(ui);
         }
         ui.separator();
-        if ui.button(tr("Move up")).clicked() {
+        if menu_item(ui, &t, Icon::ArrowUp, tr("Move up")).clicked() {
             self.shift_page(id, true);
             close_any(ui);
         }
-        if ui.button(tr("Move down")).clicked() {
+        if menu_item(ui, &t, Icon::ArrowDown, tr("Move down")).clicked() {
             self.shift_page(id, false);
             close_any(ui);
         }
-        ui.menu_button(tr("Move to"), |ui| {
+        menu_sub(ui, &t, Icon::ArrowRight, tr("Move to"), |ui| {
             // any page of this doc that is not this page or under it
             let root = self.doc_root(id);
             let skip = self.doc_subtree(id);
@@ -2204,20 +2266,14 @@ impl App {
                 })
                 .collect();
             for (p, title) in targets {
-                if ui
-                    .add(egui::Button::new(title).selected(cur == Some(p)))
-                    .clicked()
-                {
+                if menu_pick(ui, &t, Some(Icon::Docs), &title, cur == Some(p), "").clicked() {
                     self.move_page(id, p);
                     close_any(ui);
                 }
             }
         });
         ui.separator();
-        if ui
-            .button(RichText::new(tr("Delete")).color(self.t().danger))
-            .clicked()
-        {
+        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
             self.trash_doc(id);
             close_any(ui);
         }

@@ -208,31 +208,31 @@ impl App {
         } else {
             "Add to Favorites"
         };
-        if ui.button(tr(fav)).clicked() {
+        if menu_item(ui, &t, Icon::Star, tr(fav)).clicked() {
             self.actions.push(Action::ToggleFavorite(loc));
             close_any(ui);
         }
-        if ui.button(tr("Copy link")).clicked() {
+        if menu_item(ui, &t, Icon::Link, tr("Copy link")).clicked() {
             self.copy_link(ui, nav::location_link(Location::Space(sid)));
             close_any(ui);
         }
         if level >= Level::Edit {
-            ui.menu_button(tr("Create new"), |ui| {
-                if ui.button(tr("List")).clicked() {
+            menu_sub(ui, &t, Icon::Plus, tr("Create new"), |ui| {
+                if menu_item(ui, &t, Icon::List, tr("List")).clicked() {
                     self.open_new_list(Some(sid), None);
                     close_any(ui);
                 }
-                if ui.button(tr("Folder")).clicked() {
+                if menu_item(ui, &t, Icon::Folder, tr("Folder")).clicked() {
                     self.actions.push(Action::NewFolder(sid));
                     close_any(ui);
                 }
-                if ui.button(tr("Doc")).clicked() {
+                if menu_item(ui, &t, Icon::Docs, tr("Doc")).clicked() {
                     self.new_doc(Some(sid));
                     close_any(ui);
                 }
             });
         }
-        if ui.button(tr("Share & permissions")).clicked() {
+        if menu_item(ui, &t, Icon::Share, tr("Share & permissions")).clicked() {
             self.open_sharing(sid);
             close_any(ui);
         }
@@ -362,8 +362,16 @@ impl App {
                 .collect();
             if !others.is_empty() {
                 ui.menu_button(tr("Add person"), |ui| {
+                    tighten(ui);
+                    ui.set_max_width(260.0);
                     for (id, name) in others {
-                        let r = ui.button(&name);
+                        let Some(m) = self.data.member(id).cloned() else {
+                            continue;
+                        };
+                        let ring = t.card;
+                        let r = menu_pick_painted(ui, t, &name, false, |p, c| {
+                            paint_avatar(p, c, 9.0, &m, ring)
+                        });
                         name_it(&r, &format!("Add {}", name));
                         if r.clicked() {
                             draft.people.push(SpaceGrant {

@@ -749,8 +749,14 @@ impl App {
                     )));
                     name_it(&sz, &format!("Snooze {}", r.text));
                     popup(ui, &sz, ui.id().with(("rem_snooze", r.id)), 170.0, |ui| {
+                        tighten(ui);
                         for (label, ts) in later {
-                            if ui.button(tr(label)).clicked() {
+                            let icon = match label {
+                                "In 1 hour" => Icon::Clock,
+                                "Tomorrow 9 AM" => Icon::Sun,
+                                _ => Icon::Calendar,
+                            };
+                            if menu_item(ui, &t, icon, tr(label)).clicked() {
                                 if let Some(x) =
                                     self.data.extra.reminders.iter_mut().find(|x| x.id == r.id)
                                 {

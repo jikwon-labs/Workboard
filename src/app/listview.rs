@@ -486,16 +486,15 @@ impl App {
     }
 
     fn group_menu_items(&mut self, ui: &mut Ui, g: &Group) {
+        let t = self.t();
         ui.set_min_width(200.0);
         let collapsed = self.collapsed.contains(&g.key);
-        if ui
-            .button(tr(if collapsed {
-                "Expand group"
-            } else {
-                "Collapse group"
-            }))
-            .clicked()
-        {
+        let (fold_icon, fold_label) = if collapsed {
+            (Icon::ChevronDown, tr("Expand group"))
+        } else {
+            (Icon::ChevronRight, tr("Collapse group"))
+        };
+        if menu_item(ui, &t, fold_icon, fold_label).clicked() {
             if collapsed {
                 self.collapsed.remove(&g.key);
             } else {
@@ -503,7 +502,7 @@ impl App {
             }
             parity::close_any(ui);
         }
-        if ui.button(tr("Collapse all groups")).clicked() {
+        if menu_item(ui, &t, Icon::Fold, tr("Collapse all groups")).clicked() {
             let tasks = self.filtered();
             let keys: Vec<String> = self
                 .groups(&tasks, false)
@@ -513,16 +512,19 @@ impl App {
             self.collapsed.extend(keys);
             parity::close_any(ui);
         }
-        if ui.button(tr("Expand all groups")).clicked() {
+        if menu_item(ui, &t, Icon::Unfold, tr("Expand all groups")).clicked() {
             self.collapsed.clear();
             parity::close_any(ui);
         }
         ui.separator();
-        if ui.button(tr("Select all in group")).clicked() {
+        if menu_item(ui, &t, Icon::Check, tr("Select all in group")).clicked() {
             self.selected.extend(g.tasks.iter().copied());
             parity::close_any(ui);
         }
-        if ui.button(tr("+ Add task")).clicked() {
+        // "+ Add task" names it, as the button under the group does
+        let add = menu_item(ui, &t, Icon::Plus, tr("Add task"));
+        name_it(&add, "+ Add task");
+        if add.clicked() {
             self.adding = Some((g.key.clone(), String::new()));
             self.collapsed.remove(&g.key);
             parity::close_any(ui);

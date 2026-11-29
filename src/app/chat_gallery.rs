@@ -125,7 +125,7 @@ impl App {
                         fmt_ago(f.ts)
                     ));
                     resp.context_menu(|ui| {
-                        if ui.button(tr("Show in conversation")).clicked() {
+                        if menu_item(ui, &t, Icon::Chat, tr("Show in conversation")).clicked() {
                             go = Some((f.ch, f.msg));
                             ui.close_menu();
                         }

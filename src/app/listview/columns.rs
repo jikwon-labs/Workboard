@@ -207,12 +207,13 @@ impl App {
                     p.text(at, Align2::LEFT_CENTER, &v, font, t.text);
                 }
                 popup(ui, &resp, id.with("pop"), 180.0, |ui| {
-                    if ui.selectable_label(v.is_empty(), tr("Empty")).clicked() {
+                    tighten(ui);
+                    if menu_pick(ui, &t, None, tr("Empty"), v.is_empty(), "").clicked() {
                         set = Some(String::new());
                         close_popup(ui);
                     }
                     for o in &f.options {
-                        if ui.selectable_label(v == *o, o).clicked() {
+                        if menu_pick(ui, &t, None, o, v == *o, "").clicked() {
                             set = Some(o.clone());
                             close_popup(ui);
                         }

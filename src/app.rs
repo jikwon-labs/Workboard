@@ -38,6 +38,11 @@ mod listview;
 mod live;
 mod login;
 mod mcp_keys;
+mod menu_rows;
+use menu_rows::{
+    menu_item, menu_item_arrow, menu_item_danger, menu_item_hint, menu_pick, menu_pick_painted,
+    menu_sub, tighten,
+};
 mod menus;
 mod mini;
 mod more;
@@ -144,6 +149,18 @@ impl GroupBy {
             GroupBy::List => "List",
         }
     }
+    /// The icon before it in the Group menu.
+    fn icon(self) -> Icon {
+        match self {
+            GroupBy::Status => Icon::Status,
+            GroupBy::Priority => Icon::Flag,
+            GroupBy::Assignee => Icon::Person,
+            GroupBy::DueDate => Icon::Calendar,
+            GroupBy::None => Icon::Close,
+            GroupBy::Tags => Icon::Tag,
+            GroupBy::List => Icon::List,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -185,6 +202,21 @@ impl SortBy {
             SortBy::Updated => "Date updated",
             SortBy::StartDate => "Start date",
             SortBy::Estimate => "Time estimate",
+        }
+    }
+    /// The icon before it in the Sort menu.
+    fn icon(self) -> Icon {
+        match self {
+            SortBy::Manual => Icon::Move,
+            SortBy::DueDate => Icon::Calendar,
+            SortBy::Priority => Icon::Flag,
+            SortBy::Name => Icon::Task,
+            SortBy::Created => Icon::Clock,
+            SortBy::Status => Icon::Status,
+            SortBy::Assignee => Icon::Person,
+            SortBy::Updated => Icon::Refresh,
+            SortBy::StartDate => Icon::Play,
+            SortBy::Estimate => Icon::Hourglass,
         }
     }
 }

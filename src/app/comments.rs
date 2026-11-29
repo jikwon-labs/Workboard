@@ -413,19 +413,30 @@ impl App {
                             false,
                         );
                         click_menu(&more, |ui| {
-                            if a.parent.is_none() && ui.button(tr("Reply")).clicked() {
+                            tighten(ui);
+                            ui.set_min_width(200.0);
+                            if a.parent.is_none()
+                                && menu_item(ui, &t, Icon::Reply, tr("Reply")).clicked()
+                            {
                                 acts.push(Act::Reply(a.id));
                                 ui.close_menu();
                             }
-                            if mine && ui.button(tr("Edit")).clicked() {
+                            if mine && menu_item(ui, &t, Icon::Edit, tr("Edit")).clicked() {
                                 acts.push(Act::Edit(a.id));
                                 ui.close_menu();
                             }
-                            ui.menu_button(tr("Assign comment"), |ui| {
+                            menu_sub(ui, &t, Icon::PersonPlus, tr("Assign comment"), |ui| {
+                                ui.set_max_width(240.0);
                                 for m in self.data.members.iter().filter(|m| !m.invited) {
-                                    if ui
-                                        .selectable_label(a.assignee == Some(m.id), m.shown())
-                                        .clicked()
+                                    let ring = t.card;
+                                    if menu_pick_painted(
+                                        ui,
+                                        &t,
+                                        m.shown(),
+                                        a.assignee == Some(m.id),
+                                        |p, c| paint_avatar(p, c, 9.0, m, ring),
+                                    )
+                                    .clicked()
                                     {
                                         acts.push(Act::Assign {
                                             id: a.id,
@@ -434,29 +445,32 @@ impl App {
                                         ui.close_menu();
                                     }
                                 }
-                                if a.assignee.is_some() && ui.button(tr("Unassign")).clicked() {
+                                if a.assignee.is_some()
+                                    && menu_item(ui, &t, Icon::Close, tr("Unassign")).clicked()
+                                {
                                     acts.push(Act::Assign { id: a.id, to: None });
                                     ui.close_menu();
                                 }
                             });
-                            if ui
-                                .button(tr(if a.resolved { "Reopen" } else { "Resolve" }))
-                                .clicked()
-                            {
+                            let (done_icon, done_label) = if a.resolved {
+                                (Icon::Undo, tr("Reopen"))
+                            } else {
+                                (Icon::Check, tr("Resolve"))
+                            };
+                            if menu_item(ui, &t, done_icon, done_label).clicked() {
                                 acts.push(Act::Resolve {
                                     id: a.id,
                                     done: !a.resolved,
                                 });
                                 ui.close_menu();
                             }
-                            if ui.button(tr("Copy text")).clicked() {
+                            if menu_item(ui, &t, Icon::Copy, tr("Copy text")).clicked() {
                                 ui.ctx().copy_text(a.text.clone());
                                 ui.close_menu();
                             }
                             if mine {
                                 ui.separator();
-                                if ui
-                                    .button(RichText::new(tr("Delete comment")).color(t.danger))
+                                if menu_item_danger(ui, &t, Icon::Trash, tr("Delete comment"))
                                     .clicked()
                                 {
                                     acts.push(Act::Delete(a.id));

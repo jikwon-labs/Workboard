@@ -1267,8 +1267,9 @@ impl App {
         name_it(&r, "Template destination");
         let mut chosen = None;
         popup(ui, &r, ui.id().with("tc_dest"), 300.0, |ui| {
+            tighten(ui);
             for (i, (label, sel)) in options.iter().enumerate() {
-                if ui.selectable_label(*sel, label).clicked() {
+                if menu_pick(ui, t, None, label, *sel, "").clicked() {
                     chosen = Some(i);
                     close_popup(ui);
                 }

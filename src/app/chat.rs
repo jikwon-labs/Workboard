@@ -2322,7 +2322,7 @@ impl App {
                         }
                         if !chan {
                             resp.context_menu(|ui| {
-                                if ui.button(tr("Remove")).clicked() {
+                                if menu_item_danger(ui, &t, Icon::Close, tr("Remove")).clicked() {
                                     remove = Some(i);
                                     ui.close_menu();
                                 }

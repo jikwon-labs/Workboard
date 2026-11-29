@@ -155,6 +155,44 @@ pub(crate) fn submenu_button<R>(
     SubMenu::new(parent_state, title).show(ui, add_contents)
 }
 
+/// Workboard patch: a nested sub menu whose button the caller draws.
+/// `button` gets the ui and whether the sub menu is open, and returns the
+/// button's response. Opens on hover, as [`submenu_button`] does.
+pub(crate) fn submenu_custom_button<R>(
+    ui: &mut Ui,
+    parent_state: Arc<RwLock<MenuState>>,
+    button: impl FnOnce(&mut Ui, bool) -> Response,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<Option<R>> {
+    let index = parent_state.write().next_entry_index();
+    let sub_id = ui.id().with(index);
+    let open = parent_state.read().is_open(sub_id);
+    let response = button(ui, open);
+    parent_state
+        .write()
+        .submenu_button_interaction(ui, sub_id, &response);
+    let inner = parent_state
+        .write()
+        .show_submenu(ui.ctx(), ui.layer_id(), sub_id, add_contents);
+    InnerResponse::new(inner, response)
+}
+
+/// Workboard patch: a top level menu whose button the caller draws (see
+/// [`submenu_custom_button`]); opens below the button on click.
+pub(crate) fn menu_drawn_button<R>(
+    ui: &mut Ui,
+    button: impl FnOnce(&mut Ui, bool) -> Response,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> InnerResponse<Option<R>> {
+    let bar_id = ui.id();
+    let mut bar_state = BarState::load(ui.ctx(), bar_id);
+    let open = bar_state.has_root();
+    let button_response = button(ui, open);
+    let inner = bar_state.bar_menu(&button_response, add_contents);
+    bar_state.store(ui.ctx(), bar_id);
+    InnerResponse::new(inner.map(|r| r.inner), button_response)
+}
+
 /// wrapper for the contents of every menu.
 fn menu_popup<'c, R>(
     ctx: &Context,

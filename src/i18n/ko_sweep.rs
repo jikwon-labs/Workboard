@@ -17,6 +17,7 @@ pub const T: &[(&str, &str)] = &[
     ("Collapse all groups", "모든 그룹 접기"),
     ("Expand all groups", "모든 그룹 펼치기"),
     ("Select all in group", "그룹 전체 선택"),
+    ("Add task", "작업 추가"),
     (
         "Sort by Manual to drag tasks into your own order",
         "정렬을 수동으로 바꾸면 작업을 끌어서 순서를 정할 수 있습니다",

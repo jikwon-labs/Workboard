@@ -626,12 +626,17 @@ impl App {
                                         true,
                                     );
                                     popup(ui, &sr, ui.id().with("docs_sort"), 180.0, |ui| {
-                                        for (i, l) in ["Date updated", "Name", "Date created"]
-                                            .iter()
-                                            .enumerate()
+                                        tighten(ui);
+                                        for (i, (icon, l)) in [
+                                            (Icon::Refresh, "Date updated"),
+                                            (Icon::Docs, "Name"),
+                                            (Icon::Clock, "Date created"),
+                                        ]
+                                        .iter()
+                                        .enumerate()
                                         {
-                                            if ui
-                                                .selectable_label(self.docs.sort == i as u8, tr(l))
+                                            let on = self.docs.sort == i as u8;
+                                            if menu_pick(ui, &t, Some(*icon), tr(l), on, "")
                                                 .clicked()
                                             {
                                                 self.docs.sort = i as u8;
@@ -661,23 +666,28 @@ impl App {
                                                 .color(t.text3),
                                             );
                                         }
-                                        if ui
-                                            .selectable_label(
-                                                self.docs.tag.is_none(),
-                                                tr("Any tag"),
-                                            )
-                                            .clicked()
+                                        tighten(ui);
+                                        let any = self.docs.tag.is_none();
+                                        if menu_pick(
+                                            ui,
+                                            &t,
+                                            Some(Icon::Tag),
+                                            tr("Any tag"),
+                                            any,
+                                            "",
+                                        )
+                                        .clicked()
                                         {
                                             self.docs.tag = None;
                                             close_popup(ui);
                                         }
                                         for g in all_tags {
-                                            if ui
-                                                .selectable_label(
-                                                    self.docs.tag.as_ref() == Some(&g),
-                                                    RichText::new(&g).color(tag_color(&g)),
-                                                )
-                                                .clicked()
+                                            let on = self.docs.tag.as_ref() == Some(&g);
+                                            let col = tag_color(&g);
+                                            if menu_pick_painted(ui, &t, &g, on, |p, c| {
+                                                p.circle_filled(c, 4.5, col);
+                                            })
+                                            .clicked()
                                             {
                                                 self.docs.tag = Some(g);
                                                 close_popup(ui);
@@ -969,9 +979,16 @@ impl App {
                             .map(|s| (Some(s.id), s.name.clone())),
                     );
                     popup(ui, &lr, ui.id().with(("doc_move", id)), 200.0, |ui| {
+                        tighten(ui);
                         ui.label(RichText::new(tr("Move to")).small().color(t.text3));
                         for (sid, name) in spaces {
-                            if ui.selectable_label(cur_space == sid, name).clicked() {
+                            let icon = if sid.is_some() {
+                                Icon::Space
+                            } else {
+                                Icon::Building
+                            };
+                            if menu_pick(ui, &t, Some(icon), &name, cur_space == sid, "").clicked()
+                            {
                                 self.move_doc_to_space(id, sid);
                                 close_popup(ui);
                             }
@@ -2260,8 +2277,9 @@ impl App {
                         egui::ScrollArea::vertical()
                             .max_height(420.0)
                             .show(ui, |ui| {
+                                tighten(ui);
                                 for (id, n) in &tasks {
-                                    if ui.button(n).clicked() {
+                                    if menu_item(ui, &t, Icon::Task, n).clicked() {
                                         self.add_sheet_rows(ws, vec![*id]);
                                         ui.close_menu();
                                     }
@@ -2270,7 +2288,9 @@ impl App {
                         // a task can be made right here: saying "make one first"
                         // left people asking where
                         ui.separator();
-                        if ui.button(tr("+ New task")).clicked() {
+                        let nt = menu_item(ui, &t, Icon::Plus, tr("New task"));
+                        name_it(&nt, "+ New task");
+                        if nt.clicked() {
                             self.new_sheet_task(ws);
                             ui.close_menu();
                         }

@@ -156,6 +156,7 @@ pub const T: &[(&str, &str)] = &[
         "아직 작업이 없습니다. 시간은 작업에 기록됩니다",
     ),
     ("+ New task", "+ 새 작업 만들기"),
+    ("New task", "새 작업 만들기"),
     (
         "Every task is already on this week's timesheet",
         "모든 작업이 이미 이번 주 타임시트에 있습니다",

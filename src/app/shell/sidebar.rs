@@ -651,7 +651,8 @@ impl App {
                     Location::Folder(id) => self.folder_menu(ui, id, true),
                     Location::Space(id) => self.space_menu(ui, id, true),
                     _ => {
-                        if ui.button(tr("Remove from Favorites")).clicked() {
+                        let t = self.t();
+                        if menu_item(ui, &t, Icon::Star, tr("Remove from Favorites")).clicked() {
                             self.actions.push(Action::ToggleFavorite(f));
                             ui.close_menu();
                         }
@@ -709,14 +710,17 @@ impl App {
                 });
             }
             click_menu(&hs[0], |ui| {
-                if ui.button(tr("Expand all")).clicked() {
+                let t = self.t();
+                tighten(ui);
+                ui.set_min_width(180.0);
+                if menu_item(ui, &t, Icon::Unfold, tr("Expand all")).clicked() {
                     for s in &mut self.data.spaces {
                         s.expanded = true;
                     }
                     self.dirty = true;
                     ui.close_menu();
                 }
-                if ui.button(tr("Collapse all")).clicked() {
+                if menu_item(ui, &t, Icon::Fold, tr("Collapse all")).clicked() {
                     for s in &mut self.data.spaces {
                         s.expanded = false;
                     }

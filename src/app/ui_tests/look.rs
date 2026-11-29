@@ -41,6 +41,138 @@ fn dots_menus_open_submenus_beside_the_parent() {
     assert_eq!(t.status, "in progress", "picking from the submenu works");
 }
 
+/// The shapes of a line icon painted in the icon place of a menu row (16 pt
+/// from its left edge).
+fn icon_marks(h: &Ui1, row: Rect) -> usize {
+    let slot = Rect::from_center_size(row.left_center() + vec2(16.0, 0.0), vec2(20.0, 20.0));
+    h.shapes_where(|s| match s {
+        egui::Shape::LineSegment { points, .. } => {
+            points.iter().all(|p| slot.contains(*p)).then_some(())
+        }
+        egui::Shape::Path(p) => {
+            (!p.points.is_empty() && p.points.iter().all(|q| slot.contains(*q))).then_some(())
+        }
+        egui::Shape::Circle(c) => slot.contains(c.center).then_some(()),
+        egui::Shape::Rect(r) => slot.contains_rect(r.rect).then_some(()),
+        _ => None,
+    })
+    .len()
+}
+
+#[test]
+fn menu_rows_have_an_icon_and_no_frame() {
+    let mut h = Ui1::new();
+    let sid = h
+        .app
+        .data
+        .spaces
+        .iter()
+        .find(|s| s.name == "Team Space")
+        .expect("the sample Team Space")
+        .id;
+    h.app.apply(Action::Go(Location::Space(sid)));
+    h.settle();
+    // the Space crumb's menu was a popup of framed buttons, words only
+    h.click("Space menu");
+    let rows = [
+        "Add to Favorites",
+        "Rename",
+        "Copy link",
+        "Share & permissions",
+        "Color & Icon",
+        "Task statuses",
+        "Duplicate",
+        "Hide Space",
+        "Archive",
+        "Delete",
+    ];
+    for name in rows {
+        let row = h.rect(name);
+        assert!(icon_marks(&h, row) > 0, "{} has an icon before it", name);
+        let framed = h.shapes_where(|s| match s {
+            egui::Shape::Rect(r)
+                if r.stroke.width > 0.0 && (r.rect.center() - row.center()).length() < 4.0 =>
+            {
+                Some(())
+            }
+            _ => None,
+        });
+        assert!(framed.is_empty(), "{} has no frame of its own", name);
+    }
+    // the rows sit close together, not 6 pt apart like buttons
+    let (a, b) = (h.rect("Rename"), h.rect("Copy link"));
+    assert!(
+        b.top() - a.bottom() <= 3.0,
+        "rows {:?} and {:?} are close",
+        a,
+        b
+    );
+    // Delete is red: icon and word
+    let del = h.rect("Delete");
+    let danger = h.app.t().danger;
+    assert!(
+        h.painted_text(tr("Delete"))
+            .iter()
+            .any(|(r, c)| del.contains(r.center()) && *c == danger),
+        "Delete is written in red"
+    );
+    // the crumb's menu is a real menu now: Color & Icon opens beside it
+    let parent = h.rect("Color & Icon");
+    h.hover(parent.center());
+    let sub = h.rect("Space color 5f55ee");
+    assert!(
+        sub.left() >= parent.right() - 2.0,
+        "the submenu opens beside the row: parent {:?} sub {:?}",
+        parent,
+        sub
+    );
+    assert!(h.has("Task statuses"), "the menu stays open");
+    h.click("Space color 5f55ee");
+    let color = h
+        .app
+        .data
+        .spaces
+        .iter()
+        .find(|s| s.id == sid)
+        .unwrap()
+        .color;
+    assert_eq!(color, [0x5f, 0x55, 0xee], "picking from the submenu works");
+}
+
+#[test]
+fn task_menu_due_dates_show_the_day_and_pick_rows_a_tick() {
+    let mut h = Ui1::new();
+    h.hover(h.find("Task Set up analytics dashboard").unwrap());
+    h.click("Task options Set up analytics dashboard");
+    for name in [
+        "Open",
+        "Copy link",
+        "Copy ID",
+        "Rename",
+        "Remind me",
+        "Delete",
+    ] {
+        let row = h.rect(name);
+        assert!(icon_marks(&h, row) > 0, "{} has an icon before it", name);
+    }
+    let due = h.rect("Due date");
+    h.hover(due.center());
+    // each quick date says which day it is at its right
+    let tomorrow = today() + Duration::days(1);
+    let day = crate::i18n::DateText::text(&tomorrow, "%b %-d");
+    let row = h.rect("Tomorrow");
+    assert!(
+        h.painted_text(&day)
+            .iter()
+            .any(|(r, _)| row.contains(r.center()) && r.center().x > row.center().x),
+        "Tomorrow shows {} at its right",
+        day
+    );
+    h.click("Tomorrow");
+    let t = task_named(&h, "Set up analytics dashboard");
+    assert_eq!(t.due, Some(tomorrow), "the due date is set");
+}
+
 #[test]
 fn profile_mute_flyout_does_not_cover_the_menu() {
     let mut h = Ui1::new();

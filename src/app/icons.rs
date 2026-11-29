@@ -127,6 +127,12 @@ pub(crate) enum Icon {
     External,
     Warning,
     ArrowRight,
+    Star,
+    Info,
+    ArrowUp,
+    ArrowDown,
+    Fold,
+    Unfold,
     ChevronLeft,
     ChevronRight,
     ChevronDown,
@@ -253,6 +259,12 @@ impl Icon {
         Icon::External,
         Icon::Warning,
         Icon::ArrowRight,
+        Icon::Star,
+        Icon::Info,
+        Icon::ArrowUp,
+        Icon::ArrowDown,
+        Icon::Fold,
+        Icon::Unfold,
         Icon::ChevronLeft,
         Icon::ChevronRight,
         Icon::ChevronDown,
@@ -379,6 +391,12 @@ impl Icon {
             "external" => Icon::External,
             "warning" => Icon::Warning,
             "arrow_right" => Icon::ArrowRight,
+            "star" => Icon::Star,
+            "info" => Icon::Info,
+            "arrow_up" => Icon::ArrowUp,
+            "arrow_down" => Icon::ArrowDown,
+            "fold" => Icon::Fold,
+            "unfold" => Icon::Unfold,
             "chevron_left" => Icon::ChevronLeft,
             "chevron_right" => Icon::ChevronRight,
             "chevron_down" => Icon::ChevronDown,
@@ -506,6 +524,12 @@ impl Icon {
             Icon::External => "external",
             Icon::Warning => "warning",
             Icon::ArrowRight => "arrow_right",
+            Icon::Star => "star",
+            Icon::Info => "info",
+            Icon::ArrowUp => "arrow_up",
+            Icon::ArrowDown => "arrow_down",
+            Icon::Fold => "fold",
+            Icon::Unfold => "unfold",
             Icon::ChevronLeft => "chevron_left",
             Icon::ChevronRight => "chevron_right",
             Icon::ChevronDown => "chevron_down",
@@ -2060,6 +2084,47 @@ pub(crate) fn line_icon(p: &egui::Painter, kind: Icon, c: Pos2, color: Color32) 
             line(vec2(-6.5, 0.0), vec2(6.5, 0.0));
             line(vec2(6.5, 0.0), vec2(2.5, -4.0));
             line(vec2(6.5, 0.0), vec2(2.5, 4.0));
+        }
+        Icon::Star => {
+            // five points, a little low: a star's weight is under its middle
+            use std::f32::consts::{FRAC_PI_2, PI};
+            let pts: Vec<Pos2> = (0..10)
+                .map(|i| {
+                    let a = -FRAC_PI_2 + i as f32 * PI / 5.0;
+                    let r = if i % 2 == 0 { 7.5 } else { 3.4 };
+                    c + vec2(0.0, 0.8) + vec2(a.cos(), a.sin()) * r
+                })
+                .collect();
+            p.add(egui::Shape::closed_line(pts, s));
+        }
+        Icon::Info => {
+            p.circle_stroke(c, 7.0, s);
+            line(vec2(0.0, -0.5), vec2(0.0, 3.8));
+            p.circle_filled(c + vec2(0.0, -3.4), 0.95, color);
+        }
+        Icon::ArrowUp => {
+            line(vec2(0.0, 6.5), vec2(0.0, -6.5));
+            line(vec2(0.0, -6.5), vec2(-4.0, -2.5));
+            line(vec2(0.0, -6.5), vec2(4.0, -2.5));
+        }
+        Icon::ArrowDown => {
+            line(vec2(0.0, -6.5), vec2(0.0, 6.5));
+            line(vec2(0.0, 6.5), vec2(-4.0, 2.5));
+            line(vec2(0.0, 6.5), vec2(4.0, 2.5));
+        }
+        Icon::Fold => {
+            // two arrowheads pointing at each other: collapse
+            line(vec2(-4.5, -6.5), vec2(0.0, -2.0));
+            line(vec2(0.0, -2.0), vec2(4.5, -6.5));
+            line(vec2(-4.5, 6.5), vec2(0.0, 2.0));
+            line(vec2(0.0, 2.0), vec2(4.5, 6.5));
+        }
+        Icon::Unfold => {
+            // two arrowheads pointing apart: expand
+            line(vec2(-4.5, -2.5), vec2(0.0, -7.0));
+            line(vec2(0.0, -7.0), vec2(4.5, -2.5));
+            line(vec2(-4.5, 2.5), vec2(0.0, 7.0));
+            line(vec2(0.0, 7.0), vec2(4.5, 2.5));
         }
         Icon::ChevronLeft => {
             line(vec2(2.5, -5.0), vec2(-2.5, 0.0));

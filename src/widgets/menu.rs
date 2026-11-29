@@ -90,6 +90,9 @@ pub fn popup<R>(
 /// off the bottom. (A menu grows only as its content did, so ordinary menus
 /// are laid out without the scroll area, as before.)
 pub fn menu_fits<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // rows close together, as in a native menu (the theme's 6 pt between
+    // widgets spread a menu of rows out)
+    ui.spacing_mut().item_spacing.y = MENU_GAP;
     let screen = ui.ctx().screen_rect();
     let margin = egui::Frame::menu(ui.style()).total_margin().sum().y;
     let room = (screen.height() - 16.0 - margin).max(80.0);
@@ -114,6 +117,9 @@ pub fn menu_fits<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         r
     }
 }
+
+/// The gap between two rows of a menu.
+pub const MENU_GAP: f32 = 2.0;
 
 /// A floating window kept inside the app's window with a margin: no larger
 /// than the room there (`frame` is the window's frame, whose margins egui
@@ -318,6 +324,19 @@ pub fn menu_row_colored(
     menu_row_in(ui, t, label, label, color, false, lead)
 }
 
+/// How wide a menu row is: the menu's width, at least `need` (its text and
+/// what it has around it). When egui first sizes a menu it offers 400 pt;
+/// a row that took all of it left the menu that wide for good, so then a
+/// row asks for only what it needs.
+pub fn menu_row_width(ui: &Ui, need: f32) -> f32 {
+    let need = need.max(160.0);
+    if ui.is_sizing_pass() {
+        need
+    } else {
+        ui.available_width().max(need)
+    }
+}
+
 fn menu_row_in(
     ui: &mut Ui,
     t: &Theme,
@@ -327,7 +346,13 @@ fn menu_row_in(
     selected: bool,
     lead: impl FnOnce(&egui::Painter, Pos2),
 ) -> Response {
-    let w = ui.available_width().max(160.0);
+    let font = FontId::proportional(13.0);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), color)
+        .size()
+        .x;
+    let w = menu_row_width(ui, (30.0 + text_w + 40.0).min(320.0));
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
     name_it(&resp, name);
     if resp.hovered() || selected {
@@ -338,7 +363,6 @@ fn menu_row_in(
     // a long label (a person's name) is shortened with an ellipsis, clear of
     // the tick a picked row has at its right, instead of running past the
     // popup's edge
-    let font = FontId::proportional(13.0);
     let room = rect.width() - 30.0 - if selected { 30.0 } else { 10.0 };
     ui.painter().text(
         rect.left_center() + vec2(30.0, 0.0),
@@ -353,14 +377,19 @@ fn menu_row_in(
 /// A menu row with no icon: the text starts at the row's edge instead of
 /// after an empty icon slot.
 pub fn menu_row_plain(ui: &mut Ui, t: &Theme, label: &str, selected: bool) -> Response {
-    let w = ui.available_width().max(160.0);
+    let font = FontId::proportional(13.0);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), t.text)
+        .size()
+        .x;
+    let w = menu_row_width(ui, (10.0 + text_w + 40.0).min(320.0));
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
     name_it(&resp, label);
     if resp.hovered() || selected {
         ui.painter()
             .rect_filled(rect, 5.0, if selected { t.selected_bg } else { t.hover });
     }
-    let font = FontId::proportional(13.0);
     let room = rect.width() - 10.0 - if selected { 30.0 } else { 10.0 };
     ui.painter().text(
         rect.left_center() + vec2(10.0, 0.0),

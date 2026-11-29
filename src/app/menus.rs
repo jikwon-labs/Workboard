@@ -282,40 +282,6 @@ pub fn unavailable(what: &str) -> Modal {
     }
 }
 
-/// A menu row: a line icon (`icon` is its kind), the label and an optional
-/// hint on the right.
-fn menu_item(ui: &mut Ui, t: &Theme, icon: Icon, label: &str, right: &str) -> Response {
-    let w = ui.available_width().max(200.0);
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 27.0), Sense::click());
-    name_it(&resp, label);
-    if resp.hovered() {
-        ui.painter().rect_filled(r, 6.0, t.hover);
-    }
-    line_icon(
-        ui.painter(),
-        icon,
-        r.left_center() + vec2(16.0, 0.0),
-        t.text2,
-    );
-    ui.painter().text(
-        r.left_center() + vec2(32.0, 0.0),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(14.0),
-        t.text,
-    );
-    if !right.is_empty() {
-        ui.painter().text(
-            r.right_center() - vec2(10.0, 0.0),
-            Align2::RIGHT_CENTER,
-            crate::os::keys(right),
-            FontId::proportional(12.0),
-            t.text3,
-        );
-    }
-    resp
-}
-
 fn menu_item2(ui: &mut Ui, t: &Theme, icon: Icon, label: &str, sub: &str) -> Response {
     let w = ui.available_width().max(200.0);
     let (r, resp) = ui.allocate_exact_size(vec2(w, 44.0), Sense::click());
@@ -638,7 +604,7 @@ impl App {
             if !manages && label != "Templates" {
                 continue;
             }
-            if menu_item(ui, &t, icon, tr(label), "").clicked() {
+            if menu_item(ui, &t, icon, tr(label)).clicked() {
                 self.modal = Some(match label {
                     "Apps" => Modal::ClickApps,
                     "Templates" => self.template_center(super::templates::Category::All, None),
@@ -657,7 +623,7 @@ impl App {
         } else {
             tr("Work together")
         };
-        if menu_item(ui, &t, Icon::Teams, label, "").clicked() {
+        if menu_item(ui, &t, Icon::Teams, label).clicked() {
             self.modal = Some(self.together_modal());
             close_popup(ui);
         }
@@ -678,7 +644,7 @@ impl App {
                 } else {
                     place.to_string()
                 };
-                let resp = menu_item(ui, &t, Icon::Building, &w.name, &right);
+                let resp = menu_item_hint(ui, &t, Icon::Building, &w.name, &right);
                 // what came in there for me since it was last open
                 let n = self.ws_unread(&w.file);
                 if n > 0 {
@@ -702,13 +668,13 @@ impl App {
             }
         }
         ui.separator();
-        if menu_item(ui, &t, Icon::Plus, tr("Create Workspace"), "").clicked() {
+        if menu_item(ui, &t, Icon::Plus, tr("Create Workspace")).clicked() {
             self.modal = Some(Modal::new_workspace());
             close_popup(ui);
         }
         // someone else's team: it opens as another workspace here, and the
         // ones already on this computer (on a server or not) stay as they are
-        if menu_item(ui, &t, Icon::Login, tr("Join a team"), "").clicked() {
+        if menu_item(ui, &t, Icon::Login, tr("Join a team")).clicked() {
             self.open_join_team(String::new());
             close_popup(ui);
         }
@@ -950,10 +916,10 @@ impl App {
         }
         // a flyout beside the row (egui's sub menu drew over this menu): to the
         // right when it fits, otherwise to the left of the whole menu
-        let mr = menu_item(ui, &t, Icon::BellOff, tr("Mute notifications"), "\u{203A}");
         let fly = ui.id().with("mute_fly");
         let keep: bool = ui.data(|d| d.get_temp(fly)).unwrap_or(false);
-        let fly_w: f32 = ui.data(|d| d.get_temp(fly.with("w"))).unwrap_or(170.0);
+        let mr = menu_item_arrow(ui, &t, Icon::BellOff, tr("Mute notifications"), keep);
+        let fly_w: f32 = ui.data(|d| d.get_temp(fly.with("w"))).unwrap_or(190.0);
         let menu = ui
             .max_rect()
             .expand(egui::Frame::popup(ui.style()).total_margin().left);
@@ -970,22 +936,20 @@ impl App {
                 .fixed_pos(pos2(fly_x, mr.rect.top() - 4.0))
                 .show(ui.ctx(), |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_width(150.0);
-                        for (label, secs) in [
-                            ("For 1 hour", 3600),
-                            ("For 4 hours", 4 * 3600),
-                            ("Until tomorrow", 24 * 3600),
-                            ("Unmute", 0),
+                        ui.set_width(170.0);
+                        tighten(ui);
+                        for (icon, label, secs) in [
+                            (Icon::Clock, "For 1 hour", 3600),
+                            (Icon::Hourglass, "For 4 hours", 4 * 3600),
+                            (Icon::Moon, "Until tomorrow", 24 * 3600),
+                            (Icon::Bell, "Unmute", 0),
                         ] {
                             let shown = if label == "Unmute" {
                                 crate::i18n::tr_ctx("Unmute (notifications)", label)
                             } else {
                                 tr(label)
                             };
-                            if ui
-                                .add(ghost(egui::Button::new(shown).min_size(vec2(140.0, 26.0))))
-                                .clicked()
-                            {
+                            if menu_item(ui, &t, icon, shown).clicked() {
                                 self.data.extra.muted_until =
                                     if secs == 0 { 0 } else { now_ts() + secs };
                                 self.dirty = true;
@@ -1028,7 +992,7 @@ impl App {
             (Icon::Help, "Help"),
         ];
         for (icon, label) in rows {
-            let resp = menu_item(ui, &t, icon, tr(label), "");
+            let resp = menu_item(ui, &t, icon, tr(label));
             if label == "Check for updates" && crate::updater::update_available() {
                 // a newer version is waiting on the team's server
                 ui.painter().circle_filled(
@@ -1125,14 +1089,14 @@ impl App {
             });
         }
         ui.separator();
-        if menu_item(ui, &t, Icon::Trash, tr("Trash"), "").clicked() {
+        if menu_item(ui, &t, Icon::Trash, tr("Trash")).clicked() {
             self.modal = Some(Modal::Trash);
             close_popup(ui);
         }
         // it changes who uses the app on this computer without signing out;
         // on a team server the person is who signed in, so it isn't there
         if !self.on_team_server()
-            && menu_item(ui, &t, Icon::Person, tr("Switch person"), "")
+            && menu_item(ui, &t, Icon::Person, tr("Switch person"))
                 .on_hover_text(tr("Switch to another person on this computer"))
                 .clicked()
         {
@@ -1141,7 +1105,7 @@ impl App {
         }
         // signs this computer out of the team server (login.rs)
         if self.on_team_server()
-            && menu_item(ui, &t, Icon::Logout, tr("Log out"), "")
+            && menu_item(ui, &t, Icon::Logout, tr("Log out"))
                 .on_hover_text(tr("Sign this computer out of the team server"))
                 .clicked()
         {
@@ -1271,11 +1235,11 @@ impl App {
         }
         ui.separator();
         section_label(ui, &t, tr("Create"));
-        if menu_item(ui, &t, Icon::Task, tr("Task"), "\u{2325}T").clicked() {
+        if menu_item_hint(ui, &t, Icon::Task, tr("Task"), "\u{2325}T").clicked() {
             self.open_quick_add(None);
             close_popup(ui);
         }
-        if menu_item(ui, &t, Icon::Send, tr("Message"), "\u{2318}G").clicked() {
+        if menu_item_hint(ui, &t, Icon::Send, tr("Message"), "\u{2318}G").clicked() {
             self.new_message_open = true;
             close_popup(ui);
         }
@@ -1334,11 +1298,11 @@ impl App {
             close_popup(ui);
         }
         ui.separator();
-        if menu_item(ui, &t, Icon::Sparkle, tr("Create with AI"), "").clicked() {
+        if menu_item(ui, &t, Icon::Sparkle, tr("Create with AI")).clicked() {
             self.modal = Some(unavailable("Create with AI"));
             close_popup(ui);
         }
-        if menu_item(ui, &t, Icon::Robot, tr("Super Agent"), tr("Hot")).clicked() {
+        if menu_item_hint(ui, &t, Icon::Robot, tr("Super Agent"), tr("Hot")).clicked() {
             self.modal = Some(unavailable("Super Agent"));
             close_popup(ui);
         }
@@ -1351,7 +1315,7 @@ impl App {
             (Icon::Whiteboards, "Whiteboard"),
             (Icon::Video, "Clip"),
         ] {
-            if menu_item(ui, &t, icon, tr(label), "").clicked() {
+            if menu_item(ui, &t, icon, tr(label)).clicked() {
                 match label {
                     "Doc" => self.new_doc(space),
                     "Form" => self.new_form(),
@@ -1368,7 +1332,7 @@ impl App {
             }
         }
         ui.separator();
-        if menu_item(ui, &t, Icon::Sidebar, tr("Customize your sidebar"), "").clicked() {
+        if menu_item(ui, &t, Icon::Sidebar, tr("Customize your sidebar")).clicked() {
             self.modal = Some(Modal::CustomizeSidebar);
             close_popup(ui);
         }
@@ -1502,7 +1466,7 @@ impl App {
             });
         }
         ui.separator();
-        if menu_item(ui, &t, Icon::Settings, tr("Customize navigation"), "").clicked() {
+        if menu_item(ui, &t, Icon::Settings, tr("Customize navigation")).clicked() {
             self.modal = Some(Modal::CustomizeNav);
             close_popup(ui);
         }

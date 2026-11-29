@@ -6074,7 +6074,8 @@ impl eframe::App for App {
         crate::updater::tick(ctx);
         self.ui_frame(ctx);
         if std::mem::take(&mut self.quit.wanted) && self.quit.reply.is_none() {
-            self.quit.reply = Some(crate::os::ask_quit(frame, ctx));
+            let note = self.quit_note(crate::notifier::push_token().is_some());
+            self.quit.reply = Some(crate::os::ask_quit(frame, ctx, note));
         }
     }
 
@@ -6109,6 +6110,18 @@ impl App {
 }
 
 impl App {
+    /// What the "Quit Workboard?" alert says under its title: that
+    /// notifications still come when a team server pushes them to this
+    /// computer (push.rs, `token`: Apple gave this install one), and
+    /// otherwise that nothing comes until it's opened again.
+    pub(super) fn quit_note(&self, token: bool) -> &'static str {
+        if self.notified_once_quit(token) {
+            tr("You'll still get notifications while Workboard is quit. You can turn this off in Settings > Notifications.")
+        } else {
+            tr("You won't get new messages or notifications once you quit.")
+        }
+    }
+
     /// Closing the main window (its close button, Alt+F4) or Cmd+Q asks
     /// first, in the system's own alert (`os::ask_quit`). It closes at once
     /// on the sign-in screen, after Quit in the alert, and when the app

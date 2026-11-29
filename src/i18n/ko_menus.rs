@@ -45,6 +45,10 @@ pub const T: &[(&str, &str)] = &[
         "You won't get new messages or notifications once you quit.",
         "종료하면 새 메시지와 알림을 받을 수 없습니다.",
     ),
+    (
+        "You'll still get notifications while Workboard is quit. You can turn this off in Settings > Notifications.",
+        "종료해도 알림은 계속 받습니다. 설정 > 알림에서 끌 수 있습니다.",
+    ),
     ("Switch to another person on this computer", "이 컴퓨터의 다른 사람으로 전환"),
     // create menu
     ("Describe anything to create", "만들 내용을 설명하세요"),

@@ -186,6 +186,16 @@ impl App {
         }
     }
 
+    /// Whether team servers keep notifying this computer once the app is
+    /// quit: Apple gave this install a token (`token`), "Notify me while
+    /// Workboard is quit" is on, and a team server has the token: the open
+    /// workspace's (with banners on) or another workspace's being watched.
+    pub(super) fn notified_once_quit(&self, token: bool) -> bool {
+        token
+            && !self.push_rt.off
+            && ((self.on_server() && self.data.extra.notify.desktop) || self.watch_rt.watching())
+    }
+
     /// "Notify me while Workboard is quit" switched: kept on this computer,
     /// and the servers are told on the next frame.
     pub(super) fn set_push_while_quit(&mut self, on: bool) {

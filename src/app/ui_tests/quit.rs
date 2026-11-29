@@ -54,3 +54,32 @@ fn closing_again_while_the_alert_is_open_asks_once() {
     assert!(!h.app.quit.wanted);
     assert!(h.app.quit.reply.is_some());
 }
+
+/// What the alert says: notifications still come once quit while a team
+/// server pushes them to this computer, and nothing comes otherwise.
+#[test]
+fn the_alert_says_whether_notifications_come_once_quit() {
+    const STILL: &str = "You'll still get notifications while Workboard is quit. You can turn this off in Settings > Notifications.";
+    const NONE: &str = "You won't get new messages or notifications once you quit.";
+    let mut h = Ui1::new();
+    // no team server: nothing to push
+    assert_eq!(h.app.quit_note(true), NONE);
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    assert_eq!(h.app.quit_note(true), STILL);
+    // run without a token from Apple (not the installed app): no pushes
+    assert_eq!(h.app.quit_note(false), NONE);
+    // banners off
+    h.app.data.extra.notify.desktop = false;
+    assert_eq!(h.app.quit_note(true), NONE);
+    h.app.data.extra.notify.desktop = true;
+    // "Notify me while Workboard is quit" off
+    h.app.set_push_while_quit(false);
+    assert_eq!(h.app.quit_note(true), NONE);
+    h.app.set_push_while_quit(true);
+    assert_eq!(h.app.quit_note(true), STILL);
+}

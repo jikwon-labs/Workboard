@@ -55,6 +55,12 @@ pub struct WatchRt {
 }
 
 impl WatchRt {
+    /// Whether another workspace's team server is being watched (and so has
+    /// this computer's push token, push.rs).
+    pub(super) fn watching(&self) -> bool {
+        self.on.values().any(|w| w.watcher.is_some())
+    }
+
     /// Whether the watcher for `file` is signed in and listening (tests).
     #[cfg(test)]
     pub(super) fn listening(&self, file: &str) -> bool {

@@ -471,8 +471,11 @@ J
 "#,
     )
     .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     script
 }
 
@@ -528,6 +531,10 @@ fn messages_in(team: &Value, channel: u64) -> Vec<String> {
 // doc it links in the conversation. A second recording ends by itself when
 // everyone leaves.
 #[test]
+#[cfg_attr(
+    not(unix),
+    ignore = "the whisper-cli stand-in is a shell script, which Windows can't run"
+)]
 fn a_recorded_huddle_becomes_meeting_notes() {
     let Some(bin) = livekit_bin() else {
         eprintln!("skipped: livekit-server isn't installed (brew install livekit)");

@@ -32,6 +32,6 @@
 
 ## 프로토콜
 
-MCP streamable HTTP 의 필수 부분만 한다. `POST /mcp` 에 JSON-RPC 메시지 하나, `Authorization: Bearer <키>`. 요청에는 JSON 하나로 답하고 알림(notification)에는 202. 이벤트 스트림(GET)과 세션은 없다(GET·DELETE 는 405). 지원 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`(요청한 버전이 목록에 있으면 그대로, 없으면 `2025-06-18`). 키가 없거나 틀리면 401, 너무 많으면 429.
+MCP streamable HTTP 의 필수 부분만 한다. `POST /mcp` 에 JSON-RPC 메시지 하나, `Authorization: Bearer <키>`. 요청에는 JSON 하나로 답하고 알림(notification)에는 202. 이벤트 스트림(GET)과 세션은 없다(GET·DELETE 는 405). 지원 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`(요청한 버전이 목록에 있으면 그대로, 없으면 `2025-06-18`). 키가 없거나 틀리면 401, 너무 많으면 429. 도구 응답의 글자(`content`)는 들여쓰기 없는 JSON 이다. AI 컨텍스트에 그대로 들어가서 공백이 자리만 차지하기 때문이다(들여쓴 것보다 3분의 1쯤 작다). 같은 내용이 `structuredContent` 에도 있다.
 
 claude.ai 웹의 "커스텀 커넥터"는 OAuth 로그인을 요구해서 아직 쓸 수 없다. Claude Code 와 헤더를 넣을 수 있는 MCP 클라이언트(Claude 데스크톱의 `mcp-remote` 등)는 된다.

@@ -316,22 +316,29 @@ fn answer(hub: &Arc<Hub>, key: &McpKey, msg: &Value) -> Option<Value> {
                     name,
                     if out.is_ok() { "ok" } else { "refused" }
                 );
-                Ok(match out {
-                    Ok(v) => json!({
-                        "content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}],
-                        "structuredContent": v,
-                        "isError": false,
-                    }),
-                    Err(why) => json!({
-                        "content": [{"type": "text", "text": why}],
-                        "isError": true,
-                    }),
-                })
+                Ok(tool_result(out))
             }
             _ => Err((-32601, format!("Method not found: {}", method))),
         },
         msg,
     )
+}
+
+/// A tool's answer as MCP sends it. The text is JSON without indents: it
+/// goes whole into the AI's context, where spaces only take room (about a
+/// third of an indented answer).
+fn tool_result(out: Result<Value, String>) -> Value {
+    match out {
+        Ok(v) => json!({
+            "content": [{"type": "text", "text": serde_json::to_string(&v).unwrap_or_default()}],
+            "structuredContent": v,
+            "isError": false,
+        }),
+        Err(why) => json!({
+            "content": [{"type": "text", "text": why}],
+            "isError": true,
+        }),
+    }
 }
 
 const INSTRUCTIONS: &str = "Workboard is a team's tasks, chat, docs and whiteboards. You act as the person whose key this is: what you write is theirs, and you see what they see. Start with get_workspace to learn the ids of people, spaces, lists, channels and whiteboards, then search, list_tasks or read_messages; get_inbox shows what is waiting for the person. Nothing can be deleted through these tools. Dates are YYYY-MM-DD in the server's time zone.";
@@ -3398,6 +3405,20 @@ mod tests {
         .unwrap();
         assert_eq!(t["found"], 2);
         assert!(list_tasks(&v, &json!({"updated_after": "11/20"})).is_err());
+    }
+
+    #[test]
+    fn tool_answers_are_json_without_indents() {
+        let v = json!({"id": 1, "names": ["a", "b"], "inner": {"x": 2}});
+        let r = tool_result(Ok(v.clone()));
+        let text = r["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text, r#"{"id":1,"inner":{"x":2},"names":["a","b"]}"#);
+        assert_eq!(serde_json::from_str::<Value>(text).unwrap(), v);
+        assert_eq!(r["structuredContent"], v);
+        assert_eq!(r["isError"], false);
+        let e = tool_result(Err("nope".into()));
+        assert_eq!(e["content"][0]["text"], "nope");
+        assert_eq!(e["isError"], true);
     }
 
     #[test]

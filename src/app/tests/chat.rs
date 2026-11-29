@@ -439,8 +439,11 @@ fn a_huddle_recorded_from_the_app_brings_meeting_notes() {
          echo '{\"transcription\": [{\"offsets\": {\"from\": 0, \"to\": 900}, \"text\": \" hello\"}]}' > \"$out.json\"\n",
     )
     .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     std::fs::write(home.join("model.bin"), b"m").unwrap();
     std::fs::write(
         home.join(workboard_server::notes::WHISPER_FILE),

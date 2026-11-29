@@ -806,6 +806,21 @@ impl App {
         v
     }
 
+    /// The chats asked in whose first answer hasn't come yet (or failed),
+    /// newest first: (id, title). The AI page lists them with the kept
+    /// ones, so the list is there from the question on and doesn't appear,
+    /// pushing the conversation aside, when the answer comes.
+    fn ai_chats_coming(&self) -> Vec<(u64, String)> {
+        let mut v: Vec<(u64, String)> = vec![];
+        for q in &self.ai.chat {
+            if self.ai_chat(q.chat).is_none() && !v.iter().any(|c| c.0 == q.chat) {
+                v.push((q.chat, chat_title(&q.question)));
+            }
+        }
+        v.reverse();
+        v
+    }
+
     /// Opens chat `id` on the AI page (None: a new chat).
     pub(super) fn ai_open_chat(&mut self, id: Option<u64>) {
         self.ai.open = id;
@@ -1576,7 +1591,13 @@ impl App {
                 .member(o.2)
                 .map_or(String::new(), |m| m.shown().to_string())
         });
-        let has_chats = !self.data.extra.ai_chats.is_empty();
+        // a chat being answered for the first time is named and listed
+        // already: nothing moves when its answer comes
+        let title = open
+            .as_ref()
+            .map(|o| o.1.clone())
+            .or_else(|| self.ai_live().first().map(|q| chat_title(&q.question)));
+        let has_chats = !self.data.extra.ai_chats.is_empty() || !self.ai_chats_coming().is_empty();
         let side_list = has_chats && ui.available_width() >= 820.0;
         let mut close = false;
         let mut ask: Option<String> = None;
@@ -1596,7 +1617,8 @@ impl App {
                     ai_badge(ui, 24.0);
                     ui.add_space(2.0);
                     ui.label(RichText::new(tr("AI")).size(17.0).strong().color(t.text));
-                    if let Some((_, title, _, personal)) = &open {
+                    if let Some(title) = &title {
+                        let personal = open.as_ref().map_or(true, |o| o.3);
                         ui.add_space(6.0);
                         let room = (ui.available_width() - 540.0).max(60.0);
                         ui.allocate_ui(vec2(room, 30.0), |ui| {
@@ -1618,7 +1640,7 @@ impl App {
                             });
                         });
                     }
-                    if let Some(m) = self.ai.model.clone().filter(|_| offered && open.is_none()) {
+                    if let Some(m) = self.ai.model.clone().filter(|_| offered && title.is_none()) {
                         ui.add_space(4.0);
                         egui::Frame::new()
                             .fill(t.hover)
@@ -1965,14 +1987,17 @@ impl App {
         }
     }
 
-    /// The kept chats, newest first: mine and the ones teammates shared
-    /// (with who shared it). Gives whether one was clicked.
+    /// The chats, newest first: the ones still waiting for their first
+    /// answer, then the kept ones, mine and the ones teammates shared (with
+    /// who shared it). Gives whether one was clicked.
     fn ai_chat_list(&mut self, ui: &mut Ui, t: &Theme) -> bool {
         let me = self.data.me;
-        let rows: Vec<(u64, String, Option<String>)> = self
-            .ai_chats_listed()
+        let coming = self
+            .ai_chats_coming()
             .into_iter()
-            .map(|c| {
+            .map(|(id, title)| (id, title, None));
+        let rows: Vec<(u64, String, Option<String>)> = coming
+            .chain(self.ai_chats_listed().into_iter().map(|c| {
                 let note = if c.by != me {
                     Some(trf!(
                         "Shared by {}",
@@ -1984,7 +2009,7 @@ impl App {
                     None
                 };
                 (c.id, c.title.clone(), note)
-            })
+            }))
             .collect();
         let mut picked = None;
         for (id, title, note) in rows {

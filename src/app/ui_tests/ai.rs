@@ -211,6 +211,56 @@ fn a_failed_answer_can_be_asked_again() {
     assert!(shown_containing(&h, "Fine now.").is_some());
 }
 
+/// The first question lists its chat beside the conversation and names
+/// it in the header at once, so nothing moves when the answer comes: the
+/// list doesn't appear then and push the conversation aside. A chat left
+/// for a new one while it is answered stays listed too.
+#[test]
+fn the_first_answer_leaves_the_page_where_it_was() {
+    let (mut h, _server, _fake) = on_ai_server("Nothing new.");
+    assert!(h.app.data.extra.ai_chats.is_empty());
+    h.click("Rail AI");
+    assert!(!h.has("AI chat Anything I missed?"));
+    h.click("Ask AI");
+    h.type_text("Anything I missed?");
+    h.key(egui::Key::Enter);
+    h.settle();
+    assert!(h.app.data.extra.ai_chats.is_empty(), "not answered yet");
+    assert!(h.has("AI chat Anything I missed?"), "listed while answered");
+    assert!(h.has("AI chat title"), "named while answered");
+    let bubble = |h: &Ui1| {
+        h.painted_text("Anything I missed?")
+            .into_iter()
+            .map(|(r, _)| r)
+            .max_by(|a, b| a.right().total_cmp(&b.right()))
+            .expect("the question")
+    };
+    let (q, at) = (bubble(&h), h.rect("Ask AI"));
+    h.net_until("the answer", |h| answered(h, 1));
+    assert_eq!(h.app.data.extra.ai_chats.len(), 1);
+    assert!(shown_containing(&h, "Nothing new.").is_some());
+    assert_eq!(bubble(&h), q, "the question stays where it was");
+    assert_eq!(h.rect("Ask AI"), at, "the box stays where it was");
+    assert!(h.has("AI chat Anything I missed?"));
+
+    // with no chats kept, a new chat while the first answer comes
+    h.app.data.extra.ai_chats.clear();
+    h.click("New chat");
+    h.click("Ask AI");
+    h.type_text("And today?");
+    h.key(egui::Key::Enter);
+    h.settle();
+    h.click("New chat");
+    assert!(!h.painted_text("What can I help with?").is_empty());
+    assert!(h.has("AI chat And today?"), "still listed");
+    let at = h.rect("Ask AI");
+    h.net_until("the answer of the chat left", |h| {
+        !h.app.data.extra.ai_chats.is_empty()
+    });
+    assert_eq!(h.rect("Ask AI"), at, "the box stays where it was");
+    assert!(h.has("AI chat And today?"));
+}
+
 /// "Summarize" in a conversation's header sums it up in a dialog; Copy
 /// and Close. A summary closed before it is done is stopped on the server.
 #[test]

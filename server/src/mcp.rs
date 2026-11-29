@@ -24,6 +24,10 @@
 // There is no tool that deletes anything: tasks, messages, docs and
 // whiteboards are made and changed, never removed. Changes are their
 // person's, in the task history like their own.
+//
+// Unread counts and the Inbox (get_inbox) come from the person's own
+// reading state the server keeps for their devices (mine.rs): read, never
+// changed, so nothing an AI reads is marked read.
 
 use super::*;
 use std::borrow::Cow;

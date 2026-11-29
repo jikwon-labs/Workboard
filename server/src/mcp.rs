@@ -390,7 +390,7 @@ pub fn tool_list(write: bool) -> Vec<Value> {
             "before_id": id("Only messages older than this one (to page back)"),
             "limit": id("At most this many (default 30, at most 200)"),
         }), &["channel_id"], true),
-        tool("get_whiteboard", "One whiteboard: its sticky notes, shapes (boxes, diamonds, tables...) and lines, with positions and ids.", json!({
+        tool("get_whiteboard", "One whiteboard: its sticky notes, shapes (boxes, diamonds, tables...) and lines, with positions (whole board points) and ids. Each line says what it joins: from_text and to_text are the start of the text at each end.", json!({
             "whiteboard_id": id("The whiteboard"),
         }), &["whiteboard_id"], true),
     ];
@@ -1579,6 +1579,28 @@ fn read_messages(v: &View, args: &Value) -> Result<Value, String> {
     }))
 }
 
+/// A whiteboard position or size in whole board points: the fractions the
+/// app keeps (118.50617980957033) say nothing and fill the answer.
+fn board_num(x: f64) -> Value {
+    json!(x.round() as i64)
+}
+
+/// The start of a note's or shape's text, to say what a line joins: its
+/// first line (a table's name), at most 30 characters.
+fn text_start(t: &str) -> String {
+    let first = t
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
+    if first.chars().count() > 30 {
+        format!("{}…", first.chars().take(30).collect::<String>())
+    } else {
+        first
+    }
+}
+
 fn get_whiteboard(v: &View, args: &Value) -> Result<Value, String> {
     let id = need_u64(args, "whiteboard_id")?;
     let b = v.whiteboard(id)?;
@@ -1593,16 +1615,23 @@ fn get_whiteboard(v: &View, args: &Value) -> Result<Value, String> {
                 (160.0, 120.0)
             };
             json!({"id": u64_field(n, "id"), "text": text_field(n, "text"),
-                "x": xy(&n["pos"], 0), "y": xy(&n["pos"], 1), "width": w, "height": h})
+                "x": board_num(xy(&n["pos"], 0)), "y": board_num(xy(&n["pos"], 1)),
+                "width": board_num(w), "height": board_num(h)})
         })
         .collect();
     let shapes: Vec<Value> = array_at(b, "shapes")
         .iter()
         .map(|s| {
             json!({"id": u64_field(s, "id"), "kind": text_field(s, "kind"), "text": text_field(s, "text"),
-                "x": xy(&s["pos"], 0), "y": xy(&s["pos"], 1),
-                "width": xy(&s["size"], 0), "height": xy(&s["size"], 1)})
+                "x": board_num(xy(&s["pos"], 0)), "y": board_num(xy(&s["pos"], 1)),
+                "width": board_num(xy(&s["size"], 0)), "height": board_num(xy(&s["size"], 1))})
         })
+        .collect();
+    // what each line's ends are tied to, by id
+    let texts: HashMap<u64, String> = ["shapes", "notes"]
+        .iter()
+        .flat_map(|k| array_at(b, k))
+        .filter_map(|x| Some((u64_field(x, "id")?, text_start(&text_field(x, "text")))))
         .collect();
     let lines: Vec<Value> = array_at(b, "lines")
         .iter()
@@ -1611,6 +1640,9 @@ fn get_whiteboard(v: &View, args: &Value) -> Result<Value, String> {
             for k in ["from", "to"] {
                 if let Some(x) = u64_field(l, k).filter(|x| *x != 0) {
                     o[k] = json!(x);
+                    if let Some(t) = texts.get(&x).filter(|t| !t.is_empty()) {
+                        o[format!("{}_text", k)] = json!(t);
+                    }
                 }
             }
             let t = text_field(l, "text");
@@ -2836,6 +2868,49 @@ mod tests {
             t["replies"][0]["files"][0],
             json!({"name": "a.md", "kind": "file", "bytes": 5})
         );
+    }
+
+    #[test]
+    fn whiteboards_round_places_and_say_what_lines_join() {
+        let mut d = team();
+        push(
+            &mut d,
+            "extra.whiteboards",
+            json!({"id": 50, "name": "ERD", "strokes": [],
+            "notes": [{"id": 60, "pos": [10.4, 20.6], "text": "an idea"}],
+            "shapes": [
+                {"id": 70, "kind": "table", "pos": [118.50617980957033, 250.9668884277344],
+                    "size": [203.088623046875, 90.6377410888672], "text": "학생\n학생_id UUID PK\n이름 TEXT"},
+                {"id": 71, "kind": "rect", "pos": [0.0, 0.0], "size": [160.0, 80.0],
+                    "text": "a very long label that goes on for more than thirty characters"},
+                {"id": 72, "kind": "rect", "pos": [0.0, 0.0], "size": [160.0, 80.0], "text": ""},
+            ],
+            "lines": [
+                {"id": 80, "from": 70, "to": 71, "a": [0.0, 0.0], "b": [0.0, 0.0]},
+                {"id": 81, "from": 71, "to": 999, "text": "gone"},
+                {"id": 82, "from": 60, "to": 72},
+            ]}),
+        );
+        let v = view_of(d, 1);
+        let b = get_whiteboard(&v, &json!({"whiteboard_id": 50})).unwrap();
+        let s = &b["shapes"][0];
+        assert_eq!((s["x"].clone(), s["y"].clone()), (json!(119), json!(251)));
+        assert_eq!(
+            (s["width"].clone(), s["height"].clone()),
+            (json!(203), json!(91))
+        );
+        assert_eq!(b["notes"][0]["x"], 10);
+        assert_eq!(b["notes"][0]["width"], 160);
+        let l = &b["lines"];
+        assert_eq!(l[0]["from"], 70);
+        assert_eq!(l[0]["from_text"], "학생");
+        assert_eq!(l[0]["to_text"], "a very long label that goes on…");
+        // an end whose shape is gone, or has no text, has no text
+        assert_eq!(l[1]["to"], 999);
+        assert!(l[1].get("to_text").is_none());
+        assert_eq!(l[1]["text"], "gone");
+        assert_eq!(l[2]["from_text"], "an idea");
+        assert!(l[2].get("to_text").is_none());
     }
 
     #[test]

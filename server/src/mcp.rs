@@ -330,7 +330,7 @@ fn answer(hub: &Arc<Hub>, key: &McpKey, msg: &Value) -> Option<Value> {
     )
 }
 
-const INSTRUCTIONS: &str = "Workboard is a team's tasks, chat, docs and whiteboards. You act as the person whose key this is: what you write is theirs, and you see what they see. Start with get_workspace to learn the ids of people, spaces, lists, channels and whiteboards, then search, list_tasks or read_messages. Nothing can be deleted through these tools. Dates are YYYY-MM-DD in the server's time zone.";
+const INSTRUCTIONS: &str = "Workboard is a team's tasks, chat, docs and whiteboards. You act as the person whose key this is: what you write is theirs, and you see what they see. Start with get_workspace to learn the ids of people, spaces, lists, channels and whiteboards, then search, list_tasks or read_messages; get_inbox shows what is waiting for the person. Nothing can be deleted through these tools. Dates are YYYY-MM-DD in the server's time zone.";
 
 // ------------------------------------------------------------------ tools
 
@@ -357,7 +357,7 @@ pub fn tool_list(write: bool) -> Vec<Value> {
     let strings =
         |what: &str| json!({"type": "array", "items": {"type": "string"}, "description": what});
     let mut v = vec![
-        tool("get_workspace", "The workspace at a glance: you (the key's person), people, spaces with their folders, lists and statuses, conversations and whiteboards, with their ids. Call it first.", json!({}), &[], true),
+        tool("get_workspace", "The workspace at a glance: you (the key's person), people, spaces with their folders, lists and statuses, conversations (with how many messages you haven't read) and whiteboards, with their ids. Call it first.", json!({}), &[], true),
         tool("search", "Find tasks, docs, chat messages and whiteboards by words (any language). Best matches first: a title (task name, doc title, whiteboard name) that matches comes before text that does.", json!({
             "query": text("Words to look for"),
             "kinds": json!({"type": "array", "items": {"type": "string", "enum": SEARCH_KINDS}, "description": "Only these kinds of results (default all)"}),
@@ -373,6 +373,7 @@ pub fn tool_list(write: bool) -> Vec<Value> {
             "include_closed": json!({"type": "boolean", "description": "Also tasks that are done or closed (default false)"}),
             "due_before": text("Due on or before this day, YYYY-MM-DD"),
             "due_after": text("Due on or after this day, YYYY-MM-DD"),
+            "updated_after": text("Changed on or after this day, YYYY-MM-DD (add include_closed to see tasks closed since too)"),
             "limit": id("At most this many (default 50, at most 200)"),
         }), &[], true),
         tool("get_task", "One task in full: description, status, people, dates, tags, checklist, subtasks, comments and history.", json!({
@@ -388,8 +389,13 @@ pub fn tool_list(write: bool) -> Vec<Value> {
             "channel_id": id("The channel or direct message"),
             "thread_id": id("Read this message's thread instead"),
             "before_id": id("Only messages older than this one (to page back)"),
+            "since": text("Only messages from this moment on: YYYY-MM-DD or YYYY-MM-DD HH:MM"),
             "limit": id("At most this many (default 30, at most 200)"),
         }), &["channel_id"], true),
+        tool("get_inbox", "Your Inbox, as the app shows it: @mentions of you, tasks assigned to you, comments on tasks you follow and replies in threads you're in, newest first. Reading it marks nothing read.", json!({
+            "tab": json!({"type": "string", "enum": ["primary", "later", "other", "cleared", "all"], "description": "Which tab (default primary)"}),
+            "limit": id("At most this many (default 30, at most 200)"),
+        }), &[], true),
         tool("get_whiteboard", "One whiteboard: its sticky notes, shapes (boxes, diamonds, tables...) and lines, with positions (whole board points) and ids. Each line says what it joins: from_text and to_text are the start of the text at each end.", json!({
             "whiteboard_id": id("The whiteboard"),
         }), &["whiteboard_id"], true),
@@ -500,6 +506,11 @@ struct View<'a> {
     manages: bool,
     copy: Cow<'a, Value>,
     names: HashMap<u64, String>,
+    /// The person's own reading state (where they have read up to, their
+    /// Inbox rows moved to Later or Cleared, their notification settings),
+    /// as their devices keep it in step through the server (mine.rs); None
+    /// when no device of theirs has sent it yet.
+    mine: Option<wb_sync::mine::MineView>,
 }
 
 use std::collections::HashMap;
@@ -518,6 +529,7 @@ impl<'a> View<'a> {
             manages,
             copy,
             names,
+            mine: None,
         }
     }
 
@@ -636,6 +648,27 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Messages from others in conversation `c` after where the person has
+    /// read up to, as their devices keep it; None when no device of theirs
+    /// has told the server. (The app also counts by the message ids it has
+    /// seen; the server has only the time read up to.)
+    fn unread(&self, c: &Value) -> Option<usize> {
+        let mine = self.mine.as_ref().filter(|m| !m.read.is_empty())?;
+        let read = u64_field(c, "id")
+            .and_then(|id| mine.read.get(&id).copied())
+            .unwrap_or(0);
+        Some(
+            array_at(c, "messages")
+                .iter()
+                .filter(|m| m.get("thread_of").is_none())
+                .filter(|m| u64_field(m, "author") != Some(self.member))
+                // imported history isn't new to anyone
+                .filter(|m| m.get("imported").is_none_or(|i| i.is_null()))
+                .filter(|m| m["ts"].as_i64().unwrap_or(0) > read)
+                .count(),
+        )
+    }
+
     fn doc(&self, id: u64) -> Result<&Value, String> {
         array_at(&self.copy, "docs")
             .iter()
@@ -730,6 +763,27 @@ fn day_of(v: &Value, what: &str) -> Result<Option<String>, String> {
         .map_err(|_| format!("{} is a day written YYYY-MM-DD.", what))
 }
 
+/// The moment `v` names, in seconds: "YYYY-MM-DD" (its start) or
+/// "YYYY-MM-DD HH:MM", in the server's time zone; None when not given.
+fn moment_of(v: Option<&Value>, what: &str) -> Result<Option<i64>, String> {
+    use chrono::TimeZone;
+    let s = v.and_then(|v| v.as_str()).unwrap_or("").trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let at = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M")
+        .or_else(|_| {
+            chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                .map(|d| d.and_hms_opt(0, 0, 0).unwrap_or_default())
+        })
+        .map_err(|_| format!("{} is written YYYY-MM-DD or YYYY-MM-DD HH:MM.", what))?;
+    chrono::Local
+        .from_local_datetime(&at)
+        .earliest()
+        .map(|t| Some(t.timestamp()))
+        .ok_or_else(|| format!("{} isn't a time that happens here.", what))
+}
+
 /// A day as the app writes it in a task's history: "Today", "Fri",
 /// "Nov 16", "1/5/27".
 fn history_day(day: &str) -> String {
@@ -791,9 +845,13 @@ fn now_s() -> i64 {
 /// Run tool `name` for `key`'s person.
 fn call(hub: &Arc<Hub>, key: &McpKey, name: &str, args: &Value) -> Result<Value, String> {
     let member = key.member;
-    let (canon, manages) = {
+    let (canon, manages, mine) = {
         let g = hub.state();
-        (g.canon.clone(), g.saved.role_of(member).manages())
+        (
+            g.canon.clone(),
+            g.saved.role_of(member).manages(),
+            g.saved.mine.get(&member).cloned(),
+        )
     };
     let canon = canon.ok_or("The workspace isn't set up on this server yet.")?;
     if !member_exists(Some(&canon), member) {
@@ -803,7 +861,8 @@ fn call(hub: &Arc<Hub>, key: &McpKey, name: &str, args: &Value) -> Result<Value,
         Some((v, _)) => Cow::Owned(v),
         None => Cow::Borrowed(&*canon),
     };
-    let v = View::new(copy, member, manages);
+    let mut v = View::new(copy, member, manages);
+    v.mine = mine.map(|m| wb_sync::mine::resolve(&m));
     let writes = matches!(
         name,
         "create_task"
@@ -830,6 +889,7 @@ fn call(hub: &Arc<Hub>, key: &McpKey, name: &str, args: &Value) -> Result<Value,
         "get_doc" => get_doc(&v, args),
         "read_messages" => read_messages(&v, args),
         "get_whiteboard" => get_whiteboard(&v, args),
+        "get_inbox" => get_inbox(&v, args),
         "create_task" => create_task(hub, &v, args),
         "update_task" => update_task(hub, &v, args),
         "add_comment" => add_comment(hub, &v, args),
@@ -904,6 +964,9 @@ fn get_workspace(v: &View) -> Result<Value, String> {
             let topic = text_field(c, "topic");
             if !topic.is_empty() {
                 o["topic"] = json!(topic);
+            }
+            if let Some(n) = v.unread(c) {
+                o["unread"] = json!(n);
             }
             o
         })
@@ -1212,6 +1275,13 @@ fn list_tasks(v: &View, args: &Value) -> Result<Value, String> {
     let closed_too = args["include_closed"] == true;
     let before = day_of(args.get("due_before").unwrap_or(&Value::Null), "due_before")?;
     let after = day_of(args.get("due_after").unwrap_or(&Value::Null), "due_after")?;
+    let changed_after = match day_of(
+        args.get("updated_after").unwrap_or(&Value::Null),
+        "updated_after",
+    )? {
+        Some(d) => moment_of(Some(&json!(d)), "updated_after")?,
+        None => None,
+    };
     let limit = arg_u64(args, "limit").unwrap_or(50).clamp(1, 200) as usize;
     let in_space = |t: &Value| -> bool {
         let Some(s) = space else { return true };
@@ -1235,6 +1305,7 @@ fn list_tasks(v: &View, args: &Value) -> Result<Value, String> {
                 .is_none_or(|s| text_field(t, "status").to_lowercase() == *s)
         })
         .filter(|t| closed_too || status.is_some() || !v.closed(t))
+        .filter(|t| changed_after.is_none_or(|a| t["updated"].as_i64().unwrap_or(0) >= a))
         .filter(|t| {
             let due = t.get("due").and_then(|d| d.as_str());
             before
@@ -1542,6 +1613,8 @@ fn read_messages(v: &View, args: &Value) -> Result<Value, String> {
     let ch = need_u64(args, "channel_id")?;
     let c = v.channel(ch)?;
     let limit = arg_u64(args, "limit").unwrap_or(30).clamp(1, 200) as usize;
+    let since = moment_of(args.get("since"), "since")?;
+    let recent = |m: &Value| since.is_none_or(|s| m["ts"].as_i64().unwrap_or(0) >= s);
     let mut msgs: Vec<&Value> = array_at(c, "messages")
         .iter()
         .filter(|m| m.get("thread_of").is_none())
@@ -1552,7 +1625,10 @@ fn read_messages(v: &View, args: &Value) -> Result<Value, String> {
             .iter()
             .find(|m| u64_field(m, "id") == Some(t))
             .ok_or_else(|| format!("There's no message {} in that conversation.", t))?;
-        let mut replies: Vec<&Value> = array_at(top, "replies").iter().collect();
+        let mut replies: Vec<&Value> = array_at(top, "replies")
+            .iter()
+            .filter(|r| recent(r))
+            .collect();
         replies.sort_by_key(|m| m["ts"].as_i64().unwrap_or(0));
         let n = replies.len();
         return Ok(json!({
@@ -1566,6 +1642,7 @@ fn read_messages(v: &View, args: &Value) -> Result<Value, String> {
             msgs.truncate(i);
         }
     }
+    msgs.retain(|m| recent(m));
     let n = msgs.len();
     let shown: Vec<Value> = msgs
         .iter()
@@ -1577,6 +1654,238 @@ fn read_messages(v: &View, args: &Value) -> Result<Value, String> {
         "messages": shown,
         "older": n.saturating_sub(limit),
     }))
+}
+
+/// One of the person's notification settings (`NotifySettings` in the app:
+/// on unless they turned it off).
+fn notify_on(v: &View, key: &str) -> bool {
+    v.mine
+        .as_ref()
+        .and_then(|m| m.settings.get("notify"))
+        .and_then(|n| n.get(key))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(true)
+}
+
+/// The person's Inbox rows, as the app builds them (`build_inbox_items`):
+/// task comments and changes by others, @mentions of them in chat, and
+/// replies in threads they started or wrote in. Each row's tab: Cleared or
+/// Later as the person moved it (their reading state), else Primary when
+/// their notification settings ask for it (comments on tasks they follow,
+/// mentions, assignments, replies), else Other.
+fn inbox_rows(v: &View) -> Vec<(i64, Value)> {
+    let me = v.member;
+    let empty = wb_sync::mine::MineView::default();
+    let mine = v.mine.as_ref().unwrap_or(&empty);
+    let tab_of = |key: &str, primary: bool| {
+        if mine.inbox_cleared.contains(key) {
+            "cleared"
+        } else if mine.inbox_later.contains(key) {
+            "later"
+        } else if primary {
+            "primary"
+        } else {
+            "other"
+        }
+    };
+    // imported history is already cleared, unless saved for later
+    let imported_tab = |key: &str| {
+        if mine.inbox_later.contains(key) {
+            "later"
+        } else {
+            "cleared"
+        }
+    };
+    let (comments_on, mentions_on, assigned_on) = (
+        notify_on(v, "comments"),
+        notify_on(v, "mentions"),
+        notify_on(v, "assigned"),
+    );
+    let people = people_names(v);
+    let refs: Vec<(u64, &str)> = people.iter().map(|(i, n)| (*i, n.as_str())).collect();
+    // by the ids kept with it, else (older ones) by name
+    let mentions_me = |x: &Value| {
+        let ids: Vec<u64> = array_at(x, "mentions")
+            .iter()
+            .filter_map(|i| i.as_u64())
+            .collect();
+        if ids.is_empty() {
+            wb_sync::mentions::mentioned_ids(&text_field(x, "text"), &refs, &[]).contains(&me)
+        } else {
+            ids.contains(&me)
+        }
+    };
+    let my_name = v.name(me);
+    let short = |t: &str| {
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if t.chars().count() > 300 {
+            format!("{}…", t.chars().take(300).collect::<String>())
+        } else {
+            t
+        }
+    };
+    let read = |key: &str| mine.replies_read.contains(key);
+    let mut out = vec![];
+    for t in array_at(&v.copy, "tasks") {
+        let task = u64_field(t, "id").unwrap_or(0);
+        let has = |k: &str| array_at(t, k).iter().any(|x| x.as_u64() == Some(me));
+        let activity = array_at(t, "activity");
+        let made = activity.iter().any(|a| {
+            u64_field(a, "author") == Some(me) && a["comment"] != true && {
+                let s = text_field(a, "text");
+                s == "created this task" || s.starts_with("duplicated this task from ")
+            }
+        });
+        // Task::watched_by
+        let follows = !has("unwatched") && (has("watchers") || has("assignees") || made);
+        for a in activity {
+            let author = u64_field(a, "author").unwrap_or(0);
+            if author == me {
+                continue;
+            }
+            let comment = a["comment"] == true;
+            let text = text_field(a, "text");
+            let mention = comment && mentions_me(a);
+            let assigned = !comment
+                && match u64_field(a, "target") {
+                    Some(who) => who == me && text.starts_with("assigned to "),
+                    None => text == format!("assigned to {}", my_name),
+                };
+            let primary = (comment && comments_on && follows)
+                || (mention && mentions_on)
+                || (assigned && assigned_on);
+            let ts = a["ts"].as_i64().unwrap_or(0);
+            let key = format!("{}:{}:{}", task, ts, author);
+            let what = if mention {
+                "mention"
+            } else if assigned {
+                "assigned"
+            } else if comment {
+                "comment"
+            } else {
+                "update"
+            };
+            let mut row = json!({
+                "tab": tab_of(&key, primary),
+                "what": what,
+                "at": when(ts),
+                "author": v.name(author),
+                "text": short(&text),
+                "task_id": task,
+                "task": text_field(t, "name"),
+            });
+            if read(&key) {
+                row["read"] = json!(true);
+            }
+            out.push((ts, row));
+        }
+    }
+    for c in array_at(&v.copy, "channels") {
+        let in_it = array_at(c, "members")
+            .iter()
+            .any(|m| m.as_u64() == Some(me));
+        if (c["kind"] == "Direct" || c["private"] == true) && !in_it {
+            continue;
+        }
+        let ch = u64_field(c, "id").unwrap_or(0);
+        let title = v.channel_title(c);
+        let imported = |m: &Value| m.get("imported").is_some_and(|i| !i.is_null());
+        let mut row = |m: &Value, key: String, tab: &str, what: &str, thread: Option<u64>| {
+            let ts = m["ts"].as_i64().unwrap_or(0);
+            let mut r = json!({
+                "tab": tab,
+                "what": what,
+                "at": when(ts),
+                "author": match m.get("bot").and_then(|b| b.as_str()) {
+                    Some(b) => b.to_string(),
+                    None => v.name(u64_field(m, "author").unwrap_or(0)),
+                },
+                "text": short(&text_field(m, "text")),
+                "channel_id": ch,
+                "channel": title,
+                "message_id": u64_field(m, "id"),
+            });
+            if let Some(t) = thread {
+                r["thread_id"] = json!(t);
+            }
+            if read(&key) {
+                r["read"] = json!(true);
+            }
+            out.push((ts, r));
+        };
+        for m in array_at(c, "messages") {
+            let top = u64_field(m, "id").unwrap_or(0);
+            let author = u64_field(m, "author");
+            if author != Some(me) && m.get("thread_of").is_none() && mentions_me(m) {
+                let key = format!("chat:{}:{}", ch, top);
+                let tab = if imported(m) {
+                    imported_tab(&key)
+                } else {
+                    tab_of(&key, mentions_on)
+                };
+                row(m, key, tab, "mention", None);
+            }
+            let replies = array_at(m, "replies");
+            for (i, r) in replies.iter().enumerate() {
+                if u64_field(r, "author") == Some(me) {
+                    continue;
+                }
+                let mention = mentions_me(r);
+                // a reply counts once I started the thread or wrote in it before
+                let reply = author == Some(me)
+                    || replies[..i]
+                        .iter()
+                        .any(|x| u64_field(x, "author") == Some(me));
+                if !(mention || reply) {
+                    continue;
+                }
+                let key = format!("chat:{}:{}", ch, u64_field(r, "id").unwrap_or(0));
+                let tab = if imported(r) {
+                    imported_tab(&key)
+                } else {
+                    tab_of(&key, (mention && mentions_on) || reply)
+                };
+                row(
+                    r,
+                    key,
+                    tab,
+                    if mention { "mention" } else { "reply" },
+                    Some(top),
+                );
+            }
+        }
+    }
+    out
+}
+
+fn get_inbox(v: &View, args: &Value) -> Result<Value, String> {
+    let tab = arg_text(args, "tab")
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "primary".into());
+    if !["primary", "later", "other", "cleared", "all"].contains(&tab.as_str()) {
+        return Err("tab is primary, later, other, cleared or all.".into());
+    }
+    let limit = arg_u64(args, "limit").unwrap_or(30).clamp(1, 200) as usize;
+    let mut rows = inbox_rows(v);
+    let mut counts = serde_json::Map::new();
+    for t in ["primary", "later", "other", "cleared"] {
+        let n = rows.iter().filter(|(_, r)| r["tab"] == t).count();
+        counts.insert(t.into(), json!(n));
+    }
+    rows.retain(|(_, r)| tab == "all" || r["tab"] == tab.as_str());
+    rows.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
+    let found = rows.len();
+    let mut out = json!({
+        "tab": tab,
+        "rows": rows.into_iter().take(limit).map(|(_, r)| r).collect::<Vec<_>>(),
+        "found": found,
+        "counts": counts,
+    });
+    if v.mine.is_none() {
+        out["note"] = json!("None of your devices has sent the server your Inbox state yet: rows you cleared or saved for later in the app may show here as new.");
+    }
+    Ok(out)
 }
 
 /// A whiteboard position or size in whole board points: the fractions the
@@ -2911,6 +3220,180 @@ mod tests {
         assert_eq!(l[1]["text"], "gone");
         assert_eq!(l[2]["from_text"], "an idea");
         assert!(l[2].get("to_text").is_none());
+    }
+
+    /// A moment in the server's time zone, in seconds.
+    fn at(s: &str) -> i64 {
+        moment_of(Some(&json!(s)), "t").unwrap().unwrap()
+    }
+
+    #[test]
+    fn conversations_count_what_i_havent_read() {
+        let mut d = team();
+        let t = at("2026-11-20 10:00");
+        dm(&mut d).extend([
+            msg(100, 2, t, "old"),
+            msg(101, 2, t + 60, "new"),
+            msg(102, 1, t + 120, "mine"),
+            json!({"id": 103, "author": 2, "ts": t + 180, "text": "a reply's copy", "thread_of": 101}),
+            json!({"id": 104, "author": 2, "ts": t + 240, "text": "imported", "imported": "slack"}),
+        ]);
+        d["channels"][0]["messages"] = json!([msg(110, 2, t, "hi")]);
+        let mut v = view_of(d, 1);
+        // no device has sent the reading state: nothing is said
+        let w = get_workspace(&v).unwrap();
+        assert!(w["channels"][1].get("unread").is_none());
+        v.mine = Some(wb_sync::mine::resolve(
+            &json!({"read": {"21": {"ts": t, "at": 1}}}),
+        ));
+        let w = get_workspace(&v).unwrap();
+        assert_eq!(w["channels"][1]["unread"], 1);
+        // a channel never read: all of it
+        assert_eq!(w["channels"][0]["unread"], 1);
+    }
+
+    #[test]
+    fn the_inbox_has_what_the_app_shows_newest_first() {
+        let mut d = team();
+        let t = at("2026-11-20 10:00");
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 30, "list_id": 11, "name": "Mine", "status": "to do",
+            "assignees": [1], "activity": [
+                {"ts": t, "author": 1, "text": "created this task", "comment": false},
+                {"ts": t + 10, "author": 2, "text": "assigned to Me", "comment": false, "target": 1},
+                {"ts": t + 20, "author": 2, "text": "looks good", "comment": true, "id": 1},
+                {"ts": t + 30, "author": 1, "text": "thanks", "comment": true, "id": 2},
+            ]}),
+        );
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 31, "list_id": 11, "name": "Hers", "status": "to do",
+            "activity": [
+                {"ts": t + 40, "author": 2, "text": "a note", "comment": true, "id": 3},
+                {"ts": t + 50, "author": 2, "text": "@Me can you look", "comment": true, "id": 4},
+            ]}),
+        );
+        let mut top = msg(100, 1, t + 60, "my question");
+        top["replies"] = json!([msg(101, 2, t + 70, "an answer")]);
+        dm(&mut d).extend([top, msg(102, 2, t + 80, "hey @Me")]);
+        // a private channel I'm not in
+        push(
+            &mut d,
+            "channels",
+            json!({"id": 22, "name": "secret", "kind": "Channel", "private": true,
+            "members": [2], "messages": [msg(120, 2, t + 90, "@Me hidden")]}),
+        );
+        let mut v = view_of(d, 1);
+        let inbox = get_inbox(&v, &json!({})).unwrap();
+        let rows = inbox["rows"].as_array().unwrap();
+        let whats: Vec<&str> = rows.iter().map(|r| r["what"].as_str().unwrap()).collect();
+        assert_eq!(
+            whats,
+            ["mention", "reply", "mention", "comment", "assigned"]
+        );
+        assert_eq!(rows[0]["channel_id"], 21);
+        assert_eq!(rows[1]["thread_id"], 100);
+        assert_eq!(rows[2]["task_id"], 31);
+        assert_eq!(rows[4]["text"], "assigned to Me");
+        assert_eq!(inbox["counts"]["other"], 1);
+        assert!(inbox["note"].is_string());
+        // what I cleared or saved for later on my devices, and my settings
+        v.mine = Some(wb_sync::mine::resolve(&json!({
+            "inbox": {"chat:21:102": {"tab": "cleared", "at": 1}, "30:{t20}:2".replace("{t20}", &(t + 20).to_string()): {"tab": "later", "at": 1}},
+            "replies_read": {"chat:21:101": {"on": true, "at": 1}},
+            "set": {"notify": {"value": {"assigned": false}, "at": 1}},
+        })));
+        let inbox = get_inbox(&v, &json!({})).unwrap();
+        let whats: Vec<&str> = inbox["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["what"].as_str().unwrap())
+            .collect();
+        assert_eq!(whats, ["reply", "mention"]);
+        assert_eq!(inbox["rows"][0]["read"], true);
+        assert!(inbox.get("note").is_none());
+        assert_eq!(
+            get_inbox(&v, &json!({"tab": "later"})).unwrap()["rows"][0]["text"],
+            "looks good"
+        );
+        assert_eq!(
+            get_inbox(&v, &json!({"tab": "cleared"})).unwrap()["found"],
+            1
+        );
+        assert_eq!(
+            get_inbox(&v, &json!({"tab": "all", "limit": 2})).unwrap()["found"],
+            6
+        );
+        assert!(get_inbox(&v, &json!({"tab": "spam"})).is_err());
+        // reading it changes nothing: a read-only tool
+        let list = tool_list(false);
+        let tool = list.iter().find(|t| t["name"] == "get_inbox").unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    }
+
+    #[test]
+    fn messages_since_and_tasks_changed_after_a_day() {
+        let mut d = team();
+        let mut top = msg(100, 2, at("2026-11-19 09:00"), "old");
+        top["replies"] = json!([
+            msg(101, 1, at("2026-11-19 10:00"), "old reply"),
+            msg(102, 1, at("2026-11-20 10:00"), "new reply"),
+        ]);
+        dm(&mut d).extend([
+            top,
+            msg(103, 2, at("2026-11-20 08:59"), "early"),
+            msg(104, 2, at("2026-11-20 09:00"), "on time"),
+        ]);
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 30, "list_id": 11, "name": "Old", "status": "to do",
+            "updated": at("2026-11-19 23:59")}),
+        );
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 31, "list_id": 11, "name": "New", "status": "to do",
+            "updated": at("2026-11-20 00:00")}),
+        );
+        push(
+            &mut d,
+            "tasks",
+            json!({"id": 32, "list_id": 11, "name": "Done", "status": "complete",
+            "updated": at("2026-11-21 00:00")}),
+        );
+        let v = view_of(d, 1);
+        let ids = |r: &Value, k: &str| -> Vec<u64> {
+            r[k].as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x["id"].as_u64().unwrap())
+                .collect()
+        };
+        let r = read_messages(&v, &json!({"channel_id": 21, "since": "2026-11-20 09:00"})).unwrap();
+        assert_eq!(ids(&r, "messages"), [104]);
+        let r = read_messages(&v, &json!({"channel_id": 21, "since": "2026-11-20"})).unwrap();
+        assert_eq!(ids(&r, "messages"), [103, 104]);
+        let r = read_messages(
+            &v,
+            &json!({"channel_id": 21, "thread_id": 100, "since": "2026-11-20"}),
+        )
+        .unwrap();
+        assert_eq!(ids(&r, "replies"), [102]);
+        assert!(read_messages(&v, &json!({"channel_id": 21, "since": "yesterday"})).is_err());
+        let t = list_tasks(&v, &json!({"updated_after": "2026-11-20"})).unwrap();
+        assert_eq!(ids(&t, "tasks"), [31]);
+        let t = list_tasks(
+            &v,
+            &json!({"updated_after": "2026-11-20", "include_closed": true}),
+        )
+        .unwrap();
+        assert_eq!(t["found"], 2);
+        assert!(list_tasks(&v, &json!({"updated_after": "11/20"})).is_err());
     }
 
     #[test]

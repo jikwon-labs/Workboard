@@ -88,6 +88,11 @@ pub struct Saved {
     /// saying the same may come back under someone else's name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub graves: BTreeMap<u64, (u64, i64)>,
+    /// Tasks and docs (and what is in them) people deleted of their own in
+    /// a space they may only view or comment in: id -> (who, when). Only
+    /// they may bring one back from their Trash there (spaces.rs).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub trashed: BTreeMap<u64, (u64, i64)>,
     /// Messages waiting to be posted (schedule.rs).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scheduled: Vec<crate::schedule::Waiting>,

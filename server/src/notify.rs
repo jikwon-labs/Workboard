@@ -90,6 +90,11 @@ impl Hub {
                         }
                     }
                     graves.retain(|_, (_, t)| now - *t < GRAVE_DAYS * 86_400_000);
+                    let trashed = &mut g.saved.trashed;
+                    for id in &fix.trashed {
+                        trashed.insert(*id, (member, now));
+                    }
+                    trashed.retain(|_, (_, t)| now - *t < GRAVE_DAYS * 86_400_000);
                 }
                 changed || !fix.is_empty()
             }

@@ -1064,6 +1064,7 @@ impl App {
                         click_menu(&mr, |ui| self.doc_menu(ui, id, false));
                         self.pop_out_button(ui, super::popout::Pop::Doc(id));
                         if !compact
+                            && self.may_delete_doc(id)
                             && ui
                                 .add(ghost(egui::Button::new(
                                     RichText::new(tr("Delete")).color(t.danger),

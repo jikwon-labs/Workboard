@@ -5526,6 +5526,65 @@ fn a_view_only_member_changes_nothing_and_gets_the_teams_version_back() {
     server.stop();
 }
 
+/// Bo may only view Plans, but a task and a doc he made there (from when
+/// he could edit) he may delete, with the subtask and sub page under them,
+/// and bring back from his Trash. What Ann deleted he can't bring back.
+#[test]
+fn a_view_only_member_deletes_and_restores_what_they_made() {
+    let home = TempHome::new("shareown");
+    let server = Server::start_at(&home, 0);
+    let mut ws = plans_workspace("view");
+    let made = |by: u64| json!([{"id": 7701, "ts": 1, "author": by, "text": "created this task", "comment": false}]);
+    let tasks = ws["tasks"].as_array_mut().unwrap();
+    tasks.push(json!({"id": 77, "list_id": 71, "name": "Bo's task", "activity": made(2)}));
+    tasks
+        .push(json!({"id": 78, "list_id": 71, "parent": 77, "name": "Under Bo's", "activity": []}));
+    let docs = ws["docs"].as_array_mut().unwrap();
+    docs.push(json!({"id": 92, "owner": 2, "space": 70, "title": "Bo's doc", "body": "b", "created": 0, "updated": 0}));
+    docs.push(json!({"id": 93, "owner": 1, "parent": 92, "title": "Under Bo's doc", "body": "c", "created": 0, "updated": 0}));
+    let (mut a, mut b, _c) = ann_bo_cy(server.port, ws);
+    let kept = b.data.clone();
+    let gone = [("tasks", 77), ("tasks", 78), ("docs", 92), ("docs", 93)];
+    b.change(|d| {
+        d["tasks"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|t| t["id"] != 77 && t["id"] != 78);
+        d["docs"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|x| x["id"] != 92 && x["id"] != 93);
+    });
+    a.wait("Bo's task and doc are gone", |d| {
+        gone.iter().all(|(p, id)| find(d, p, *id).is_none())
+    });
+    round_trip(&mut b, &mut a, "after the delete", 3020);
+    b.pump();
+    assert!(b.put_back.is_empty(), "his own: {:?}", b.put_back);
+    // back from his Trash
+    b.change(|d| {
+        for (p, id) in gone {
+            let x = find(&kept, p, id).unwrap().clone();
+            d[p].as_array_mut().unwrap().push(x);
+        }
+    });
+    a.wait("Bo's task and doc are back", |d| {
+        gone.iter().all(|(p, id)| find(d, p, *id).is_some())
+    });
+    round_trip(&mut b, &mut a, "after the restore", 3021);
+    b.pump();
+    assert!(b.put_back.is_empty(), "his own back: {:?}", b.put_back);
+    // what Ann deleted stays deleted
+    let ann_task = find(&a.data, "tasks", 75).unwrap().clone();
+    a.change(|d| d["tasks"].as_array_mut().unwrap().retain(|t| t["id"] != 75));
+    b.wait("Ann's delete", |d| find(d, "tasks", 75).is_none());
+    b.change(|d| d["tasks"].as_array_mut().unwrap().push(ann_task));
+    b.until("Bo is told", |b| !b.put_back.is_empty());
+    round_trip(&mut b, &mut a, "after Bo's try", 3022);
+    assert!(find(&a.data, "tasks", 75).is_none());
+    server.stop();
+}
+
 /// Bo may comment in Plans: his comments reach the team and he may edit and
 /// delete them, but not Ann's comment or the task itself.
 #[test]

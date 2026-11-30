@@ -2201,7 +2201,9 @@ impl App {
             self.toggle_archive(id);
             close_any(ui);
         }
-        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
+        // shared with me to view or comment: only what I made
+        if self.may_delete_doc(id) && menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked()
+        {
             self.trash_doc(id);
             close_any(ui);
         }
@@ -2274,7 +2276,9 @@ impl App {
             }
         });
         ui.separator();
-        if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
+        // shared with me to view or comment: only what I made
+        if self.may_delete_doc(id) && menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked()
+        {
             self.trash_doc(id);
             close_any(ui);
         }

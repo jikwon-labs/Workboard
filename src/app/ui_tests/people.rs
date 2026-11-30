@@ -1108,6 +1108,19 @@ fn a_space_shared_to_view_or_comment_reads_only() {
         server: Some("127.0.0.1:1".into()),
     });
     h.app.sync_rt.role = Some(wb_net::Role::Member);
+    // made by someone else (what I made I may still delete)
+    let id = task_named(&h, "Write copy for landing page").id;
+    for a in &mut h
+        .app
+        .data
+        .tasks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .activity
+    {
+        a.author = 2;
+    }
     let task = task_named(&h, "Write copy for landing page").clone();
     let space = h.app.data.space_of_list(task.list_id).unwrap().clone();
     let share = |h: &mut Ui1, level: &str| {
@@ -1178,6 +1191,112 @@ fn a_space_shared_to_view_or_comment_reads_only() {
     h.app.sync_rt.role = Some(wb_net::Role::Admin);
     h.settle();
     assert!(!h.has("Can comment"));
+}
+
+/// In a space shared with me to view, a task or doc I made (from when I
+/// could edit there) I may still delete into my Trash; someone else's not.
+#[test]
+fn a_view_only_space_still_lets_me_delete_what_i_made() {
+    let mut h = Ui1::new();
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    let me = h.app.data.me;
+    let id = task_named(&h, "Write copy for landing page").id;
+    for a in &mut h
+        .app
+        .data
+        .tasks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .activity
+    {
+        a.author = me + 1;
+    }
+    let other = task_named(&h, "Write copy for landing page").clone();
+    let space = h.app.data.space_of_list(other.list_id).unwrap().id;
+    let mine = h.app.data.new_id();
+    h.app.data.tasks.push(Task {
+        id: mine,
+        name: "My draft".into(),
+        activity: vec![Activity {
+            ts: 1,
+            author: me,
+            text: "created this task".into(),
+            ..Default::default()
+        }],
+        ..other.clone()
+    });
+    let s = h
+        .app
+        .data
+        .spaces
+        .iter_mut()
+        .find(|s| s.id == space)
+        .unwrap();
+    s.sharing = Some(SpaceSharing {
+        everyone: false,
+        people: vec![SpaceGrant {
+            member: me,
+            level: "view".into(),
+        }],
+    });
+    h.app.loc = Location::List(other.list_id);
+    h.settle();
+    // someone else's task: turned down
+    h.click_left("Task Write copy for landing page", 120.0);
+    h.click("Task actions");
+    h.click("Delete task");
+    assert!(h.app.task(other.id).is_some(), "not mine: kept");
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("You can only view this space.")
+    );
+    h.app.open_task = None;
+    h.settle();
+    // mine: into my Trash
+    h.app.open_task = Some(mine);
+    h.settle();
+    h.click("Task actions");
+    h.click("Delete task");
+    assert!(h.app.task(mine).is_none(), "mine: deleted");
+    assert!(h
+        .app
+        .data
+        .extra
+        .trash
+        .iter()
+        .any(|t| t.kind == "Task" && t.title == "My draft"));
+    // docs: Delete is offered on my own only
+    h.app.new_doc(Some(space));
+    let my_doc = h.app.doc_open.unwrap();
+    h.app.new_doc(Some(space));
+    let their_doc = h.app.doc_open.unwrap();
+    h.app
+        .data
+        .docs
+        .iter_mut()
+        .find(|d| d.id == their_doc)
+        .unwrap()
+        .owner = me + 1;
+    h.settle();
+    assert!(!h.has("Delete"), "not mine: no Delete button");
+    h.click("Doc options");
+    assert!(h.has("Archive") && !h.has("Delete"), "not mine: no Delete");
+    h.key(egui::Key::Escape);
+    h.app.doc_open = Some(my_doc);
+    h.settle();
+    h.click("Doc options");
+    assert_eq!(h.count_named("Delete"), 2, "the header and the menu");
+    h.key(egui::Key::Escape);
+    h.click("Delete");
+    assert!(h.app.data.docs.iter().all(|d| d.id != my_doc));
+    assert!(h.app.data.extra.trash.iter().any(|t| t.kind == "Doc"));
 }
 
 /// The invite dialog's long note wraps inside the dialog instead of

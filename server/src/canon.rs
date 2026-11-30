@@ -396,6 +396,7 @@ pub(crate) fn guard_push(
         &owners,
         now_ms(),
         &saved.graves,
+        &saved.trashed,
     );
     swap_hidden(canon, data, member, role);
     fix

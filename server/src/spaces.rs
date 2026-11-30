@@ -2,7 +2,8 @@
 // may change in each space, by the level the space gives them
 // (`wb_sync::space_level`).
 //
-//   View     nothing (opening a doc still notes their own view of it)
+//   View     nothing (opening a doc still notes their own view of it),
+//            but delete what they made (see below)
 //   Comment  also add comments to tasks, and edit or delete their own
 //   Edit     anything inside: lists, folders, tasks, docs, dashboards, forms
 //   Full     also the space itself: name, color, statuses, sharing, delete
@@ -20,6 +21,10 @@
 // made a tombstone, so their own app takes the team's version back with the
 // next update instead of keeping (and sending) its own forever. Nobody
 // else's data changes: the team's version is what everyone already has.
+//
+// A task or doc they made (with the subtasks or sub pages under it) they may
+// delete wherever they can see it (`own_items`), and bring back from their
+// Trash: the server remembers what they deleted (Saved::trashed).
 //
 // The same goes for what changes the workspace for everyone in a copy from
 // a plain member (`guard_people`): only the owner and admins add or remove
@@ -59,6 +64,9 @@ pub struct PutBack {
     pub values: BTreeMap<String, i64>,
     /// Something they changed was turned down (worth telling them).
     pub refused: bool,
+    /// Ids their copy deletes that were theirs to delete in a space they
+    /// may only view or comment in: remembered so they may restore them.
+    pub trashed: Vec<u64>,
 }
 
 impl PutBack {
@@ -147,6 +155,10 @@ struct Cx {
     now: i64,
     /// deleted messages and comments: id -> written_mark when it went
     graves: BTreeMap<u64, u64>,
+    /// what they deleted of their own (Saved::trashed) and may bring back
+    trashed: HashSet<u64>,
+    /// in the space being checked: the tasks and docs theirs to delete
+    mine: HashSet<u64>,
 }
 
 impl Cx {
@@ -332,15 +344,20 @@ impl Cx {
                 if let Some(t) = team.get(&id) {
                     out.push(self.keep_item(t, &item, own, ignore));
                 } else if in_theirs(&item) {
+                    let inner = wb_sync::ids_within(&item);
                     match all.iter().find(|x| written_id(x) == Some(id)) {
                         // moved in from where the team has it: it stays there
                         Some(t) => {
-                            for inner in wb_sync::ids_within(&item) {
+                            for inner in inner {
                                 self.keep(inner, true);
                             }
                             out.push(t.clone());
                         }
-                        None => self.leave_out(&wb_sync::ids_within(&item)),
+                        // back from their Trash: something of theirs they deleted
+                        None if inner.iter().all(|i| self.trashed.contains(i)) => {
+                            out.push(item);
+                        }
+                        None => self.leave_out(&inner),
                     }
                 } else {
                     out.push(item);
@@ -348,8 +365,15 @@ impl Cx {
             }
             *arr = out;
         }
-        // the team's items missing from their copy: deletes are undone
+        // the team's items missing from their copy: deletes are undone,
+        // but for what is theirs to delete
         for (id, t) in &team {
+            if !seen.contains(id) && self.mine.contains(id) {
+                if self.dmeta.tombs.contains_key(id) {
+                    self.out.trashed.extend(wb_sync::ids_within(t));
+                }
+                continue;
+            }
             if !seen.contains(id) {
                 for inner in wb_sync::ids_within(t) {
                     let own_inner = own.is_some_and(|f| {
@@ -961,6 +985,60 @@ impl Cx {
     }
 }
 
+/// Whether `member` made task `t` (or duplicated it from another): a line
+/// of its history says so, as `Task::made_by` in the app reads it.
+fn made_task(t: &Value, member: u64) -> bool {
+    array_at(t, "activity").iter().any(|a| {
+        author_of(a) == Some(member)
+            && !is_comment(a)
+            && a.get("text").and_then(|x| x.as_str()).is_some_and(|x| {
+                x == "created this task" || x.starts_with("duplicated this task from ")
+            })
+    })
+}
+
+/// The team's tasks (in `in_lists`) and docs (among `docs`) that `member`
+/// may delete in a space they only view or comment in: what they made, with
+/// the subtasks and sub pages under it (which go along, as in the app).
+fn own_items(
+    canon: &Value,
+    member: u64,
+    in_lists: &dyn Fn(&Value) -> bool,
+    docs: &HashSet<u64>,
+) -> HashSet<u64> {
+    let tasks: Vec<&Value> = array_at(canon, "tasks")
+        .iter()
+        .filter(|t| in_lists(t))
+        .collect();
+    let pages: Vec<&Value> = array_at(canon, "docs")
+        .iter()
+        .filter(|d| written_id(d).is_some_and(|i| docs.contains(&i)))
+        .collect();
+    let mut out: HashSet<u64> = tasks
+        .iter()
+        .filter(|t| made_task(t, member))
+        .chain(
+            pages
+                .iter()
+                .filter(|d| u64_field(d, "owner") == Some(member)),
+        )
+        .filter_map(|x| written_id(x))
+        .collect();
+    loop {
+        let more: Vec<u64> = tasks
+            .iter()
+            .chain(&pages)
+            .filter(|x| u64_field(x, "parent").is_some_and(|p| out.contains(&p)))
+            .filter_map(|x| written_id(x))
+            .filter(|i| !out.contains(i))
+            .collect();
+        if more.is_empty() {
+            return out;
+        }
+        out.extend(more);
+    }
+}
+
 /// Docs in space `sid`, with their sub pages, among `docs`; `seed` are
 /// pages already known to be in it.
 fn docs_in(docs: &[Value], sid: u64, seed: &HashSet<u64>) -> HashSet<u64> {
@@ -994,6 +1072,7 @@ pub fn guard(
     owners: &[u64],
     now: i64,
     graves: &BTreeMap<u64, (u64, i64)>,
+    trashed: &BTreeMap<u64, (u64, i64)>,
 ) -> PutBack {
     let all_theirs = array_at(canon, "spaces")
         .iter()
@@ -1013,6 +1092,12 @@ pub fn guard(
         out: PutBack::default(),
         now,
         graves: graves.iter().map(|(id, (m, _))| (*id, *m)).collect(),
+        trashed: trashed
+            .iter()
+            .filter(|(_, (m, _))| *m == member)
+            .map(|(id, _)| *id)
+            .collect(),
+        mine: HashSet::new(),
     };
     for s in array_at(canon, "spaces") {
         let Some(sid) = written_id(s) else { continue };
@@ -1099,6 +1184,11 @@ pub fn guard(
                 && u64_field(a, "author") == Some(member)
         };
         let own_view = move |v: &Value| reads && u64_field(v, "member") == Some(member);
+        cx.mine = if reads {
+            own_items(canon, member, &in_lists, &team_docs)
+        } else {
+            HashSet::new()
+        };
         // a task's `updated` moves with a comment: put back without a word
         cx.guard_items(
             canon,
@@ -1128,6 +1218,7 @@ pub fn guard(
             &[],
         );
         cx.guard_items(canon, data, "extra.forms", &in_lists, &in_lists, None, &[]);
+        cx.mine.clear();
     }
     if !manages {
         cx.guard_people(canon, data, member);

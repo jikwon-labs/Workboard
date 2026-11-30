@@ -1,7 +1,8 @@
 // Sharing a space with chosen people (Share & permissions in a space's
 // menu) and what the app does where someone may only view or comment: the
 // space's menu shrinks, task and doc editing is off, edits are turned down
-// with a word, and a small note says so. The team server is what enforces
+// with a word, and a small note says so. What they made (a task, a doc, and
+// what is under it) they may still delete into their Trash. The team server is what enforces
 // it (server/src/spaces.rs); this only keeps people from making edits it
 // would put back. Alone or in a shared folder nothing is enforced and every
 // space stays editable, which the dialog says.
@@ -79,6 +80,41 @@ impl App {
         }
     }
 
+    /// Whether I made task `id` or a task it sits under: then I may delete
+    /// it wherever I can see it (the server lets that through too).
+    fn made_by_me(&self, id: u64) -> bool {
+        let me = self.data.me;
+        let mut cur = self.task(id);
+        for _ in 0..32 {
+            let Some(t) = cur else { return false };
+            if t.made_by(me) {
+                return true;
+            }
+            cur = t.parent.and_then(|p| self.task(p));
+        }
+        false
+    }
+
+    /// Whether I may delete doc page `id`: I may edit there, or I own it or
+    /// a page it sits under.
+    pub(super) fn may_delete_doc(&self, id: u64) -> bool {
+        if self.doc_level(id) >= Level::Edit {
+            return true;
+        }
+        let me = self.data.me;
+        let mut cur = self.data.docs.iter().find(|d| d.id == id);
+        for _ in 0..32 {
+            let Some(d) = cur else { return false };
+            if d.owner == me {
+                return true;
+            }
+            cur = d
+                .parent
+                .and_then(|p| self.data.docs.iter().find(|x| x.id == p));
+        }
+        false
+    }
+
     /// Only my own comments changed between two versions of a task (what
     /// Comment allows; its `updated` moves along).
     fn only_my_comments(&self, old: &Task, new: &Task) -> bool {
@@ -144,10 +180,12 @@ impl App {
             Action::Add { list, .. } => {
                 (self.list_level(*list) < Level::Edit).then(|| why(self.list_level(*list)))
             }
+            Action::DeleteTask(id) if self.made_by_me(*id) => None,
             Action::DeleteTask(id) | Action::ToggleTimer(id) | Action::StopOldTimer(id) => {
                 let l = task_level(*id);
                 (l < Level::Edit).then(|| why(l))
             }
+            Action::AskDelete(Target::Task(id)) if self.made_by_me(*id) => None,
             Action::NewFolder(s) | Action::NewList { space: s, .. } => {
                 let l = self.space_level(*s);
                 (l < Level::Edit).then(|| why(l))

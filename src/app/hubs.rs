@@ -7,7 +7,7 @@
 pub(crate) mod filter;
 pub(crate) mod side;
 
-use super::icons::{icon_button, icon_button_ex, line_icon, line_icon_scaled};
+use super::icons::{icon_button, icon_button_ex, icon_button_width, line_icon, line_icon_scaled};
 use super::*;
 pub(crate) use filter::{DocFilter, HubFilters, OwnFilter, SheetsTab, TeamsPage};
 use side::{
@@ -955,14 +955,68 @@ impl App {
                     {
                         self.doc_open = None;
                     }
-                    let mut loc = self.data.docs[idx]
+                    let loc = self.data.docs[idx]
                         .space
                         .and_then(|sid| self.data.spaces.iter().find(|s| s.id == sid))
                         .map(|s| s.name.clone())
                         .unwrap_or_else(|| tr("Workspace").into());
-                    if compact {
-                        loc = fit_text(ui.painter(), &loc, &FontId::proportional(14.0), 90.0);
+                    // the buttons always on the right, measured: the path
+                    // gets what they leave (it was cut to a fixed 90 and
+                    // the star and Shared were drawn over it), Shared
+                    // keeping only its icon when even that is too little
+                    let sp = ui.spacing().item_spacing.x;
+                    let pad = ui.spacing().button_padding.x * 2.0;
+                    let font = egui::TextStyle::Button.resolve(ui.style());
+                    let text_w = |s: &str, f: &FontId| {
+                        ui.painter()
+                            .layout_no_wrap(s.to_string(), f.clone(), t.text)
+                            .size()
+                            .x
+                    };
+                    let ghost_w = |s: &str| text_w(s, &font) + pad + sp;
+                    let shared_label = if self.data.docs[idx].private {
+                        "Private"
+                    } else {
+                        "Shared"
+                    };
+                    let archived = self.data.docs[idx].archived;
+                    let mut right = icon_button_width(ui, "")
+                        + sp
+                        + ghost_w(tr("Export"))
+                        + text_w("\u{2606}", &FontId::proportional(16.0))
+                        + pad
+                        + sp;
+                    if !self.in_popout() {
+                        right += icon_button_width(ui, "") + sp;
                     }
+                    if !compact {
+                        right += ghost_w(tr("Delete"))
+                            + ghost_w(tr(if archived { "Unarchive" } else { "Archive" }));
+                    }
+                    if self.data.docs[idx].is_wiki() {
+                        right += 44.0 + sp;
+                    }
+                    if self.data.docs[idx].meeting_note {
+                        right += 16.0
+                            + sp
+                            + text_w(
+                                tr("Meeting Note"),
+                                &egui::TextStyle::Small.resolve(ui.style()),
+                            )
+                            + sp;
+                    }
+                    // the path's "/  " and "  ▾" around the name
+                    let frame = text_w("/    \u{25BE}", &font) + pad + sp;
+                    let with_words = icon_button_width(ui, tr(shared_label)) + sp;
+                    let room = ui.available_width() - right - frame;
+                    let shared_words = room - with_words >= 60.0;
+                    let name_room = room
+                        - if shared_words {
+                            with_words
+                        } else {
+                            icon_button_width(ui, "") + sp
+                        };
+                    let loc = fit_text(ui.painter(), &loc, &font, name_room.max(24.0));
                     // the location moves the doc to another Space
                     let lr = ui
                         .add(ghost(egui::Button::new(
@@ -1088,7 +1142,7 @@ impl App {
                             ui,
                             &t,
                             kind,
-                            tr(label),
+                            if shared_words { tr(label) } else { "" },
                             label,
                             false,
                             0.0,

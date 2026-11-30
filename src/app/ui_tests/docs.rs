@@ -1134,3 +1134,86 @@ fn docs_table_narrow_columns_keep_their_width() {
         vec![100.0, 100.0]
     );
 }
+
+/// A doc's header in narrow windows: the path ("/ Space ▾") ends before the
+/// star, Shared, Export and the other buttons on the right. It was cut to a
+/// fixed width while those were drawn wherever they fell, the star over
+/// the path's ▾ in a compact window.
+#[test]
+fn a_narrow_doc_header_keeps_its_buttons_off_the_path() {
+    use crate::i18n::{set_lang, Lang};
+    let mut h = Ui1::new();
+    h.app.data.spaces[0].name = "Design and Engineering at the Seoul office".into();
+    let sid = h.app.data.spaces[0].id;
+    h.app.new_doc(None);
+    let id = h.app.doc_open.unwrap();
+    if let Some(d) = h.app.data.docs.iter_mut().find(|d| d.id == id) {
+        d.space = Some(sid);
+    }
+    let buttons = [
+        "\u{2606}",
+        "\u{2605}",
+        "Shared",
+        "Private",
+        "Export",
+        "Duplicate",
+        "Copy link",
+        "Archive",
+        "Delete",
+        "Open in new window",
+        "Doc options",
+    ];
+    for private in [false, true] {
+        if let Some(d) = h.app.data.docs.iter_mut().find(|d| d.id == id) {
+            d.private = private;
+        }
+        for lang in [Lang::Ko, Lang::En] {
+            for w in [320.0, 360.0, 460.0, 599.0, 700.0, 960.0, 1440.0] {
+                set_lang(lang);
+                h.size = vec2(w, 640.0);
+                h.app.section = Section::Docs;
+                h.app.doc_open = Some(id);
+                h.settle();
+                let what = format!("{:?} {} private {}", lang, w, private);
+                let path = h.rect("Doc location");
+                let row = Rect::from_min_max(pos2(0.0, path.top()), pos2(w, path.bottom()));
+                let rects: Vec<(&str, Rect)> = buttons
+                    .iter()
+                    .filter(|b| h.has(b))
+                    .map(|b| (*b, h.rect(b)))
+                    .filter(|(_, r)| row.intersects(*r))
+                    .chain([("Doc location", path)])
+                    .collect();
+                for (i, (a, ra)) in rects.iter().enumerate() {
+                    assert!(ra.right() <= w + 0.5, "{}: {} {:?}", what, a, ra);
+                    for (b, rb) in &rects[i + 1..] {
+                        assert!(
+                            !ra.shrink(0.5).intersects(*rb),
+                            "{}: {} {:?} on {} {:?}",
+                            what,
+                            a,
+                            ra,
+                            b,
+                            rb
+                        );
+                    }
+                }
+                // the path's own words inside its button
+                let words: Vec<(String, Rect)> = h
+                    .texts_in(row, Seen::Visible)
+                    .into_iter()
+                    .filter(|(s, _)| s.starts_with('/'))
+                    .collect();
+                assert_eq!(words.len(), 1, "{}: {:?}", what, words);
+                assert!(
+                    words[0].1.right() <= path.right() + 1.0,
+                    "{}: {:?} past {:?}",
+                    what,
+                    words[0],
+                    path
+                );
+            }
+        }
+    }
+    set_lang(Lang::En);
+}

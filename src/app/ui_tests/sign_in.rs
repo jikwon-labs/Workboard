@@ -583,3 +583,57 @@ fn a_finger_swiping_the_sidebar_scrolls_it_and_a_tap_opens_a_row() {
     h.settle();
     assert!(h.app.chat.open.is_some(), "the tap opened the channel");
 }
+
+/// "Change password" stays clear of the sentence before it in a narrow
+/// window: under it when both don't fit on one line. Put after the wrapped
+/// sentence it sat on its last line, against the line above.
+#[test]
+fn change_password_stays_off_its_sentence_in_a_narrow_window() {
+    use crate::i18n::{set_lang, Lang};
+    let mut h = Ui1::new();
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.net_status = Some(wb_net::Status::Connected);
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    h.app.sync_rt.account = Some("me@team.io".into());
+    for lang in [Lang::Ko, Lang::En] {
+        for w in [320.0, 360.0, 460.0, 700.0, 1440.0] {
+            set_lang(lang);
+            h.size = vec2(w, 800.0);
+            h.app.modal = Some(h.app.together_modal());
+            h.settle();
+            let what = format!("{:?} {}", lang, w);
+            let b = h.rect(tr("Change password"));
+            let line = tr("You sign in with {} on your other computers and phones.");
+            let head = line
+                .split("{}")
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let texts = h.texts_in(Rect::EVERYTHING, Seen::Visible);
+            let words: Vec<&(String, Rect)> = texts
+                .iter()
+                .filter(|(s, _)| {
+                    s.contains("me@team.io") || (!head.is_empty() && s.starts_with(&head))
+                })
+                .collect();
+            assert!(!words.is_empty(), "{}: {:?}", what, texts);
+            for (s, r) in words {
+                assert!(
+                    !r.intersects(b.shrink(0.5)),
+                    "{}: {:?} {:?} under {:?}",
+                    what,
+                    s,
+                    r,
+                    b
+                );
+            }
+        }
+    }
+    set_lang(Lang::En);
+}

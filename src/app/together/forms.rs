@@ -661,19 +661,49 @@ impl App {
         let mut send = None;
         match self.sync_rt.account.clone() {
             Some(email) => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(crate::i18n::particles(&trf!(
-                            "You sign in with {} on your other computers and phones.",
-                            email
-                        )))
-                        .color(t.text2),
-                    );
-                    if !form.changing && row_button(ui, tr("Change password")).clicked() {
-                        form.changing = true;
-                        form.note.clear();
-                    }
-                });
+                // the sentence and Change password on one line when both
+                // fit; otherwise the button under it (put after a wrapped
+                // sentence it sat on the sentence's last line, against
+                // the line above)
+                let line = crate::i18n::particles(&trf!(
+                    "You sign in with {} on your other computers and phones.",
+                    email
+                ));
+                let line_w = ui
+                    .painter()
+                    .layout_no_wrap(
+                        line.clone(),
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        t.text2,
+                    )
+                    .size()
+                    .x;
+                let button_w = ui
+                    .painter()
+                    .layout_no_wrap(
+                        tr("Change password").to_string(),
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        t.text,
+                    )
+                    .size()
+                    .x
+                    + 2.0 * 10.0; // row_button's padding
+                let one_line =
+                    line_w + ui.spacing().item_spacing.x + button_w <= ui.available_width();
+                let mut change = false;
+                if one_line {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&line).color(t.text2));
+                        change = !form.changing && row_button(ui, tr("Change password")).clicked();
+                    });
+                } else {
+                    ui.label(RichText::new(&line).color(t.text2));
+                    change = !form.changing && row_button(ui, tr("Change password")).clicked();
+                }
+                if change {
+                    form.changing = true;
+                    form.note.clear();
+                }
                 if form.changing {
                     field(ui, &mut form.old, "Current password", true);
                     field(ui, &mut form.password, "New password", true);

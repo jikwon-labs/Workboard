@@ -14,6 +14,9 @@
 #                   계정 seojigwon, 경로는 그 계정의 홈 기준)
 #    이 맥이 서버:  UPDATES_DEST="$HOME/Library/Application Support/WorkboardServer/updates"
 #    서버는 그 폴더를 GET /updates/<파일> 로 내준다. 서버를 다시 띄울 필요는 없다.
+# 3. 같은 버전의 DMG(build/Workboard-<버전>-arm64.dmg)가 있으면 서버 updates/ 에 함께 올린다.
+#    처음 설치 링크 /download/mac 이 zip 대신 이걸 준다. build/updates/ 에는 넣지 않는다
+#    (generate_appcast 가 DMG 도 업데이트로 올려 같은 버전이 두 번 나온다).
 #
 # 공증 안 된 zip 은 다른 맥에서 Gatekeeper 에 막히므로 거절한다(시험할 때만 ALLOW_UNNOTARIZED=1).
 set -euo pipefail
@@ -25,6 +28,14 @@ scripts/fetch-sparkle.sh
 VERSION="${WB_VERSION:-$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' Cargo.toml | head -1)}"
 ZIPFILE="${1:-build/Workboard-$VERSION-$(uname -m).zip}"
 [ -f "$ZIPFILE" ] || fail "$ZIPFILE 이 없다. 먼저 NOTARIZE=1 scripts/bundle.sh 를 돌린다."
+DMGFILE="${ZIPFILE%.zip}.dmg"
+if [ -f "$DMGFILE" ]; then
+  xcrun stapler validate "$DMGFILE" >/dev/null 2>&1 || [ "${ALLOW_UNNOTARIZED:-0}" = 1 ] \
+    || fail "$DMGFILE 은 공증되지 않았다. scripts/make-dmg.sh 로 다시 만든다."
+else
+  echo "주의: $DMGFILE 이 없어 처음 설치 링크는 zip 을 준다."
+  DMGFILE=""
+fi
 
 CHECK="$(mktemp -d)"
 trap 'rm -rf "$CHECK"' EXIT
@@ -50,6 +61,7 @@ if [ -n "${UPDATES_DEST:-}" ]; then
     *) mkdir -p "$DEST" ;;
   esac
   rsync -a --exclude '.*' "$OUT/" "$DEST/"
+  if [ -n "$DMGFILE" ]; then rsync -a "$DMGFILE" "$DEST/"; echo "copied $(basename "$DMGFILE")"; fi
   echo "copied to $UPDATES_DEST"
 else
   echo "UPDATES_DEST 가 없어 복사는 하지 않았다. $OUT/ 의 파일을 서버 폴더의 updates/ 에 두면 된다."

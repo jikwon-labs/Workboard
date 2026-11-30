@@ -1,6 +1,7 @@
 #!/bin/bash
 # release 빌드 후 build/Workboard.app 번들을 만든다.
-# NOTARIZE=1 이면 Apple 공증까지 하고 배포용 build/Workboard-<버전>-arm64.zip 을 만든다.
+# NOTARIZE=1 이면 Apple 공증까지 하고 배포용 build/Workboard-<버전>-arm64.zip(자동 업데이트용)과
+# build/Workboard-<버전>-arm64.dmg(처음 설치용, scripts/make-dmg.sh)를 만든다.
 # ZIP=1 이면 공증 없이 zip 만 만든다(업데이트 시험용).
 # 자동 업데이트(Sparkle) 프레임워크를 Contents/Frameworks 에 넣는다. 업데이트를 올리는 건 scripts/publish-update.sh.
 set -euo pipefail
@@ -124,6 +125,8 @@ if [ "${NOTARIZE:-0}" = 1 ]; then
   ditto -c -k --keepParent "$APP" "$ZIP"
   spctl -a -vv "$APP"
   echo "notarized $ZIP"
+  # 처음 설치용 DMG. 공증을 한 번 더 받는다(몇 분).
+  scripts/make-dmg.sh "$APP" "build/Workboard-$VERSION-$(uname -m).dmg"
 fi
 if [ "${ZIP:-0}" = 1 ] && [ "${NOTARIZE:-0}" != 1 ]; then
   ZIPFILE="build/Workboard-$VERSION-$(uname -m).zip"

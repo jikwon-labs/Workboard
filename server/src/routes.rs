@@ -213,6 +213,7 @@ pub fn update_content_type(name: &str) -> Option<&'static str> {
     Some(match name.rsplit_once('.')?.1 {
         "xml" => "application/xml",
         "zip" => "application/zip",
+        "dmg" => "application/x-apple-diskimage",
         "delta" => "application/octet-stream",
         "html" => "text/html; charset=utf-8",
         _ => return None,
@@ -251,20 +252,24 @@ pub(crate) async fn update_route(
         .into_response()
 }
 
-/// The file names `/download/<os>` picks from: "Workboard-<version><suffix>".
-/// The Mac name is the one Sparkle's appcast lists; the Windows zip holds
-/// workboard.exe.
-pub fn download_suffix(os: &str) -> Option<(&'static str, &'static str)> {
+/// The file names `/download/<os>` picks from: "Workboard-<version><suffix>",
+/// the later suffix first when both have the same version. On the Mac that is
+/// the DMG: a zip unpacked by another archiver (Bandizip and the like) turns
+/// the links inside Sparkle.framework into copies, which breaks the signature
+/// and Gatekeeper refuses the app. The zip is the one Sparkle's appcast lists
+/// and stays for servers without a DMG. The Windows zip holds workboard.exe.
+pub fn download_suffix(os: &str) -> Option<(&'static [&'static str], &'static str)> {
     match os {
-        "mac" => Some(("-arm64.zip", "Mac")),
-        "windows" => Some(("-windows-x64.zip", "Windows")),
+        "mac" => Some((&["-arm64.zip", "-arm64.dmg"], "Mac")),
+        "windows" => Some((&["-windows-x64.zip"], "Windows")),
         _ => None,
     }
 }
 
 /// The newest "Workboard-<version><suffix>" among `names`, comparing the
-/// version number by number (0.1.9 before 0.1.10).
-pub fn latest_download<I, S>(names: I, suffix: &str) -> Option<String>
+/// version number by number (0.1.9 before 0.1.10), and for the same version
+/// taking the suffix that comes later in `suffixes`.
+pub fn latest_download<I, S>(names: I, suffixes: &[&str]) -> Option<String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
@@ -273,7 +278,11 @@ where
         .into_iter()
         .filter_map(|n| {
             let n = n.as_ref();
-            let v = n.strip_prefix("Workboard-")?.strip_suffix(suffix)?;
+            let rest = n.strip_prefix("Workboard-")?;
+            let (rank, v) = suffixes
+                .iter()
+                .enumerate()
+                .find_map(|(i, s)| Some((i, rest.strip_suffix(s)?)))?;
             let nums = v
                 .split('.')
                 .map(|p| {
@@ -283,7 +292,7 @@ where
                     p.parse::<u64>().ok()
                 })
                 .collect::<Option<Vec<u64>>>()?;
-            Some((nums, n.to_string()))
+            Some(((nums, rank), n.to_string()))
         })
         .max()
         .map(|(_, n)| n)
@@ -297,7 +306,7 @@ pub(crate) async fn download_route(
     axum::extract::Path(os): axum::extract::Path<String>,
     State(hub): State<Arc<Hub>>,
 ) -> Response {
-    let Some((suffix, label)) = download_suffix(&os) else {
+    let Some((suffixes, label)) = download_suffix(&os) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let mut names = vec![];
@@ -309,7 +318,7 @@ pub(crate) async fn download_route(
         }
     }
     // never cached: the newest file changes with each release
-    match latest_download(&names, suffix) {
+    match latest_download(&names, suffixes) {
         Some(name) => (
             StatusCode::FOUND,
             [

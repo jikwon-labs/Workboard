@@ -23,9 +23,10 @@
 //   admin-result.json     commands, picked up within a second (see admin)
 //   updates/              app updates: appcast.xml and the Workboard-*.zip it
 //                         lists, served at /updates/<file> for Sparkle; the
-//                         newest zip is also at /download/mac (-arm64.zip)
-//                         and /download/windows (-windows-x64.zip)
-//                         (scripts/publish-update.sh puts them here)
+//                         newest app is also at /download/mac (-arm64.dmg,
+//                         else -arm64.zip) and /download/windows
+//                         (-windows-x64.zip) (scripts/publish-update.sh puts
+//                         them here)
 //   files/                pictures and videos for chat messages, named by
 //                         the sha256 of their contents (see files.rs)
 //   whisper.json          the whisper.cpp command and model that write down

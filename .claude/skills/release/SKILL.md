@@ -38,7 +38,7 @@ release 빌드 캐시와 Sparkle 을 main 체크아웃에서 복제해 온다(�
     NOTARIZE=1 scripts/bundle.sh
 
 - 공증에 몇 분 걸린다. 백그라운드로 돌리고 끝나면 이어 간다.
-- 결과: `build/Workboard-<버전>-arm64.zip`, 심볼 있는 원본 `build/symbols/Workboard-<버전>-<빌드>`.
+- 결과: `build/Workboard-<버전>-arm64.zip`(자동 업데이트), `build/Workboard-<버전>-arm64.dmg`(처음 설치용, 공증을 한 번 더 받는다), 심볼 있는 원본 `build/symbols/Workboard-<버전>-<빌드>`.
 - 심볼 원본은 바로 main 체크아웃에 복사해 둔다: `mkdir -p "$MAIN/build/symbols" && cp build/symbols/Workboard-<버전>-* "$MAIN/build/symbols/"`. 워크트리를 지우면 함께 사라지고, 다시 빌드해도 UUID 가 달라 충돌 보고서를 읽을 수 없다.
 - 공증 실패면 멈추고 오류를 보고한다. `ALLOW_UNNOTARIZED=1` 은 사용자가 시험용이라고 할 때만.
 
@@ -50,7 +50,7 @@ release 빌드 캐시와 Sparkle 을 main 체크아웃에서 복제해 온다(�
     UPDATES_DEST='seojigwon@macmini:Library/Application Support/WorkboardServer/updates' \
       scripts/publish-update.sh build/Workboard-<버전>-arm64.zip
 
-Mac mini 계정은 `seojigwon` 이다(`jikwon` 아님).
+Mac mini 계정은 `seojigwon` 이다(`jikwon` 아님). zip 옆의 같은 버전 DMG 도 서버 `updates/` 에 함께 올라간다(`build/updates/` 에는 넣지 않는다). GitHub 릴리즈를 만들 때는 zip 과 DMG 를 둘 다 붙인다.
 
 ## 4b. iPhone (TestFlight)
 
@@ -66,7 +66,7 @@ iPhone 도 같은 버전으로 낼 때(`ios/` 의 `MARKETING_VERSION` 을 올린
 
     curl -s https://wb.wlrnjs.xyz/updates/appcast.xml | grep -c '<버전>'
 
-1 이상이어야 한다. 서버는 다시 띄울 필요 없다. (Tailscale 을 뺀 뒤로 `macmini:8787` 은 이 MacBook 에서 닿지 않는다. 팀원 앱이 쓰는 터널 주소로 확인한다.)
+1 이상이어야 한다. `curl -sI https://wb.wlrnjs.xyz/download/mac | grep -i location` 이 새 버전의 `.dmg` 여야 한다(서버가 DMG 를 아는 버전인지도 이걸로 안다). 서버는 다시 띄울 필요 없다. (Tailscale 을 뺀 뒤로 `macmini:8787` 은 이 MacBook 에서 닿지 않는다. 팀원 앱이 쓰는 터널 주소로 확인한다.)
 
 ## 6. 정리·보고
 

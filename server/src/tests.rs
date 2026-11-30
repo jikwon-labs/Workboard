@@ -147,6 +147,10 @@ fn the_updates_route_serves_only_plain_update_files() {
         Some("application/zip")
     );
     assert_eq!(
+        update_content_type("Workboard-0.1.40-arm64.dmg"),
+        Some("application/x-apple-diskimage")
+    );
+    assert_eq!(
         update_content_type("Workboard12-11.delta"),
         Some("application/octet-stream")
     );
@@ -188,6 +192,25 @@ fn downloads_pick_the_newest_version_by_number() {
         latest_download(names, win).as_deref(),
         Some("Workboard-0.2.0-windows-x64.zip")
     );
+    // the DMG wins over the zip of the same version, not over a newer zip
+    let with_dmg = [
+        "Workboard-0.1.40-arm64.zip",
+        "Workboard-0.1.40-arm64.dmg",
+        "Workboard-0.1.39-arm64.dmg",
+    ];
+    assert_eq!(
+        latest_download(with_dmg, mac).as_deref(),
+        Some("Workboard-0.1.40-arm64.dmg")
+    );
+    assert_eq!(
+        latest_download(
+            ["Workboard-0.1.40-arm64.dmg", "Workboard-0.1.41-arm64.zip"],
+            mac
+        )
+        .as_deref(),
+        Some("Workboard-0.1.41-arm64.zip")
+    );
+    assert_eq!(latest_download(with_dmg, win), None);
     assert_eq!(latest_download(["appcast.xml"], win), None);
     assert_eq!(latest_download(Vec::<String>::new(), mac), None);
     assert_eq!(download_suffix("linux"), None);

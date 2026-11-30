@@ -1336,6 +1336,25 @@ fn download_links_always_give_the_newest_app() {
     let (head, body) = http_get(server.port, "/updates/Workboard-0.1.10-arm64.zip");
     assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
     assert_eq!(body, b"Workboard-0.1.10-arm64.zip");
+    // a DMG of the newest version goes first: it opens on any Mac however
+    // the person unpacks downloads
+    std::fs::write(updates.join("Workboard-0.1.10-arm64.dmg"), "dmg").unwrap();
+    let (head, _) = http_get(server.port, "/download/mac");
+    assert!(
+        head.to_lowercase()
+            .contains("location: /updates/workboard-0.1.10-arm64.dmg"),
+        "{}",
+        head
+    );
+    let (head, body) = http_get(server.port, "/updates/Workboard-0.1.10-arm64.dmg");
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+    assert!(
+        head.to_lowercase()
+            .contains("content-type: application/x-apple-diskimage"),
+        "{}",
+        head
+    );
+    assert_eq!(body, b"dmg");
     // the Mac zip is not the Windows one
     let (head, body) = http_get(server.port, "/download/windows");
     assert!(head.starts_with("HTTP/1.1 200"), "{}", head);

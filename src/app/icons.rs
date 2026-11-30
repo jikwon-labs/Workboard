@@ -722,6 +722,18 @@ pub(super) fn icon_button(
     icon_button_ex(ui, t, kind, text, name, framed, 0.0, t.text, t.text2)
 }
 
+/// How wide `icon_button` draws with this text (only the icon when empty),
+/// for a row that must know before it draws whether its buttons fit.
+pub(super) fn icon_button_width(ui: &Ui, text: &str) -> f32 {
+    if text.is_empty() {
+        return 6.0 * 2.0 + 16.0;
+    }
+    let g =
+        ui.painter()
+            .layout_no_wrap(text.to_string(), FontId::proportional(14.0), Color32::WHITE);
+    9.0 * 2.0 + 16.0 + ICON_GAP + g.size().x
+}
+
 /// `icon_button` at least `min_w` wide (the content centred) and in colours
 /// of the caller's choosing.
 #[allow(clippy::too_many_arguments)]

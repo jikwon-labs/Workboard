@@ -10,7 +10,7 @@
 // forgotten; one still going when the connection drops fails, as its answer
 // can't come any more.
 
-use super::icons::{icon_button, icon_button_ex, line_icon, line_icon_scaled};
+use super::icons::{icon_button, icon_button_ex, icon_button_width, line_icon, line_icon_scaled};
 use super::*;
 use std::collections::BTreeMap;
 use wb_net::{AiAsk, AiTurn, Msg};
@@ -1622,30 +1622,89 @@ impl App {
                     ai_badge(ui, 24.0);
                     ui.add_space(2.0);
                     ui.label(RichText::new(tr("AI")).size(17.0).strong().color(t.text));
-                    if let Some(title) = &title {
+                    // the buttons on the right, measured (a guess let them
+                    // run over the title and the "AI" in a narrow window):
+                    // New chat, Save as doc and Share lose their words when
+                    // the title would have less than 120, and the title (or
+                    // the model's name) is left out when there is no room
+                    let sp = ui.spacing().item_spacing.x;
+                    let shows_new = open.is_some() || !self.ai_live().is_empty();
+                    let mine = open.as_ref().filter(|o| o.2 == me);
+                    let worded: Vec<&str> = [
+                        shows_new.then_some("New chat"),
+                        open.is_some().then_some("Save as doc"),
+                        mine.map(|o| if o.3 { "Share" } else { "Stop sharing" }),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                    let icons =
+                        1 + usize::from(!side_list && has_chats) + usize::from(mine.is_some());
+                    let icon_w = icon_button_width(ui, "") + sp;
+                    let right = |words: bool| {
+                        icons as f32 * icon_w
+                            + worded
+                                .iter()
+                                .map(|s| {
+                                    if words {
+                                        icon_button_width(ui, tr(s)) + sp
+                                    } else {
+                                        icon_w
+                                    }
+                                })
+                                .sum::<f32>()
+                    };
+                    let words = ui.available_width() - 6.0 - right(true) >= 120.0;
+                    let room = ui.available_width() - 6.0 - right(words);
+                    if let Some(title) = title.as_ref().filter(|_| room >= 40.0) {
                         let personal = open.as_ref().map_or(true, |o| o.3);
                         ui.add_space(6.0);
-                        let room = (ui.available_width() - 540.0).max(60.0);
                         ui.allocate_ui(vec2(room, 30.0), |ui| {
                             ui.horizontal_centered(|ui| {
-                                let l = ui.add(
-                                    egui::Label::new(
-                                        RichText::new(title.as_str()).size(14.0).color(t.text2),
-                                    )
-                                    .truncate(),
-                                );
-                                name_it(&l, "AI chat title");
-                                if !personal {
-                                    let note = match &owner {
-                                        Some(n) => trf!("Shared by {}", n),
-                                        None => tr("Shared with the team").to_string(),
-                                    };
-                                    ui.label(RichText::new(note).size(11.5).color(t.text3));
+                                // who shared it, shortened only after the
+                                // title (it ran under the buttons)
+                                let note = (!personal).then(|| match &owner {
+                                    Some(n) => trf!("Shared by {}", n),
+                                    None => tr("Shared with the team").to_string(),
+                                });
+                                let note_w = note.as_ref().map_or(0.0, |n| {
+                                    ui.painter()
+                                        .layout_no_wrap(
+                                            n.clone(),
+                                            FontId::proportional(11.5),
+                                            t.text3,
+                                        )
+                                        .size()
+                                        .x
+                                        + sp
+                                });
+                                ui.scope(|ui| {
+                                    ui.set_max_width((room - note_w).max(40.0));
+                                    let l = ui.add(
+                                        egui::Label::new(
+                                            RichText::new(title.as_str()).size(14.0).color(t.text2),
+                                        )
+                                        .truncate(),
+                                    );
+                                    name_it(&l, "AI chat title");
+                                });
+                                if let Some(note) = note {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(note).size(11.5).color(t.text3),
+                                        )
+                                        .truncate(),
+                                    );
                                 }
                             });
                         });
                     }
-                    if let Some(m) = self.ai.model.clone().filter(|_| offered && title.is_none()) {
+                    if let Some(m) = self
+                        .ai
+                        .model
+                        .clone()
+                        .filter(|_| offered && title.is_none() && room >= 160.0)
+                    {
                         ui.add_space(4.0);
                         egui::Frame::new()
                             .fill(t.hover)
@@ -1676,8 +1735,16 @@ impl App {
                             });
                         }
                         if (open.is_some() || !self.ai_live().is_empty())
-                            && icon_button(ui, &t, Icon::Edit, tr("New chat"), "New chat", true)
-                                .clicked()
+                            && icon_button(
+                                ui,
+                                &t,
+                                Icon::Edit,
+                                if words { tr("New chat") } else { "" },
+                                "New chat",
+                                true,
+                            )
+                            .on_hover_text(tr("New chat"))
+                            .clicked()
                         {
                             self.ai_open_chat(None);
                         }
@@ -1686,7 +1753,7 @@ impl App {
                                 ui,
                                 &t,
                                 Icon::Docs,
-                                tr("Save as doc"),
+                                if words { tr("Save as doc") } else { "" },
                                 "Save chat as doc",
                                 true,
                             )
@@ -1714,7 +1781,7 @@ impl App {
                                         ui,
                                         &t,
                                         Icon::Share,
-                                        tr("Share"),
+                                        if words { tr("Share") } else { "" },
                                         "Share chat",
                                         true,
                                     )
@@ -1729,10 +1796,11 @@ impl App {
                                     ui,
                                     &t,
                                     Icon::Lock,
-                                    tr("Stop sharing"),
+                                    if words { tr("Stop sharing") } else { "" },
                                     "Stop sharing chat",
                                     true,
                                 )
+                                .on_hover_text(tr("Stop sharing"))
                                 .clicked()
                                 {
                                     self.ai_unshare_chat(id);

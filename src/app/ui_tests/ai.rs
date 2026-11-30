@@ -1246,3 +1246,192 @@ fn without_ai_skills_are_written_but_not_run() {
         .painted_text("AI answers questions about this workspace, sums up conversations and helps with writing. It works in workspaces on a team server whose owner has turned it on.")
         .is_empty());
 }
+
+/// A conversation's header in a narrow window: its buttons (Ask and
+/// Summarize with their words, SyncUp, the small window, the menu) stay
+/// off the name. They were laid out by a guess at their width and ran over
+/// a DM's name in a compact window. With too little room Ask and Summarize
+/// keep only their icons, then SyncUp and the small window are in the menu.
+#[test]
+fn a_narrow_conversation_header_keeps_its_buttons_off_the_name() {
+    use crate::i18n::{set_lang, Lang};
+    let (mut h, _server, _fake) = on_ai_server("ok");
+    // a DM, with a message (Summarize shows only then)
+    let dm = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.kind == ChannelKind::Direct)
+        .map(|c| c.id)
+        .unwrap();
+    let mut hi = h.app.data.channels[0].messages[0].clone();
+    hi.id = h.app.data.new_id();
+    if let Some(c) = h.app.data.channels.iter_mut().find(|c| c.id == dm) {
+        hi.author = c.members[1];
+        c.messages.push(hi);
+    }
+    h.app.dirty = true;
+    h.settle();
+    let general = h.app.data.channels[0].id;
+    let buttons = [
+        "Ask",
+        "Summarize conversation",
+        "Start a SyncUp",
+        "Open in a small window",
+        "Channel notifications",
+        "Channel tools",
+        "Channel settings",
+        "Find in channel",
+        "Followers",
+    ];
+    for lang in [Lang::Ko, Lang::En] {
+        for w in [320.0, 360.0, 420.0, 500.0, 599.0, 700.0, 960.0] {
+            for cid in [dm, general] {
+                set_lang(lang);
+                h.size = vec2(w, 640.0);
+                h.app.section = Section::Chat;
+                h.app.chat.open = Some(cid);
+                h.settle();
+                let what = format!("{:?} {} {}", lang, w, cid == dm);
+                assert_eq!(h.app.chat.open, Some(cid), "{}", what);
+                assert!(h.has("Summarize conversation"), "{}", what);
+                let menu = h.rect("Channel tools");
+                let row = Rect::from_min_max(pos2(0.0, menu.top()), pos2(w, menu.bottom()));
+                let rects: Vec<(&str, Rect)> = buttons
+                    .iter()
+                    .filter(|b| h.has(b))
+                    .map(|b| (*b, h.rect(b)))
+                    .filter(|(_, r)| row.intersects(*r))
+                    .collect();
+                // every button inside the window, none on another
+                for (i, (a, ra)) in rects.iter().enumerate() {
+                    assert!(ra.right() <= w + 0.5, "{}: {} {:?}", what, a, ra);
+                    for (b, rb) in &rects[i + 1..] {
+                        assert!(
+                            !ra.shrink(0.5).intersects(*rb),
+                            "{}: {} {:?} on {} {:?}",
+                            what,
+                            a,
+                            ra,
+                            b,
+                            rb
+                        );
+                    }
+                }
+                // the name (and every other word) off them, but for what a
+                // button draws itself (its word, the followers' count)
+                for (text, r) in h.texts_in(row, Seen::Visible) {
+                    for (b, rb) in &rects {
+                        if rb.contains_rect(r) {
+                            continue;
+                        }
+                        assert!(
+                            !r.intersects(rb.shrink(0.5)),
+                            "{}: {:?} {:?} under {} {:?}",
+                            what,
+                            text,
+                            r,
+                            b,
+                            rb
+                        );
+                    }
+                }
+                // what left the header is in the menu
+                if !h.has("Start a SyncUp") {
+                    h.click("Channel tools");
+                    assert!(h.has("Start a SyncUp"), "{}", what);
+                    h.click("Open in a small window");
+                    assert_eq!(h.app.mini.channel, Some(cid), "{}", what);
+                    h.app.close_mini();
+                    h.settle();
+                }
+            }
+        }
+    }
+    set_lang(Lang::En);
+}
+
+/// The AI page's header in a narrow window: New chat, Save as doc and
+/// Share (or Stop sharing) stay off the "AI" and the chat's title, losing
+/// their words when there is no room. They were placed by a guess at
+/// their width and ran over the title and the "AI" in a compact window.
+#[test]
+fn a_narrow_ai_header_keeps_its_buttons_off_the_title() {
+    use crate::i18n::{set_lang, Lang};
+    let (mut h, _server, _fake) = on_ai_server("ok");
+    h.click("Rail AI");
+    h.click("Ask AI");
+    h.type_text("Who owns the launch plan for the week after next?");
+    h.key(egui::Key::Enter);
+    h.net_until("the answer", |h| answered(h, 1));
+    let buttons = [
+        "Close AI",
+        "AI chats",
+        "New chat",
+        "Save chat as doc",
+        "Delete chat",
+        "Share chat",
+        "Stop sharing chat",
+    ];
+    for shared in [false, true] {
+        for c in h.app.data.extra.ai_chats.iter_mut() {
+            c.personal = !shared;
+        }
+        for lang in [Lang::Ko, Lang::En] {
+            for w in [320.0, 360.0, 420.0, 500.0, 599.0, 700.0, 960.0] {
+                set_lang(lang);
+                h.size = vec2(w, 640.0);
+                h.app.section = Section::Ai;
+                h.settle();
+                let what = format!("{:?} {} shared {}", lang, w, shared);
+                assert!(h.has("Save chat as doc"), "{}", what);
+                let close = h.rect("Close AI");
+                let row = Rect::from_min_max(pos2(0.0, close.top()), pos2(w, close.bottom()));
+                let rects: Vec<(&str, Rect)> = buttons
+                    .iter()
+                    .filter(|b| h.has(b))
+                    .map(|b| (*b, h.rect(b)))
+                    .filter(|(_, r)| row.intersects(*r))
+                    .collect();
+                for (i, (a, ra)) in rects.iter().enumerate() {
+                    assert!(
+                        ra.left() >= 0.0 && ra.right() <= w + 0.5,
+                        "{}: {} {:?}",
+                        what,
+                        a,
+                        ra
+                    );
+                    for (b, rb) in &rects[i + 1..] {
+                        assert!(
+                            !ra.shrink(0.5).intersects(*rb),
+                            "{}: {} {:?} on {} {:?}",
+                            what,
+                            a,
+                            ra,
+                            b,
+                            rb
+                        );
+                    }
+                }
+                for (text, r) in h.texts_in(row, Seen::Visible) {
+                    for (b, rb) in &rects {
+                        if rb.contains_rect(r) {
+                            continue;
+                        }
+                        assert!(
+                            !r.intersects(rb.shrink(0.5)),
+                            "{}: {:?} {:?} under {} {:?}",
+                            what,
+                            text,
+                            r,
+                            b,
+                            rb
+                        );
+                    }
+                }
+            }
+        }
+    }
+    set_lang(Lang::En);
+}

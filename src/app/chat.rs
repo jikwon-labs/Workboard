@@ -3,7 +3,7 @@
 // reactions, saved messages and "Reply in thread", a thread panel on the
 // right, and turning a message into a task. Everything stays on this computer.
 
-use super::icons::{glyph_button, icon_button, icon_button_ex, line_icon};
+use super::icons::{glyph_button, icon_button, icon_button_ex, icon_button_width, line_icon};
 use super::msgquery::{has_files, has_links, in_thread, MsgQuery};
 use super::*;
 
@@ -1583,11 +1583,14 @@ impl App {
         cid: u64,
         channel: &Channel,
         compact: bool,
+        call_in_menu: bool,
         pinned: &[ChannelPanel],
     ) {
         let t = self.t();
         let mut find = false;
         let mut settings = false;
+        let mut call = false;
+        let mut mini = false;
         if !compact
             && icon_button(ui, &t, Icon::Settings, "", "Channel settings", false)
                 .on_hover_text(tr("Settings"))
@@ -1634,6 +1637,36 @@ impl App {
                 {
                     find = true;
                     close_popup(ui);
+                }
+                // the header's SyncUp and small-window buttons, when a
+                // narrow window has no room for them
+                if call_in_menu {
+                    if menu_row_named(
+                        ui,
+                        &t,
+                        "Start a SyncUp",
+                        tr("Start a SyncUp"),
+                        false,
+                        |p, c| line_icon(p, Icon::Phone, c, t.text2),
+                    )
+                    .clicked()
+                    {
+                        call = true;
+                        close_popup(ui);
+                    }
+                    if menu_row_named(
+                        ui,
+                        &t,
+                        "Open in a small window",
+                        tr("Open in a small window"),
+                        false,
+                        |p, c| line_icon(p, Icon::PopOut, c, t.text2),
+                    )
+                    .clicked()
+                    {
+                        mini = true;
+                        close_popup(ui);
+                    }
                 }
                 ui.separator();
             }
@@ -1744,6 +1777,12 @@ impl App {
         }
         if settings {
             self.modal = Some(Modal::ChannelSettings(cid));
+        }
+        if call {
+            self.open_call_dialog();
+        }
+        if mini {
+            self.open_mini(cid);
         }
         if find {
             // opened with the cursor in it, as Cmd+F; closed when it was open
@@ -2098,12 +2137,6 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                         line_icon(ui.painter(), Icon::Lock, r.center(), t.text2);
                     }
-                    // shortened before the buttons on the right (it ran under them)
-                    let others = if self.ai_offered() && !no_messages {
-                        300.0
-                    } else {
-                        180.0
-                    };
                     // the conversation's tools as there is room for them, the
                     // name keeping at least 120: all of them, without the
                     // kinds of messages picked as buttons, or only the menu
@@ -2121,18 +2154,55 @@ impl App {
                         .collect();
                     let bare = 44.0 + 3.0 * 36.0 + 12.0;
                     let full = bare + picked.len() as f32 * 36.0;
-                    let left = ui.available_width() - others - 120.0;
-                    let small_window = self.tier == super::shell::Tier::Compact;
-                    let (compact, pinned, tools) = if !small_window && left >= full {
-                        (false, picked, full)
-                    } else if !small_window && left >= bare {
-                        (false, vec![], bare)
-                    } else {
-                        (true, vec![], 42.0)
+                    // the other buttons on the right, measured (a guess let
+                    // them run over the name in a narrow window): Ask and
+                    // Summarize lose their words first, then SyncUp and the
+                    // small window move into the menu
+                    let sp = ui.spacing().item_spacing.x;
+                    let summarize = self.ai_offered() && !no_messages;
+                    let bell = channel.kind == ChannelKind::Channel;
+                    let icon_w = icon_button_width(ui, "") + sp;
+                    let others = |words: bool, in_menu: bool| {
+                        let worded = |s: &str| {
+                            if words {
+                                icon_button_width(ui, &tr(s)) + sp
+                            } else {
+                                icon_w
+                            }
+                        };
+                        let mut w = 6.0 + worded("Ask");
+                        if summarize {
+                            w += worded("Summarize");
+                        }
+                        if bell {
+                            w += icon_w;
+                        }
+                        if !in_menu {
+                            w += 2.0 * icon_w;
+                        }
+                        w
                     };
-                    let buttons = others + tools;
                     let dot_w = if presence.is_some() { 14.0 } else { 0.0 };
-                    let room = (ui.available_width() - buttons - dot_w).max(40.0);
+                    let avail = ui.available_width() - dot_w;
+                    let small_window = self.tier == super::shell::Tier::Compact;
+                    let wide = avail - others(true, false) - 120.0;
+                    let menu_only = 36.0;
+                    // (tools compact, picked kinds, tools width, words, call
+                    // and small window in the menu)
+                    let (compact, pinned, tools, words, in_menu) = if !small_window && wide >= full
+                    {
+                        (false, picked, full, true, false)
+                    } else if !small_window && wide >= bare {
+                        (false, vec![], bare, true, false)
+                    } else if avail - others(true, false) - menu_only >= 100.0 {
+                        (true, vec![], menu_only, true, false)
+                    } else if avail - others(false, false) - menu_only >= 80.0 {
+                        (true, vec![], menu_only, false, false)
+                    } else {
+                        (true, vec![], menu_only, false, true)
+                    };
+                    let buttons = others(words, in_menu) + tools;
+                    let room = (avail - buttons).max(40.0);
                     ui.scope(|ui| {
                         ui.set_max_width(room);
                         ui.add(
@@ -2159,7 +2229,7 @@ impl App {
                         // messages, the kinds picked to have their own
                         // button, find and followers; a compact window has
                         // only the menu, with the rest in it
-                        self.channel_tools(ui, cid, channel, compact, &pinned);
+                        self.channel_tools(ui, cid, channel, compact, in_menu, &pinned);
                         ui.add_space(6.0);
                         if channel.kind == ChannelKind::Channel {
                             // how this channel notifies me (notify.rs)
@@ -2198,13 +2268,14 @@ impl App {
                             ui,
                             &t,
                             Icon::Edit,
-                            tr("Ask"),
+                            if words { tr("Ask") } else { "" },
                             "Ask",
                             false,
                             0.0,
                             t.text2,
                             t.text2,
                         )
+                        .on_hover_text(tr("Ask"))
                         .clicked()
                         {
                             self.section = Section::Ai;
@@ -2214,7 +2285,7 @@ impl App {
                                 ui,
                                 &t,
                                 Icon::Sparkle,
-                                tr("Summarize"),
+                                if words { tr("Summarize") } else { "" },
                                 "Summarize conversation",
                                 false,
                                 0.0,
@@ -2227,18 +2298,28 @@ impl App {
                                 self.ai_summarize_channel(cid, &label);
                             }
                         }
-                        if icon_button(ui, &t, Icon::Phone, "", "Start a SyncUp", false)
-                            .on_hover_text(tr("Start a SyncUp"))
-                            .clicked()
-                        {
-                            self.open_call_dialog();
-                        }
-                        // this conversation in a small window above other apps (mini.rs)
-                        if icon_button(ui, &t, Icon::PopOut, "", "Open in a small window", false)
+                        // in the menu when there is no room (channel_tools)
+                        if !in_menu {
+                            if icon_button(ui, &t, Icon::Phone, "", "Start a SyncUp", false)
+                                .on_hover_text(tr("Start a SyncUp"))
+                                .clicked()
+                            {
+                                self.open_call_dialog();
+                            }
+                            // this conversation in a small window above other apps (mini.rs)
+                            if icon_button(
+                                ui,
+                                &t,
+                                Icon::PopOut,
+                                "",
+                                "Open in a small window",
+                                false,
+                            )
                             .on_hover_text(tr("Open in a small window"))
                             .clicked()
-                        {
-                            self.open_mini(cid);
+                            {
+                                self.open_mini(cid);
+                            }
                         }
                     });
                 });

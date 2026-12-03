@@ -27,19 +27,61 @@ struct AttachmentsView: View {
     let attachments: [AttachmentView]
 
     var body: some View {
+        let pictures = attachments.filter { !$0.isAudio && !$0.isFile }
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(attachments, id: \.file) { a in
+            if pictures.count == 1 {
+                MediaTile(attachment: pictures[0])
+            } else if pictures.count > 1 {
+                AlbumView(pictures: pictures)
+            }
+            ForEach(attachments.filter { $0.isAudio || $0.isFile }, id: \.file) { a in
                 if a.isAudio {
                     VoiceCard(attachment: a)
-                } else if a.isFile {
-                    FileTile(attachment: a)
-                } else if a.isVideo {
-                    VideoTile(attachment: a)
                 } else {
-                    PictureView(attachment: a)
+                    FileTile(attachment: a)
                 }
             }
         }
+    }
+}
+
+/// A picture or a video, in its own shape or filling `box`.
+private struct MediaTile: View {
+    let attachment: AttachmentView
+    var box: CGSize?
+
+    var body: some View {
+        if attachment.isVideo {
+            VideoTile(attachment: attachment, box: box)
+        } else {
+            PictureView(attachment: attachment, box: box)
+        }
+    }
+}
+
+/// A message's pictures and videos together, as on the Mac: rows of
+/// squares (`albumRows`), each opening on its own when tapped.
+private struct AlbumView: View {
+    let pictures: [AttachmentView]
+    static let width: CGFloat = 240
+    static let gap: CGFloat = 3
+
+    var body: some View {
+        let rows = albumRows(pictures.count)
+        let side = { (n: Int) in (Self.width - Self.gap * CGFloat(n - 1)) / CGFloat(n) }
+        let height = side(rows.max() ?? 1)
+        let starts = rows.indices.map { i in rows[..<i].reduce(0, +) }
+        VStack(alignment: .leading, spacing: Self.gap) {
+            ForEach(rows.indices, id: \.self) { r in
+                HStack(spacing: Self.gap) {
+                    ForEach(pictures[starts[r] ..< starts[r] + rows[r]], id: \.file) { a in
+                        MediaTile(attachment: a, box: CGSize(width: side(rows[r]), height: height))
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("album")
     }
 }
 

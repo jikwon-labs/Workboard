@@ -66,3 +66,21 @@ final class ChatSendingTests: XCTestCase {
         XCTAssertEqual(cal.component(.hour, from: mon), 9)
     }
 }
+
+final class AlbumRowsTests: XCTestCase {
+    func testAnAlbumNeverLeavesOnePictureAloneOnARow() {
+        XCTAssertEqual(albumRows(0), [])
+        XCTAssertEqual(albumRows(1), [1])
+        XCTAssertEqual(albumRows(2), [2])
+        XCTAssertEqual(albumRows(3), [3])
+        XCTAssertEqual(albumRows(4), [2, 2])
+        XCTAssertEqual(albumRows(5), [3, 2])
+        XCTAssertEqual(albumRows(7), [3, 2, 2])
+        XCTAssertEqual(albumRows(10), [3, 3, 2, 2])
+        for n in 2...30 {
+            let rows = albumRows(n)
+            XCTAssertEqual(rows.reduce(0, +), n)
+            XCTAssertTrue(rows.allSatisfy { $0 == 2 || $0 == 3 }, "\(n): \(rows)")
+        }
+    }
+}

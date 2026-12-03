@@ -443,6 +443,27 @@ public struct AttachmentView: Hashable, Sendable {
     }
 }
 
+/// How many of a message's `n` pictures and videos go on each row of its
+/// album: rows of three (of two for two or four), and never one alone on
+/// the last row. The same as album_rows in the Mac app (src/app/files.rs).
+public func albumRows(_ n: Int) -> [Int] {
+    switch n {
+    case ..<1: return []
+    case 1, 2: return [n]
+    case 4: return [2, 2]
+    default:
+        var rows = Array(repeating: 3, count: n / 3)
+        switch n % 3 {
+        case 1:
+            rows[rows.count - 1] = 2
+            rows.append(2)
+        case 2: rows.append(2)
+        default: break
+        }
+        return rows
+    }
+}
+
 public struct MessageView: Identifiable, Hashable, Sendable {
     /// The title the desktop app gives a post sent without one. It is saved
     /// in English like typed text, so screens show it in the phone's language.

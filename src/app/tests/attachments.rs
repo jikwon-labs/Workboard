@@ -1512,3 +1512,21 @@ fn a_file_that_really_is_empty_counts_as_there() {
     std::fs::write(dir.join(empty), b"").unwrap();
     assert!(a.files.local(empty).is_some());
 }
+
+#[test]
+fn an_album_never_leaves_one_picture_alone_on_a_row() {
+    use crate::app::files::album_rows;
+    assert_eq!(album_rows(0), Vec::<usize>::new());
+    assert_eq!(album_rows(1), vec![1]);
+    assert_eq!(album_rows(2), vec![2]);
+    assert_eq!(album_rows(3), vec![3]);
+    assert_eq!(album_rows(4), vec![2, 2]);
+    assert_eq!(album_rows(5), vec![3, 2]);
+    assert_eq!(album_rows(7), vec![3, 2, 2]);
+    assert_eq!(album_rows(10), vec![3, 3, 2, 2]);
+    for n in 2..=30 {
+        let rows = album_rows(n);
+        assert_eq!(rows.iter().sum::<usize>(), n);
+        assert!(rows.iter().all(|&k| k == 2 || k == 3), "{n}: {rows:?}");
+    }
+}

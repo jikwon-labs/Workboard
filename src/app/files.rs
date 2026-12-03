@@ -2419,7 +2419,8 @@ impl App {
         list.iter().filter(|p| p.getting_ready()).cloned().collect()
     }
 
-    /// A message's pictures and videos. Returns the one clicked.
+    /// A message's pictures and videos. Returns the one clicked. Several
+    /// go together as one album (`album_rows`), its other files after it.
     pub(super) fn attachment_tiles(&self, ui: &mut Ui, m: &Message) -> Option<usize> {
         // files sent before they were ready, still being copied
         let coming: Vec<&Pending> = self
@@ -2432,75 +2433,118 @@ impl App {
         if m.attachments.is_empty() && coming.is_empty() {
             return None;
         }
-        let t = self.t();
         let mut clicked = None;
-        let one = m.attachments.len() + coming.len() == 1;
         let avail = ui.available_width();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for (i, a) in m.attachments.iter().enumerate() {
-                if a.kind == MediaKind::Audio && crate::os::plays_audio() && opens_as_media(a) {
-                    self.audio_card(ui, a, avail);
-                    continue;
-                }
-                if !a.kind.is_visual() {
-                    if self.file_card(ui, a, avail) {
-                        clicked = Some(i);
-                    }
-                    continue;
-                }
+        let pictures: Vec<Tile> = m
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.kind.is_visual())
+            .map(|(i, a)| Tile::Sent(i, a))
+            .chain(
+                coming
+                    .iter()
+                    .filter(|p| media::kind_of(Path::new(&p.name)).is_visual())
+                    .map(|p| Tile::Coming(p)),
+            )
+            .collect();
+        match pictures.as_slice() {
+            [] => {}
+            [Tile::Sent(i, a)] => {
                 let aspect = if a.w > 0 && a.h > 0 {
                     a.w as f32 / a.h as f32
                 } else {
                     4.0 / 3.0
                 };
-                let size = if one {
-                    let w = (320.0 * aspect).min(360.0).min(avail).max(80.0);
-                    vec2(w, (w / aspect).min(320.0))
-                } else {
-                    let h = 150.0;
-                    vec2((h * aspect).clamp(100.0, 260.0), h)
-                };
-                if self.media_tile(ui, a, size).clicked() {
-                    clicked = Some(i);
+                let w = (320.0 * aspect).min(360.0).min(avail).max(80.0);
+                if self
+                    .media_tile(ui, a, vec2(w, (w / aspect).min(320.0)))
+                    .clicked()
+                {
+                    clicked = Some(*i);
                 }
             }
-            for p in coming {
-                let plain = !media::kind_of(Path::new(&p.name)).is_visual();
-                let size = if plain {
-                    vec2(260.0_f32.min(avail).max(160.0), 52.0)
-                } else if one {
-                    vec2(240.0_f32.min(avail).max(80.0), 180.0)
-                } else {
-                    vec2(200.0, 150.0)
-                };
-                let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-                resp.widget_info(|| {
-                    egui::WidgetInfo::labeled(
-                        egui::WidgetType::Image,
-                        true,
-                        format!("Sending {}", p.name),
-                    )
+            [Tile::Coming(p)] => {
+                self.coming_tile(ui, p, vec2(240.0_f32.min(avail).max(80.0), 180.0));
+            }
+            _ => {
+                let gap = 4.0;
+                let width = 360.0_f32.min(avail).max(160.0);
+                let rows = album_rows(pictures.len());
+                // rows of three are squares; the rest of the album as tall
+                let side = |n: usize| (width - gap * (n as f32 - 1.0)) / n as f32;
+                let height = side(rows.iter().copied().max().unwrap_or(1));
+                let mut tiles = pictures.iter();
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(gap, gap);
+                    for n in rows {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(gap, gap);
+                            let size = vec2(side(n), height);
+                            for tile in tiles.by_ref().take(n) {
+                                match tile {
+                                    Tile::Sent(i, a) => {
+                                        if self.media_tile(ui, a, size).clicked() {
+                                            clicked = Some(*i);
+                                        }
+                                    }
+                                    Tile::Coming(p) => self.coming_tile(ui, p, size),
+                                }
+                            }
+                        });
+                    }
                 });
-                if !ui.is_rect_visible(rect) {
-                    continue;
-                }
-                let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, 8.0, t.hover);
-                painter.text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    format!(
-                        "{}\n{}",
-                        crate::widgets::truncate(&p.name, 29),
-                        tr("Getting ready...")
-                    ),
-                    FontId::proportional(12.0),
-                    t.text3,
-                );
             }
-        });
+        }
+        let rest = m
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| !a.kind.is_visual());
+        let rest_coming = coming
+            .iter()
+            .filter(|p| !media::kind_of(Path::new(&p.name)).is_visual());
+        if rest.clone().next().is_some() || rest_coming.clone().next().is_some() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for (i, a) in rest {
+                    if a.kind == MediaKind::Audio && crate::os::plays_audio() && opens_as_media(a) {
+                        self.audio_card(ui, a, avail);
+                    } else if self.file_card(ui, a, avail) {
+                        clicked = Some(i);
+                    }
+                }
+                for p in rest_coming {
+                    self.coming_tile(ui, p, vec2(260.0_f32.min(avail).max(160.0), 52.0));
+                }
+            });
+        }
         clicked
+    }
+
+    /// A file sent before it was ready, still being checked and copied.
+    fn coming_tile(&self, ui: &mut Ui, p: &Pending, size: egui::Vec2) {
+        let t = self.t();
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Image, true, format!("Sending {}", p.name))
+        });
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 8.0, t.hover);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            format!(
+                "{}\n{}",
+                crate::widgets::truncate(&p.name, 29),
+                tr("Getting ready...")
+            ),
+            FontId::proportional(12.0),
+            t.text3,
+        );
     }
 
     /// A picture or video as a tile of `size`: its thumbnail (a video's
@@ -3315,6 +3359,38 @@ pub(super) fn fill_back(pattern: &str, text: &str) -> Option<Vec<String>> {
         rest = &rest[at + part.len()..];
     }
     Some(values)
+}
+
+/// One picture or video in a message's album: sent (with its place among
+/// the message's files), or still being got ready.
+enum Tile<'a> {
+    Sent(usize, &'a Attachment),
+    Coming(&'a Pending),
+}
+
+/// How many of a message's `n` pictures and videos go on each row of its
+/// album: rows of three (of two for two or four), and never one alone on
+/// the last row.
+pub(super) fn album_rows(n: usize) -> Vec<usize> {
+    match n {
+        0 => vec![],
+        1 | 2 => vec![n],
+        4 => vec![2, 2],
+        _ => {
+            let mut rows = vec![3; n / 3];
+            match n % 3 {
+                1 => {
+                    if let Some(last) = rows.last_mut() {
+                        *last = 2;
+                    }
+                    rows.push(2);
+                }
+                2 => rows.push(2),
+                _ => {}
+            }
+            rows
+        }
+    }
 }
 
 /// The part of a texture that fills `size` without stretching (cropped).

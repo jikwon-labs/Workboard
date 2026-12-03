@@ -964,3 +964,68 @@ fn a_photo_from_the_camera_goes_in_the_message_box() {
     assert_eq!(m.attachments.len(), 1);
     assert_eq!(m.attachments[0].name, att.name);
 }
+
+#[test]
+fn several_pictures_in_one_message_show_as_one_album() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    let mut m =
+        crate::app::slack::new_message(h.app.data.new_id(), h.app.data.me, String::new(), now_ts());
+    // five pictures of different shapes and a PDF
+    for (i, (w, hh)) in [(400, 300), (300, 400), (1200, 400), (500, 500), (640, 360)]
+        .into_iter()
+        .enumerate()
+    {
+        m.attachments.push(Attachment {
+            file: format!("no-such-file-{i}"),
+            name: format!("p{i}.png"),
+            kind: MediaKind::Image,
+            bytes: 10,
+            w,
+            h: hh,
+            secs: 0.0,
+            thumb: None,
+        });
+    }
+    m.attachments.push(Attachment {
+        file: "no-such-pdf".into(),
+        name: "notes.pdf".into(),
+        kind: MediaKind::File,
+        bytes: 10,
+        w: 0,
+        h: 0,
+        secs: 0.0,
+        thumb: None,
+    });
+    let mid = m.id;
+    h.app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .push(m);
+    h.settle();
+    let r: Vec<Rect> = (0..5)
+        .map(|i| h.rect(&format!("Picture p{i}.png")))
+        .collect();
+    // three on the first row, two on the second, whatever their shapes
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    assert!(near(r[0].top(), r[1].top()) && near(r[1].top(), r[2].top()));
+    assert!(near(r[3].top(), r[4].top()) && r[3].top() > r[0].bottom());
+    assert!(r.iter().all(|x| near(x.height(), r[0].height())), "{r:?}");
+    assert!(
+        near(r[0].width(), r[0].height()),
+        "squares on a row of three"
+    );
+    assert!(near(r[0].left(), r[3].left()) && near(r[2].right(), r[4].right()));
+    assert!(r[2].right() - r[0].left() <= 360.5, "{r:?}");
+    // the PDF under the album
+    assert!(h.rect("File notes.pdf").top() > r[4].bottom());
+    // a tile opens its own picture
+    h.click("Picture p3.png");
+    let v = h.app.viewer.as_ref().expect("opened large");
+    assert_eq!((v.msg, v.index), (mid, 3));
+}

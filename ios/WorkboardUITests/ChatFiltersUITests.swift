@@ -155,14 +155,18 @@ final class ChatFiltersUITests: WorkboardUITestCase {
         let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: save)
         wait(for: [enabled], timeout: 10)
         save.tap()
-        // the system asks once to add to Photos
+        // the system asks once to add to Photos (the first run on this
+        // simulator); the note shows for a few seconds after
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for label in ["Allow", "허용"] {
-            let allow = springboard.alerts.buttons[label]
-            if allow.waitForExistence(timeout: 2) { allow.tap(); break }
-        }
         let note = a.staticTexts["pictureNote"]
-        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        let end = Date().addingTimeInterval(15)
+        while !note.exists, Date() < end {
+            for label in ["Allow", "허용"] where springboard.alerts.buttons[label].exists {
+                springboard.alerts.buttons[label].tap()
+            }
+            _ = note.waitForExistence(timeout: 0.5)
+        }
+        XCTAssertTrue(note.exists, "a note says it's saved")
         XCTAssertTrue(["Saved to Photos", "사진 앱에 저장했습니다"].contains(note.label), note.label)
         a.buttons["Done"].tap()
         XCTAssertFalse(large.waitForExistence(timeout: 2), "closed")

@@ -750,6 +750,7 @@ impl App {
         let r1 = ui.add(
             egui::TextEdit::singleline(&mut d.title)
                 .id(title_id)
+                .interactive(can_edit)
                 .font(FontId::proportional(
                     if self.tier == super::shell::Tier::Compact {
                         24.0
@@ -786,7 +787,7 @@ impl App {
             self.doc_dirty = true;
         }
         if self.data.docs[idx].parent.is_none() {
-            self.doc_tags_row(ui, idx);
+            ui.add_enabled_ui(can_edit, |ui| self.doc_tags_row(ui, idx));
         }
         ui.add_space(10.0);
         if self.doc_preview {
@@ -2070,7 +2071,10 @@ impl App {
         };
         let t = self.t();
         ui.set_min_width(210.0);
-        if rename {
+        // shared with me to view or comment: only what doesn't change the
+        // doc (the server would put it back), and Delete on what I made
+        let can_edit = self.doc_level(id) >= crate::sync::Level::Edit;
+        if rename && can_edit {
             let mut title = d.title.clone();
             let r = ui.add(
                 field(&mut title)
@@ -2121,6 +2125,22 @@ impl App {
             self.open_doc_versions(id);
             close_any(ui);
         }
+        if can_edit {
+            self.doc_edit_items(ui, &d);
+        }
+        if self.may_delete_doc(id) {
+            ui.separator();
+            if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
+                self.trash_doc(id);
+                close_any(ui);
+            }
+        }
+    }
+
+    /// The doc menu's rows that change the doc.
+    fn doc_edit_items(&mut self, ui: &mut Ui, d: &Doc) {
+        let t = self.t();
+        let id = d.id;
         ui.separator();
         if menu_item(ui, &t, Icon::Copy, tr("Duplicate")).clicked() {
             if let Some(n) = self.duplicate_doc(id) {
@@ -2144,6 +2164,7 @@ impl App {
             spaces.extend(
                 self.open_spaces()
                     .iter()
+                    .filter(|s| self.space_level(s.id) >= crate::sync::Level::Edit)
                     .map(|s| (Some(s.id), s.name.clone())),
             );
             for (sid, name) in spaces {
@@ -2201,12 +2222,6 @@ impl App {
             self.toggle_archive(id);
             close_any(ui);
         }
-        // shared with me to view or comment: only what I made
-        if self.may_delete_doc(id) && menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked()
-        {
-            self.trash_doc(id);
-            close_any(ui);
-        }
     }
 
     /// A sub page's menu in the pages panel.
@@ -2222,6 +2237,22 @@ impl App {
             self.doc_open = Some(id);
             close_any(ui);
         }
+        // shared with me to view or comment: Open, and Delete on what I made
+        if self.doc_level(id) >= crate::sync::Level::Edit {
+            self.page_edit_items(ui, id);
+        }
+        if self.may_delete_doc(id) {
+            ui.separator();
+            if menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked() {
+                self.trash_doc(id);
+                close_any(ui);
+            }
+        }
+    }
+
+    /// The sub page menu's rows that change the doc.
+    fn page_edit_items(&mut self, ui: &mut Ui, id: u64) {
+        let t = self.t();
         if menu_item(ui, &t, Icon::Plus, tr("Add sub page")).clicked() {
             self.add_page(id);
             close_any(ui);
@@ -2275,13 +2306,6 @@ impl App {
                 }
             }
         });
-        ui.separator();
-        // shared with me to view or comment: only what I made
-        if self.may_delete_doc(id) && menu_item_danger(ui, &t, Icon::Trash, tr("Delete")).clicked()
-        {
-            self.trash_doc(id);
-            close_any(ui);
-        }
     }
 
     /// The doc's tags under its title: chips (click to remove) and "+ Tag".

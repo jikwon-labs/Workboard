@@ -1195,6 +1195,7 @@ fn a_space_shared_to_view_or_comment_reads_only() {
 
 /// In a space shared with me to view, a task or doc I made (from when I
 /// could edit there) I may still delete into my Trash; someone else's not.
+/// A doc there offers nothing else that would change it.
 #[test]
 fn a_view_only_space_still_lets_me_delete_what_i_made() {
     let mut h = Ui1::new();
@@ -1285,14 +1286,56 @@ fn a_view_only_space_still_lets_me_delete_what_i_made() {
         .unwrap()
         .owner = me + 1;
     h.settle();
-    assert!(!h.has("Delete"), "not mine: no Delete button");
+    // nothing that changes it either: header buttons, menu rows, the title
+    for name in ["Delete", "Archive", "Duplicate"] {
+        assert!(!h.has(name), "not mine: no {name} button");
+    }
+    let title = h
+        .app
+        .data
+        .docs
+        .iter()
+        .find(|d| d.id == their_doc)
+        .unwrap()
+        .title
+        .clone();
+    h.click("Doc title");
+    h.type_text("x");
+    assert_eq!(
+        h.app
+            .data
+            .docs
+            .iter()
+            .find(|d| d.id == their_doc)
+            .unwrap()
+            .title,
+        title,
+        "the title reads only"
+    );
     h.click("Doc options");
-    assert!(h.has("Archive") && !h.has("Delete"), "not mine: no Delete");
+    assert!(
+        h.has("Copy link") && h.has("Version history"),
+        "the menu is open"
+    );
+    for name in [
+        "Delete",
+        "Archive",
+        "Duplicate",
+        "Move to Space",
+        "Mark as Wiki",
+        "Mark as Meeting Note",
+    ] {
+        assert!(!h.has(name), "not mine: no {name} in the menu");
+    }
     h.key(egui::Key::Escape);
     h.app.doc_open = Some(my_doc);
     h.settle();
     h.click("Doc options");
     assert_eq!(h.count_named("Delete"), 2, "the header and the menu");
+    assert!(
+        !h.has("Archive"),
+        "mine, but still only viewable: Delete only"
+    );
     h.key(egui::Key::Escape);
     h.click("Delete");
     assert!(h.app.data.docs.iter().all(|d| d.id != my_doc));

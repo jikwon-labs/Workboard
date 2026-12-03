@@ -1059,6 +1059,9 @@ impl App {
                         ui.label(RichText::new(tr("Meeting Note")).small().color(t.text3));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // shared with me to view or comment: no buttons that
+                        // change the doc (the server would put it back)
+                        let can_edit = self.doc_level(id) >= crate::sync::Level::Edit;
                         let mr = icon_button(ui, &t, Icon::Dots, "", "Doc options", false)
                             .on_hover_text(tr("More"));
                         click_menu(&mr, |ui| self.doc_menu(ui, id, false));
@@ -1079,6 +1082,7 @@ impl App {
                             "Archive"
                         };
                         if !compact
+                            && can_edit
                             && ui
                                 .add(ghost(egui::Button::new(tr(arch))))
                                 .on_hover_text(tr("Move to Archived and save a Markdown copy"))
@@ -1114,7 +1118,8 @@ impl App {
                                 .x;
                             ui.available_width() >= w + 16.0 + after
                         };
-                        if room(ui, tr("Duplicate"), 110.0)
+                        if can_edit
+                            && room(ui, tr("Duplicate"), 110.0)
                             && ui
                                 .add(ghost(egui::Button::new(tr("Duplicate"))))
                                 .on_hover_text(tr("Copy this doc and its pages"))
@@ -1139,20 +1144,24 @@ impl App {
                         } else {
                             (Icon::Teams, "Shared")
                         };
-                        if icon_button_ex(
-                            ui,
-                            &t,
-                            kind,
-                            if shared_words { tr(label) } else { "" },
-                            label,
-                            false,
-                            0.0,
-                            t.text,
-                            t.text2,
-                        )
-                        .on_hover_text(tr("Who can see this Doc"))
-                        .clicked()
-                        {
+                        let clicked = ui
+                            .add_enabled_ui(can_edit, |ui| {
+                                icon_button_ex(
+                                    ui,
+                                    &t,
+                                    kind,
+                                    if shared_words { tr(label) } else { "" },
+                                    label,
+                                    false,
+                                    0.0,
+                                    t.text,
+                                    t.text2,
+                                )
+                                .on_hover_text(tr("Who can see this Doc"))
+                                .clicked()
+                            })
+                            .inner;
+                        if clicked {
                             d.private = !d.private;
                             self.dirty = true;
                         }

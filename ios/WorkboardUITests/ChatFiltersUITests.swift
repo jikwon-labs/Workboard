@@ -121,6 +121,53 @@ final class ChatFiltersUITests: WorkboardUITestCase {
         XCTAssertTrue(a.navigationBars["Thread"].waitForExistence(timeout: 5), "a reply's file goes to its thread")
     }
 
+    /// A picture opened large from Files: a swipe goes to the next one, a
+    /// zoomed one moves under the finger instead, and Save puts it in Photos.
+    func testPictureOpenedLargeSwipesAndSaves() {
+        let tag = "\(Int.random(in: 100000...999999))"
+        send("", channel: 303, file: "one-\(tag).png", picture: true)
+        send("", channel: 303, file: "two-\(tag).png", picture: true)
+        let a = launchFresh(["-wbOpen", "channel:303"], server: adminServer)
+        pick(a, "Files")
+        let tiles = ["one-\(tag).png", "two-\(tag).png"]
+        for n in tiles { XCTAssertTrue(a.buttons["Picture \(n)"].waitForExistence(timeout: 10)) }
+        // the grid's first tile, then the one after it
+        let names = tiles.sorted { a.buttons["Picture \($0)"].frame.minX < a.buttons["Picture \($1)"].frame.minX }
+        let first = a.buttons["Picture \(names[0])"]
+        // the tile opens once its picture is in
+        let large = a.descendants(matching: .any)["largePicture"].firstMatch
+        for _ in 0..<10 where !large.exists {
+            first.tap()
+            _ = large.waitForExistence(timeout: 1)
+        }
+        XCTAssertTrue(large.exists, "opened large")
+        XCTAssertTrue(a.staticTexts[names[0]].waitForExistence(timeout: 5), "its name at the top")
+        large.swipeLeft()
+        XCTAssertTrue(a.staticTexts[names[1]].waitForExistence(timeout: 5), "a swipe goes to the next picture")
+        // zoomed in, a swipe moves the picture and stays on it
+        large.pinch(withScale: 4, velocity: 2)
+        large.swipeRight()
+        XCTAssertTrue(a.staticTexts[names[1]].waitForExistence(timeout: 2))
+        XCTAssertFalse(a.staticTexts[names[0]].exists, "still the same picture")
+        large.doubleTap()
+        let save = a.buttons["savePicture"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: save)
+        wait(for: [enabled], timeout: 10)
+        save.tap()
+        // the system asks once to add to Photos
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for label in ["Allow", "허용"] {
+            let allow = springboard.alerts.buttons[label]
+            if allow.waitForExistence(timeout: 2) { allow.tap(); break }
+        }
+        let note = a.staticTexts["pictureNote"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10))
+        XCTAssertTrue(["Saved to Photos", "사진 앱에 저장했습니다"].contains(note.label), note.label)
+        a.buttons["Done"].tap()
+        XCTAssertFalse(large.waitForExistence(timeout: 2), "closed")
+    }
+
     /// has:file, has:link and from:name narrow the messages found, and
     /// only messages show while one is typed.
     func testSearchOperators() {

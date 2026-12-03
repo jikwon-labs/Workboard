@@ -83,7 +83,9 @@ extension FakeServer {
                     let picture = q("kind") == "Image"
                     let sound = q("kind") == "Audio"
                     let secs = 4.0
-                    let bytes = picture ? Self.tinyPNG : sound ? Self.silentWAV(secs: secs) : Data(name.utf8)
+                    // a picture's name after its end makes each one its own
+                    // file (picture readers stop at the end)
+                    let bytes = picture ? Self.tinyPNG + Data(name.utf8) : sound ? Self.silentWAV(secs: secs) : Data(name.utf8)
                     let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
                     files[sha] = (bytes, picture ? "image/png" : sound ? "audio/wav" : "application/octet-stream")
                     attachments.append(picture

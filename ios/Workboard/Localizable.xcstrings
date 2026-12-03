@@ -371,6 +371,16 @@
         }
       }
     },
+    "%lld of %lld": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld / %2$lld"
+          }
+        }
+      }
+    },
     "%lld of %lld tasks have dates": {
       "localizations": {
         "ko": {
@@ -2024,6 +2034,16 @@
         }
       }
     },
+    "Couldn't save: %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장하지 못했습니다: %@"
+          }
+        }
+      }
+    },
     "Create": {
       "localizations": {
         "ko": {
@@ -3540,6 +3560,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "종류"
+          }
+        }
+      }
+    },
+    "Large %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "큰 사진 %@"
           }
         }
       }
@@ -6334,6 +6364,16 @@
         }
       }
     },
+    "Save to Photos": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진 앱에 저장"
+          }
+        }
+      }
+    },
     "Saved": {
       "extractionState": "manual",
       "localizations": {
@@ -6352,6 +6392,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "저장한 메시지"
+          }
+        }
+      }
+    },
+    "Saved to Photos": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진 앱에 저장했습니다"
           }
         }
       }
@@ -8675,6 +8725,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Workboard"
+          }
+        }
+      }
+    },
+    "Workboard can't add to Photos. Allow it in Settings.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진 앱에 넣을 수 없습니다. 설정에서 허용해 주세요."
           }
         }
       }

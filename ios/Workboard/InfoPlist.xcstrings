@@ -78,6 +78,24 @@
           }
         }
       }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "comment" : "Privacy - Photo Library Additions Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Workboard saves pictures from your team's messages to Photos when you tap Save."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "저장을 누르면 Workboard 가 팀 메시지의 사진을 사진 앱에 넣습니다."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

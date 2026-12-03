@@ -1615,6 +1615,14 @@ pub(super) struct Viewer {
     pub(super) zoom: f32,
     /// how far the zoomed picture's middle is moved from the window's
     pub(super) pan: Vec2,
+    /// sideways scrolling so far in this gesture (not zoomed): far enough
+    /// goes to the picture before or after
+    swipe: f32,
+    /// this gesture already went to another picture (a trackpad keeps
+    /// sending scrolls after the fingers lift)
+    swiped: bool,
+    /// when the last scroll came (`InputState::time`)
+    scrolled_at: f64,
 }
 
 impl Viewer {
@@ -1628,6 +1636,38 @@ impl Viewer {
             unplayable: None,
             zoom: 1.0,
             pan: Vec2::ZERO,
+            swipe: 0.0,
+            swiped: false,
+            scrolled_at: f64::NEG_INFINITY,
+        }
+    }
+
+    /// One frame's scrolling over a picture that isn't zoomed: a sideways
+    /// swipe (two fingers on a trackpad, Shift+wheel) far enough goes to
+    /// the next picture (to the left) or the one before (to the right),
+    /// once per gesture. Gives the step, 0 for none.
+    fn swipe_step(&mut self, delta: Vec2, now: f64) -> i32 {
+        if delta == Vec2::ZERO {
+            return 0;
+        }
+        // a pause ends the gesture
+        if now - self.scrolled_at > SWIPE_PAUSE {
+            self.swipe = 0.0;
+            self.swiped = false;
+        }
+        self.scrolled_at = now;
+        if self.swiped || delta.x.abs() <= delta.y.abs() {
+            return 0;
+        }
+        self.swipe += delta.x;
+        if self.swipe.abs() < SWIPE_FAR {
+            return 0;
+        }
+        self.swiped = true;
+        if self.swipe < 0.0 {
+            1
+        } else {
+            -1
         }
     }
 
@@ -1657,6 +1697,12 @@ impl Viewer {
         }
     }
 }
+
+/// How far (points) a sideways scroll goes before the viewer moves on to
+/// the next picture.
+const SWIPE_FAR: f32 = 60.0;
+/// Seconds without scrolling that end a swipe.
+const SWIPE_PAUSE: f64 = 0.3;
 
 pub(super) const CHAT_BOX: &str = "chat_composer_text";
 /// Set (egui temp data) for the one frame the iPad's keyboard comes up.
@@ -2970,6 +3016,20 @@ impl App {
                         });
                     }
                 }
+                // not zoomed, a sideways scroll goes through the message's
+                // pictures and videos (zoomed, it moves the picture: above)
+                if v.zoom <= 1.0 && m.attachments.len() > 1 {
+                    let over = ui
+                        .input(|i| i.pointer.hover_pos())
+                        .is_some_and(|p| bg.contains(p));
+                    if over {
+                        let (d, now) = ui.input(|i| (i.smooth_scroll_delta, i.time));
+                        let s = v.swipe_step(d, now);
+                        if s != 0 {
+                            step = s;
+                        }
+                    }
+                }
                 let size = vec2(w, h) * v.zoom;
                 v.keep_in(size, mid, bg);
                 let pic = Rect::from_center_size(mid + v.pan, size);
@@ -3052,21 +3112,12 @@ impl App {
                             if b(ui, tr("Close")).on_hover_text("Esc").clicked() {
                                 close = true;
                             }
+                            // saved now when it's here, else once it has
+                            // come (the button doesn't wait for the download)
+                            if b(ui, tr("Save to Downloads")).clicked() {
+                                self.save_file(&a);
+                            }
                             if let Some(path) = &local {
-                                if b(ui, tr("Save to Downloads")).clicked() {
-                                    match save_copy(path, &a.name) {
-                                        Ok(dest) => self.toast(trf!(
-                                            "Saved {}",
-                                            dest.file_name()
-                                                .map(|n| n.to_string_lossy().to_string())
-                                                .unwrap_or_default()
-                                        )),
-                                        Err(e) => {
-                                            self.toast =
-                                                Some((trf!("Couldn't save: {}", e), now_ts()))
-                                        }
-                                    }
-                                }
                                 let reveal = crate::os::mac_or_pc(
                                     tr("Show in Finder"),
                                     tr("Show in File Explorer"),

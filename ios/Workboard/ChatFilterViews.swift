@@ -160,6 +160,8 @@ struct ConversationFilesView: View {
         // sounds go with the other files (they have nothing to show in a grid)
         let media = all.enumerated().filter { !$0.element.attachment.isFile && !$0.element.attachment.isAudio }
         let other = all.enumerated().filter { $0.element.attachment.isFile || $0.element.attachment.isAudio }
+        // opened large, a swipe goes through the conversation's pictures
+        let album = media.map(\.element.attachment).filter { !$0.isVideo }
         if all.isEmpty {
             EmptyNote(title: "No files in this conversation yet", systemImage: "paperclip")
                 .accessibilityIdentifier("noFilesNote")
@@ -184,7 +186,7 @@ struct ConversationFilesView: View {
                                         if f.attachment.isVideo {
                                             VideoTile(attachment: f.attachment, box: CGSize(width: side, height: side))
                                         } else {
-                                            PictureView(attachment: f.attachment, box: CGSize(width: side, height: side))
+                                            PictureView(attachment: f.attachment, box: CGSize(width: side, height: side), album: album)
                                         }
                                     }
                                     .contextMenu { showButton(f) }

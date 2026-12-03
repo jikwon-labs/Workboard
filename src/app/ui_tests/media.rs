@@ -281,6 +281,103 @@ fn a_picture_opened_large_zooms_in_and_moves() {
     assert!(h.app.viewer.is_none());
 }
 
+/// Opened large, a sideways scroll (two fingers on a trackpad) goes to the
+/// message's next picture or back, once per swipe; a zoomed picture moves
+/// under it instead. Save to Downloads is there for every picture.
+#[test]
+fn a_sideways_scroll_goes_through_the_pictures_opened_large() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    h.dropped = ["swipe-a.png", "swipe-b.png", "swipe-c.png"]
+        .into_iter()
+        .map(|n| egui::DroppedFile {
+            path: Some(test_picture(n, 600, 400)),
+            ..Default::default()
+        })
+        .collect();
+    h.frame(vec![]);
+    h.until("the pictures ready in the message box", |h| {
+        let (ready, files) = h.app.pending_ready(false);
+        ready && files.len() == 3
+    });
+    h.settle();
+    h.click("Message composer");
+    h.key(egui::Key::Enter);
+    let m = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(m.attachments.len(), 3);
+    h.until("the pictures decoded for the screen", |h| {
+        m.attachments.iter().all(|a| {
+            h.app
+                .files
+                .texture(&a.file, crate::app::files::THUMB)
+                .is_some()
+        })
+    });
+    h.click("Picture swipe-a.png");
+    let index = |h: &Ui1| h.app.viewer.as_ref().unwrap().index;
+    assert_eq!(index(&h), 0);
+    assert!(h.has("Save to Downloads"));
+    // a swipe to the left: a few scrolls, as a trackpad sends them
+    let swipe = |h: &mut Ui1, dx: f32| {
+        h.hover(pos2(720.0, 450.0));
+        for _ in 0..6 {
+            h.frame(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(dx, 0.0),
+                modifiers: Default::default(),
+            }]);
+        }
+        h.settle();
+        // the fingers lift; the next swipe is a new one
+        for _ in 0..8 {
+            h.frame(vec![]);
+        }
+    };
+    swipe(&mut h, -40.0);
+    assert_eq!(index(&h), 1, "the next picture, and only one on");
+    assert!(h.has("Large swipe-b.png"));
+    swipe(&mut h, -40.0);
+    assert_eq!(index(&h), 2);
+    swipe(&mut h, 40.0);
+    assert_eq!(index(&h), 1, "back to the one before");
+    // up and down doesn't change the picture
+    h.frame(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -200.0),
+        modifiers: Default::default(),
+    }]);
+    h.settle();
+    assert_eq!(index(&h), 1);
+    // zoomed in, the same swipe moves the picture and stays on it
+    h.click("Zoom in");
+    h.click("Zoom in");
+    let pan = h.app.viewer.as_ref().unwrap().pan;
+    swipe(&mut h, -40.0);
+    let v = h.app.viewer.as_ref().unwrap();
+    assert_eq!(v.index, 1, "still the same picture");
+    assert!(v.pan.x < pan.x, "moved to the left");
+    // saving it puts a copy in Downloads
+    let saved = std::env::temp_dir()
+        .join("workboard-test-downloads")
+        .join("swipe-b.png");
+    let _ = std::fs::remove_file(&saved);
+    h.click("Save to Downloads");
+    h.settle();
+    assert!(saved.exists(), "saved to Downloads");
+    let _ = std::fs::remove_file(&saved);
+}
+
 /// The large picture's name runs along the top after the macOS window
 /// buttons (they stay over the viewer at the window's top left), level
 /// with them, and a long one is cut short before the buttons on the right.

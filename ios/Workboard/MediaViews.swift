@@ -15,6 +15,7 @@ import AVFoundation
 import AVKit
 import CoreTransferable
 import ImageIO
+import Photos
 import PhotosUI
 import QuickLook
 import SwiftUI
@@ -49,12 +50,14 @@ struct AttachmentsView: View {
 private struct MediaTile: View {
     let attachment: AttachmentView
     var box: CGSize?
+    /// The message's pictures: opened large, a swipe goes through them.
+    var album: [AttachmentView] = []
 
     var body: some View {
         if attachment.isVideo {
             VideoTile(attachment: attachment, box: box)
         } else {
-            PictureView(attachment: attachment, box: box)
+            PictureView(attachment: attachment, box: box, album: album)
         }
     }
 }
@@ -67,6 +70,8 @@ private struct AlbumView: View {
     static let gap: CGFloat = 3
 
     var body: some View {
+        // opened large, the pictures (not the videos) go left and right
+        let album = pictures.filter { !$0.isVideo }
         let rows = albumRows(pictures.count)
         let side = { (n: Int) in (Self.width - Self.gap * CGFloat(n - 1)) / CGFloat(n) }
         let height = side(rows.max() ?? 1)
@@ -75,7 +80,7 @@ private struct AlbumView: View {
             ForEach(rows.indices, id: \.self) { r in
                 HStack(spacing: Self.gap) {
                     ForEach(pictures[starts[r] ..< starts[r] + rows[r]], id: \.file) { a in
-                        MediaTile(attachment: a, box: CGSize(width: side(rows[r]), height: height))
+                        MediaTile(attachment: a, box: CGSize(width: side(rows[r]), height: height), album: album)
                     }
                 }
             }
@@ -253,6 +258,9 @@ struct PictureView: View {
     /// The box it fills (a square in the conversation's files); its own
     /// shape when nil.
     var box: CGSize?
+    /// The pictures shown with it (its message's, or the conversation's
+    /// files): opened large, a swipe goes to the one before or after.
+    var album: [AttachmentView] = []
     @Environment(\.displayScale) private var displayScale
     @State private var file = FileLoad()
     /// Decoded at the size of the box; the full picture only opens large.
@@ -290,46 +298,262 @@ struct PictureView: View {
             }
         }
         .fullScreenCover(isPresented: $showLarge) {
-            if let image, let u = file.url { LargePicture(url: u, preview: image, name: attachment.name) }
+            LargePictures(pictures: pages(), start: attachment.file, preview: image)
+        }
+    }
+
+    /// The pages of the large view: one per file (the same picture sent
+    /// twice shows once), or this one alone.
+    func pages() -> [AttachmentView] {
+        var seen = Set<String>()
+        let unique = album.filter { seen.insert($0.file).inserted }
+        return seen.contains(attachment.file) ? unique : [attachment]
+    }
+}
+
+/// Pictures opened large, one at a time: a swipe goes to the one before or
+/// after, a pinch or a double tap zooms in and stays, and a zoomed picture
+/// is moved with a finger. Save puts it in Photos; Share sends the file.
+private struct LargePictures: View {
+    @Environment(\.dismiss) private var dismiss
+    let pictures: [AttachmentView]
+    let start: String
+    /// The small copy of the one tapped, shown until the full one is ready.
+    let preview: UIImage?
+    @State private var current: String = ""
+    /// Each picture's file under its own name, once downloaded.
+    @State private var files: [String: URL] = [:]
+    @State private var note: String?
+
+    var body: some View {
+        let shown = pictures.first { $0.file == current } ?? pictures[0]
+        let index = pictures.firstIndex { $0.file == shown.file } ?? 0
+        NavigationStack {
+            TabView(selection: $current) {
+                ForEach(pictures, id: \.file) { a in
+                    LargePicturePage(attachment: a, preview: a.file == start ? preview : nil) { files[a.file] = $0 }
+                        .tag(a.file)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .background(Color.black.ignoresSafeArea())
+            .overlay(alignment: .bottom) {
+                if let note {
+                    Text(verbatim: note)
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Color.white.opacity(0.2)))
+                        .padding(.bottom, 24)
+                        .accessibilityIdentifier("pictureNote")
+                }
+            }
+            .navigationTitle(Text(verbatim: shown.name))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if pictures.count > 1 {
+                    ToolbarItem(placement: .principal) {
+                        VStack(spacing: 0) {
+                            Text(verbatim: shown.name).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                            Text("\(index + 1) of \(pictures.count)").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    let file = files[shown.file]
+                    Button {
+                        if let file { Task { await save(file) } }
+                    } label: {
+                        Label("Save to Photos", systemImage: "square.and.arrow.down")
+                    }
+                    .disabled(file == nil)
+                    .accessibilityIdentifier("savePicture")
+                    if let file {
+                        ShareLink(item: file)
+                            .accessibilityIdentifier("sharePicture")
+                    }
+                }
+            }
+        }
+        .onAppear { if current.isEmpty { current = start } }
+        .onChange(of: current) { note = nil }
+    }
+
+    /// Puts the picture in Photos (asking once to add to them).
+    func save(_ url: URL) async {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            show(String(localized: "Workboard can't add to Photos. Allow it in Settings."))
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                _ = PHAssetCreationRequest.creationRequestForAssetFromImage(atFileURL: url)
+            }
+            show(String(localized: "Saved to Photos"))
+        } catch {
+            show(String(localized: "Couldn't save: \(error.localizedDescription)"))
+        }
+    }
+
+    func show(_ text: String) {
+        note = text
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            if note == text { note = nil }
         }
     }
 }
 
-private struct LargePicture: View {
-    @Environment(\.dismiss) private var dismiss
-    let url: URL
-    /// The small copy from the message, shown until the full one is ready.
-    let preview: UIImage
-    let name: String
+/// One picture in the large view: downloaded and decoded whole here.
+private struct LargePicturePage: View {
+    @Environment(SyncClient.self) private var client
+    let attachment: AttachmentView
+    let preview: UIImage?
+    /// Called with the file under its own name, for Save and Share.
+    let ready: (URL) -> Void
+    @State private var file = FileLoad()
     @State private var full: UIImage?
-    @State private var scale: CGFloat = 1
 
     var body: some View {
-        let image = full ?? preview
-        NavigationStack {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .scaleEffect(scale)
-                .gesture(MagnifyGesture().onChanged { scale = max(1, $0.magnification) }.onEnded { _ in withAnimation { scale = 1 } })
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black)
-                .navigationTitle(name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                    ToolbarItem(placement: .topBarLeading) {
-                        ShareLink(item: Image(uiImage: image), preview: SharePreview(name, image: Image(uiImage: image)))
-                    }
-                }
+        Group {
+            if let image = full ?? preview {
+                ZoomableImage(image: image)
+                    .accessibilityLabel("Large \(attachment.name)")
+                    .accessibilityIdentifier("largePicture")
+            } else if let e = file.error {
+                Text(verbatim: e).font(.footnote).foregroundStyle(.white.opacity(0.8)).padding()
+            } else {
+                ProgressView().tint(.white)
+            }
         }
-        .task {
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: attachment.file) {
+            await file.load(attachment, client: client)
+            guard let url = file.url else { return }
+            if let named = namedCopy(url, attachment) { ready(named) }
             // decoded here, not on the main thread when first drawn
             let path = url.path
             full = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                 let i = UIImage(contentsOfFile: path)
                 return i?.preparingForDisplay() ?? i
             }.value
+        }
+    }
+}
+
+/// The cached file (named by its hash) under the attachment's own name, so
+/// Share and Save show that name.
+private func namedCopy(_ url: URL, _ a: AttachmentView) -> URL? {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("open-\(a.file)", isDirectory: true)
+    let dest = dir.appendingPathComponent(FileAPI.safeName(a.name))
+    if FileManager.default.fileExists(atPath: dest.path) { return dest }
+    do {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: url, to: dest)
+        return dest
+    } catch {
+        return nil
+    }
+}
+
+/// A picture fitted to the screen that pinches and double-taps to zoom (and
+/// stays zoomed), and moves under a finger when zoomed. Not zoomed, a
+/// sideways swipe goes to the page around it.
+private struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> ZoomView {
+        let v = ZoomView()
+        v.set(image)
+        return v
+    }
+
+    func updateUIView(_ v: ZoomView, context: Context) {
+        if v.imageView.image !== image { v.set(image) }
+    }
+}
+
+final class ZoomView: UIScrollView, UIScrollViewDelegate {
+    let imageView = UIImageView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        delegate = self
+        minimumZoomScale = 1
+        maximumZoomScale = 5
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        decelerationRate = .fast
+        backgroundColor = .clear
+        imageView.contentMode = .scaleAspectFit
+        addSubview(imageView)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
+        tap.numberOfTapsRequired = 2
+        addGestureRecognizer(tap)
+        panGestureRecognizer.isEnabled = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(_ image: UIImage) {
+        imageView.image = image
+        zoomScale = 1
+        panGestureRecognizer.isEnabled = false
+        setNeedsLayout()
+    }
+
+    private var laidOut = CGSize.zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // fit the picture to the view again when the view's size changes
+        if bounds.size != laidOut, zoomScale == 1 {
+            laidOut = bounds.size
+            imageView.frame = CGRect(origin: .zero, size: fitted())
+            contentSize = imageView.frame.size
+        }
+        center()
+    }
+
+    private func fitted() -> CGSize {
+        guard let i = imageView.image, i.size.width > 0, i.size.height > 0, bounds.width > 0 else { return bounds.size }
+        let k = min(bounds.width / i.size.width, bounds.height / i.size.height)
+        return CGSize(width: i.size.width * k, height: i.size.height * k)
+    }
+
+    /// A picture smaller than the view sits in its middle.
+    private func center() {
+        let f = imageView.frame
+        contentInset = UIEdgeInsets(
+            top: max(0, (bounds.height - f.height) / 2),
+            left: max(0, (bounds.width - f.width) / 2),
+            bottom: 0,
+            right: 0
+        )
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        center()
+        // a finger moves the picture only when it's zoomed; fitted, the
+        // swipe goes to the pages around it
+        panGestureRecognizer.isEnabled = zoomScale > 1.01
+    }
+
+    @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
+        if zoomScale > 1 {
+            setZoomScale(1, animated: true)
+        } else {
+            let p = g.location(in: imageView)
+            let s: CGFloat = 2.5
+            let size = CGSize(width: bounds.width / s, height: bounds.height / s)
+            zoom(to: CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height), animated: true)
         }
     }
 }

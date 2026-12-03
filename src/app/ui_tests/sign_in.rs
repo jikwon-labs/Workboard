@@ -509,7 +509,7 @@ fn the_ipad_keyboard_leaves_the_message_box_in_view() {
 }
 
 /// What egui-winit sends for one finger (the first, which is also the mouse).
-fn finger(phase: egui::TouchPhase, p: egui::Pos2) -> Vec<egui::Event> {
+pub(super) fn finger(phase: egui::TouchPhase, p: egui::Pos2) -> Vec<egui::Event> {
     let mut v = vec![egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(1),

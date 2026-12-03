@@ -378,6 +378,87 @@ fn a_sideways_scroll_goes_through_the_pictures_opened_large() {
     let _ = std::fs::remove_file(&saved);
 }
 
+/// On an iPad a finger does the same: a sideways swipe over a picture
+/// opened large goes to the next one (once, however long it keeps going
+/// after the finger lifts), and over a zoomed one moves it instead.
+#[test]
+fn a_finger_swipes_through_the_pictures_opened_large_on_an_ipad() {
+    use super::sign_in::finger;
+    use egui::TouchPhase::*;
+    let mut h = Ui1::new();
+    h.app.touch.enabled = true;
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    h.dropped = ["finger-a.png", "finger-b.png", "finger-c.png"]
+        .into_iter()
+        .map(|n| egui::DroppedFile {
+            path: Some(test_picture(n, 600, 400)),
+            ..Default::default()
+        })
+        .collect();
+    h.frame(vec![]);
+    h.until("the pictures ready in the message box", |h| {
+        let (ready, files) = h.app.pending_ready(false);
+        ready && files.len() == 3
+    });
+    h.settle();
+    h.click("Message composer");
+    h.key(egui::Key::Enter);
+    let m = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .clone();
+    h.until("the pictures decoded for the screen", |h| {
+        m.attachments.iter().all(|a| {
+            h.app
+                .files
+                .texture(&a.file, crate::app::files::THUMB)
+                .is_some()
+        })
+    });
+    let tile = h.rect("Picture finger-a.png").center();
+    h.frame(finger(Start, tile));
+    h.frame(finger(End, tile));
+    h.settle();
+    assert_eq!(
+        h.app.viewer.as_ref().map(|v| v.index),
+        Some(0),
+        "a tap opens it"
+    );
+    let index = |h: &Ui1| h.app.viewer.as_ref().unwrap().index;
+    // a quick swipe to the left, and the list's fling after it
+    let swipe = |h: &mut Ui1, dx: f32| {
+        let start = pos2(720.0, 450.0);
+        h.frame(finger(Start, start));
+        for i in 1..=8 {
+            h.frame(finger(Move, start + vec2(dx * i as f32, 0.0)));
+        }
+        h.frame(finger(End, start + vec2(dx * 8.0, 0.0)));
+        for _ in 0..90 {
+            h.frame(vec![]);
+        }
+    };
+    swipe(&mut h, -30.0);
+    assert_eq!(index(&h), 1, "the next picture, and only one on");
+    swipe(&mut h, 30.0);
+    assert_eq!(index(&h), 0, "back");
+    // zoomed in, a finger moves the picture
+    h.click("Zoom in");
+    h.click("Zoom in");
+    let pan = h.app.viewer.as_ref().unwrap().pan;
+    swipe(&mut h, -15.0);
+    let v = h.app.viewer.as_ref().unwrap();
+    assert_eq!(v.index, 0, "still the same picture");
+    assert!(v.pan.x < pan.x, "moved to the left");
+}
+
 /// The large picture's name runs along the top after the macOS window
 /// buttons (they stay over the viewer at the window's top left), level
 /// with them, and a long one is cut short before the buttons on the right.

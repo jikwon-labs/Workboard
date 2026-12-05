@@ -746,6 +746,10 @@ pub struct App {
     ime: ime::ImeFix,
     /// iPad: a finger scrolls, taps and drags like an iPad app (touch.rs)
     touch: touch::TouchScroll,
+    /// A redraw the input hook wants (files.rs `fix_input`), asked for in
+    /// the frame: eframe drops one asked for before the frame starts, as
+    /// stale, so a held finger never turned into a drag or a menu on its own.
+    wake_in: Option<std::time::Duration>,
     new_channel: Option<String>,
     /// Tasks ticked for bulk editing.
     selected: HashSet<u64>,
@@ -1415,6 +1419,7 @@ impl App {
             keyboard_cover: 0.0,
             ime: Default::default(),
             touch: touch::TouchScroll::new(),
+            wake_in: None,
             new_channel: None,
             selected: HashSet::new(),
             menu_was_open: false,
@@ -5810,6 +5815,9 @@ impl App {
 
     /// One frame of the whole interface (everything except the native window buttons).
     pub(crate) fn ui_frame(&mut self, ctx: &egui::Context) {
+        if let Some(d) = self.wake_in.take() {
+            ctx.request_repaint_after(d);
+        }
         self.kept.start_pass(ctx.cumulative_pass_nr());
         self.ui_frame_inner(ctx);
         self.kept.end_pass();

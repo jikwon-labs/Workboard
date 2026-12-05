@@ -26,6 +26,7 @@ pub const T: &[(&str, &str)] = &[
     ("Show in File Explorer", "파일 탐색기에서 보기"),
     ("Loading the video {}%", "동영상 불러오는 중 {}%"),
     ("This video can't be played on this Mac.", "이 Mac에서는 이 동영상을 재생할 수 없습니다."),
+    ("This video can't be played on this iPad.", "이 iPad에서는 이 동영상을 재생할 수 없습니다."),
     ("This video can't be played on this PC.", "이 PC에서는 이 동영상을 재생할 수 없습니다."),
     ("Loading the video...", "동영상 불러오는 중..."),
     // errors made on the files / media threads, translated where they are shown
@@ -217,6 +218,7 @@ pub const T: &[(&str, &str)] = &[
     ("Start call", "통화 시작"),
     // updater
     ("Workboard {} can only update itself when it runs as the installed app.", "Workboard {}은(는) 설치된 앱으로 실행할 때만 업데이트할 수 있습니다."),
+    ("Workboard Desk {} gets its updates from TestFlight: open the TestFlight app to install a new version.", "Workboard Desk {}은(는) TestFlight로 업데이트합니다. TestFlight 앱을 열어 새 버전을 설치하세요."),
     ("Workboard {} gets its updates from your team's server. Connect to it in Settings > Work together, then try again.", "Workboard {}은(는) 팀 서버에서 업데이트를 받습니다. 설정 > 함께 작업하기에서 서버에 연결한 뒤 다시 시도하세요."),
     ("Workboard {} can't update itself on this system. Get the new version from whoever set up your team's server.", "Workboard {}은(는) 이 시스템에서 스스로 업데이트할 수 없습니다. 팀 서버를 설정한 사람에게 새 버전을 받으세요."),
     // updater: Windows

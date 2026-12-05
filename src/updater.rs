@@ -57,6 +57,7 @@ pub enum Unavailable {
 impl Unavailable {
     pub fn explain(&self) -> String {
         match self {
+            Unavailable::NotInstalled if cfg!(target_os = "ios") => crate::trf!("Workboard Desk {} gets its updates from TestFlight: open the TestFlight app to install a new version.", env!("CARGO_PKG_VERSION")),
             Unavailable::NotInstalled if cfg!(target_os = "macos") => crate::trf!("Workboard {} can only update itself when it runs as the installed app.", env!("CARGO_PKG_VERSION")),
             // Linux and other systems: neither Sparkle nor the Windows updater
             Unavailable::NotInstalled => crate::trf!("Workboard {} can't update itself on this system. Get the new version from whoever set up your team's server.", env!("CARGO_PKG_VERSION")),

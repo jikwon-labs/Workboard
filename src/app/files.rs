@@ -2103,14 +2103,14 @@ impl App {
         // an iPad's hardware keyboard: shortcuts, arrows, Escape, Return
         crate::os::take_keys(raw);
         if let Some(wait) = self.touch.fix(raw) {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            self.wake_after(std::time::Duration::from_secs_f64(wait));
         }
         // every text box: a syllable left open in one isn't typed into the next
         if self.ime.ends_syllable(ctx.memory(|m| m.focused()), raw) {
             crate::os::end_composition();
         }
         if self.ime.fix(raw) {
-            ctx.request_repaint();
+            self.wake_after(std::time::Duration::ZERO);
         }
         if !self.ime.woken && raw.focused {
             self.ime.woken = crate::os::wake_input_method();
@@ -2129,6 +2129,12 @@ impl App {
         self.make_room_for_keyboard(ctx, raw);
     }
 
+    /// A redraw wanted from the input hook, asked for in the frame (see
+    /// App::wake_in).
+    fn wake_after(&mut self, d: std::time::Duration) {
+        self.wake_in = Some(self.wake_in.map_or(d, |w| w.min(d)));
+    }
+
     /// iPad: the on-screen keyboard covers the bottom of the window, so egui
     /// lays everything out in the part above it (a dialog's buttons, the
     /// message box). The frame it comes up, a sign-in page's main button
@@ -2136,6 +2142,9 @@ impl App {
     fn make_room_for_keyboard(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         let native = raw.viewport().native_pixels_per_point.unwrap_or(1.0);
         let cover = crate::os::keyboard_cover(ctx, native);
+        if let Some(d) = crate::os::keyboard_wake_in() {
+            self.wake_after(d);
+        }
         let rose = cover > 0.0 && self.keyboard_cover <= 0.0;
         self.keyboard_cover = cover;
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEYBOARD_ROSE), rose));
@@ -3121,9 +3130,10 @@ impl App {
                                 self.save_file(&a);
                             }
                             if let Some(path) = &local {
-                                let reveal = crate::os::mac_or_pc(
+                                let reveal = crate::os::mac_pc_or_ipad(
                                     tr("Show in Finder"),
                                     tr("Show in File Explorer"),
+                                    tr("Share"),
                                 );
                                 if b(ui, reveal).clicked() {
                                     crate::os::reveal_path(path);
@@ -3338,9 +3348,10 @@ impl App {
                             _ if local.is_some()
                                 || v.unplayable.as_deref() == Some(a.file.as_str()) =>
                             {
-                                crate::os::mac_or_pc(
+                                crate::os::mac_pc_or_ipad(
                                     tr("This video can't be played on this Mac."),
                                     tr("This video can't be played on this PC."),
+                                    tr("This video can't be played on this iPad."),
                                 )
                                 .into()
                             }

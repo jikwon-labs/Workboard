@@ -24,6 +24,9 @@ pub(super) struct Ui1 {
     pub(super) hovering: Vec<egui::HoveredFile>,
     /// the mouse cursor the last frame asked for
     pub(super) cursor: egui::CursorIcon,
+    /// How soon the last frame asked for the next one (eframe waits
+    /// this long without input).
+    pub(super) repaint_delay: std::time::Duration,
     /// whether the window is in front (false: another app is)
     pub(super) focused: bool,
     /// what the frames since the last `close_window` asked of the main
@@ -90,6 +93,7 @@ impl Ui1 {
             dropped: vec![],
             hovering: vec![],
             cursor: egui::CursorIcon::Default,
+            repaint_delay: std::time::Duration::MAX,
             focused: true,
             commands: vec![],
             copied: None,
@@ -156,6 +160,7 @@ impl Ui1 {
             }
         }
         if let Some(v) = out.viewport_output.get(&egui::ViewportId::ROOT) {
+            self.repaint_delay = v.repaint_delay;
             self.commands.extend(v.commands.iter().cloned());
         }
         if let Some(update) = out.platform_output.accesskit_update {

@@ -316,6 +316,16 @@ pub fn mac_or_pc<T>(mac: T, pc: T) -> T {
     }
 }
 
+/// As `mac_or_pc`, with the iPad's own text ("this iPad", "Share" where
+/// the Mac shows a file in Finder).
+pub fn mac_pc_or_ipad<T>(mac: T, pc: T, ipad: T) -> T {
+    if cfg!(target_os = "ios") {
+        ipad
+    } else {
+        mac_or_pc(mac, pc)
+    }
+}
+
 /// Whether voice messages can be recorded here (the microphone button in
 /// the message box): macOS records with AVFoundation (src/media.rs).
 /// Windows has no recorder yet, so the button isn't shown there.
@@ -332,6 +342,8 @@ pub fn plays_audio() -> bool {
 /// Whether the system keeps the app's secrets: the macOS Keychain. Elsewhere
 /// the app keeps them in a file of its own (see together/tokens.rs).
 #[cfg_attr(test, allow(dead_code))]
+// (not on iPad: the app's own file there is already out of other apps'
+// reach, and moving tokens would sign out everyone signed in on an iPad)
 pub const SECRET_STORE: bool = cfg!(target_os = "macos");
 
 /// A secret the system keeps for the app (on macOS a Keychain generic
@@ -429,9 +441,21 @@ pub fn system_language() -> String {
     String::new()
 }
 
-/// Open a file or web address with whatever the system uses for it.
+/// Open a file or web address with whatever the system uses for it. On
+/// iPad, where an app can't start another, a web address goes to iOS
+/// (Safari, Mail...) and a file opens in the system's preview, whose Share
+/// button hands it to another app.
 pub fn open_path(p: impl AsRef<std::ffi::OsStr>) {
     let p = p.as_ref();
+    #[cfg(target_os = "ios")]
+    {
+        let s = p.to_string_lossy();
+        if is_address(&s) {
+            ios::open_url(&s);
+        } else {
+            ios::preview_file(Path::new(p));
+        }
+    }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(p).spawn();
     #[cfg(windows)]
@@ -442,8 +466,22 @@ pub fn open_path(p: impl AsRef<std::ffi::OsStr>) {
             .arg(p)
             .spawn();
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+}
+
+/// Whether `s` is an address (https://..., mailto:...) rather than a file.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+fn is_address(s: &str) -> bool {
+    let Some((scheme, _)) = s.split_once(':') else {
+        return false;
+    };
+    // a Windows drive ("C:\...") isn't one
+    scheme.len() > 1
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        && !s.starts_with('/')
 }
 
 /// Open the system's notification settings, where Workboard's banners are
@@ -461,8 +499,11 @@ pub fn open_notification_settings() {
 }
 
 /// Show a file selected in Finder (macOS) or File Explorer (Windows); on
-/// other systems open its folder.
+/// iPad, which has no such thing for an app's files, offer it to share
+/// (save to Files, AirDrop, another app); on other systems open its folder.
 pub fn reveal_path(p: &Path) {
+    #[cfg(target_os = "ios")]
+    ios::share_file(p);
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg("-R").arg(p).spawn();
     #[cfg(windows)]
@@ -471,7 +512,7 @@ pub fn reveal_path(p: &Path) {
         arg.push(p);
         let _ = std::process::Command::new("explorer").arg(arg).spawn();
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     if let Some(dir) = p.parent() {
         open_path(dir);
     }
@@ -757,20 +798,21 @@ pub fn route_quit_menu(_ctx: &egui::Context) {}
 /// A color picture of one emoji (`text` is one emoji, perhaps several
 /// characters), about `px` pixels tall, cut to what it covers. Drawn by the
 /// system's emoji font, so it looks like emoji elsewhere on the computer.
-/// `None` where the system gives no color emoji (only macOS does for now).
+/// `None` where the system gives no color emoji (macOS and iPad do, with
+/// the same CoreText code).
 pub fn render_emoji(text: &str, px: u32) -> Option<egui::ColorImage> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         mac_emoji::render(text, px)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     {
         let _ = (text, px);
         None
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod mac_emoji {
     use std::ffi::c_void;
 
@@ -952,6 +994,15 @@ pub fn keyboard_cover(ctx: &egui::Context, native_ppp: f32) -> f32 {
 #[cfg(test)]
 thread_local! {
     static FAKE_KEYBOARD: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// iPad: how soon the input hook needs another frame for the keyboard
+/// (it comes back a moment after the iPad turns). None elsewhere.
+pub fn keyboard_wake_in() -> Option<std::time::Duration> {
+    #[cfg(target_os = "ios")]
+    return ios::wake_in();
+    #[cfg(not(target_os = "ios"))]
+    None
 }
 
 /// Tests: an iPad keyboard covering this many points (0: none).
@@ -1472,6 +1523,138 @@ mod ios {
         }
     }
 
+    /// A web or mail address, opened by iOS (Safari, Mail...).
+    pub fn open_url(s: &str) {
+        // SAFETY: NSURL and UIApplication on the main thread
+        unsafe {
+            let url: *mut Object = msg_send![class!(NSURL), URLWithString: ns_string_of(s)];
+            if url.is_null() {
+                return;
+            }
+            let app: *mut Object = msg_send![class!(UIApplication), sharedApplication];
+            let options: *mut Object = msg_send![class!(NSDictionary), dictionary];
+            let _: () = msg_send![app, openURL: url options: options completionHandler: null_mut::<Object>()];
+        }
+    }
+
+    unsafe fn file_url(p: &std::path::Path) -> *mut Object {
+        msg_send![class!(NSURL), fileURLWithPath: ns_string_of(&p.to_string_lossy())]
+    }
+
+    /// The view controller showing now: the window's root, or what it shows
+    /// over itself.
+    unsafe fn top_controller() -> *mut Object {
+        let window = WINDOW.load(Ordering::SeqCst);
+        if window.is_null() {
+            return null_mut();
+        }
+        let mut vc: *mut Object = msg_send![window, rootViewController];
+        loop {
+            if vc.is_null() {
+                return vc;
+            }
+            let next: *mut Object = msg_send![vc, presentedViewController];
+            if next.is_null() {
+                return vc;
+            }
+            vc = next;
+        }
+    }
+
+    /// On iPad a share sheet is a popover and needs a place to point at
+    /// (without one UIKit stops the app): the middle of the screen.
+    unsafe fn anchor(vc: *mut Object, over: *mut Object) {
+        let pop: *mut Object = msg_send![vc, popoverPresentationController];
+        if pop.is_null() {
+            return;
+        }
+        let view: *mut Object = msg_send![over, view];
+        let b: CGRect = msg_send![view, bounds];
+        let at = CGRect {
+            x: b.x + b.w / 2.0,
+            y: b.y + b.h / 2.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        let _: () = msg_send![pop, setSourceView: view];
+        let _: () = msg_send![pop, setSourceRect: at];
+        // no arrow: it isn't pointing at the button that opened it
+        let _: () = msg_send![pop, setPermittedArrowDirections: 0usize];
+    }
+
+    /// The share sheet for a file: save it to Files, AirDrop, another app.
+    pub fn share_file(p: &std::path::Path) {
+        // SAFETY: UIKit on the main thread (called from the app's frame)
+        unsafe {
+            let top = top_controller();
+            if top.is_null() {
+                return;
+            }
+            let items: *mut Object = msg_send![class!(NSArray), arrayWithObject: file_url(p)];
+            let alloc: *mut Object = msg_send![class!(UIActivityViewController), alloc];
+            let vc: *mut Object = msg_send![alloc, initWithActivityItems: items applicationActivities: null_mut::<Object>()];
+            anchor(vc, top);
+            let _: () = msg_send![top, presentViewController: vc animated: true completion: null_mut::<Object>()];
+            let _: () = msg_send![vc, release];
+        }
+    }
+
+    #[link(name = "QuickLook", kind = "framework")]
+    extern "C" {}
+
+    /// The file a preview shows (QLPreviewController asks its data source).
+    static PREVIEW_URL: AtomicPtr<Object> = AtomicPtr::new(null_mut());
+
+    /// A file in the system's preview (pictures, video, PDF, Office
+    /// files...), which has its own Share button.
+    pub fn preview_file(p: &std::path::Path) {
+        static SOURCE: AtomicPtr<Object> = AtomicPtr::new(null_mut());
+        // SAFETY: UIKit on the main thread; the data source class is
+        // declared once and its one object lives for the app's life
+        unsafe {
+            let top = top_controller();
+            if top.is_null() {
+                return;
+            }
+            let url: *mut Object = file_url(p);
+            let _: *mut Object = msg_send![url, retain];
+            let old = PREVIEW_URL.swap(url, Ordering::SeqCst);
+            if !old.is_null() {
+                let _: () = msg_send![old, release];
+            }
+            if SOURCE.load(Ordering::SeqCst).is_null() {
+                let Some(mut decl) = ClassDecl::new("WBPreviewSource", class!(NSObject)) else {
+                    return;
+                };
+                extern "C" fn count(_: &Object, _: Sel, _c: *mut Object) -> isize {
+                    1
+                }
+                extern "C" fn item(_: &Object, _: Sel, _c: *mut Object, _i: isize) -> *mut Object {
+                    PREVIEW_URL.load(Ordering::SeqCst)
+                }
+                decl.add_method(
+                    sel!(numberOfPreviewItemsInPreviewController:),
+                    count as extern "C" fn(&Object, Sel, *mut Object) -> isize,
+                );
+                decl.add_method(
+                    sel!(previewController:previewItemAtIndex:),
+                    item as extern "C" fn(&Object, Sel, *mut Object, isize) -> *mut Object,
+                );
+                if let Some(p) = Protocol::get("QLPreviewControllerDataSource") {
+                    decl.add_protocol(p);
+                }
+                let cls = decl.register();
+                let obj: *mut Object = msg_send![cls, new];
+                SOURCE.store(obj, Ordering::SeqCst);
+            }
+            let alloc: *mut Object = msg_send![class!(QLPreviewController), alloc];
+            let vc: *mut Object = msg_send![alloc, init];
+            let _: () = msg_send![vc, setDataSource: SOURCE.load(Ordering::SeqCst)];
+            let _: () = msg_send![top, presentViewController: vc animated: true completion: null_mut::<Object>()];
+            let _: () = msg_send![vc, release];
+        }
+    }
+
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct CGRect {
@@ -1529,11 +1712,17 @@ mod ios {
                 let _: bool = msg_send![view, resignFirstResponder];
                 let wait = std::time::Duration::from_millis(500);
                 *at = Some(std::time::Instant::now() + wait);
-                if let Some(ctx) = CTX.get() {
-                    ctx.request_repaint_after(wait);
-                }
             }
         }
+    }
+
+    /// How soon a frame is needed for the keyboard to come back after a
+    /// turn (`follow_rotation`).
+    pub fn wake_in() -> Option<std::time::Duration> {
+        REFOCUS_AT
+            .lock()
+            .unwrap()
+            .map(|t| t.saturating_duration_since(std::time::Instant::now()))
     }
 
     pub fn keyboard_cover(ctx: &egui::Context) -> f32 {
@@ -1617,6 +1806,15 @@ mod tests {
     }
 
     #[test]
+    fn addresses_are_told_from_files() {
+        assert!(is_address("https://example.com/a"));
+        assert!(is_address("mailto:a@b.c"));
+        assert!(!is_address("/Users/me/a:b.png"));
+        assert!(!is_address("C:\\Users\\a.png"));
+        assert!(!is_address("plain.png"));
+    }
+
+    #[test]
     fn an_ipad_keyboards_keys_are_eguis() {
         assert_eq!(hid_key(0x04), Some(egui::Key::A));
         assert_eq!(hid_key(0x1D), Some(egui::Key::Z));
@@ -1681,7 +1879,18 @@ pub fn reduce_motion() -> bool {
     }
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+/// iPad: the same setting (Accessibility > Motion).
+#[cfg(all(target_os = "ios", not(test)))]
+pub fn reduce_motion() -> bool {
+    #[link(name = "UIKit", kind = "framework")]
+    extern "C" {
+        fn UIAccessibilityIsReduceMotionEnabled() -> bool;
+    }
+    // SAFETY: a plain UIKit function with no arguments
+    unsafe { UIAccessibilityIsReduceMotionEnabled() }
+}
+
+#[cfg(any(not(any(target_os = "macos", target_os = "ios")), test))]
 pub fn reduce_motion() -> bool {
     false
 }

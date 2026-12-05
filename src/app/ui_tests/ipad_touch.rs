@@ -136,3 +136,29 @@ fn an_ipad_keyboard_works_as_the_macs() {
         .clone();
     assert_eq!(last, "typed, then pasted", "Return sent the message");
 }
+
+/// A finger held still sends nothing more, so the frame itself must ask
+/// for the next one in time to turn the hold into a drag or a menu.
+/// (Asked for before the frame, eframe dropped it as stale and a held
+/// finger waited for the next event.)
+#[test]
+fn a_held_finger_wakes_the_app_on_its_own() {
+    let mut h = ipad();
+    h.settle();
+    h.frame(finger(Start, pos2(600.0, 400.0)));
+    assert!(
+        h.repaint_delay <= std::time::Duration::from_millis(400),
+        "next frame in {:?}",
+        h.repaint_delay
+    );
+    for _ in 0..8 {
+        h.frame(vec![]);
+    }
+    // now waiting for the menu
+    assert!(
+        h.repaint_delay <= std::time::Duration::from_millis(200),
+        "next frame in {:?}",
+        h.repaint_delay
+    );
+    h.frame(finger(End, pos2(600.0, 400.0)));
+}

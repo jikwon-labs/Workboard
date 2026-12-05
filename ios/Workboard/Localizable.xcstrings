@@ -512,6 +512,17 @@
         }
       }
     },
+    "%lld shapes, %lld lines": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도형 %lld개, 선 %lld개"
+          }
+        }
+      }
+    },
     "%lld strokes · %lld notes": {
       "localizations": {
         "ko": {
@@ -2080,6 +2091,17 @@
         }
       }
     },
+    "Circle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "원"
+          }
+        }
+      }
+    },
     "Clear": {
       "localizations": {
         "ko": {
@@ -2228,6 +2250,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "컴퓨터에 뜬 코드"
+          }
+        }
+      }
+    },
+    "Color": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "색"
           }
         }
       }
@@ -2687,6 +2720,17 @@
         }
       }
     },
+    "Database table": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DB 테이블"
+          }
+        }
+      }
+    },
     "Date": {
       "localizations": {
         "ko": {
@@ -2924,6 +2968,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "자세한 내용"
+          }
+        }
+      }
+    },
+    "Diamond": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마름모"
           }
         }
       }
@@ -3532,6 +3587,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "파일"
+          }
+        }
+      }
+    },
+    "Fill": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "채우기"
           }
         }
       }
@@ -4531,6 +4597,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "밝게"
+          }
+        }
+      }
+    },
+    "Line": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선"
           }
         }
       }
@@ -7250,6 +7327,17 @@
         }
       }
     },
+    "Rectangle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사각형"
+          }
+        }
+      }
+    },
     "Relationships": {
       "localizations": {
         "ko": {
@@ -7689,6 +7777,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "회전"
+          }
+        }
+      }
+    },
+    "Rounded rectangle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "둥근 사각형"
           }
         }
       }
@@ -8247,6 +8346,17 @@
         }
       }
     },
+    "Shape": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "도형"
+          }
+        }
+      }
+    },
     "Share": {
       "localizations": {
         "ko": {
@@ -8546,6 +8656,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "간단한 대시보드"
+          }
+        }
+      }
+    },
+    "The first line is the table's name; each line after it is a column, like \"team_id bigint FK -> teams.id\".": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "첫 줄은 테이블 이름, 그 아래 한 줄마다 컬럼 하나입니다. 예: \"team_id bigint FK -> teams.id\""
+          }
+        }
+      }
+    },
+    "Whiteboard canvas": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화이트보드 캔버스"
+          }
+        }
+      }
+    },
+    "Words on the line": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선 위에 쓸 글자"
           }
         }
       }

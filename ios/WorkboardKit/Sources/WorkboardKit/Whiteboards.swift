@@ -45,9 +45,11 @@ public struct WhiteboardView: Identifiable, Hashable, Sendable {
     public let strokes: [StrokeView]
     public let notes: [StickyView]
     public let owner: UInt64
-    /// How many boxes, diamonds, circles and labels the Mac app put on it
-    /// (WbShape; not drawn here, kept as they are by every edit here).
-    public let shapeCount: Int
+    /// Boxes, diamonds, circles, labels and tables, and the lines between
+    /// them (WhiteboardShapes.swift).
+    public let shapes: [BoardShape]
+    public let lines: [BoardLine]
+    public var shapeCount: Int { shapes.count }
 
     /// WB_COLORS in src/app/more.rs.
     public static let colors: [[Int]] = [[32, 32, 32], [0xd3, 0x3d, 0x44], [8, 128, 234], [41, 151, 100], [0xf8, 0xae, 0x00], [0x5f, 0x55, 0xee]]
@@ -60,7 +62,7 @@ public struct WhiteboardView: Identifiable, Hashable, Sendable {
         strokes = (j["strokes"]?.array ?? []).map(StrokeView.init)
         notes = (j["notes"]?.array ?? []).map(StickyView.init)
         owner = j["owner"]?.uint ?? 0
-        shapeCount = j["shapes"]?.array?.count ?? 0
+        (shapes, lines) = Self.shapesAndLines(j)
     }
 }
 

@@ -172,6 +172,50 @@ final class MoreAppsUITests: WorkboardUITestCase {
         XCTAssertTrue(board.label.contains("1 strokes") && board.label.contains("1 notes"), board.label)
     }
 
+    /// The Mac app's shapes and lines: a shape put down and named, a line
+    /// dragged from it to a second one, the first moved, then deleted with
+    /// its line.
+    func testShapesAndLinesOnAWhiteboard() {
+        let a = launch("whiteboards")
+        let new = a.buttons["newBoardButton"]
+        waitEnabled(new)
+        let rows = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'board-'"))
+        let before = rows.count
+        new.tap()
+        wait(for: [expectation(for: NSPredicate(format: "count == %d", before + 1), evaluatedWith: rows)], timeout: 5)
+        rows.element(boundBy: before).tap()
+        let canvas = a.otherElements["boardCanvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        let at = { (x: Double, y: Double) in canvas.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+        // a diamond, named in the sheet that opens
+        a.segmentedControls["boardTool"].buttons["Shape"].tap()
+        a.segmentedControls["boardShapeKind"].buttons["Diamond"].tap()
+        at(0.3, 0.3).tap()
+        let text = a.textViews["shapeText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        text.tap()
+        text.typeText("Valid?")
+        a.buttons["shapeSave"].tap()
+        // a box below it, then a line from the diamond to the box
+        a.segmentedControls["boardTool"].buttons["Shape"].tap()
+        a.segmentedControls["boardShapeKind"].buttons["Rectangle"].tap()
+        at(0.3, 0.7).tap()
+        XCTAssertTrue(a.buttons["shapeSave"].waitForExistence(timeout: 5))
+        a.buttons["shapeSave"].tap()
+        a.segmentedControls["boardTool"].buttons["Line"].tap()
+        at(0.3, 0.3).press(forDuration: 0.1, thenDragTo: at(0.3, 0.7))
+        XCTAssertEqual(canvas.value as? String, "2 shapes, 1 lines")
+        // moved with the Move tool; a tap opens it again, and Delete takes its line
+        a.segmentedControls["boardTool"].buttons["Move"].tap()
+        at(0.3, 0.3).press(forDuration: 0.1, thenDragTo: at(0.7, 0.3))
+        at(0.7, 0.3).tap()
+        XCTAssertTrue(a.buttons["shapeDelete"].waitForExistence(timeout: 5))
+        XCTAssertEqual(text.value as? String, "Valid?")
+        a.buttons["shapeDelete"].tap()
+        let after = NSPredicate(format: "value == %@", "1 shapes, 0 lines")
+        wait(for: [expectation(for: after, evaluatedWith: canvas)], timeout: 5)
+    }
+
     func testABoardsCopiedLinkOpensIt() {
         let a = launch("whiteboards")
         let new = a.buttons["newBoardButton"]

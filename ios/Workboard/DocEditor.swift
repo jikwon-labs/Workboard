@@ -39,6 +39,10 @@ struct DocEditor: UIViewRepresentable {
         tv.textContainerInset = UIEdgeInsets(top: 8, left: 15, bottom: 24, right: 15)
         tv.keyboardDismissMode = .interactive
         tv.accessibilityIdentifier = "docEditor"
+        // Markdown's "---" (a divider, a table's line under its header)
+        // stays three hyphens: iOS 27 made a table put in by "/" Table into
+        // "| — | — |", and the table then no longer opened to save
+        tv.smartDashesType = .no
         tv.inputAccessoryView = context.coordinator.makeBar()
         // the Mac's hint on an empty page
         let hint = UILabel()
@@ -382,6 +386,9 @@ struct DocEditor: UIViewRepresentable {
             if let all = tv.textRange(from: tv.beginningOfDocument, to: tv.endOfDocument) {
                 tv.replace(all, withText: new)
             }
+            // the text input system may still change what it was given
+            // (smart punctuation): the Markdown goes in as it is
+            if tv.text != new { tv.text = new }
             applying = false
             tv.selectedRange = selection
             parent.text = tv.text

@@ -43,6 +43,7 @@ final class Round5UITests: WorkboardUITestCase {
         alex.tap()
         let makeAdmin = a.buttons["Make admin"].exists ? a.buttons["Make admin"] : a.buttons["Make member"]
         XCTAssertTrue(makeAdmin.waitForExistence(timeout: 5))
+        let changed = makeAdmin.label
         makeAdmin.tap()
         let note = a.staticTexts["adminUnconfirmed"].firstMatch
         waitLabel(note, contains: "didn't confirm", timeout: 8)
@@ -51,5 +52,14 @@ final class Round5UITests: WorkboardUITestCase {
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: note)
         wait(for: [gone], timeout: 12)
         XCTAssertFalse(a.staticTexts["adminError"].exists)
+        // Alex back to a plain member, as in the sample workspace: tests
+        // after this one (SidebarApps) count on it
+        if changed == "Make admin" {
+            alex.tap()
+            let back = a.buttons["Make member"]
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            back.tap()
+            waitLabel(a.staticTexts["personRole-2"], contains: "Member")
+        }
     }
 }

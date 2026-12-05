@@ -10,6 +10,12 @@
 //
 // Raised hands and reactions go between the people in the call as small
 // data messages, the same as the Mac app's (HuddleSignal in WorkboardKit).
+//
+// Shared screens: someone's shared screen arrives as its own video (LiveKit
+// source screen_share) and shows large on the huddle screen with their name
+// (`screens`, laid out by HuddleScreens). LiveKit's adaptive stream asks the
+// server for the layer that fits how large each video is drawn, as the Mac
+// app does.
 
 import LiveKit
 import SwiftUI
@@ -33,14 +39,24 @@ final class CallManager {
     private(set) var handUp = false
     /// Everyone's hands and the reactions showing (yours under HuddleSignals.me).
     private(set) var signals = HuddleSignals()
+    /// The others' shared screens, in the order they show (HuddleScreens).
+    private(set) var screens: [SharedScreen] = []
     /// The LiveKit room; replaced for every call.
-    private(set) var room = Room()
+    private(set) var room = Room(roomOptions: CallManager.roomOptions)
     var showCall = false
 
     var isActive: Bool { phase == .joining || phase == .inCall }
 
     @ObservationIgnored private let callKit = CallKitController()
     @ObservationIgnored private var watcher: RoomWatcher?
+    /// Tells `refreshScreens` when a shared screen's size becomes known or changes.
+    @ObservationIgnored private lazy var sizes = TrackSizes { [weak self] in self?.refreshScreens() }
+
+    /// How huddles receive and send video. Receiving: adaptive stream (the
+    /// server sends each video at the size it is drawn, and none while it
+    /// isn't seen), as the Mac app asks for the layer that fits each picture.
+    /// Sending: dynacast (layers nobody watches stop).
+    static let roomOptions = RoomOptions(adaptiveStream: true, dynacast: true)
 
     init() {
         callKit.actions = self
@@ -82,7 +98,7 @@ final class CallManager {
         let title = client.view.channels.first { $0.id == ch }.map { client.view.title(of: $0, me: client.me ?? 0) } ?? "Huddle"
         let viaCallKit = await callKit.start(title: title, channel: ch, video: video)
         do {
-            let r = Room()
+            let r = Room(roomOptions: Self.roomOptions)
             room = r
             let w = RoomWatcher { [weak self, weak r] error in
                 guard let self, let r, r === self.room else { return }
@@ -97,6 +113,10 @@ final class CallManager {
             } onLeave: { [weak self, weak r] who in
                 guard let self, let r, r === self.room else { return }
                 self.signals.left(who)
+                self.refreshScreens()
+            } onTracks: { [weak self, weak r] in
+                guard let self, let r, r === self.room else { return }
+                self.refreshScreens()
             }
             watcher = w
             r.add(delegate: w)
@@ -108,6 +128,8 @@ final class CallManager {
             }
             try? await r.localParticipant.setMicrophone(enabled: micOn)
             if video { try? await r.localParticipant.setCamera(enabled: true) }
+            // someone may already be sharing
+            refreshScreens()
         } catch {
             if viaCallKit { callKit.reportEnded(failed: true) }
             phase = .failed("Couldn't join the huddle. Is the call server running? (\(error.localizedDescription))")
@@ -153,6 +175,24 @@ final class CallManager {
         _ = try? await camera.switchCameraPosition()
     }
 
+    /// The others' shared screens there are now: subscribed, and not paused
+    /// by their sharer.
+    func refreshScreens() {
+        guard phase == .inCall else { return }
+        var found: [String: SharedScreen] = [:]
+        for p in room.remoteParticipants.values {
+            guard let id = p.identity?.stringValue else { continue }
+            for pub in p.videoTracks where pub.source == .screenShareVideo && !pub.isMuted {
+                guard let track = pub.track as? VideoTrack else { continue }
+                track.add(delegate: sizes)
+                let d = track.dimensions ?? pub.dimensions
+                found[id] = SharedScreen(owner: id, name: p.name, track: track, aspect: HuddleScreens.aspect(width: d?.width, height: d?.height))
+            }
+        }
+        let next = HuddleScreens.order(Array(found.keys)).compactMap { found[$0] }
+        if next != screens { screens = next }
+    }
+
     /// Reactions that have finished showing go.
     func pruneReactions() {
         signals.prune()
@@ -179,6 +219,7 @@ final class CallManager {
         micOn = true
         handUp = false
         signals = HuddleSignals()
+        screens = []
         if error != nil {
             phase = .failed("The huddle was cut off. Check the connection and join again.")
         } else {
@@ -196,6 +237,7 @@ final class CallManager {
         micOn = true
         handUp = false
         signals = HuddleSignals()
+        screens = []
         await r.disconnect()
     }
 
@@ -213,25 +255,71 @@ extension CallManager: CallKitActions {
     func callKitSetMic(on: Bool) async { await applyMic(on) }
 }
 
+/// Someone else's shared screen in the huddle.
+struct SharedScreen: Identifiable, Equatable {
+    /// Their LiveKit identity ("<member>-<device>").
+    let owner: String
+    /// The name LiveKit has for them, when they aren't a member here.
+    let name: String?
+    let track: VideoTrack
+    /// Height over width (HuddleScreens.aspect).
+    let aspect: Double
+
+    var id: String { HuddleScreens.key(owner) }
+    var member: UInt64? { CallAPI.member(inIdentity: owner) }
+
+    static func == (a: SharedScreen, b: SharedScreen) -> Bool {
+        a.owner == b.owner && a.track === b.track && a.aspect == b.aspect && a.name == b.name
+    }
+}
+
+/// Calls back (on the main actor) when a video's size becomes known or changes.
+final class TrackSizes: TrackDelegate, @unchecked Sendable {
+    let changed: @MainActor () -> Void
+
+    init(changed: @escaping @MainActor () -> Void) {
+        self.changed = changed
+    }
+
+    func track(_ track: VideoTrack, didUpdateDimensions dimensions: Dimensions?) {
+        Task { @MainActor in self.changed() }
+    }
+}
+
 /// Tells the manager when a room disconnects, when a hand or reaction
-/// message comes, and when someone joins or leaves.
+/// message comes, when someone joins or leaves, and when videos come and go
+/// (`onTracks`: a shared screen may have started or ended).
 final class RoomWatcher: RoomDelegate, @unchecked Sendable {
     let onDisconnect: @MainActor (LiveKitError?) -> Void
     let onSignal: @MainActor (HuddleSignal, String) -> Void
     let onJoin: @MainActor (Participant.Identity) -> Void
     let onLeave: @MainActor (String) -> Void
+    let onTracks: @MainActor () -> Void
 
     init(
         onDisconnect: @escaping @MainActor (LiveKitError?) -> Void,
         onSignal: @escaping @MainActor (HuddleSignal, String) -> Void,
         onJoin: @escaping @MainActor (Participant.Identity) -> Void,
-        onLeave: @escaping @MainActor (String) -> Void
+        onLeave: @escaping @MainActor (String) -> Void,
+        onTracks: @escaping @MainActor () -> Void
     ) {
         self.onDisconnect = onDisconnect
         self.onSignal = onSignal
         self.onJoin = onJoin
         self.onLeave = onLeave
+        self.onTracks = onTracks
     }
+
+    private func tracksChanged() {
+        Task { @MainActor in self.onTracks() }
+    }
+
+    func room(_ room: Room, participant: RemoteParticipant, didSubscribeTrack publication: RemoteTrackPublication) { tracksChanged() }
+    func room(_ room: Room, participant: RemoteParticipant, didUnsubscribeTrack publication: RemoteTrackPublication) { tracksChanged() }
+    func room(_ room: Room, participant: RemoteParticipant, didUnpublishTrack publication: RemoteTrackPublication) { tracksChanged() }
+    func room(_ room: Room, participant: LocalParticipant, didPublishTrack publication: LocalTrackPublication) { tracksChanged() }
+    func room(_ room: Room, participant: LocalParticipant, didUnpublishTrack publication: LocalTrackPublication) { tracksChanged() }
+    func room(_ room: Room, participant: Participant, trackPublication: TrackPublication, didUpdateIsMuted isMuted: Bool) { tracksChanged() }
 
     func room(_ room: Room, didDisconnectWithError error: LiveKitError?) {
         Task { @MainActor in self.onDisconnect(error) }

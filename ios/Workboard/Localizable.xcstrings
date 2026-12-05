@@ -268,6 +268,26 @@
         }
       }
     },
+    "%@ · tap to view": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · 눌러서 보기"
+          }
+        }
+      }
+    },
+    "%@'s screen": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@님의 화면"
+          }
+        }
+      }
+    },
     "%@, %lld tasks": {
       "localizations": {
         "ko": {
@@ -3221,6 +3241,16 @@
         }
       }
     },
+    "Guest": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "게스트"
+          }
+        }
+      }
+    },
     "Hand raised": {
       "localizations": {
         "ko": {
@@ -5374,6 +5404,16 @@
         }
       }
     },
+    "Open full screen": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체 화면으로 보기"
+          }
+        }
+      }
+    },
     "Open Home to see them.": {
       "localizations": {
         "ko": {
@@ -6439,6 +6479,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "다시 시도"
+          }
+        }
+      }
+    },
+    "Rotate": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "회전"
           }
         }
       }

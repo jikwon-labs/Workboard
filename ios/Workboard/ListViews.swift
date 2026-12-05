@@ -24,11 +24,14 @@ enum ListMode: String, CaseIterable, Identifiable {
 struct BoardView: View {
     @Environment(SyncClient.self) private var client
     let listId: UInt64
+    /// Who else looks at the board, their pointers (HereViews.swift).
+    @State private var hereLens = HereLens(.board)
 
     var body: some View {
         let v = client.view
         let tasks = v.tasks(inList: listId)
         ScrollView(.horizontal) {
+            // (columns 280 wide, 12 apart, 16 in and 8 down: HereMap.Columns)
             LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(v.statuses(forList: listId), id: \.name) { st in
                     BoardColumn(listId: listId, status: st, tasks: tasks.filter { v.status(of: $0).name == st.name })
@@ -36,8 +39,11 @@ struct BoardView: View {
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
+            .background(HereProbe(lens: hereLens))
         }
         .background(Color(.systemGroupedBackground))
+        .hereSurface(.board(listId), lens: hereLens)
+        .hereEnter(.board(listId))
     }
 }
 

@@ -109,6 +109,8 @@ struct MainScreen: View {
         }
         .animation(.default, value: client.state.isConnected)
         .overlay(alignment: .top) { NoticeToast() }
+        // following someone on a shared page opens the page they go to (HereViews.swift)
+        .onAppear { client.here.opener = { [weak nav, weak client] page in client.map { nav?.openHere(page, client: $0) ?? false } ?? false } }
         // "/poll" in any message box
         .sheet(item: $polls.request) { NewPollSheet(request: $0) }
     }
@@ -138,6 +140,7 @@ extension View {
             case .goal(let id): GoalDetailView(goalId: id)
             case .meeting(let id): MeetingDetailView(meetingId: id)
             case .whiteboard(let id): WhiteboardCanvas(boardId: id)
+            case .dashboard(let id): DashboardDetailView(dashboardId: id)
             }
         }
     }

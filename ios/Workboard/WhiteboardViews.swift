@@ -13,7 +13,7 @@ struct WhiteboardsView: View {
                 EmptyNote(title: "No whiteboards yet", systemImage: "scribble").listRowBackground(Color.clear)
             }
             ForEach(boards) { b in
-                NavigationLink { WhiteboardCanvas(boardId: b.id) } label: {
+                NavigationLink(value: Nav.Route.whiteboard(b.id)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(b.name).fontWeight(.medium)
                         Group {
@@ -58,6 +58,8 @@ struct WhiteboardCanvas: View {
     @State private var confirmClear = false
     /// "Link copied" shows for a moment after Copy link.
     @State private var linkCopied = false
+    /// Who else is on the board, their pointers (HereViews.swift).
+    @State private var hereLens = HereLens(.canvas)
 
     var body: some View {
         let board = client.data.flatMap { client.view.whiteboards($0).first { $0.id == boardId } }
@@ -85,6 +87,13 @@ struct WhiteboardCanvas: View {
                 .gesture(drag(board))
                 .clipped()
             }
+            .hereSurface(.whiteboard(boardId), lens: hereLens)
+        }
+        .hereEnter(.whiteboard(boardId))
+        .onChange(of: offset, initial: true) { hereLens.pan = CGPoint(x: offset.width, y: offset.height) }
+        .onAppear {
+            // following someone: the board glides to their pointer
+            hereLens.panTo = { p in withAnimation(.easeInOut(duration: 0.35)) { offset = CGSize(width: p.x, height: p.y) } }
         }
         .overlay(alignment: .bottom) {
             if linkCopied {
@@ -175,6 +184,9 @@ struct WhiteboardCanvas: View {
     func drag(_ b: WhiteboardView?) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { g in
+                // the others on the board see my finger as my pointer
+                let at = board(g.location)
+                client.here.point(HerePoint(at[0], at[1]))
                 guard client.canEdit || tool == .move else { return }
                 switch tool {
                 case .pen: drawing.append(board(g.location))
@@ -195,6 +207,7 @@ struct WhiteboardCanvas: View {
                 }
             }
             .onEnded { g in
+                client.here.point(nil)
                 switch tool {
                 case .pen:
                     let pts = drawing

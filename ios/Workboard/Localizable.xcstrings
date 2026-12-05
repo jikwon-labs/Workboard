@@ -3107,6 +3107,26 @@
         }
       }
     },
+    "Follow %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@님 따라가기"
+          }
+        }
+      }
+    },
+    "Following %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@님 따라가는 중"
+          }
+        }
+      }
+    },
     "For 1 hour": {
       "localizations": {
         "ko": {
@@ -6776,6 +6796,16 @@
         }
       }
     },
+    "Say something": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "말하기"
+          }
+        }
+      }
+    },
     "Say what you're doing, in italics": {
       "localizations": {
         "ko": {
@@ -7482,6 +7512,16 @@
         }
       }
     },
+    "Stop following %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@님 따라가기 끝내기"
+          }
+        }
+      }
+    },
     "Stop recording": {
       "localizations": {
         "ko": {
@@ -7498,6 +7538,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "타이머 중지"
+          }
+        }
+      }
+    },
+    "Stopped following %@: they left the page": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@님이 페이지를 떠나 따라가기를 끝냈습니다"
+          }
+        }
+      }
+    },
+    "Stopped following %@: you can't open their page": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@님이 있는 페이지를 열 수 없어 따라가기를 끝냈습니다"
           }
         }
       }
@@ -8870,6 +8930,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "보기"
+          }
+        }
+      }
+    },
+    "Viewing now: %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지금 보는 사람: %@"
           }
         }
       }

@@ -9,7 +9,8 @@
 //   -wbOpen channel:301  a place (inbox, today, upcoming, chats, docs,
 //                        tools, search), or task:ID, doc:ID,
 //                        thread:CHANNEL:MESSAGE, list:SPACE:LIST, app:NAME,
-//                        goal:ID, meeting:ID, whiteboard:ID, docfolder:ID, settings
+//                        goal:ID, meeting:ID, whiteboard:ID, docfolder:ID,
+//                        dashboard:ID, settings
 //   -wbOpenURL URL       open a link at launch, as if tapped (workboard://join?...,
 //                        workboard://whiteboard/ID, workboard://doc/ID)
 //   -wbNoPasswordAutoFill YES  no saved or strong passwords offered in the
@@ -161,6 +162,16 @@ final class Nav {
         case goal(UInt64)
         case meeting(UInt64)
         case whiteboard(UInt64)
+        case dashboard(UInt64)
+
+        /// A page people look at together (HereViews.swift): following
+        /// someone opens their next page in its place.
+        var isHerePage: Bool {
+            switch self {
+            case .doc, .whiteboard, .dashboard, .list: return true
+            default: return false
+            }
+        }
     }
 
     var path: [Route] = []
@@ -200,6 +211,7 @@ final class Nav {
         case ("goal", 1): path = [.place(.tools), .app("goals"), .goal(ids[0])]
         case ("meeting", 1): path = [.place(.tools), .app("meetings"), .meeting(ids[0])]
         case ("whiteboard", 1): path = Nav.path(to: .whiteboard(ids[0]))
+        case ("dashboard", 1): path = [.place(.tools), .app("dashboards"), .dashboard(ids[0])]
         default: break
         }
     }

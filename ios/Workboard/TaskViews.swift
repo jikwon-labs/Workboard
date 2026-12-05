@@ -136,6 +136,10 @@ struct ListTasksView: View {
             }
             .onAppear { mode = ListMode(rawValue: UserDefaults.standard.string(forKey: "listMode-\(listId)") ?? "") ?? .list }
             .onChange(of: mode) { UserDefaults.standard.set(mode.rawValue, forKey: "listMode-\(listId)") }
+            // following someone onto this list's board (HereViews.swift) switches to it
+            .onReceive(NotificationCenter.default.publisher(for: .hereShowBoard)) { n in
+                if n.object as? UInt64 == listId { mode = .board }
+            }
     }
 
     /// The list view draws its title in the page; the others keep it in the bar.

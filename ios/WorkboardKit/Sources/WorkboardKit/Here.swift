@@ -441,6 +441,8 @@ public final class HereLive {
     /// My finger on it, in page units (nil: not touching it). Not watched:
     /// it changes with every move.
     @ObservationIgnored public private(set) var pointer: HerePoint?
+    /// Where my finger last was on the page (a bubble opens there).
+    @ObservationIgnored public private(set) var lastPoint: HerePoint?
     /// My bubble.
     public private(set) var bubble: HereBubble?
     /// Following ended by itself, lately.
@@ -461,17 +463,28 @@ public final class HereLive {
         self.client = client
     }
 
-    /// The others on `page`, each once, in the order they came.
-    public func here(on page: HerePage) -> [UInt64] { room.here(on: page) }
+    /// The others on `page`, each once, in the order they came (from what
+    /// the screens watch, so they're drawn again when it changes).
+    public func here(on page: HerePage) -> [UInt64] {
+        var r = HereRoom()
+        r.peers = peers
+        return r.here(on: page)
+    }
 
     /// Where the pointer of whom I follow is on `page` (the page keeps it in view).
-    public func followAt(_ page: HerePage) -> HerePoint? { room.followAt(page) }
+    public func followAt(_ page: HerePage) -> HerePoint? {
+        var r = HereRoom()
+        r.peers = peers
+        r.follow = follow
+        return r.followAt(page)
+    }
 
     /// `page` shows now.
     public func enter(_ page: HerePage) {
         if self.page != page {
             self.page = page
             pointer = nil
+            lastPoint = nil
             bubble = nil
         }
         pump()
@@ -501,7 +514,10 @@ public final class HereLive {
         let at = at?.rounded
         guard at != pointer else { return }
         pointer = at
-        if let at, bubble != nil { bubble?.at = at }
+        if let at {
+            lastPoint = at
+            if bubble != nil { bubble?.at = at }
+        }
         pump()
     }
 

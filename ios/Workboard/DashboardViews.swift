@@ -16,7 +16,7 @@ struct DashboardsView: View {
             }
             .accessibilityIdentifier("dashboard-overview")
             ForEach(ds) { d in
-                NavigationLink { DashboardDetailView(dashboardId: d.id) } label: {
+                NavigationLink(value: Nav.Route.dashboard(d.id)) {
                     Label(d.name, systemImage: "rectangle.3.group")
                 }
                 .deleteSwipe(client.canEdit) { client.edit { data, _ in Edits.deleteDashboard(&data, dashboard: d.id) } }
@@ -47,6 +47,8 @@ struct DashboardDetailView: View {
     @Environment(SyncClient.self) private var client
     /// nil: the built-in Workspace overview (every card, every space).
     let dashboardId: UInt64?
+    /// Who else looks at the dashboard, their pointers (HereViews.swift).
+    @State private var hereLens = HereLens(.dashboard)
 
     var body: some View {
         let v = client.view
@@ -54,11 +56,19 @@ struct DashboardDetailView: View {
         let d = dashboardId.flatMap { id in client.data.flatMap { v.dashboards($0, me: me).first { $0.id == id } } }
         let cards = d?.cards ?? DashboardView.defaults("")
         let n = v.dashNumbers(space: d?.space, me: me, now: nowTs())
+        // the overview is no one page others look at (nor on the Mac)
+        let page = dashboardId.map(HerePage.dashboard)
         List {
-            ForEach(Array(cards.enumerated()), id: \.offset) { _, c in
-                Section(L(c.title)) { card(c.kind, n) }
+            ForEach(Array(cards.enumerated()), id: \.offset) { i, c in
+                Section {
+                    card(c.kind, n)
+                } header: {
+                    Text(L(c.title)).background { if i == 0 && page != nil { HereProbe(lens: hereLens) } }
+                }
             }
         }
+        .hereSurface(page, lens: hereLens)
+        .hereEnter(page)
         .navigationTitle(d?.name ?? "Workspace overview")
         .navigationBarTitleDisplayMode(.inline)
     }

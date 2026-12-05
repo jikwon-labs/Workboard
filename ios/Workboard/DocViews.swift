@@ -156,6 +156,8 @@ struct DocDetailView: View {
     @State private var bodyFocused = false
     @State private var showVersions = false
     @State private var folderPrompt: DocFolderPrompt?
+    /// Who else reads the page, their pointers (HereViews.swift).
+    @State private var hereLens = HereLens(.doc)
 
     var body: some View {
         if let d = client.view.docs.first(where: { $0.id == docId }) {
@@ -200,9 +202,13 @@ struct DocDetailView: View {
                             }
                         }
                         .padding(20)
+                        .background(HereProbe(lens: hereLens))
                     }
+                    .hereSurface(.doc(d.id), lens: hereLens)
                 }
             }
+            // writing or reading, the others see I'm on the page
+            .hereEnter(.doc(d.id))
             .onAppear {
                 // a doc just made with the New button opens for writing
                 // and an empty page too, as on the Mac (one with pages of

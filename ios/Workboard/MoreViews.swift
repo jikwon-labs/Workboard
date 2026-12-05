@@ -20,6 +20,8 @@ struct ToolsView: View {
         ("timesheets", "Timesheets", "clock", 0x6E6E76),
         ("templates", "Templates", "square.on.square", 0x6E6E76),
         ("teams", "Teams", "person.3.sequence", 0x6E6E76),
+        ("artifacts", "Artifacts", "sparkles.rectangle.stack", 0x7052EC),
+        ("skills", "Skills", "wand.and.stars", 0x7052EC),
     ]
     static let often = ["goals", "meetings", "reminders", "saved"]
 
@@ -101,6 +103,8 @@ struct AppPage: View {
         case "saved": MessageListView(title: "Saved", posts: false)
         case "reminders": RemindersView()
         case "notepad": NotepadView()
+        case "artifacts": AIArtifactsView()
+        case "skills": AISkillsView()
         default: EmptyNote(title: "Not on the iPhone yet", systemImage: "square.grid.2x2")
         }
     }

@@ -317,6 +317,8 @@ struct TaskDetailView: View {
     @State private var sheet: Sheet?
     @State private var renaming: Int?
     @State private var renameText = ""
+    /// The AI writing the description or suggesting subtasks, while it shows.
+    @State private var aiRequest: AIRequest?
     /// More details (tags, dates, custom fields, links, files, time) open,
     /// remembered on this phone.
     @AppStorage("task.detailsOpen") private var detailsOpen = false
@@ -358,6 +360,23 @@ struct TaskDetailView: View {
                             .focused($focus, equals: .desc)
                             .disabled(!can)
                             .accessibilityIdentifier("taskDescription")
+                        if can && client.aiOffered {
+                            Menu {
+                                AIWriteRows(actions: AI.descriptionActions(desc)) { how in
+                                    save(t)
+                                    focus = nil
+                                    aiRequest = AIRequest(ask: .write(how: how, text: desc, title: name.trimmed.isEmpty ? t.name : name.trimmed),
+                                                          title: NSLocalizedString(AI.actionLabel(how), comment: ""),
+                                                          use: .description(t.id, was: desc, how: how, done: {}))
+                                }
+                            } label: {
+                                Label("Write with AI", systemImage: "sparkles")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(AIColors.violet)
+                            }
+                            .accessibilityHint("Improve, shorten, translate or continue the writing with AI")
+                            .accessibilityIdentifier("descriptionAI")
+                        }
                     } header: {
                         if level < .edit { LevelBadge(level: level).textCase(nil) }
                     }
@@ -399,6 +418,18 @@ struct TaskDetailView: View {
                                     .submitLabel(.done)
                                     .onSubmit { addSubtask(t) }
                                     .accessibilityIdentifier("newSubtaskField")
+                                if client.aiOffered {
+                                    Button {
+                                        save(t)
+                                        focus = nil
+                                        aiRequest = AIRequest(ask: .subtasks(name: name.trimmed.isEmpty ? t.name : name.trimmed, description: desc),
+                                                              title: String(localized: "Suggested subtasks"), use: .subtasks(t.id))
+                                    } label: {
+                                        Label("Suggest subtasks", systemImage: "sparkles")
+                                            .foregroundStyle(AIColors.violet)
+                                    }
+                                    .accessibilityIdentifier("suggestSubtasks")
+                                }
                             }
                         } header: {
                             CalmHeader("Subtasks")
@@ -503,6 +534,7 @@ struct TaskDetailView: View {
                     }
                 }
             }
+            .sheet(item: $aiRequest) { AIResultSheet(request: $0) }
             .sheet(item: $sheet) { which in
                 switch which {
                 case .move:

@@ -283,6 +283,8 @@ struct ConversationView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var settings = false
     @State private var posting = false
+    /// The AI's summary of the conversation, while it shows.
+    @State private var summary: AIRequest?
     /// The red "New" line sits above this message: the first unread one on
     /// opening, or the first that came in while scrolled up or away.
     @State private var readLine: UInt64?
@@ -420,13 +422,33 @@ struct ConversationView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { settings = true } label: { Image(systemName: "person.2") }
-                        .accessibilityLabel("Channel settings")
-                        .accessibilityIdentifier("channelSettingsButton")
+                    if client.aiOffered {
+                        // with the AI there's no room for one more button: the
+                        // AI's summary and the settings share a ⋯ menu
+                        Menu {
+                            Button {
+                                summary = AIRequest(ask: .summarizeChannel(channel: c.id), title: String(localized: "Summary of \(v.place(of: c, me: me))"), use: .read)
+                            } label: { Label("Summarize", systemImage: "sparkles") }
+                                .disabled(c.messages.isEmpty)
+                                .accessibilityHint("Sum up this conversation with AI")
+                                .accessibilityIdentifier("summarizeButton")
+                            Button { settings = true } label: { Label("Channel settings", systemImage: "person.2") }
+                                .accessibilityIdentifier("channelSettingsButton")
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("More")
+                        .accessibilityIdentifier("conversationMoreMenu")
+                    } else {
+                        Button { settings = true } label: { Image(systemName: "person.2") }
+                            .accessibilityLabel("Channel settings")
+                            .accessibilityIdentifier("channelSettingsButton")
+                    }
                 }
             }
             .sheet(isPresented: $settings) { ChannelSettingsView(channelId: c.id) }
             .sheet(isPresented: $posting) { NewPostSheet(channelId: c.id) }
+            .sheet(item: $summary) { AIResultSheet(request: $0) }
         } else {
             EmptyNote(title: "This conversation is gone", systemImage: "bubble.left")
         }
@@ -599,6 +621,8 @@ struct ThreadView: View {
     let messageId: UInt64
     /// "Also send to #channel" is on for the next reply.
     @State private var alsoToChannel = false
+    /// The AI's summary of the thread, while it shows.
+    @State private var summary: AIRequest?
 
     var body: some View {
         let c = client.view.channels.first { $0.id == channelId }
@@ -658,6 +682,20 @@ struct ThreadView: View {
             }
             .navigationTitle("Thread")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // the AI sums up the thread (when the server has an AI)
+                if client.aiOffered && !m.replies.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            summary = AIRequest(ask: .summarizeThread(channel: c.id, message: m.id), title: String(localized: "Thread summary"), use: .read)
+                        } label: { Image(systemName: "sparkles") }
+                            .accessibilityLabel("Summarize thread")
+                            .accessibilityHint("Sum up this thread with AI")
+                            .accessibilityIdentifier("summarizeThreadButton")
+                    }
+                }
+            }
+            .sheet(item: $summary) { AIResultSheet(request: $0) }
         } else {
             EmptyNote(title: "This message is gone", systemImage: "bubble.left")
         }

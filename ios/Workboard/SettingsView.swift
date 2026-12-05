@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var address = ""
     @State private var forgetting: SavedWorkspace?
     @AppStorage(Place.upcoming.shownKey) private var showUpcoming = true
+    @AppStorage(Place.ai.shownKey) private var showAI = true
     @AppStorage(Place.docs.shownKey) private var showDocs = true
     @AppStorage(Place.tools.shownKey) private var showTools = true
 
@@ -16,6 +17,7 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("Upcoming", isOn: $showUpcoming).accessibilityIdentifier("showOnHome-upcoming")
+                    Toggle("AI", isOn: $showAI).accessibilityIdentifier("showOnHome-ai")
                     Toggle("Docs", isOn: $showDocs).accessibilityIdentifier("showOnHome-docs")
                     Toggle("Tools", isOn: $showTools).accessibilityIdentifier("showOnHome-tools")
                 } header: {
@@ -210,6 +212,15 @@ struct SettingsView: View {
                     }
                     // it brings people in: the owner's and admins' (as on the Mac)
                     if client.mayImportFromSlack { SlackImportRow() }
+                    // the workspace's AI key: its owner's (Settings > AI on the Mac)
+                    if client.aiOwnerRights {
+                        NavigationLink {
+                            AIKeySettingsView()
+                        } label: {
+                            Label("AI", systemImage: "sparkles")
+                        }
+                        .accessibilityIdentifier("aiSettingsLink")
+                    }
                     LabeledContent("Name", value: client.view.name)
                     LabeledContent("Members", value: "\(client.view.members.count)")
                     LabeledContent("Server revision", value: "\(client.rev)")

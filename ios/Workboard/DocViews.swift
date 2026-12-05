@@ -158,6 +158,8 @@ struct DocDetailView: View {
     @State private var folderPrompt: DocFolderPrompt?
     /// Who else reads the page, their pointers (HereViews.swift).
     @State private var hereLens = HereLens(.doc)
+    /// The AI writing for this page, while it shows.
+    @State private var aiRequest: AIRequest?
 
     var body: some View {
         if let d = client.view.docs.first(where: { $0.id == docId }) {
@@ -173,7 +175,10 @@ struct DocDetailView: View {
                             .padding(.top, 12)
                             .accessibilityIdentifier("docTitleField")
                         // formatting shows while typing; a bar above the keyboard adds it
-                        DocEditor(text: $draft, focus: $bodyFocused)
+                        DocEditor(text: $draft, focus: $bodyFocused, title: title, onAI: client.aiOffered && client.canEdit ? { how, range, was in
+                            aiRequest = AIRequest(ask: .write(how: how, text: was, title: title), title: NSLocalizedString(AI.actionLabel(how), comment: ""),
+                                                  use: .editor(range: range, was: was, how: how, put: putInDraft))
+                        } : nil)
                     }
                 } else {
                     ScrollView {
@@ -211,6 +216,8 @@ struct DocDetailView: View {
                         .background(HereProbe(lens: hereLens))
                     }
                     .hereSurface(.doc(d.id), lens: hereLens)
+                    // links an AI chat saved here has open on top of it
+                    .aiLinks(client, nav)
                 }
             }
             // writing or reading, the others see I'm on the page
@@ -246,6 +253,24 @@ struct DocDetailView: View {
                             .accessibilityIdentifier("docDone")
                     }
                 } else {
+                    if client.aiOffered && can {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                let actions = AI.docActions(text: d.body, title: d.title)
+                                Section("On the whole page") {
+                                    if actions.isEmpty { Text("Write something or give the page a title first.") }
+                                    AIWriteRows(actions: actions) { how in
+                                        aiRequest = AIRequest(ask: .write(how: how, text: d.body, title: d.title), title: NSLocalizedString(AI.actionLabel(how), comment: ""),
+                                                              use: .doc(d.id, range: nil, was: d.body, how: how))
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "sparkles")
+                            }
+                            .accessibilityLabel("Write with AI")
+                            .accessibilityIdentifier("docAIMenu")
+                        }
+                    }
                     if level >= .edit {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("Edit") {
@@ -322,6 +347,7 @@ struct DocDetailView: View {
                 DocVersionsView(docId: d.id)
             }
             .docFolderPrompt($folderPrompt)
+            .sheet(item: $aiRequest) { AIResultSheet(request: $0) }
             .confirmationDialog("Delete this doc?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     if client.trashDoc(d.id) { dismiss() }
@@ -333,6 +359,14 @@ struct DocDetailView: View {
         } else {
             EmptyNote(title: "This doc is gone", systemImage: "doc.text")
         }
+    }
+
+    /// Puts the AI's writing in the text being edited, in place of what it
+    /// was asked on or below it; why not when that text changed meanwhile.
+    func putInDraft(_ answer: String, _ range: Range<Int>?, _ was: String, _ replace: Bool) -> String? {
+        guard let at = AI.findAgain(draft, range: range, was: was) else { return AI.changed }
+        draft = AI.splice(draft, at: at, new: answer, replace: replace).text
+        return nil
     }
 
     /// Opens a page on top of this doc.

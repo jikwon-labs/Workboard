@@ -124,6 +124,7 @@ extension View {
             case .place(.today): TodayView()
             case .place(.upcoming): UpcomingView()
             case .place(.chats): ChatListView()
+            case .place(.ai): AIView()
             case .place(.docs): DocsView()
             case .place(.tools): ToolsView()
             case .search: SearchView()

@@ -30,7 +30,7 @@ enum Calm {
 
 /// The places the first screen leads to.
 enum Place: String, CaseIterable, Hashable {
-    case inbox, today, upcoming, chats, docs, tools
+    case inbox, today, upcoming, chats, ai, docs, tools
 
     var title: String {
         switch self {
@@ -38,6 +38,7 @@ enum Place: String, CaseIterable, Hashable {
         case .today: return "Today"
         case .upcoming: return "Upcoming"
         case .chats: return "Chat"
+        case .ai: return "AI"
         case .docs: return "Docs"
         case .tools: return "Tools"
         }
@@ -49,6 +50,7 @@ enum Place: String, CaseIterable, Hashable {
         case .today: return "star.fill"
         case .upcoming: return "calendar"
         case .chats: return "bubble.left"
+        case .ai: return "sparkles"
         case .docs: return "doc.text"
         case .tools: return "square.grid.2x2"
         }
@@ -60,13 +62,14 @@ enum Place: String, CaseIterable, Hashable {
         case .today: return Calm.dynamic(light: 0xF5C211, dark: 0xF5C211)
         case .upcoming: return Calm.dynamic(light: 0xD93036, dark: 0xF0585D)
         case .chats: return .wbAccent
+        case .ai: return AIColors.violet
         case .docs: return .secondary
         case .tools: return Calm.dynamic(light: 0x2C7A7B, dark: 0x4FB3B4)
         }
     }
 
     /// Settings > Show on Home can hide these; the rest are always there.
-    var canHide: Bool { self == .upcoming || self == .docs || self == .tools }
+    var canHide: Bool { self == .upcoming || self == .ai || self == .docs || self == .tools }
 
     /// The UserDefaults key for whether it is shown on Home.
     var shownKey: String { "home.show.\(rawValue)" }

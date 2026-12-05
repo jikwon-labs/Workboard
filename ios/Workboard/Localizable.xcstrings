@@ -258,6 +258,16 @@
         }
       }
     },
+    "%@ shared this chat. What you ask goes on in a chat of your own.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 님이 공유한 대화입니다. 질문하면 내 대화로 이어집니다."
+          }
+        }
+      }
+    },
     "%@ started a huddle in %@": {
       "localizations": {
         "ko": {
@@ -788,6 +798,26 @@
         }
       }
     },
+    "Add %lld subtasks": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 작업 %lld개 추가"
+          }
+        }
+      }
+    },
+    "Add 1 subtask": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 작업 1개 추가"
+          }
+        }
+      }
+    },
     "Add field": {
       "localizations": {
         "ko": {
@@ -828,12 +858,132 @@
         }
       }
     },
+    "Added %lld subtasks": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 작업 %lld개를 추가했습니다"
+          }
+        }
+      }
+    },
+    "Added 1 subtask": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 작업 1개를 추가했습니다"
+          }
+        }
+      }
+    },
+    "Added by %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 님이 추가"
+          }
+        }
+      }
+    },
     "Admin": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "관리자"
+          }
+        }
+      }
+    },
+    "AI": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI"
+          }
+        }
+      }
+    },
+    "AI answers can be wrong. Check them before you use them.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI의 답은 틀릴 수 있습니다. 쓰기 전에 확인하세요."
+          }
+        }
+      }
+    },
+    "AI answers questions about this workspace, sums up conversations and helps with writing, for everyone in it. It asks Anthropic's Claude with an API key you add here, and what it uses is billed to that key's account.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI는 이 워크스페이스의 모든 사람을 위해 워크스페이스에 관한 질문에 답하고, 대화를 요약하고, 글쓰기를 돕습니다. 여기에 넣은 API 키로 Anthropic의 Claude에게 묻고, 쓴 만큼 그 키의 계정에 요금이 나갑니다."
+          }
+        }
+      }
+    },
+    "AI Chats": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 채팅"
+          }
+        }
+      }
+    },
+    "AI for this workspace": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 워크스페이스의 AI"
+          }
+        }
+      }
+    },
+    "AI is off: this workspace has no key yet.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI가 꺼져 있습니다. 이 워크스페이스에는 아직 키가 없습니다."
+          }
+        }
+      }
+    },
+    "AI is on for everyone in this workspace.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 워크스페이스의 모든 사람이 AI를 쓸 수 있습니다."
+          }
+        }
+      }
+    },
+    "AI isn't turned on in this workspace. Its owner can turn it on in Settings > AI.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 워크스페이스에는 AI가 켜져 있지 않습니다. 워크스페이스 주인이 설정 > AI 에서 켤 수 있습니다."
+          }
+        }
+      }
+    },
+    "AI works in workspaces on a team server. Put this workspace on one in Work together, then add a key here.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI는 팀 서버에 있는 워크스페이스에서 쓸 수 있습니다. 함께 작업하기에서 이 워크스페이스를 서버에 올린 뒤 여기에 키를 넣으세요."
           }
         }
       }
@@ -874,6 +1024,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "익명 투표"
+          }
+        }
+      }
+    },
+    "Answers come from %@ and can be wrong. They use only what you can see.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답은 %@에서 오며 틀릴 수 있습니다. 내가 볼 수 있는 내용만 씁니다."
+          }
+        }
+      }
+    },
+    "Anthropic API key": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anthropic API 키"
           }
         }
       }
@@ -1331,12 +1501,52 @@
         }
       }
     },
+    "Artifacts": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아티팩트"
+          }
+        }
+      }
+    },
     "As the system": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "시스템 설정에 맞춤"
+          }
+        }
+      }
+    },
+    "Ask": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "질문"
+          }
+        }
+      }
+    },
+    "Ask about the tasks, docs and conversations you can see in this workspace.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 워크스페이스에서 볼 수 있는 작업, 문서, 대화에 대해 물어보세요."
+          }
+        }
+      }
+    },
+    "Ask anything about this workspace…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 워크스페이스에 대해 무엇이든 물어보세요…"
           }
         }
       }
@@ -1679,6 +1889,16 @@
         }
       }
     },
+    "Catch me up": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "놓친 것 따라잡기"
+          }
+        }
+      }
+    },
     "Change": {
       "localizations": {
         "ko": {
@@ -1786,6 +2006,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "체크박스"
+          }
+        }
+      }
+    },
+    "Checking…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "확인하는 중…"
           }
         }
       }
@@ -2154,12 +2384,32 @@
         }
       }
     },
+    "Connecting to the team server…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팀 서버에 연결하는 중…"
+          }
+        }
+      }
+    },
     "Connecting…": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "연결 중…"
+          }
+        }
+      }
+    },
+    "Continue writing": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이어 쓰기"
           }
         }
       }
@@ -2324,6 +2574,16 @@
         }
       }
     },
+    "Create skill": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스킬 만들기"
+          }
+        }
+      }
+    },
     "Create Team": {
       "extractionState": "manual",
       "localizations": {
@@ -2467,6 +2727,16 @@
         }
       }
     },
+    "Delete chat": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화 삭제"
+          }
+        }
+      }
+    },
     "Delete doc": {
       "localizations": {
         "ko": {
@@ -2527,6 +2797,16 @@
         }
       }
     },
+    "Delete skill": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스킬 삭제"
+          }
+        }
+      }
+    },
     "Delete task": {
       "localizations": {
         "ko": {
@@ -2537,12 +2817,32 @@
         }
       }
     },
+    "Delete the AI chat \"%@\"? This can't be undone. If you shared it, it goes for everyone.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 대화 \"%@\"을(를) 삭제할까요? 되돌릴 수 없습니다. 공유한 대화라면 모두에게서 사라집니다."
+          }
+        }
+      }
+    },
     "Delete the folder \"%@\" for everyone? It goes to Trash. Its docs stay, in no folder.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "\"%@\" 폴더를 모두에게서 삭제할까요? 휴지통으로 갑니다. 안에 있던 문서는 폴더 밖에 그대로 남습니다."
+          }
+        }
+      }
+    },
+    "Delete the skill \"%@\"? It goes for everyone in this workspace.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스킬 \"%@\"을(를) 삭제할까요? 이 워크스페이스의 모든 사람에게서 사라집니다."
           }
         }
       }
@@ -2624,6 +2924,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "자세한 내용"
+          }
+        }
+      }
+    },
+    "Direct message": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다이렉트 메시지"
           }
         }
       }
@@ -2922,6 +3232,16 @@
         }
       }
     },
+    "Edit skill": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스킬 편집"
+          }
+        }
+      }
+    },
     "Edit statuses": {
       "localizations": {
         "ko": {
@@ -3135,6 +3455,16 @@
         }
       }
     },
+    "Everyone in this workspace will be able to read this chat.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 워크스페이스의 모든 사람이 이 대화를 읽을 수 있게 됩니다."
+          }
+        }
+      }
+    },
     "Everyone's workspace goes back to %@. Deleted items come back; anything made since stays.": {
       "localizations": {
         "ko": {
@@ -3243,6 +3573,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 서버의 워크스페이스 찾기"
+          }
+        }
+      }
+    },
+    "Fix spelling and grammar": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "맞춤법과 문법 고치기"
           }
         }
       }
@@ -3415,6 +3755,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "금"
+          }
+        }
+      }
+    },
+    "From an AI chat": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 대화에서 저장"
+          }
+        }
+      }
+    },
+    "From my tasks and messages, list what I finished yesterday, what I'm doing today and anything blocking me.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 작업과 메시지를 보고 어제 끝낸 일, 오늘 할 일, 막혀 있는 일을 정리해 줘."
           }
         }
       }
@@ -3742,6 +4102,26 @@
         }
       }
     },
+    "Improve writing": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "글 다듬기"
+          }
+        }
+      }
+    },
+    "Improve, shorten, translate or continue the writing with AI": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI로 글을 다듬고, 줄이고, 번역하고, 이어 씁니다"
+          }
+        }
+      }
+    },
     "In 1 hour": {
       "localizations": {
         "ko": {
@@ -3809,6 +4189,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "인라인 코드"
+          }
+        }
+      }
+    },
+    "Insert below": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아래에 넣기"
+          }
+        }
+      }
+    },
+    "Instructions": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지시"
           }
         }
       }
@@ -4030,6 +4430,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "로그인 유지"
+          }
+        }
+      }
+    },
+    "Key removed. AI is off in this workspace.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키를 지웠습니다. 이 워크스페이스의 AI가 꺼졌습니다."
+          }
+        }
+      }
+    },
+    "Key saved. AI is on for everyone in this workspace.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키를 저장했습니다. 이 워크스페이스의 모든 사람이 AI를 쓸 수 있습니다."
+          }
+        }
+      }
+    },
+    "Key: %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키: %@"
           }
         }
       }
@@ -4260,6 +4690,26 @@
         }
       }
     },
+    "Make a key at console.anthropic.com. The team server keeps it: it never goes to anyone's app, and here you see only its last four characters.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키는 console.anthropic.com 에서 만듭니다. 키는 팀 서버에만 보관되고 누구의 앱으로도 보내지지 않으며, 여기서는 마지막 네 글자만 보입니다."
+          }
+        }
+      }
+    },
+    "Make longer": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "길게 늘리기"
+          }
+        }
+      }
+    },
     "Make Private": {
       "localizations": {
         "ko": {
@@ -4326,6 +4776,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "비공개로 만들기"
+          }
+        }
+      }
+    },
+    "Make shorter": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "짧게 줄이기"
           }
         }
       }
@@ -4406,6 +4866,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "회의"
+          }
+        }
+      }
+    },
+    "Meeting notes from a huddle": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 회의록"
           }
         }
       }
@@ -4802,6 +5272,26 @@
         }
       }
     },
+    "New AI chat": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 AI 대화"
+          }
+        }
+      }
+    },
+    "New chat": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 대화"
+          }
+        }
+      }
+    },
     "New member": {
       "localizations": {
         "ko": {
@@ -5042,6 +5532,16 @@
         }
       }
     },
+    "New skill": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 스킬"
+          }
+        }
+      }
+    },
     "New space": {
       "localizations": {
         "ko": {
@@ -5118,6 +5618,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "다음 주"
+          }
+        }
+      }
+    },
+    "No AI chats yet": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 AI 대화가 없습니다"
           }
         }
       }
@@ -5336,6 +5846,16 @@
         }
       }
     },
+    "No skills yet": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 스킬이 없습니다"
+          }
+        }
+      }
+    },
     "No space": {
       "localizations": {
         "ko": {
@@ -5488,6 +6008,16 @@
         }
       }
     },
+    "Not connected to a team server with AI. Try again once it's back.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI가 있는 팀 서버에 연결되어 있지 않습니다. 연결되면 다시 시도하세요."
+          }
+        }
+      }
+    },
     "Not done": {
       "localizations": {
         "ko": {
@@ -5611,6 +6141,16 @@
         }
       }
     },
+    "Nothing made by AI yet": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 AI가 만든 것이 없습니다"
+          }
+        }
+      }
+    },
     "Nothing overdue": {
       "localizations": {
         "ko": {
@@ -5718,6 +6258,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "새 메시지 알림 켜짐"
+          }
+        }
+      }
+    },
+    "On the description": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설명에"
+          }
+        }
+      }
+    },
+    "On the selected text": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택한 글에"
+          }
+        }
+      }
+    },
+    "On the whole page": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "페이지 전체에"
           }
         }
       }
@@ -5859,6 +6429,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "워크스페이스 소유자와 관리자만 바꿀 수 있습니다."
+          }
+        }
+      }
+    },
+    "Only the workspace's owner can set its AI key.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 키는 워크스페이스 주인만 넣을 수 있습니다."
+          }
+        }
+      }
+    },
+    "Only you can see this chat now": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이제 이 대화는 나만 볼 수 있습니다"
           }
         }
       }
@@ -6408,6 +6998,16 @@
         }
       }
     },
+    "Private": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비공개"
+          }
+        }
+      }
+    },
     "Profile photo": {
       "localizations": {
         "ko": {
@@ -6791,6 +7391,16 @@
         }
       }
     },
+    "Remove key": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키 지우기"
+          }
+        }
+      }
+    },
     "Remove photo": {
       "localizations": {
         "ko": {
@@ -6817,6 +7427,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "태그 제거"
+          }
+        }
+      }
+    },
+    "Remove the key? AI turns off for everyone until a key is added again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키를 지울까요? 키를 다시 넣을 때까지 모든 사람의 AI가 꺼집니다."
           }
         }
       }
@@ -6942,6 +7562,16 @@
         }
       }
     },
+    "Replace": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "바꾸기"
+          }
+        }
+      }
+    },
     "Replied in a thread · View thread": {
       "localizations": {
         "ko": {
@@ -7063,6 +7693,36 @@
         }
       }
     },
+    "Run": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실행"
+          }
+        }
+      }
+    },
+    "Run %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 실행"
+          }
+        }
+      }
+    },
+    "Running a skill asks the AI these instructions on the AI page, as a new chat.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스킬을 실행하면 AI 페이지에서 새 대화로 이 지시를 AI에게 묻습니다."
+          }
+        }
+      }
+    },
     "Runs in": {
       "localizations": {
         "ko": {
@@ -7104,6 +7764,26 @@
         }
       }
     },
+    "Save an AI chat as a doc, or record a huddle, and what the AI made shows here.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 대화를 문서로 저장하거나 허들을 녹음하면 AI가 만든 것이 여기에 나옵니다."
+          }
+        }
+      }
+    },
+    "Save as doc": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "문서로 저장"
+          }
+        }
+      }
+    },
     "Save as template": {
       "localizations": {
         "ko": {
@@ -7120,6 +7800,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "나중에 보기로 저장"
+          }
+        }
+      }
+    },
+    "Save instructions you give the AI often, and run them with a click. Everyone in this workspace can use them, and each answer uses only what the person running it can see.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI에게 자주 하는 지시를 저장해 두고 한 번에 실행하세요. 이 워크스페이스의 모든 사람이 쓸 수 있고, 답은 실행한 사람이 볼 수 있는 내용만으로 만듭니다."
+          }
+        }
+      }
+    },
+    "Save key": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "키 저장"
           }
         }
       }
@@ -7151,6 +7851,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "저장됨"
+          }
+        }
+      }
+    },
+    "Saved as a private doc": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비공개 문서로 저장했습니다"
           }
         }
       }
@@ -7282,6 +7992,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "작업, 문서, 메시지, 사람 검색"
+          }
+        }
+      }
+    },
+    "Selected": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택됨"
           }
         }
       }
@@ -7497,6 +8217,16 @@
         }
       }
     },
+    "Set up AI": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 설정하기"
+          }
+        }
+      }
+    },
     "Settings": {
       "localizations": {
         "ko": {
@@ -7513,6 +8243,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "여러 명이 입력 중..."
+          }
+        }
+      }
+    },
+    "Share": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유"
           }
         }
       }
@@ -7553,6 +8293,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "모두에게 공유"
+          }
+        }
+      }
+    },
+    "Share with the team": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팀에 공유"
+          }
+        }
+      }
+    },
+    "Shared by %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 님이 공유"
+          }
+        }
+      }
+    },
+    "Shared with the team": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팀에 공유됨"
           }
         }
       }
@@ -7780,6 +8550,26 @@
         }
       }
     },
+    "sk-ant-…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "sk-ant-…"
+          }
+        }
+      }
+    },
+    "Skills": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스킬"
+          }
+        }
+      }
+    },
     "Slash commands (whole workspace)": {
       "localizations": {
         "ko": {
@@ -7861,6 +8651,16 @@
         }
       }
     },
+    "Standup notes": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스탠드업 메모"
+          }
+        }
+      }
+    },
     "Start": {
       "localizations": {
         "ko": {
@@ -7897,6 +8697,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "타이머 시작"
+          }
+        }
+      }
+    },
+    "Start with one your team asks for again and again:": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팀이 자주 묻는 것부터 시작해 보세요:"
           }
         }
       }
@@ -7962,6 +8772,16 @@
         }
       }
     },
+    "Stop": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "멈추기"
+          }
+        }
+      }
+    },
     "Stop following %@": {
       "localizations": {
         "ko": {
@@ -7978,6 +8798,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "녹음 멈추기"
+          }
+        }
+      }
+    },
+    "Stop sharing": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유 중지"
           }
         }
       }
@@ -8038,6 +8868,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "하위 작업"
+          }
+        }
+      }
+    },
+    "Suggest subtasks": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 작업 제안"
+          }
+        }
+      }
+    },
+    "Suggested subtasks": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "제안된 하위 작업"
+          }
+        }
+      }
+    },
+    "Sum up the important messages and decisions of the last two days in the channels I'm in.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내가 있는 채널에서 지난 이틀 동안 나온 중요한 메시지와 결정을 요약해 줘."
+          }
+        }
+      }
+    },
+    "Sum up this conversation with AI": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI로 이 대화 요약하기"
+          }
+        }
+      }
+    },
+    "Sum up this thread with AI": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI로 이 스레드 요약하기"
+          }
+        }
+      }
+    },
+    "Summarize": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "요약"
+          }
+        }
+      }
+    },
+    "Summarize my open tasks": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 진행 중인 작업 요약"
+          }
+        }
+      }
+    },
+    "Summarize thread": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스레드 요약"
+          }
+        }
+      }
+    },
+    "Summary of %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 요약"
           }
         }
       }
@@ -8382,12 +9302,42 @@
         }
       }
     },
+    "That conversation isn't there any more.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그 대화가 더 이상 없습니다."
+          }
+        }
+      }
+    },
+    "That doesn't look like an Anthropic API key. Copy the whole key, starting with sk-ant-.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anthropic API 키가 아닌 것 같습니다. sk-ant- 로 시작하는 키 전체를 복사해 넣으세요."
+          }
+        }
+      }
+    },
     "That file couldn't be opened as a .zip.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "그 파일을 .zip 으로 열 수 없습니다."
+          }
+        }
+      }
+    },
+    "That is too long for the AI. Try a shorter part.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI가 다루기에 너무 깁니다. 더 짧은 부분으로 시도하세요."
           }
         }
       }
@@ -8402,6 +9352,16 @@
         }
       }
     },
+    "That page isn't there any more.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그 페이지가 더 이상 없습니다."
+          }
+        }
+      }
+    },
     "That picture couldn't be read.": {
       "localizations": {
         "ko": {
@@ -8412,12 +9372,72 @@
         }
       }
     },
+    "That task isn't there any more.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그 작업이 더 이상 없습니다."
+          }
+        }
+      }
+    },
+    "The AI declined to answer this.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI가 이 질문에 답하지 않았습니다."
+          }
+        }
+      }
+    },
+    "The AI service didn't answer. Try again in a moment.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 서비스가 답하지 않았습니다. 잠시 뒤에 다시 시도하세요."
+          }
+        }
+      }
+    },
+    "The AI's answer couldn't be read. Try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI의 답을 읽을 수 없습니다. 다시 시도하세요."
+          }
+        }
+      }
+    },
+    "The answers used what only you can see, like your private channels and direct messages, so they can tell others about those. Read them before you share.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답은 비공개 채널이나 다이렉트 메시지처럼 나만 볼 수 있는 내용도 참고했기 때문에, 그 내용이 다른 사람에게 보일 수 있습니다. 공유하기 전에 답을 읽어 보세요."
+          }
+        }
+      }
+    },
     "The bot tells the conversation when a huddle is being recorded and when its meeting notes are ready.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "허들 녹음을 시작할 때와 회의록이 준비됐을 때 봇이 대화에 알립니다."
+          }
+        }
+      }
+    },
+    "The connection to the server broke before the answer came. Try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답이 오기 전에 서버 연결이 끊겼습니다. 다시 시도하세요."
           }
         }
       }
@@ -8462,6 +9482,26 @@
         }
       }
     },
+    "The server couldn't save the key. Try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "서버가 키를 저장하지 못했습니다. 다시 시도하세요."
+          }
+        }
+      }
+    },
+    "The server didn't answer in time. Check your connection and try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "서버가 제때 답하지 않았습니다. 연결을 확인하고 다시 시도하세요."
+          }
+        }
+      }
+    },
     "The start and target values are the same": {
       "localizations": {
         "ko": {
@@ -8478,6 +9518,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "새 비밀번호를 정할 코드를 서버가 메일로 보냅니다."
+          }
+        }
+      }
+    },
+    "The text changed while the AI was working, so the answer wasn't put in. Copy it instead.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI가 일하는 동안 글이 바뀌어 답을 넣지 않았습니다. 대신 복사해서 쓰세요."
           }
         }
       }
@@ -8532,6 +9582,16 @@
         }
       }
     },
+    "There's nothing here for the AI to work with yet.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI가 다룰 내용이 아직 없습니다."
+          }
+        }
+      }
+    },
     "These choices are kept on this iPhone. While the app is closed, the team server's push notifications for direct messages, @mentions and replies come as the server sends them.": {
       "localizations": {
         "ko": {
@@ -8552,12 +9612,32 @@
         }
       }
     },
+    "Thinking…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "생각하는 중…"
+          }
+        }
+      }
+    },
     "This account has no other workspace on this server.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "이 계정은 이 서버에 다른 워크스페이스가 없습니다."
+          }
+        }
+      }
+    },
+    "This app asked for something the server doesn't know. Update the server.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "서버가 모르는 요청입니다. 서버를 업데이트하세요."
           }
         }
       }
@@ -8862,6 +9942,16 @@
         }
       }
     },
+    "Thread summary": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스레드 요약"
+          }
+        }
+      }
+    },
     "Thu": {
       "extractionState": "manual",
       "localizations": {
@@ -9120,6 +10210,26 @@
         }
       }
     },
+    "Translate to English": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "영어로 번역"
+          }
+        }
+      }
+    },
+    "Translate to Korean": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "한국어로 번역"
+          }
+        }
+      }
+    },
     "Trash": {
       "localizations": {
         "ko": {
@@ -9146,6 +10256,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "트리거 단어"
+          }
+        }
+      }
+    },
+    "Try again": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 시도"
           }
         }
       }
@@ -9197,6 +10317,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "켜기"
+          }
+        }
+      }
+    },
+    "Turn on AI for everyone in this workspace with an Anthropic API key in Settings > AI.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정 > AI 에서 Anthropic API 키를 넣으면 이 워크스페이스의 모든 사람이 AI를 쓸 수 있습니다."
           }
         }
       }
@@ -9404,6 +10534,16 @@
         }
       }
     },
+    "Use another key": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 키로 바꾸기"
+          }
+        }
+      }
+    },
     "Use app icon": {
       "localizations": {
         "ko": {
@@ -9420,6 +10560,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "workboard-server 가 도는 Mac 의 주소를 쓰세요."
+          }
+        }
+      }
+    },
+    "Use this": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이걸로 쓰기"
           }
         }
       }
@@ -9555,6 +10705,16 @@
         }
       }
     },
+    "Wait for your other AI requests to finish, then try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 AI 요청이 끝날 때까지 기다린 뒤 다시 시도하세요."
+          }
+        }
+      }
+    },
     "Waiting on": {
       "extractionState": "manual",
       "localizations": {
@@ -9608,6 +10768,36 @@
         }
       }
     },
+    "Weekly report": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주간 보고"
+          }
+        }
+      }
+    },
+    "What can I help with?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "무엇을 도와드릴까요?"
+          }
+        }
+      }
+    },
+    "What did I miss in chat lately?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 채팅에서 놓친 내용은?"
+          }
+        }
+      }
+    },
     "What it does": {
       "localizations": {
         "ko": {
@@ -9628,6 +10818,26 @@
         }
       }
     },
+    "What should the AI do? For example: list what the team finished this week, by person.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI가 무엇을 하면 될까요? 예: 이번 주에 팀이 끝낸 일을 사람별로 정리해 줘."
+          }
+        }
+      }
+    },
+    "What the AI made in this workspace: AI chats saved as docs, and meeting notes from recorded huddles. Only the ones you can open are here.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 워크스페이스에서 AI가 만든 것입니다. 문서로 저장한 AI 대화와 녹음한 허들의 회의록이 있고, 내가 열 수 있는 것만 보입니다."
+          }
+        }
+      }
+    },
     "What to notify about": {
       "localizations": {
         "ko": {
@@ -9644,6 +10854,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "무엇을 논의하나요?"
+          }
+        }
+      }
+    },
+    "What's due this week?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이번 주 마감인 일은?"
           }
         }
       }
@@ -9704,6 +10924,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "조건"
+          }
+        }
+      }
+    },
+    "Which tasks are overdue?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마감이 지난 작업은?"
           }
         }
       }
@@ -9881,12 +11111,32 @@
         }
       }
     },
+    "Write a first draft": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "초안 쓰기"
+          }
+        }
+      }
+    },
     "Write a post": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "글 쓰기"
+          }
+        }
+      }
+    },
+    "Write a short report of this week: what the team finished, what is in progress and what is overdue, grouped by person.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이번 주를 짧은 보고서로 써 줘. 팀이 끝낸 일, 진행 중인 일, 기한이 지난 일을 사람별로 묶어서."
           }
         }
       }
@@ -9917,6 +11167,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "채널의 확성기 버튼으로 써 보세요."
+          }
+        }
+      }
+    },
+    "Write something or give the page a title first.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 내용을 쓰거나 페이지 제목을 정하세요."
+          }
+        }
+      }
+    },
+    "Write with AI": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI로 쓰기"
           }
         }
       }
@@ -10003,6 +11273,16 @@
         }
       }
     },
+    "You can stop sharing at any time.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "언제든 공유를 멈출 수 있습니다."
+          }
+        }
+      }
+    },
     "You can't record a voice message during a huddle.": {
       "localizations": {
         "ko": {
@@ -10019,6 +11299,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "다른 기기에서는 이메일과 이 비밀번호로 로그인합니다."
+          }
+        }
+      }
+    },
+    "You stopped this answer.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답을 멈췄습니다."
           }
         }
       }
@@ -10049,6 +11339,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 서버의 소유자입니다."
+          }
+        }
+      }
+    },
+    "You've asked the AI a lot this hour. Try again in a little while.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이번 시간에 AI에게 많이 물어보셨습니다. 잠시 뒤에 다시 시도하세요."
           }
         }
       }

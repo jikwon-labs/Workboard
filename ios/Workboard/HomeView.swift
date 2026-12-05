@@ -9,6 +9,7 @@ struct HomeView: View {
     @Environment(SyncClient.self) private var client
     @Environment(Nav.self) private var nav
     @AppStorage(Place.upcoming.shownKey) private var showUpcoming = true
+    @AppStorage(Place.ai.shownKey) private var showAI = true
     @AppStorage(Place.docs.shownKey) private var showDocs = true
     @AppStorage(Place.tools.shownKey) private var showTools = true
     @State private var creating = false
@@ -80,6 +81,7 @@ struct HomeView: View {
         Place.allCases.filter { p in
             switch p {
             case .upcoming: return showUpcoming
+            case .ai: return showAI
             case .docs: return showDocs
             case .tools: return showTools
             default: return true
@@ -100,7 +102,7 @@ struct HomeView: View {
             PlaceRow(place: p, count: MyDay(client).later.count)
         case .chats:
             PlaceRow(place: p, badge: v.visibleChannels(me: me).reduce(0) { $0 + $1.unread(me: me) })
-        case .docs, .tools:
+        case .ai, .docs, .tools:
             PlaceRow(place: p)
         }
     }

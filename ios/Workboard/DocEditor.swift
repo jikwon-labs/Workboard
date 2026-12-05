@@ -11,6 +11,12 @@ struct DocEditor: UIViewRepresentable {
     @Binding var text: String
     /// Set to true to put the cursor in the editor; it turns back off.
     @Binding var focus: Bool
+    /// The page's title: the AI writes a first draft of an empty page from it.
+    var title = ""
+    /// The AI's writing tools at the start of the bar (nil: none, the
+    /// workspace has no AI): what to do, on which characters (Unicode
+    /// scalars; nil: the whole text) and the text they hold.
+    var onAI: ((String, Range<Int>?, String) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -31,6 +37,7 @@ struct DocEditor: UIViewRepresentable {
 
     func updateUIView(_ tv: UITextView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.aiButton?.isHidden = onAI == nil
         if tv.text != text && tv.markedTextRange == nil {
             tv.text = text
             context.coordinator.restyle(tv)
@@ -46,6 +53,7 @@ struct DocEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: DocEditor
         weak var textView: UITextView?
+        weak var aiButton: UIButton?
         /// a bar action is replacing the text: not a typed Return
         var applying = false
         /// the text changed while Korean was being composed and isn't restyled yet
@@ -83,6 +91,19 @@ struct DocEditor: UIViewRepresentable {
             stack.axis = .horizontal
             stack.spacing = 2
             stack.translatesAutoresizingMaskIntoConstraints = false
+            // the AI's writing tools, on the selected text or the whole page
+            var sparkle = UIButton.Configuration.plain()
+            sparkle.image = UIImage(systemName: "sparkles")
+            sparkle.baseForegroundColor = UIColor(AIColors.violet)
+            let ai = UIButton(configuration: sparkle)
+            ai.showsMenuAsPrimaryAction = true
+            ai.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.aiMenu() ?? []) }])
+            ai.accessibilityLabel = String(localized: "Write with AI")
+            ai.accessibilityIdentifier = "fmt-ai"
+            ai.widthAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
+            ai.isHidden = parent.onAI == nil
+            stack.addArrangedSubview(ai)
+            aiButton = ai
             for (action, icon, name) in Self.buttons {
                 var cfg = UIButton.Configuration.plain()
                 if icon.count <= 2 {
@@ -122,6 +143,28 @@ struct DocEditor: UIViewRepresentable {
                 hide.widthAnchor.constraint(equalToConstant: 44),
             ])
             return bar
+        }
+
+        /// The AI menu: the writing actions for the selected text (the whole
+        /// page when nothing is selected), as on the Mac's doc_ai_menu.
+        func aiMenu() -> [UIMenuElement] {
+            guard let tv = textView, let onAI = parent.onAI else { return [] }
+            if tv.markedTextRange != nil { tv.unmarkText() }
+            let text: String = tv.text
+            var range: Range<Int>?
+            var was = text
+            if tv.selectedRange.length > 0, let r = Range(tv.selectedRange, in: text), text[r].contains(where: { !$0.isWhitespace }) {
+                let start = text[..<r.lowerBound].unicodeScalars.count
+                was = String(text[r])
+                range = start..<(start + was.unicodeScalars.count)
+            }
+            let actions = AI.docActions(text: was, title: parent.title)
+            let items: [UIMenuElement] = actions.isEmpty
+                ? [UIAction(title: String(localized: "Write something or give the page a title first."), attributes: .disabled) { _ in }]
+                : actions.map { how in
+                    UIAction(title: NSLocalizedString(AI.actionLabel(how), comment: ""), image: UIImage(systemName: "sparkles")) { _ in onAI(how, range, was) }
+                }
+            return [UIMenu(title: range != nil ? String(localized: "On the selected text") : String(localized: "On the whole page"), options: .displayInline, children: items)]
         }
 
         /// A bar button: rewrites the text as Markdown and moves the cursor.

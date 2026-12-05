@@ -192,7 +192,7 @@ final class Nav {
     /// A doc made with the New button, to open in edit mode.
     var newDoc: UInt64?
 
-    /// `open`: inbox, today, upcoming, chats, docs, tools, search,
+    /// `open`: inbox, today, upcoming, chats, ai, docs, tools, search,
     /// channel:ID, thread:CHANNEL:MESSAGE, task:ID, list:SPACE:LIST, doc:ID,
     /// app:NAME, goal:ID, meeting:ID, whiteboard:ID, docfolder:ID or settings.
     init(open: String? = nil) {
@@ -235,6 +235,7 @@ final class Nav {
     static func path(to link: ItemLink) -> [Route] {
         switch link {
         case .whiteboard(let id): return [.place(.tools), .app("whiteboards"), .whiteboard(id)]
+        case .task(let id): return [.task(id)]
         case .doc(let id): return [.place(.docs), .doc(id)]
         }
     }

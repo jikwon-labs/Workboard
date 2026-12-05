@@ -364,6 +364,9 @@ struct ConversationView: View {
                 }
                 }
             }
+            // the keyboard's Cmd+F (iPad) opens the find bar
+            .onAppear { nav.find = (c.id, { finding = finding ?? "" }) }
+            .onDisappear { if nav.find?.channel == c.id { nav.find = nil } }
             .onChange(of: finding) {
                 // what's typed changed: to the match it was at, else the newest
                 let hs = finding.map { ConversationFind.hits($0, in: all, members: v.members, me: me, botName: v.botName) } ?? []

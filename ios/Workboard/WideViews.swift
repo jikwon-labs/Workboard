@@ -410,7 +410,7 @@ struct WorkboardCommands: Commands {
                     .keyboardShortcut(k.swiftUI)
                     .disabled(nav == nil)
             }
-            key(.find, "Find in a conversation", enabled: nav?.findInConversation != nil) { nav?.findInConversation?() }
+            key(.find, "Find in a conversation", enabled: nav?.find != nil) { nav?.find?.open() }
             key(.back, "Back", enabled: !(nav?.path.isEmpty ?? true)) { nav?.back() }
             key(.forward, "Forward", enabled: nav?.canGoForward ?? false) { nav?.forward() }
             key(.toggleSidebar, "Show or hide the sidebar", enabled: nav?.wide ?? false) {

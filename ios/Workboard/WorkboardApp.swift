@@ -238,9 +238,9 @@ final class Nav {
     var creating: NewItemSheet.Kind?
     /// The keyboard's R asked for a new reminder.
     var creatingReminder = false
-    /// Opens the find bar of the conversation open in this window (Cmd+F);
-    /// set by the conversation while it shows, nil when none can find.
-    var findInConversation: (() -> Void)?
+    /// Opens the find bar of the conversation open in this window (Cmd+F):
+    /// set by the conversation (`channel`) while it shows, nil when none is.
+    var find: (channel: UInt64, open: () -> Void)?
     var showSettings = false
     /// An invite link just opened, waiting for RootView to act on it.
     var openedLink: InviteLink?

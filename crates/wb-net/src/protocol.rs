@@ -558,6 +558,14 @@ pub enum Msg {
         /// `welcome` as usual, and the watcher hangs up.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         watch: bool,
+        /// With `watch`: the team's copy comes along too, so the workspace
+        /// opens with what was said while it was closed. After `watching`
+        /// the server sends the copy as it is now (`update`), then each
+        /// change (`delta`, `update` when it goes whole), as to an open app;
+        /// it still takes no changes and doesn't count the device online.
+        /// Servers from before it send only notes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        follow: bool,
         /// The team's copy this app has from this server already (a
         /// reconnect): the server may answer with only what changed since
         /// (`Welcome::since`). Servers from before it send the whole copy.
@@ -654,8 +662,13 @@ pub enum Msg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefs: Option<PushPrefs>,
     },
-    /// The answer to a `watch` hello: signed in, notes follow.
-    Watching,
+    /// The answer to a `watch` hello: signed in, notes follow. To a `follow`
+    /// hello it says this run of the server (`Welcome::epoch`), so the
+    /// copy that follows can be caught up from later (`Hello::have`).
+    Watching {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        epoch: Option<u64>,
+    },
     /// A new message for the person behind a `watch` connection: what the
     /// iPhone's push says (server/src/push.rs), and where it is.
     Note {

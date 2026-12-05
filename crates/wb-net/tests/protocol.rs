@@ -70,6 +70,7 @@ fn hello() -> Msg {
         sync: None,
         deltas: false,
         watch: false,
+        follow: false,
         have: None,
         mine_parts: false,
     }

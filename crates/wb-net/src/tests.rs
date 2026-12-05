@@ -214,6 +214,7 @@ fn a_sign_in_becomes_its_hello_and_back_byte_for_byte() {
         sync: Some(4),
         full_copies: false,
         watch: false,
+        follow: false,
         have: Some(Have { epoch: 9, rev: 41 }),
         mine_parts: true,
     };
@@ -232,6 +233,7 @@ fn a_sign_in_becomes_its_hello_and_back_byte_for_byte() {
         sync: Some(4),
         deltas: true,
         watch: false,
+        follow: false,
         have: Some(Have { epoch: 9, rev: 41 }),
         mine_parts: true,
     };
@@ -276,6 +278,7 @@ fn messages_round_trip_as_tagged_json() {
         sync: None,
         deltas: false,
         watch: false,
+        follow: false,
         have: None,
         mine_parts: false,
     };
@@ -350,7 +353,35 @@ fn messages_round_trip_as_tagged_json() {
         Msg::from(&w).to_json(),
         r#"{"type":"hello","device":"d3","token":"t","watch":true}"#
     );
-    assert_eq!(Msg::parse(r#"{"type":"watching"}"#), Some(Msg::Watching));
+    assert_eq!(
+        Msg::parse(r#"{"type":"watching"}"#),
+        Some(Msg::Watching { epoch: None })
+    );
+    // following: the team's copy too, and the server says its run
+    let f = SignIn {
+        device: "d3".into(),
+        token: Some("t".into()),
+        watch: true,
+        follow: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        Msg::from(&f).to_json(),
+        r#"{"type":"hello","device":"d3","token":"t","deltas":true,"watch":true,"follow":true}"#
+    );
+    assert_eq!(
+        SignIn::try_from(Msg::parse(&Msg::from(&f).to_json()).unwrap()),
+        Ok(f)
+    );
+    assert_eq!(
+        Msg::Watching { epoch: Some(7) }.to_json(),
+        r#"{"type":"watching","epoch":7}"#
+    );
+    assert_eq!(
+        Msg::Watching { epoch: None }.to_json(),
+        r#"{"type":"watching"}"#,
+        "as before to a watcher that doesn't follow"
+    );
     assert_eq!(
         Msg::parse(r#"{"type":"note","title":"Ann","body":"hi","channel":20,"parent":11}"#),
         Some(Msg::Note {
@@ -564,8 +595,10 @@ fn fake_server(
             let at = std::time::Instant::now();
             match &m {
                 Msg::Hello { watch: true, .. } => {
-                    ws.send(tungstenite::Message::text(Msg::Watching.to_json()))
-                        .unwrap();
+                    ws.send(tungstenite::Message::text(
+                        Msg::Watching { epoch: None }.to_json(),
+                    ))
+                    .unwrap();
                 }
                 Msg::Hello { .. } => {
                     let welcome = Msg::Welcome {
@@ -751,6 +784,179 @@ fn a_watcher_hears_at_once() {
         }
     }
     drop(w);
+}
+
+/// A server for following watchers: each connection gets `watching`, the
+/// copy and the changes `script(n)` gives (n counts connections from 0); a
+/// `resync` is answered with `whole`. What the watchers send comes back.
+fn following_server(
+    script: impl Fn(usize) -> Vec<Msg> + Send + 'static,
+    whole: Msg,
+) -> (u16, std::sync::mpsc::Receiver<Msg>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for (n, sock) in listener.incoming().enumerate() {
+            let Ok(sock) = sock else { return };
+            let Ok(mut ws) = tungstenite::accept(sock) else {
+                continue;
+            };
+            let (tx, msgs, whole) = (tx.clone(), script(n), whole.clone());
+            std::thread::spawn(move || loop {
+                let m = match ws.read() {
+                    Ok(tungstenite::Message::Text(t)) => Msg::parse(t.as_str()),
+                    Ok(_) => continue,
+                    Err(_) => return,
+                };
+                let Some(m) = m else { continue };
+                let reply = match &m {
+                    Msg::Hello { .. } => {
+                        let mut all = vec![Msg::Watching { epoch: Some(7) }];
+                        all.extend(msgs.iter().cloned());
+                        all
+                    }
+                    Msg::Resync => vec![whole.clone()],
+                    _ => vec![],
+                };
+                if tx.send(m).is_err() {
+                    return;
+                }
+                for r in reply {
+                    if ws.send(tungstenite::Message::text(r.to_json())).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (port, rx)
+}
+
+/// A following watcher keeps the copy that comes after `watching` and the
+/// changes after it, and hands it all over once, with what the workspace's
+/// connection asks for only what changed since. When a change went missing
+/// it asks for the whole copy again, and until that comes the workspace
+/// would ask for the whole copy too.
+#[test]
+fn a_following_watcher_keeps_the_copy_and_hands_it_over_once() {
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+    let msg = |text: &str, id: u64| json!({"id": id, "author": 2, "text": text, "ts": 1});
+    let copy = |msgs: Vec<serde_json::Value>| json!({"channels": [{"id": 10, "name": "general", "messages": msgs}]});
+    let change = |m: serde_json::Value| json!({"channels": [{"id": 10, "messages": [m]}]});
+    let (start, next, later) = (copy(vec![msg("hi", 11)]), msg("next", 12), msg("later", 13));
+    let whole = Msg::Update {
+        data: copy(vec![msg("hi", 11), next.clone(), later.clone()]),
+        rev: 10,
+        hidden: vec![40],
+    };
+    let script = move |n: usize| {
+        let mut s = vec![
+            Msg::Update {
+                data: start.clone(),
+                rev: 5,
+                hidden: vec![],
+            },
+            Msg::Delta {
+                data: change(next.clone()),
+                rev: 6,
+                base: 5,
+                hidden: vec![40],
+            },
+        ];
+        if n == 1 {
+            // revisions 7 and 8 went missing
+            s.push(Msg::Delta {
+                data: change(later.clone()),
+                rev: 9,
+                base: 8,
+                hidden: vec![40],
+            });
+        }
+        s
+    };
+    let (port, got) = following_server(script, whole);
+    let addr = format!("ws://127.0.0.1:{}", port);
+    let wait_rev = |w: &Watcher, rev: u64| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while w.copy_rev() != Some(rev) {
+            assert!(Instant::now() < deadline, "rev {:?}", w.copy_rev());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let texts = |parts: &[serde_json::Value]| {
+        let mut d = parts[0].clone();
+        wb_sync::merge(&mut d, &parts[1..]);
+        let mut t: Vec<String> = d["channels"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["text"].as_str().unwrap().to_string())
+            .collect();
+        t.sort();
+        t
+    };
+
+    // the copy and a change
+    let w = Watcher::follow(&addr, "d", "t", None, std::sync::Arc::new(|| {}));
+    assert!(matches!(
+        got.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Msg::Hello {
+            watch: true,
+            follow: true,
+            ..
+        }
+    ));
+    wait_rev(&w, 6);
+    let c = w.take_copy().expect("the copy");
+    assert_eq!(c.parts.len(), 2, "the copy and a change: {:?}", c.parts);
+    assert_eq!(texts(&c.parts), ["hi", "next"]);
+    assert_eq!(c.hidden, vec![40]);
+    assert_eq!(c.known.as_ref().map(|k| k.rev()), Some(6));
+    assert!(w.take_copy().is_none(), "handed over once");
+    assert_eq!(w.copy_rev(), None);
+    drop(w);
+
+    // a change went missing: the whole copy is asked for; meanwhile the
+    // copy is no good to catch up from, then it is again
+    let w = Watcher::follow(&addr, "d", "t", None, std::sync::Arc::new(|| {}));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let m = got.recv_timeout(Duration::from_secs(10)).unwrap();
+        if m == Msg::Resync {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no resync");
+    }
+    wait_rev(&w, 10);
+    let c = w.take_copy().expect("the whole copy");
+    assert_eq!(c.parts.len(), 1, "{:?}", c.parts);
+    assert_eq!(texts(&c.parts), ["hi", "later", "next"]);
+    assert_eq!(c.known.as_ref().map(|k| k.rev()), Some(10));
+}
+
+/// A plain watcher (notes only) keeps no copy.
+#[test]
+fn a_watcher_that_doesnt_follow_keeps_no_copy() {
+    let (port, got) = fake_server(|_| {});
+    let w = Watcher::start(
+        &format!("ws://127.0.0.1:{}", port),
+        "d",
+        "t",
+        None,
+        std::sync::Arc::new(|| {}),
+    );
+    assert!(matches!(
+        got.recv().unwrap().0,
+        Msg::Hello {
+            watch: true,
+            follow: false,
+            ..
+        }
+    ));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(w.take_copy().is_none());
 }
 
 /// A server that welcomes each connection with `answer(n, hello)` (n

@@ -864,6 +864,11 @@ impl App {
             // its conversation is the workspace's left (ids repeat between
             // workspaces, so it would show and send to another one)
             self.forget_mini();
+            // what was said there while it was closed, from its watcher's
+            // copy (watch.rs): here at once, not once connected
+            if let Some(c) = self.take_watched_copy(file) {
+                self.take_in_watched(c);
+            }
         }
     }
 

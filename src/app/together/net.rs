@@ -217,7 +217,15 @@ impl App {
             self.sync_rt.net_status = None;
             self.sync_rt.fails = 0;
             (self.sync_rt.calls, self.sync_rt.call_told) = (None, None);
-            self.sync_rt.net = Some(wb_net::Client::start(&addr, sign_in, wake));
+            // a workspace just opened with its watcher's copy (watch.rs):
+            // only what changed since that copy comes (not when joining)
+            let resume = self.sync_rt.resume.take();
+            self.sync_rt.net = Some(match resume {
+                Some(k) if self.sync_rt.joining.is_none() => {
+                    wb_net::Client::resume(&addr, sign_in, k, wake)
+                }
+                _ => wb_net::Client::start(&addr, sign_in, wake),
+            });
         }
         let events = self
             .sync_rt
@@ -471,6 +479,21 @@ impl App {
             {
                 super::login::set_last_server(&addr);
             }
+        }
+    }
+
+    /// The workspace just opened, with what its watcher kept of the team's
+    /// copy (watch.rs): merged in before anything shows, and its connection
+    /// asks for only what changed since.
+    pub(crate) fn take_in_watched(&mut self, c: wb_net::Caught) {
+        if self.merge_in(&c.parts, &c.hidden) {
+            // the watcher announced what was for me; the rest is caught up
+            // like a reconnect's (notify.rs)
+            self.notify_rt.catch_up = true;
+        }
+        // unless the copy couldn't be read: then the whole one comes
+        if !self.sync_rt.told_unreadable {
+            self.sync_rt.resume = c.known;
         }
     }
 

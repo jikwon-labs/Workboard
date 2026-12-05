@@ -136,7 +136,18 @@ impl App {
     }
 
     /// Connect to the server as typed in the app (`addr`).
-    fn start_at(addr: &str, data: Value, mut sign_in: SignIn) -> App {
+    fn start_at(addr: &str, data: Value, sign_in: SignIn) -> App {
+        Self::start_from(addr, data, sign_in, None)
+    }
+
+    /// `start_at`, asking for only what changed since `known` (a copy a
+    /// watcher kept, `Client::resume`) when there is one.
+    fn start_from(
+        addr: &str,
+        data: Value,
+        mut sign_in: SignIn,
+        known: Option<wb_net::Known>,
+    ) -> App {
         if sign_in.device.is_empty() {
             sign_in.device = format!("dev{:x}", wb_sync::random_u64());
         }
@@ -148,7 +159,10 @@ impl App {
             sign_in.app = None;
         }
         let device = sign_in.device.clone();
-        let client = Client::start(addr, sign_in, Arc::new(|| {}));
+        let client = match known {
+            Some(k) => Client::resume(addr, sign_in, k, Arc::new(|| {})),
+            None => Client::start(addr, sign_in, Arc::new(|| {})),
+        };
         App {
             data,
             client,
@@ -4435,6 +4449,113 @@ fn a_computer_watching_a_workspace_hears_only_its_persons_new_messages() {
     heard_until(&w, &mut got, "the watcher refused", |g| {
         g.iter().any(|e| matches!(e, wb_net::Watch::Refused(_)))
     });
+    server.stop();
+}
+
+/// A computer where the workspace isn't open follows the team's copy: the
+/// copy as it is, then every change its person may see (a message to
+/// everyone too, which brings no note; not a private channel without them),
+/// with notes as before. The workspace opened from that copy asks for only
+/// what changed since.
+#[test]
+fn a_following_watcher_keeps_the_teams_copy_and_the_workspace_opens_from_it() {
+    let home = TempHome::new("watch-follow");
+    let server = Server::start_at(&home, 0);
+    let port = server.port;
+    let (mut a, mut b) = two_apps(port);
+    // Cy's computer, signed in once, now has another workspace open
+    let code = a.invite(3, Role::Member);
+    let mut c = App::join(port, &code);
+    c.wait("Cy's computer gets the team's copy", |_| true);
+    let (device, token) = (c.device.clone(), c.token.clone().unwrap());
+    let saved = c.data.clone();
+    let before = connections(port);
+    drop(c);
+    wait_for("Cy's computer's connection gone", || {
+        connections(port) < before
+    });
+    let addr = format!("127.0.0.1:{}", port);
+    let w = wb_net::Watcher::follow(&addr, &device, &token, None, Arc::new(|| {}));
+    let mut got = vec![];
+    heard_until(&w, &mut got, "watching", |g| {
+        g.contains(&wb_net::Watch::Started)
+    });
+    wait_for("the team's copy at the watcher", || w.copy_rev().is_some());
+    let first = w.copy_rev().unwrap();
+
+    // a message to everyone, a private channel without Cy, and a DM to Cy
+    b.change(in_general("hi everyone", 30, 2));
+    a.change(|d| {
+        d["channels"].as_array_mut().unwrap().push(json!({"id": 40, "name": "plans", "kind": "Channel", "topic": "", "private": true, "members": [1, 2], "messages": [{"id": 41, "author": 1, "text": "secret plans", "ts": now() / 1000}], "last_read": 0}));
+    });
+    a.change(|d| {
+        d["channels"].as_array_mut().unwrap().push(json!({"id": 20, "name": "", "kind": "Direct", "topic": "", "members": [1, 3], "messages": [{"id": 21, "author": 1, "text": "lunch?", "ts": now() / 1000}], "last_read": 0}));
+    });
+    // the DM still comes as a note; the message to everyone doesn't
+    heard_until(&w, &mut got, "the DM's note", |g| note_count(g) == 1);
+    wait_for("the three changes at the watcher", || {
+        w.copy_rev().is_some_and(|r| r >= first + 3)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    got.extend(w.events());
+    assert_eq!(note_count(&got), 1, "only the DM is a note: {:?}", got);
+
+    // opening the workspace takes the copy (once)
+    let caught = w.take_copy().expect("the watcher's copy");
+    assert!(w.take_copy().is_none(), "taken once");
+    drop(w);
+    let all = caught
+        .parts
+        .iter()
+        .map(|p| p.to_string())
+        .collect::<String>();
+    assert!(
+        !all.contains("secret plans"),
+        "a private channel without Cy"
+    );
+    let mut d = saved;
+    wb_sync::merge(&mut d, &caught.parts);
+    wb_sync::hide(&mut d, &caught.hidden);
+    assert!(
+        texts(&d).contains(&"hi everyone".to_string()),
+        "{:?}",
+        texts(&d)
+    );
+    assert!(channel(&d, 20).is_some(), "the DM");
+    assert!(channel(&d, 40).is_none());
+
+    // its connection asks for only what changed since that copy
+    let known = caught.known.expect("the server says its run");
+    a.change(in_general("after the switch", 33, 1));
+    let whole = d.to_string().len();
+    let mut c = App::start_from(
+        &addr,
+        d,
+        SignIn {
+            device: device.clone(),
+            token: Some(token.clone()),
+            ..Default::default()
+        },
+        Some(known),
+    );
+    c.wait("the message sent after the switch", |d| {
+        texts(d).contains(&"after the switch".to_string())
+    });
+    assert_eq!(caught_up(&c), 1, "caught up, no whole copy: {:?}", c.heard);
+    let part: usize = c
+        .heard
+        .iter()
+        .find_map(|h| h.strip_prefix("caught up "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        part < whole / 2,
+        "a part ({}) of the copy ({})",
+        part,
+        whole
+    );
+    assert!(channel(&c.data, 40).is_none());
     server.stop();
 }
 

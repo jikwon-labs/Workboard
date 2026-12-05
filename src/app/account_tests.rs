@@ -527,6 +527,10 @@ fn the_owner_deletes_a_second_workspace_and_every_computer_loses_it() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A direct message in a workspace that isn't open is announced; the
+/// workspace's watcher keeps its copy too, so a click opens the workspace
+/// with the conversation and a message to everyone already there, and its
+/// connection catches up from that copy without announcing them again.
 #[test]
 fn a_message_in_a_workspace_not_open_is_announced_and_opens_it() {
     let _home = super::tests::HOME_LOCK
@@ -602,53 +606,75 @@ fn a_message_in_a_workspace_not_open_is_announced_and_opens_it() {
         );
     };
     watch_until(&mut a, "watching the first workspace", &|a| {
-        a.watch_rt.listening(&first)
+        a.watch_rt.listening(&first) && a.watch_rt.copy_rev(&first).is_some()
     });
     assert_eq!(a.watch_rt.files(), vec![first.clone()], "not the open one");
+    let rev = a.watch_rt.copy_rev(&first).unwrap();
 
-    // Sam sends the owner a direct message in the first workspace
+    // Sam sends the owner a direct message in the first workspace, and
+    // everyone a message in a channel (no notice for that)
     let dm = 9100;
+    let general = s
+        .data
+        .channels
+        .iter()
+        .find(|c| c.kind == ChannelKind::Channel)
+        .unwrap()
+        .id;
+    let said = |id: u64, text: &str| Message {
+        goal: None,
+        event: None,
+        poll: None,
+        votes: Default::default(),
+        id,
+        author: sam,
+        text: text.into(),
+        ts: now_ts(),
+        reactions: vec![],
+        replies: vec![],
+        saved: false,
+        task: None,
+        post_title: None,
+        post_type: String::new(),
+        pinned: false,
+        call: None,
+        attachments: vec![],
+        edited: None,
+        imported: None,
+        preview: None,
+        forwarded: None,
+        thread_of: None,
+        bot: None,
+        workboard_bot: false,
+        mentions: vec![],
+    };
     s.data.channels.push(Channel {
         id: dm,
         kind: ChannelKind::Direct,
         members: vec![me, sam],
-        messages: vec![Message {
-            goal: None,
-            event: None,
-            poll: None,
-            votes: Default::default(),
-            id: 9101,
-            author: sam,
-            text: "got a minute?".into(),
-            ts: now_ts(),
-            reactions: vec![],
-            replies: vec![],
-            saved: false,
-            task: None,
-            post_title: None,
-            post_type: String::new(),
-            pinned: false,
-            call: None,
-            attachments: vec![],
-            edited: None,
-            imported: None,
-            preview: None,
-            forwarded: None,
-            thread_of: None,
-            bot: None,
-            workboard_bot: false,
-            mentions: vec![],
-        }],
+        messages: vec![said(9101, "got a minute?")],
         ..Default::default()
     });
+    s.data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == general)
+        .unwrap()
+        .messages
+        .push(said(9102, "standup moved to 10"));
     s.sync_note_change();
     s.write_shared();
-    watch_until(&mut a, "the notice from the first workspace", &|a| {
-        a.notify_rt
-            .sent
-            .iter()
-            .any(|n| n.target.starts_with(&format!("ws:{}:", first)))
-    });
+    watch_until(
+        &mut a,
+        "the notice and the copy from the first workspace",
+        &|a| {
+            a.notify_rt
+                .sent
+                .iter()
+                .any(|n| n.target.starts_with(&format!("ws:{}:", first)))
+                && a.watch_rt.copy_rev(&first).is_some_and(|r| r > rev)
+        },
+    );
     let note = a.notify_rt.sent.last().unwrap().clone();
     assert_eq!(note.title, "Ours \u{b7} Sam");
     assert_eq!(note.body, "got a minute?");
@@ -658,14 +684,63 @@ fn a_message_in_a_workspace_not_open_is_announced_and_opens_it() {
     assert_eq!(a.ws_unread(&first), 1);
     assert_eq!(a.ws_unread_total(), 1);
 
-    // a click opens the first workspace and, once its copy has it, the conversation
+    let notes = a.notify_rt.sent.len();
+    assert_eq!(notes, 1, "no notice for the message to everyone");
+
+    // a click opens the first workspace with what the watcher kept: the
+    // conversation opens at once, and the channel message is there, before
+    // the connection
     a.open_target(&note.target);
     assert_eq!(a.ws_file, first);
-    watch_until(&mut a, "the conversation open", &|a| {
-        a.section == Section::Chat && a.chat.open == Some(dm)
-    });
+    assert_eq!((a.section, a.chat.open), (Section::Chat, Some(dm)));
+    let texts = |a: &App, ch: u64| -> Vec<String> {
+        a.data
+            .channels
+            .iter()
+            .find(|c| c.id == ch)
+            .map(|c| c.messages.iter().map(|m| m.text.clone()).collect())
+            .unwrap_or_default()
+    };
+    assert!(texts(&a, general).contains(&"standup moved to 10".to_string()));
+    assert!(!connected(&a));
+    assert!(
+        a.sync_rt.resume.is_some(),
+        "the connection catches up from it"
+    );
     assert_eq!(a.ws_unread_total(), 0, "seen now");
     assert!(a.watch_rt.unread.is_empty());
+    // connected: nothing announced again; a new message is
+    let tick = |a: &mut App| {
+        a.net_tick(None);
+        a.watch_tick(None);
+        a.notify_tick(None);
+    };
+    tick_until(&mut a, "connected to the first", tick, connected);
+    assert!(a.sync_rt.resume.is_none());
+    for _ in 0..10 {
+        tick(&mut a);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(a.notify_rt.sent.len(), notes, "{:?}", a.notify_rt.sent);
+    // (somewhere else: the conversation on screen isn't news)
+    a.section = Section::Home;
+    s.data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == dm)
+        .unwrap()
+        .messages
+        .push(said(9103, "thanks!"));
+    s.sync_note_change();
+    s.write_shared();
+    tick_until(&mut a, "the new message announced", tick, |a| {
+        a.notify_rt.sent.len() > notes
+    });
+    let fresh: Vec<&str> = a.notify_rt.sent[notes..]
+        .iter()
+        .map(|n| n.body.as_str())
+        .collect();
+    assert_eq!(fresh, ["thanks!"]);
     // now the second one is watched instead
     watch_until(&mut a, "watching the second workspace", &|a| {
         a.watch_rt.listening(&second)

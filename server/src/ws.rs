@@ -421,6 +421,8 @@ struct SignedIn {
     deltas: bool,
     /// only notifications (see `watching`)
     watch: bool,
+    /// with `watch`: the team's copy too
+    follow: bool,
     /// the copy the app has from this server already (`Hello::have`)
     have: Option<wb_net::Have>,
     /// the app takes `mine_part` messages
@@ -446,12 +448,13 @@ async fn hello(
         let _ = send(socket, &Msg::error("Say hello first.", None).to_json()).await;
         return None;
     };
-    let (device, app, sync, deltas, watch, have, mine_parts) = (
+    let (device, app, sync, deltas, watch, follow, have, mine_parts) = (
         hello.device.clone(),
         hello.app.clone(),
         hello.sync,
         !hello.full_copies,
         hello.watch,
+        hello.follow,
         hello.have,
         hello.mine_parts,
     );
@@ -476,6 +479,7 @@ async fn hello(
         sync,
         deltas,
         watch,
+        follow,
         have,
         mine_parts,
     })
@@ -885,6 +889,7 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
         sync,
         deltas,
         watch,
+        follow,
         have,
         mine_parts,
     }) = hello(&mut socket, &hub, &mut stop).await
@@ -897,8 +902,10 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
         return;
     }
     if watch {
-        let _ = (role, tag, token, app, sync, deltas, have, mine_parts);
-        return watching(socket, hub, device, member, stop, closed).await;
+        let _ = (role, tag, token, app, sync, have, mine_parts);
+        // the copy goes only to apps that take changes as deltas
+        let follow = follow && deltas;
+        return watching(socket, hub, device, member, follow, stop, closed).await;
     }
     let _online = Online::new(&hub, &device, member);
     // an app too old to know every field would erase the ones it doesn't
@@ -1213,30 +1220,74 @@ impl Drop for Watched {
     }
 }
 
+/// A copy of revision `rev` that left out `left_out` went to a following
+/// watch connection (`Conn::sent`).
+fn watch_sent(
+    seen: &Option<Arc<Mutex<Seen>>>,
+    was_hidden: &mut Arc<Vec<u64>>,
+    rev: u64,
+    left_out: Vec<u64>,
+) {
+    *was_hidden = Arc::new(left_out);
+    if let Some(s) = seen {
+        s.locked().sent(rev, was_hidden);
+    }
+}
+
+/// The next change of the team's copy, for a watch connection that follows
+/// it (never, for one that doesn't).
+async fn next_update(
+    updates: &mut Option<broadcast::Receiver<Arc<Canon>>>,
+) -> Result<Arc<Canon>, broadcast::error::RecvError> {
+    match updates {
+        Some(u) => u.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// A watch connection (hello with `watch`): a computer where this workspace
 /// isn't open hears of `member`'s new messages, the ones an iPhone gets a
-/// push for, and nothing else. It isn't counted online (no green dot, and
-/// the person's iPhone still gets its pushes) and takes no changes; it only
-/// answers ping and keeps the Mac's push token (`push_token`), which gets no
-/// pushes while the connection lasts.
+/// push for. It isn't counted online (no green dot, and the person's iPhone
+/// still gets its pushes) and takes no changes; it only answers ping and
+/// keeps the Mac's push token (`push_token`), which gets no pushes while the
+/// connection lasts. With `follow`, the team's copy goes too, as to an open
+/// app: the copy as it is now, then each change (only what `member` may
+/// see). What it sends is kept (`Seen`) like a connection's, so the app that
+/// opens the workspace next asks for only what changed since.
 async fn watching(
     mut socket: WebSocket,
     hub: Arc<Hub>,
     device: String,
     member: u64,
+    follow: bool,
     mut stop: watch::Receiver<bool>,
     mut closed: watch::Receiver<bool>,
 ) {
     let mut notes = hub.notes.subscribe();
     let mut kicks = hub.kicks.subscribe();
+    // listen before taking the copy so no change falls in between
+    let mut updates = follow.then(|| hub.updates.subscribe());
     if !hub.device_is(&device, member) {
         let _ = send(&mut socket, &access_removed()).await;
         return;
     }
-    if !send(&mut socket, &Msg::Watching.to_json()).await {
+    let epoch = follow.then_some(hub.epoch);
+    if !send(&mut socket, &Msg::Watching { epoch }.to_json()).await {
         return;
     }
     let _watched = Watched::new(&hub, &device);
+    // following: the copies sent, as an open app's connection keeps them
+    let seen = follow.then(|| hub.seen_for(&device, member));
+    let mut was_hidden: Arc<Vec<u64>> = Arc::new(vec![]);
+    if follow {
+        // an empty server has no copy yet: its first change goes whole
+        if let Some((text, hidden, rev)) = hub.latest(member) {
+            watch_sent(&seen, &mut was_hidden, rev, hidden);
+            if !send(&mut socket, &text).await {
+                return;
+            }
+        }
+    }
     let silent = Duration::from_secs(wb_net::SILENT_SECS + 15);
     'conn: loop {
         tokio::select! {
@@ -1254,6 +1305,29 @@ async fn watching(
                 };
                 if out {
                     let _ = send(&mut socket, &access_removed()).await;
+                    break;
+                }
+            }
+            // (before notes waiting with it: a click on the note finds the
+            // message in the copy)
+            u = next_update(&mut updates) => {
+                let (text, hidden, rev) = match u {
+                    Ok(c) => {
+                        let (text, hidden) = match c.delta_for(member, &was_hidden) {
+                            Some(d) => d,
+                            None => c.update_for(member),
+                        };
+                        (text, hidden, c.rev)
+                    }
+                    // fell behind: the newest copy says it all
+                    Err(broadcast::error::RecvError::Lagged(_)) => match hub.latest(member) {
+                        Some(t) => t,
+                        None => continue,
+                    },
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+                watch_sent(&seen, &mut was_hidden, rev, hidden);
+                if !send(&mut socket, &text).await {
                     break;
                 }
             }
@@ -1308,6 +1382,15 @@ async fn watching(
                                 workspace.as_deref(),
                                 prefs,
                             );
+                        }
+                        // it missed a revision: the whole copy again
+                        Some(Msg::Resync) if follow => {
+                            if let Some((text, hidden, rev)) = hub.latest(member) {
+                                watch_sent(&seen, &mut was_hidden, rev, hidden);
+                                if !send(&mut socket, &text).await {
+                                    break;
+                                }
+                            }
                         }
                         _ => {}
                     },

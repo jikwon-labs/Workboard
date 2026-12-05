@@ -176,6 +176,9 @@ pub struct SyncRt {
     pub(super) unstamped: Option<i64>,
     /// The server connection, while this workspace uses a server.
     pub(super) net: Option<wb_net::Client>,
+    /// The team's copy this workspace's watcher had when it was opened
+    /// (watch.rs): the first connection asks for only what changed since.
+    pub(super) resume: Option<wb_net::Known>,
     pub(super) net_status: Option<NetStatus>,
     pub(super) joining: Option<Joining>,
     /// This computer's role on the server, once signed in.

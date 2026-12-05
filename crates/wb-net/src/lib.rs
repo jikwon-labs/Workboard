@@ -44,7 +44,7 @@ pub use http::{
     list_workspaces, name_ok, remote_size, sha256_file, update_text, upload, Auth, FileError,
 };
 pub use protocol::*;
-pub use watch::{Watch, Watcher};
+pub use watch::{Caught, Watch, Watcher};
 
 #[cfg(test)]
 mod tests;

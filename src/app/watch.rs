@@ -16,6 +16,16 @@
 // when a sign-in token is saved or forgotten, and every LOOK_SECS (a
 // workspace joined meanwhile). A watcher the server turned away (signed out
 // there, workspace deleted) isn't started again until the tokens change.
+//
+// The watchers follow the team's copy too (`wb_net::Watcher::follow`): the
+// whole copy when they connect, then every change, channel messages and all.
+// Opening a watched workspace takes its watcher's copy (`take_copy`) and
+// merges it into the saved one before anything shows (menus.rs
+// `open_workspace`), so what was said there meanwhile is there at once and a
+// click on a note opens the conversation straight away. Its connection then
+// asks for only what changed since that copy (`Client::resume`). Servers from
+// before `follow` send only notes: the workspace opens as it was left and
+// catches up once connected.
 
 use super::notify::{Kind, Note};
 use super::*;
@@ -65,6 +75,12 @@ impl WatchRt {
     #[cfg(test)]
     pub(super) fn listening(&self, file: &str) -> bool {
         self.on.get(file).is_some_and(|w| w.started)
+    }
+
+    /// The revision of the team's copy `file`'s watcher keeps (tests).
+    #[cfg(test)]
+    pub(super) fn copy_rev(&self, file: &str) -> Option<u64> {
+        self.on.get(file)?.watcher.as_ref()?.copy_rev()
     }
 
     /// The workspace files being watched (tests).
@@ -226,7 +242,7 @@ impl App {
                 }
                 None => std::sync::Arc::new(|| {}),
             };
-            let watcher = wb_net::Watcher::start(
+            let watcher = wb_net::Watcher::follow(
                 &addr,
                 &device,
                 &token,
@@ -259,6 +275,14 @@ impl App {
                 w.pushed = Some(token.to_string());
             }
         }
+    }
+
+    /// Opening workspace `file`: its watcher's copy of the team's workspace
+    /// (with the changes after it), if it has one. The watcher goes: the
+    /// workspace's own connection takes over.
+    pub(super) fn take_watched_copy(&mut self, file: &str) -> Option<wb_net::Caught> {
+        let w = self.watch_rt.on.remove(file)?;
+        w.watcher.as_ref()?.take_copy()
     }
 
     /// The red number for workspace `file`: what was heard from it since it

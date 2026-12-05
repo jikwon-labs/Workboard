@@ -160,6 +160,8 @@ pub struct SignIn {
     pub full_copies: bool,
     /// Only notifications (see Msg::Hello::watch).
     pub watch: bool,
+    /// With `watch`: the team's copy too (see Msg::Hello::follow).
+    pub follow: bool,
     /// The team's copy this computer has from the server (set by the
     /// connection itself on a reconnect; see Msg::Hello::have).
     pub have: Option<Have>,
@@ -185,6 +187,7 @@ impl From<&SignIn> for Msg {
             sync: s.sync,
             deltas: !s.full_copies,
             watch: s.watch,
+            follow: s.follow,
             have: s.have,
             mine_parts: s.mine_parts,
         }
@@ -213,6 +216,7 @@ impl TryFrom<Msg> for SignIn {
                 sync,
                 deltas,
                 watch,
+                follow,
                 have,
                 mine_parts,
             } => Ok(SignIn {
@@ -230,6 +234,7 @@ impl TryFrom<Msg> for SignIn {
                 sync,
                 full_copies: !deltas,
                 watch,
+                follow,
                 have,
                 mine_parts,
             }),
@@ -272,6 +277,17 @@ impl Client {
     /// Start connecting in the background. `wake` is called after each event
     /// so the window can redraw. Reconnects by itself until dropped or refused.
     pub fn start(addr: &str, sign_in: SignIn, wake: Wake) -> Client {
+        Client::start_from(addr, sign_in, None, wake)
+    }
+
+    /// `start`, for a workspace whose team copy came from its watcher
+    /// (`Watcher::take_copy`): the first connection asks for only what
+    /// changed since that copy, as a reconnect does.
+    pub fn resume(addr: &str, sign_in: SignIn, known: Known, wake: Wake) -> Client {
+        Client::start_from(addr, sign_in, Some(known), wake)
+    }
+
+    fn start_from(addr: &str, sign_in: SignIn, known: Option<Known>, wake: Wake) -> Client {
         let (tx, crx) = mpsc::channel();
         let (etx, rx) = mpsc::channel();
         let addr = addr.to_string();
@@ -282,7 +298,7 @@ impl Client {
         }));
         std::thread::Builder::new()
             .name("workboard-net".into())
-            .spawn(move || run(addr, sign_in, crx, ring, etx, wake))
+            .spawn(move || run(addr, sign_in, known, crx, ring, etx, wake))
             .expect("start network thread");
         Client { tx, rx }
     }
@@ -470,6 +486,7 @@ pub(crate) enum End {
 fn run(
     addr: String,
     mut sign_in: SignIn,
+    mut known: Option<Known>,
     crx: Receiver<Cmd>,
     ring: Sender<Cmd>,
     etx: Sender<Event>,
@@ -480,8 +497,8 @@ fn run(
     let mut queued: Vec<Msg> = vec![];
     let mut tries: u64 = 0;
     // what the server had of the team's copy when the last connection
-    // ended: the next one asks for only what changed since
-    let mut known: Option<Known> = None;
+    // ended (or the watcher's copy, `resume`): the next one asks for only
+    // what changed since
     line.emit(Event::Status(Status::Connecting));
     loop {
         // away: no connection until the app is back
@@ -741,10 +758,27 @@ struct Synced {
 
 /// The team's copy as a server had sent it when a connection ended: a
 /// reconnect to the same run of it asks for only what changed since.
-pub(crate) struct Known {
-    epoch: u64,
-    rev: u64,
-    server: wb_sync::Summary,
+/// A following watcher leaves one with its copy (`Client::resume`).
+pub struct Known {
+    pub(crate) epoch: u64,
+    pub(crate) rev: u64,
+    pub(crate) server: wb_sync::Summary,
+}
+
+impl std::fmt::Debug for Known {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Known")
+            .field("epoch", &self.epoch)
+            .field("rev", &self.rev)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Known {
+    /// The revision of the copy it stands for.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
 }
 
 impl Synced {

@@ -15,12 +15,23 @@
 //
 // The Mac's push token for that workspace (`set_push`) goes on it after each
 // `watching`, so the workspace can notify the Mac while the app is quit.
+//
+// A following watcher (`Watcher::follow`) gets the team's copy too: after
+// `watching` the server sends the copy as it is now, then each change, as to
+// an open app (still without counting the device online or taking changes).
+// It keeps them (`Held`), folding the changes into the copy now and then,
+// and the app takes them when it opens the workspace (`take_copy`): what was
+// said there meanwhile shows at once, and the workspace's connection asks
+// for only what changed since (`Client::resume`). Each (re)connect starts
+// over from a whole copy. A server from before `follow` sends only notes.
 
 use super::*;
 use crate::bell::Bell;
-use crate::client::{connect, send, End};
+use crate::client::{connect, send, End, Known};
+use serde_json::Value;
 use std::io::ErrorKind;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
 
@@ -28,6 +39,83 @@ use tungstenite::{Message, WebSocket};
 const OLD_SERVER_SECS: u64 = 10 * 60;
 /// The longest wait between tries.
 const MAX_BACKOFF_SECS: u64 = 60;
+/// How many changes a following watcher keeps apart before folding them
+/// into its copy (each fold goes over the whole copy).
+const FOLD_AT: usize = 64;
+
+/// The team's copy a following watcher keeps.
+#[derive(Default)]
+struct Held {
+    /// the last whole copy, with the changes before `parts` folded in
+    base: Option<Value>,
+    /// the changes since, oldest first
+    parts: Vec<Value>,
+    /// what the server keeps from this person, as of the last of them
+    hidden: Vec<u64>,
+    /// the server's run (`Msg::Watching`) and the revision of the copy
+    epoch: Option<u64>,
+    rev: u64,
+    /// what the server has sent of it, for the next connection's `have`
+    server: Option<wb_sync::Summary>,
+    /// the app took it: nothing more is kept
+    taken: bool,
+}
+
+impl Held {
+    /// The server sent the whole copy (after `watching`, or when a change
+    /// goes whole).
+    fn whole(&mut self, data: Value, rev: u64, hidden: Vec<u64>) {
+        if self.taken {
+            return;
+        }
+        self.server = Some(wb_sync::Summary::of(&data));
+        self.base = Some(data);
+        self.parts.clear();
+        self.rev = rev;
+        self.hidden = hidden;
+    }
+
+    /// A change (`Msg::Delta`). False when one went missing before it (the
+    /// whole copy is asked for again).
+    fn part(&mut self, data: Value, rev: u64, base: u64, hidden: Vec<u64>) -> bool {
+        if self.taken {
+            return true;
+        }
+        let Some(copy) = self.base.as_mut() else {
+            // no copy to put it on yet (one is on its way)
+            return true;
+        };
+        if let Some(s) = self.server.as_mut() {
+            s.absorb(&data);
+        }
+        self.parts.push(data);
+        if self.parts.len() >= FOLD_AT {
+            wb_sync::merge_unhashed(copy, &std::mem::take(&mut self.parts));
+        }
+        let followed = base <= self.rev;
+        if !followed {
+            // what went missing isn't in the copy: until the whole one comes
+            // again, the workspace opened from it asks for the whole one too
+            self.server = None;
+        }
+        self.rev = self.rev.max(rev);
+        self.hidden = hidden;
+        followed
+    }
+}
+
+/// What a following watcher heard of the team's copy (`Watcher::take_copy`).
+#[derive(Debug)]
+pub struct Caught {
+    /// The copy and the changes after it, oldest first: merge them all.
+    pub parts: Vec<Value>,
+    /// What the server keeps from this person, as of the last of them
+    /// (`wb_sync::hide`).
+    pub hidden: Vec<u64>,
+    /// For the workspace's connection to ask for only what changed since
+    /// (`Client::resume`). None from a server that doesn't say its run.
+    pub known: Option<Known>,
+}
 
 /// What a watcher heard.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +148,7 @@ enum Ctl {
 pub struct Watcher {
     stop: Sender<Ctl>,
     rx: Receiver<Watch>,
+    held: Arc<Mutex<Held>>,
 }
 
 impl Watcher {
@@ -72,6 +161,28 @@ impl Watcher {
         app: Option<String>,
         wake: Wake,
     ) -> Watcher {
+        Watcher::start_with(addr, device, token, app, false, wake)
+    }
+
+    /// `start`, keeping the team's copy too (`take_copy`).
+    pub fn follow(
+        addr: &str,
+        device: &str,
+        token: &str,
+        app: Option<String>,
+        wake: Wake,
+    ) -> Watcher {
+        Watcher::start_with(addr, device, token, app, true, wake)
+    }
+
+    fn start_with(
+        addr: &str,
+        device: &str,
+        token: &str,
+        app: Option<String>,
+        follow: bool,
+        wake: Wake,
+    ) -> Watcher {
         let (stop, srx) = mpsc::channel();
         let (etx, rx) = mpsc::channel();
         let addr = addr.to_string();
@@ -80,6 +191,7 @@ impl Watcher {
             token: Some(token.to_string()),
             app,
             watch: true,
+            follow,
             ..Default::default()
         };
         let ring = stop.clone();
@@ -87,11 +199,50 @@ impl Watcher {
         crate::away::ring_me(Box::new(move || {
             away_ring.send(Ctl::Readable(u64::MAX)).is_ok()
         }));
+        let held = Arc::new(Mutex::new(Held::default()));
+        let line = Heard {
+            tx: etx,
+            wake,
+            held: held.clone(),
+        };
         std::thread::Builder::new()
             .name("workboard-watch".into())
-            .spawn(move || watch_run(addr, sign_in, srx, ring, Heard { tx: etx, wake }))
+            .spawn(move || watch_run(addr, sign_in, srx, ring, line))
             .expect("start watch thread");
-        Watcher { stop, rx }
+        Watcher { stop, rx, held }
+    }
+
+    /// The team's copy a following watcher has (None before it came, from
+    /// a server from before `follow`, or once taken), with the changes after
+    /// it. Taking it ends the keeping: the workspace opens with it.
+    pub fn take_copy(&self) -> Option<Caught> {
+        let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        if h.taken {
+            return None;
+        }
+        let base = h.base.take()?;
+        h.taken = true;
+        let mut parts = vec![base];
+        parts.append(&mut h.parts);
+        let known = match (h.epoch, h.server.take()) {
+            (Some(epoch), Some(server)) => Some(Known {
+                epoch,
+                rev: h.rev,
+                server,
+            }),
+            _ => None,
+        };
+        Some(Caught {
+            parts,
+            hidden: std::mem::take(&mut h.hidden),
+            known,
+        })
+    }
+
+    /// The revision of the copy kept (None before it came).
+    pub fn copy_rev(&self) -> Option<u64> {
+        let h = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        h.base.as_ref().map(|_| h.rev)
     }
 
     /// This device's `push_token` for the workspace: sent once signed in,
@@ -112,13 +263,18 @@ impl Drop for Watcher {
     }
 }
 
-/// Where a watcher's events go.
+/// Where a watcher's events go, and the copy it keeps.
 struct Heard {
     tx: Sender<Watch>,
     wake: Wake,
+    held: Arc<Mutex<Held>>,
 }
 
 impl Heard {
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn emit(&self, w: Watch) -> bool {
         let ok = self.tx.send(w).is_ok();
         (self.wake)();
@@ -285,9 +441,22 @@ fn watch_session(
         };
         last_heard = Instant::now();
         match Msg::parse(text.as_str()) {
-            Some(Msg::Watching) => {
+            Some(Msg::Watching { epoch }) => {
                 watching = true;
                 *tries = 0;
+                if epoch.is_some() {
+                    let mut h = line.held();
+                    // another run of the server: the copy kept can't be
+                    // caught up from any more (a new one comes next)
+                    if h.epoch != epoch {
+                        let taken = h.taken;
+                        *h = Held {
+                            epoch,
+                            taken,
+                            ..Default::default()
+                        };
+                    }
+                }
                 if let Some(m) = push.as_ref() {
                     if send(ws, m).is_err() {
                         return Ended::Again(None);
@@ -299,6 +468,22 @@ fn watch_session(
             }
             // a server from before watch connections: it sent the whole copy
             Some(Msg::Welcome { .. }) => return Ended::Again(Some(OLD_SERVER_SECS)),
+            // following: the team's copy, then its changes
+            Some(Msg::Update { data, rev, hidden }) if watching => {
+                line.held().whole(data, rev, hidden);
+            }
+            Some(Msg::Delta {
+                data,
+                rev,
+                base,
+                hidden,
+            }) if watching => {
+                let followed = line.held().part(data, rev, base, hidden);
+                // a revision went missing: the whole copy again
+                if !followed && send(ws, &Msg::Resync).is_err() {
+                    return Ended::Again(None);
+                }
+            }
             Some(Msg::Note {
                 title,
                 body,
@@ -334,5 +519,56 @@ fn watch_session(
             Some(Msg::Error { .. }) => return Ended::Again(None),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn texts(d: &Value) -> Vec<String> {
+        let mut t: Vec<String> = d["channels"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["text"].as_str().unwrap().to_string())
+            .collect();
+        t.sort();
+        t
+    }
+
+    /// Many changes are folded into the copy now and then; merging what is
+    /// handed over gives the same as merging every change.
+    #[test]
+    fn changes_fold_into_the_copy() {
+        // (ids are the workspace's: none the same as the channel's)
+        let msg =
+            |n: u64| json!({"id": 100 + n, "author": 2, "text": format!("m{:03}", n), "ts": n});
+        let mut h = Held::default();
+        h.whole(
+            json!({"channels": [{"id": 10, "name": "general", "messages": [msg(1)]}]}),
+            1,
+            vec![],
+        );
+        let n = FOLD_AT as u64 + 6;
+        for i in 0..n {
+            let part = json!({"channels": [{"id": 10, "messages": [msg(i + 2)]}]});
+            assert!(h.part(part, i + 2, i + 1, vec![]));
+        }
+        assert_eq!(h.parts.len(), 6, "folded after {}", FOLD_AT);
+        assert_eq!(h.rev, n + 1);
+        let mut d = h.base.clone().unwrap();
+        wb_sync::merge(&mut d, &h.parts);
+        let want: Vec<String> = (1..=n + 1).map(|i| format!("m{:03}", i)).collect();
+        assert_eq!(texts(&d), want);
+        assert!(h.server.is_some());
+        // a change that skips a revision says so, and the copy can't be
+        // caught up from until the whole one comes again
+        let part = json!({"channels": [{"id": 10, "messages": [msg(999)]}]});
+        assert!(!h.part(part, n + 5, n + 4, vec![]));
+        assert!(h.server.is_none());
+        h.whole(json!({"channels": []}), n + 6, vec![]);
+        assert!(h.server.is_some());
     }
 }

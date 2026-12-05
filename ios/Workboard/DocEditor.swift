@@ -40,6 +40,23 @@ struct DocEditor: UIViewRepresentable {
         tv.keyboardDismissMode = .interactive
         tv.accessibilityIdentifier = "docEditor"
         tv.inputAccessoryView = context.coordinator.makeBar()
+        // the Mac's hint on an empty page
+        let hint = UILabel()
+        hint.text = String(localized: "Start writing, or type '/' for commands")
+        hint.font = Coordinator.baseFont
+        hint.adjustsFontForContentSizeCategory = true
+        hint.textColor = .placeholderText
+        hint.numberOfLines = 0
+        hint.isUserInteractionEnabled = false
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        tv.addSubview(hint)
+        let pad = tv.textContainer.lineFragmentPadding
+        NSLayoutConstraint.activate([
+            hint.leadingAnchor.constraint(equalTo: tv.frameLayoutGuide.leadingAnchor, constant: tv.textContainerInset.left + pad),
+            hint.trailingAnchor.constraint(equalTo: tv.frameLayoutGuide.trailingAnchor, constant: -(tv.textContainerInset.right + pad)),
+            hint.topAnchor.constraint(equalTo: tv.contentLayoutGuide.topAnchor, constant: tv.textContainerInset.top),
+        ])
+        context.coordinator.hint = hint
         tv.text = text
         context.coordinator.restyle(tv)
         return tv
@@ -68,6 +85,7 @@ struct DocEditor: UIViewRepresentable {
         weak var textView: UITextView?
         weak var aiButton: UIButton?
         weak var taskButton: UIButton?
+        weak var hint: UILabel?
         /// a bar action is replacing the text: not a typed Return
         var applying = false
         /// the text changed while Korean was being composed and isn't restyled yet
@@ -212,19 +230,19 @@ struct DocEditor: UIViewRepresentable {
         /// Shows, filters, moves or hides the "/" menu for where the cursor
         /// is: a "/" typed at the start of a line opens it, the word typed
         /// after it filters it (in English or the phone's language), and it
-        /// goes when nothing matches or the cursor leaves.
+        /// says so when nothing matches; it goes when the cursor leaves.
         func updateSlash(_ tv: UITextView) {
             let sel = tv.selectedRange
             guard tv.isFirstResponder, sel.length == 0, let s = DocFormat.slash(in: tv.text, cursor: sel.location) else { return hideSlash() }
             let choices = DocFormat.slashChoices(s.query) { NSLocalizedString($0.label, comment: "") }
-            guard !choices.isEmpty else { return hideSlash() }
+            // (nothing matching says so, as on the Mac)
             slashAt = s.at
             let menu = slashMenu ?? SlashMenu { [weak self] in self?.pick($0) }
             if slashMenu == nil {
                 tv.addSubview(menu)
                 slashMenu = menu
             }
-            if choices != slashChoices { menu.show(choices) }
+            if choices != slashChoices || menu.isEmptyShown != choices.isEmpty { menu.show(choices) }
             slashChoices = choices
             place(menu, in: tv)
         }
@@ -323,6 +341,7 @@ struct DocEditor: UIViewRepresentable {
         func textViewDidChange(_ tv: UITextView) {
             textView = tv
             parent.text = tv.text
+            hint?.isHidden = !tv.text.isEmpty
             // restyling while Korean is being composed would cut the syllable
             if tv.markedTextRange == nil { restyle(tv) } else { stale = true }
             updateSlash(tv)
@@ -363,6 +382,7 @@ struct DocEditor: UIViewRepresentable {
             Self.style(tv.textStorage)
             tv.textStorage.endEditing()
             tv.typingAttributes = typingLook(tv)
+            hint?.isHidden = !tv.text.isEmpty
         }
 
         /// What a letter typed at the cursor looks like: bold between the
@@ -477,10 +497,12 @@ final class SlashMenu: UIView {
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }
 
     private var count = 0
+    /// Showing "No matching blocks" (nothing fits the word typed).
+    private(set) var isEmptyShown = false
 
     /// At most five and a half rows show; the rest scroll.
     var fittingSize: CGSize {
-        let rows = min(CGFloat(count), 5.5)
+        let rows = min(CGFloat(max(count, 1)), 5.5)
         return CGSize(width: Self.width, height: 30 + rows * Self.rowHeight + 6)
     }
 
@@ -502,6 +524,23 @@ final class SlashMenu: UIView {
         stack.addArrangedSubview(headBox)
         for (i, c) in commands.enumerated() {
             stack.addArrangedSubview(row(c, lit: i == 0))
+        }
+        isEmptyShown = commands.isEmpty
+        if commands.isEmpty {
+            let none = UILabel()
+            none.text = String(localized: "No matching blocks")
+            none.font = .preferredFont(forTextStyle: .body)
+            none.textColor = .secondaryLabel
+            none.accessibilityIdentifier = "slashNone"
+            let box = UIView()
+            none.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(none)
+            NSLayoutConstraint.activate([
+                none.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 14),
+                none.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+                box.heightAnchor.constraint(equalToConstant: Self.rowHeight),
+            ])
+            stack.addArrangedSubview(box)
         }
         let pad = UIView()
         pad.heightAnchor.constraint(equalToConstant: 6).isActive = true

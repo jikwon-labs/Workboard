@@ -6969,6 +6969,17 @@
         }
       }
     },
+    "No matching blocks": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일치하는 블록이 없습니다"
+          }
+        }
+      }
+    },
     "No matching tasks": {
       "extractionState": "manual",
       "localizations": {
@@ -7691,6 +7702,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "플래너에서 한 주를 월요일부터 시작"
+          }
+        }
+      }
+    },
+    "Start writing, or type '/' for commands": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "입력을 시작하거나 '/'를 눌러 명령을 사용하세요"
           }
         }
       }

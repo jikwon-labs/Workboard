@@ -94,6 +94,26 @@ final class ListModesUITests: WorkboardUITestCase {
         a.navigationBars.buttons.element(boundBy: 0).tap()
     }
 
+    /// Tapping row numbers picks rows, as the Mac's box over the number;
+    /// the bar at the bottom changes them all, then Done lets them go.
+    func testTableRowsArePickedAndChangedTogether() {
+        let a = openList()
+        pick("Table", in: a)
+        defer { pick("List", in: a) }
+        let first = a.buttons["tableSelect-203"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        first.tap()
+        a.buttons["tableSelect-204"].tap()
+        waitLabel(a.staticTexts["tableSelectedCount"], contains: "2")
+        a.buttons["tableBulkActions"].tap()
+        a.buttons["Priority"].tap()
+        a.buttons["Urgent"].tap()
+        waitLabel(a.buttons["tablePriority-203"], contains: "Urgent")
+        waitLabel(a.buttons["tablePriority-204"], contains: "Urgent")
+        a.buttons["tableSelectDone"].tap()
+        XCTAssertFalse(a.staticTexts["tableSelectedCount"].waitForExistence(timeout: 2), "the bar is gone")
+    }
+
     func testTableChangesCellsSortsAndHidesColumns() {
         let a = openList()
         pick("Table", in: a)

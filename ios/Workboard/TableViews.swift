@@ -8,7 +8,10 @@ import WorkboardKit
 // Due date, Priority and the custom fields change right in their cells; the
 // name opens the task, and a long press on it (or the row's number) gives
 // the Mac's task menu. "Add task" at the bottom adds a row. Closed tasks
-// show only with Show closed tasks on (the list's "..." menu).
+// show only with Show closed tasks on (the list's "..." menu). Tapping a
+// row's number picks it, as the Mac's box over the number does; with rows
+// picked, a bar at the bottom changes them all (the List view's bulk
+// actions).
 
 struct TableListView: View {
     @Environment(SyncClient.self) private var client
@@ -30,6 +33,16 @@ struct TableListView: View {
     @State private var typed = ""
     /// What the task menu asks before it acts.
     @State private var ask: TaskAsk?
+    /// The rows picked for changing together, and what the bulk actions
+    /// are doing (shared with the List view, TaskListSheets.swift).
+    @State private var picked: Set<UInt64> = []
+    @State private var bulk = BulkState()
+    @State private var sheet: ListSheet?
+    /// Unused here (the List view's filter and fields sheets), but the bulk
+    /// sheets take them.
+    @State private var unusedPrefs = ListPrefs()
+    @State private var unusedMe = false
+    @State private var unusedAssignee: UInt64?
     private let viewPrefs: ListViewPrefs
 
     init(listId: UInt64) {
@@ -76,7 +89,12 @@ struct TableListView: View {
         }
         }
         .overlay { if base.isEmpty && !can { EmptyNote(title: "No tasks yet", systemImage: "tablecells") } }
-        .taskAsks($ask)        .sheet(isPresented: $choosing) { columnsSheet.presentationDetents([.medium, .large]) }
+        .taskAsks($ask)
+        .safeAreaInset(edge: .bottom) { if !picked.isEmpty { pickBar(tasks, can: can) } }
+        .bulkSheets(state: $bulk, sheet: $sheet, prefs: $unusedPrefs, meMode: $unusedMe, assignee: $unusedAssignee, listId: listId) { picked = [] }
+        .overlay(alignment: .bottom) { UndoDeleteBar(state: $bulk) }
+        .onChange(of: client.view.allTasks.count) { picked = picked.filter { id in client.view.allTasks.contains { $0.id == id } } }
+        .sheet(isPresented: $choosing) { columnsSheet.presentationDetents([.medium, .large]) }
         .sheet(item: $dating) { t in TableDueSheet(task: t).presentationDetents([.large]) }
         .sheet(isPresented: Binding(get: { dateField != nil }, set: { if !$0 { dateField = nil } })) {
             if let df = dateField { FieldDateSheet(task: df.task, field: df.field).presentationDetents([.medium, .large]) }
@@ -189,16 +207,62 @@ struct TableListView: View {
                     .clipped()
             }
         }
+        .background(picked.contains(t.id) ? Color.accentColor.opacity(0.12) : .clear)
+    }
+
+    /// With rows picked: pick all or none, how many, the bulk actions, Done.
+    func pickBar(_ tasks: [TaskView], can: Bool) -> some View {
+        let ids = picked.sorted()
+        let all = !tasks.isEmpty && Set(tasks.map(\.id)).isSubset(of: picked)
+        return HStack(spacing: 14) {
+            Button(all ? String(localized: "Deselect all") : String(localized: "Select all")) {
+                picked = all ? [] : Set(tasks.map(\.id))
+            }
+            .accessibilityIdentifier("tableSelectAll")
+            Spacer(minLength: 0)
+            Text(ids.count == 1 ? String(localized: "1 task selected") : String(localized: "\(ids.count) tasks selected"))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .accessibilityIdentifier("tableSelectedCount")
+            Spacer(minLength: 0)
+            Menu {
+                if can { BulkMenuItems(ids: ids, state: $bulk, sheet: $sheet) }
+            } label: {
+                Image(systemName: "ellipsis.circle").imageScale(.large)
+            }
+            .disabled(!can)
+            .accessibilityLabel("Actions")
+            .accessibilityIdentifier("tableBulkActions")
+            Button("Done") { picked = [] }.accessibilityIdentifier("tableSelectDone")
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
     }
 
     @ViewBuilder func cell(_ c: TaskTableColumn, _ t: TaskView, number: Int, can: Bool) -> some View {
         let v = client.view
         switch c {
         case .num:
-            Text("\(number)").font(.caption).foregroundStyle(.tertiary).monospacedDigit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .contextMenu { TaskContextMenu(task: t, ask: $ask) }
+            // the number, or the pick box once any row is picked
+            let on = picked.contains(t.id)
+            Group {
+                if picked.isEmpty {
+                    Text("\(number)").font(.caption).foregroundStyle(.tertiary).monospacedDigit()
+                } else {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(on ? Color.accentColor : .secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { if on { picked.remove(t.id) } else { picked.insert(t.id) } }
+            .accessibilityElement()
+            .accessibilityLabel(on ? "Selected" : "Select")
+            .accessibilityValue(t.name)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("tableSelect-\(t.id)")
+            .contextMenu { TaskContextMenu(task: t, ask: $ask) }
         case .name:
             NavigationLink(value: Nav.Route.task(t.id)) {
                 HStack(spacing: 6) {

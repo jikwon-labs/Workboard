@@ -102,7 +102,7 @@ iPhone 앱(`ios/`, SwiftUI)과는 별개다. 맥 앱(Rust + egui) 코드를 iOS 
 - [x] 고르기 창: 메시지·작업의 첨부는 "사진 / 파일" 을 물어 사진 보관함(PHPicker, HEIC 대신 JPEG 로 받는다)이나 파일 앱(문서 선택기)을, 프로필 사진·봇 아이콘은 사진 보관함을, Slack 가져오기는 zip 을 고르는 파일 앱을 연다. iOS 의 창은 나중에 답하므로 무엇을 위해 열었는지 `App::picking` 에 두었다가 답이 오면 처리한다(`src/app/picking.rs`). 2026-12-05 시뮬레이터에서 세 창이 뜨는 것, 고른 파일이 메시지 칸에 들어가는 것을 확인. 사진 보관함에서 실제로 눌러 고르는 것은 실기기에서 확인할 것.
 - [x] 하드웨어 키보드 Cmd+V 로 클립보드의 사진(스크린샷, 사진 앱·Safari 에서 복사한 그림)을 붙여 넣는다(UIPasteboard). iOS 가 처음 한 번 "붙여 넣기 허용" 을 물을 수 있다. 파일 앱에서 복사한 파일은 아직.
 - [x] HEIC 사진 변환, 동영상 크기·길이·첫 장면, 앱 안 동영상·음성 재생, 음성 메시지 녹음: `src/media.rs` 의 Mac 코드(AVFoundation, ImageIO)를 iPad 에서도 쓴다. 녹음 전에 AVAudioSession 을 녹음+재생(스피커)으로 바꾼다. 2026-12-05 시뮬레이터에서 HEIC→PNG, 동영상 320x240 2초·첫 장면, 재생, 2.6초 녹음, 클립보드 사진 확인.
-- [ ] 카메라(통화, 사진 찍기): nokhwa 의 AVFoundation 을 iOS 에도 켜기.
+- [x] 카메라(허들 영상, 메시지용 사진 찍기): nokhwa 의 AVFoundation 은 macOS 에서만 동작해서 iPad 는 AVCaptureSession 을 직접 읽는다(`crates/wb-voice/src/video/ios_camera.rs`, 전면 카메라 먼저, iPad 를 돌리면 영상도 돈다). 시뮬레이터에는 카메라가 없어 "이 iPad에서 카메라를 찾지 못했습니다" 까지만 확인했다. 화면 분할 중에는 iOS 가 카메라를 멈춘다.
 - [ ] 화면 공유(RPScreenRecorder 로 앱 화면, 다음으로 방송 확장).
 - [x] 허들 중 다른 앱으로 가도 통화와 서버 연결이 이어진다(`UIBackgroundModes` audio, 허들 중에는 `wb_net::set_away` 를 하지 않는다). 실기기 확인 전.
 - [x] "다운로드 폴더에 저장"·CSV 내보내기는 앱의 Documents 에 저장하고, 파일 앱의 "나의 iPad > Workboard Desk" 에 보인다(`os::downloads_dir`, `UIFileSharingEnabled`). 버튼과 알림도 "파일 앱에 저장".

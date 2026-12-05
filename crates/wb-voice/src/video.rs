@@ -379,7 +379,17 @@ pub(crate) fn run_pattern(
     }
 }
 
+/// iPad: its own camera reader (nokhwa's is macOS only).
+#[cfg(target_os = "ios")]
+#[path = "video/ios_camera.rs"]
+mod ios_camera;
+#[cfg(target_os = "ios")]
+pub(crate) use ios_camera::camera_names;
+#[cfg(target_os = "ios")]
+use ios_camera::read_camera;
+
 /// Ask macOS for the camera (the first time it shows the permission window).
+#[cfg(not(target_os = "ios"))]
 fn camera_allowed() -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     nokhwa::nokhwa_initialize(move |ok| {
@@ -393,6 +403,7 @@ fn camera_allowed() -> Result<(), String> {
 }
 
 /// Where Windows turns the camera off for apps (macOS asks in camera_allowed).
+#[cfg(not(target_os = "ios"))]
 const PRIVACY_HINT: &str = if cfg!(windows) {
     " (Check that camera access is on in Settings > Privacy & security > Camera.)"
 } else {
@@ -435,6 +446,7 @@ pub fn start_preview(
 }
 
 /// The cameras' names (none when they can't be listed).
+#[cfg(not(target_os = "ios"))]
 pub(crate) fn camera_names() -> Vec<String> {
     let _com = crate::screen::os::Com::init_sta();
     nokhwa::query(nokhwa::utils::ApiBackend::Auto)
@@ -445,6 +457,7 @@ pub(crate) fn camera_names() -> Vec<String> {
 /// Read the camera until stopped: each picture goes to `out`, at most
 /// `limits.width()` wide and no more often than `limits.gap()`. The
 /// camera is set to the smallest picture at least `width` wide.
+#[cfg(not(target_os = "ios"))]
 fn read_camera(
     name: Option<&str>,
     width: u32,

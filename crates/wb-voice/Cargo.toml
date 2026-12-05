@@ -26,6 +26,9 @@ nokhwa = { version = "0.10", features = ["input-avfoundation"] }
 [target.'cfg(target_os = "ios")'.dependencies]
 # a real iPad has no root files for native-roots (see wb-net's Cargo.toml)
 livekit = { version = "0.11", features = ["rustls-tls-webpki-roots"] }
+# the camera through AVCaptureSession (src/video/ios_camera.rs)
+objc = "0.2"
+block = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 nokhwa = { version = "0.10", features = ["input-msmf"] }
@@ -34,3 +37,8 @@ nokhwa = { version = "0.10", features = ["input-msmf"] }
 workboard-server = { path = "../../server", features = ["testing"] }
 wb-sync = { path = "../wb-sync" }
 serde_json = "1"
+
+# objc 0.2's msg_send! asks about a "cargo-clippy" feature (as in the app's
+# Cargo.toml)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }

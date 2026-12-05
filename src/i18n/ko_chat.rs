@@ -197,6 +197,10 @@ pub const T: &[(&str, &str)] = &[
     ("The camera stopped.", "카메라가 멈췄습니다."),
     ("Workboard isn't allowed to use the camera. Turn it on in System Settings > Privacy & Security > Camera.", "Workboard가 카메라를 쓸 수 없습니다. 시스템 설정 > 개인정보 보호 및 보안 > 카메라에서 켜 주세요."),
     ("No camera found on this computer.", "이 컴퓨터에서 카메라를 찾지 못했습니다."),
+    // iPad (crates/wb-voice/src/video/ios_camera.rs)
+    ("Workboard Desk isn't allowed to use the camera. Turn it on in Settings > Workboard Desk.", "Workboard Desk가 카메라를 쓸 수 없습니다. 설정 > Workboard Desk에서 켜 주세요."),
+    ("No camera found on this iPad.", "이 iPad에서 카메라를 찾지 못했습니다."),
+    ("Couldn't open the camera (another app may be using it).", "카메라를 열 수 없습니다(다른 앱이 쓰고 있을 수 있습니다)."),
     // slash commands, webhooks, workflows
     ("APP", "앱"),
     ("Add \u{00AF}\\_(\u{30C4})_/\u{00AF} to your message", "메시지 끝에 \u{00AF}\\_(\u{30C4})_/\u{00AF} 붙이기"),

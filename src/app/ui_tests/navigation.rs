@@ -341,6 +341,77 @@ fn two_unread_dms(h: &mut Ui1) -> String {
     name
 }
 
+/// How the sidebar paints this name: its colour and whether it is bold.
+fn side_name_look(h: &Ui1, name: &str) -> (Color32, bool) {
+    let bold = egui::FontFamily::Name(crate::app::BOLD_FAMILY.into());
+    let mut out = None;
+    each_text(&h.shapes, |ts, _| {
+        if ts.galley.text() != name || ts.pos.x > 400.0 {
+            return;
+        }
+        let f = &ts.galley.job.sections[0].format;
+        let c = if f.color == Color32::PLACEHOLDER {
+            ts.fallback_color
+        } else {
+            f.color
+        };
+        out = Some((c, f.font_id.family == bold));
+    });
+    out.unwrap_or_else(|| panic!("{:?} isn't in the sidebar", name))
+}
+
+#[test]
+fn read_conversations_are_dimmer_and_unread_ones_bold_in_the_sidebar() {
+    let mut h = Ui1::real(1440.0, 900.0, Data::seed());
+    let t = h.app.t();
+    let me = h.app.data.me;
+    let (ch, name) = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.kind == ChannelKind::Channel && h.app.listed(c) && c.name != "general")
+        .map(|c| (c.id, c.name.clone()))
+        .expect("a channel in the sample workspace");
+    let other = *h
+        .app
+        .data
+        .members
+        .iter()
+        .find(|m| m.id != me)
+        .map(|m| &m.id)
+        .unwrap();
+    let ids: Vec<u64> = h.app.data.channels.iter().map(|c| c.id).collect();
+    for id in ids {
+        h.app.mark_read(id);
+    }
+    h.settle();
+    assert_eq!(side_name_look(&h, &name), (t.text2, false), "read: dimmer");
+
+    let dm = two_unread_dms(&mut h);
+    let id = h.app.data.new_id();
+    let m: Message = serde_json::from_value(serde_json::json!(
+        {"id": id, "author": other, "text": "news", "ts": now_ts() + 5}
+    ))
+    .unwrap();
+    let c = h.app.data.channels.iter_mut().find(|c| c.id == ch).unwrap();
+    c.messages.push(m);
+    h.settle();
+    assert_eq!(side_name_look(&h, &name), (t.text, true), "unread channel");
+    assert_eq!(side_name_look(&h, &dm), (t.text, true), "unread DM");
+
+    // a channel set to notify about nothing stays dimmest, not bold
+    h.app.data.extra.notify.set_channel_mode(ch, "nothing");
+    h.settle();
+    assert_eq!(side_name_look(&h, &name), (t.text3, false), "quiet");
+    h.app.data.extra.notify.set_channel_mode(ch, "mentions");
+
+    // opening the DM reads it: no longer bold
+    h.click(&dm);
+    h.settle();
+    assert!(!side_name_look(&h, &dm).1, "read now");
+}
+
 #[test]
 fn unseen_notifications_show_a_red_count_on_the_rail_and_sidebar() {
     let mut h = Ui1::new();

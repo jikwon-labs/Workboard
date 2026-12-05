@@ -17,6 +17,7 @@ mod side_tree;
 mod sidebar;
 
 pub(crate) use narrow::{Sheet, Tier};
+use side_tree::Ink;
 
 pub(super) use super::icons::line_icon;
 use super::icons::paint_view_icon;

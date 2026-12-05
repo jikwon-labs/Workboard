@@ -3,6 +3,48 @@
 
 use super::*;
 
+/// How a sidebar row's name is drawn. Conversations are `Read` (a little
+/// dimmer) until something new comes, then `Unread` (bright and bold), as
+/// in Slack; `Quiet` (dimmest) is one set to notify about nothing. `Muted`
+/// is a row that only adds things.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Ink {
+    Normal,
+    Muted,
+    Quiet,
+    Read,
+    Unread,
+}
+
+impl Ink {
+    /// A conversation's look from its unread count and whether it is quiet.
+    pub(super) fn chat(unread: usize, quiet: bool) -> Ink {
+        if quiet {
+            Ink::Quiet
+        } else if unread > 0 {
+            Ink::Unread
+        } else {
+            Ink::Read
+        }
+    }
+
+    /// The name's colour and font.
+    pub(super) fn look(self, ctx: &egui::Context, t: &Theme, selected: bool) -> (Color32, FontId) {
+        let col = match self {
+            Ink::Normal | Ink::Unread => t.text,
+            _ if selected => t.text,
+            Ink::Muted | Ink::Read => t.text2,
+            Ink::Quiet => t.text3,
+        };
+        let font = if self == Ink::Unread {
+            crate::app::bold_font(ctx, 14.0)
+        } else {
+            FontId::proportional(14.0)
+        };
+        (col, font)
+    }
+}
+
 impl App {
     pub(super) fn side_row(
         &self,
@@ -59,8 +101,9 @@ impl App {
         trailing: Option<String>,
         muted: bool,
     ) -> Response {
+        let ink = if muted { Ink::Muted } else { Ink::Normal };
         self.side_row_at(
-            ui, indent, selected, lead, label, shown, sub, trailing, muted, 28.0,
+            ui, indent, selected, lead, label, shown, sub, trailing, ink, 28.0,
         )
     }
 
@@ -75,11 +118,11 @@ impl App {
         lead: impl FnOnce(&egui::Painter, Pos2),
         label: &str,
         sub: Option<&str>,
-        muted: bool,
+        ink: Ink,
         room: f32,
     ) -> Response {
         self.side_row_at(
-            ui, indent, selected, lead, label, label, sub, None, muted, room,
+            ui, indent, selected, lead, label, label, sub, None, ink, room,
         )
     }
 
@@ -94,7 +137,7 @@ impl App {
         shown: &str,
         sub: Option<&str>,
         trailing: Option<String>,
-        muted: bool,
+        ink: Ink,
         room: f32,
     ) -> Response {
         let t = self.t();
@@ -108,7 +151,7 @@ impl App {
         }
         let x = rect.left() + 8.0 + indent;
         lead(ui.painter(), pos2(x + 8.0, rect.center().y));
-        let col = if muted && !selected { t.text2 } else { t.text };
+        let (col, font) = ink.look(ui.ctx(), &t, selected);
         let clip = Rect::from_min_max(
             pos2(x + 24.0, rect.top()),
             pos2(rect.right() - room, rect.bottom()),
@@ -129,7 +172,7 @@ impl App {
             pos2(x + 24.0, rect.center().y),
             Align2::LEFT_CENTER,
             shown,
-            FontId::proportional(14.0),
+            font,
             col,
             clip.width() - sub_w,
         );

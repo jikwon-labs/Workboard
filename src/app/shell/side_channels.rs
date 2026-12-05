@@ -264,12 +264,12 @@ impl App {
                     Align2::CENTER_CENTER,
                     "#",
                     FontId::proportional(15.0),
-                    tc,
+                    if unread > 0 { t.text } else { tc },
                 );
             },
             name,
             sub.as_deref(),
-            quiet,
+            Ink::chat(unread, quiet),
             room,
         );
         self.unread_pill(ui, r.rect, unread);

@@ -876,14 +876,15 @@ impl App {
                     },
                     &name,
                     sub.as_deref(),
-                    false,
+                    Ink::chat(unread, false),
                     room,
                 );
                 // the other person writing: moving dots right after their name
                 if let Some(c) = self.data.channels.iter().find(|c| c.id == id) {
+                    let (_, font) = Ink::chat(unread, false).look(ui.ctx(), &t, sel);
                     let name_w = ui
                         .painter()
-                        .layout_no_wrap(name.clone(), FontId::proportional(14.0), t.text)
+                        .layout_no_wrap(name.clone(), font, t.text)
                         .size()
                         .x;
                     let left = (r.rect.left() + 34.0 + name_w).min(r.rect.right() - room - 26.0);

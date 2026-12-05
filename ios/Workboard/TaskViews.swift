@@ -10,6 +10,8 @@ struct SpaceDetailView: View {
     let spaceId: UInt64
     @State private var prompt: NamePrompt?
     @State private var sharing = false
+    /// Color & Icon is open.
+    @State private var styling: UInt64?
 
     var body: some View {
         let v = client.view
@@ -84,7 +86,8 @@ struct SpaceDetailView: View {
                         if s.privateOwner == nil {
                             if level >= .full {
                                 Button { prompt = .renameSpace(s.id) } label: { Label("Rename space", systemImage: "pencil") }
-                                ColorMenu(title: "Color") { c in client.edit { d, _ in Edits.setSpaceColor(&d, space: s.id, to: c) } }
+                                Button { styling = s.id } label: { Label("Color & Icon", systemImage: "paintpalette") }
+                                    .accessibilityIdentifier("spaceLookButton")
                             }
                             Button { sharing = true } label: { Label("Share & permissions", systemImage: "person.2") }
                                 .accessibilityIdentifier("shareSpaceButton")
@@ -104,6 +107,7 @@ struct SpaceDetailView: View {
             }
             .namePrompt($prompt)
             .sheet(isPresented: $sharing) { SpaceSharingView(spaceId: s.id) }
+            .spaceLookSheet($styling)
         } else {
             EmptyNote(title: "This space is gone", systemImage: "square.grid.2x2")
         }

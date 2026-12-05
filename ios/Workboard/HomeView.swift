@@ -15,6 +15,8 @@ struct HomeView: View {
     @State private var prompt: NamePrompt?
     /// The space whose Share & permissions is open.
     @State private var sharing: UInt64?
+    /// The space whose Color & Icon is open.
+    @State private var styling: UInt64?
 
     var body: some View {
         let me = client.me ?? 0
@@ -71,6 +73,7 @@ struct HomeView: View {
             if let id = sharing { SpaceSharingView(spaceId: id) }
         }
         .namePrompt($prompt)
+        .spaceLookSheet($styling)
     }
 
     var places: [Place] {
@@ -133,9 +136,7 @@ struct HomeView: View {
         } header: {
             Button { nav.path.append(.space(s.id)) } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "shippingbox")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color(rgb: s.color))
+                    SpaceBadge(s, size: 18)
                     CalmHeader(text: s.privateOwner != nil ? Text("Personal") : Text(verbatim: s.name))
                         .foregroundStyle(Color(.secondaryLabel))
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.tertiary)
@@ -150,7 +151,7 @@ struct HomeView: View {
                     let full = client.level(ofSpace: s.id) >= .full
                     if full {
                         Button { prompt = .renameSpace(s.id) } label: { Label("Rename", systemImage: "pencil") }
-                        ColorMenu(title: "Color") { c in client.edit { d, _ in Edits.setSpaceColor(&d, space: s.id, to: c) } }
+                        Button { styling = s.id } label: { Label("Color & Icon", systemImage: "paintpalette") }
                     }
                     Button { sharing = s.id } label: { Label("Share & permissions", systemImage: "person.2") }
                     if full {

@@ -113,6 +113,8 @@ public struct SpaceView: Identifiable, Hashable, Sendable {
     public let folders: [FolderView]
     public let lists: [ListView]
     public let privateOwner: UInt64?
+    /// The symbol on its square (Color & Icon; "": its first letter).
+    public let icon: String
     public let archived: Bool
     /// Who it is shared with (Share & permissions); nil: never shared, everyone's.
     public let sharing: SpaceSharing?
@@ -127,6 +129,7 @@ public struct SpaceView: Identifiable, Hashable, Sendable {
         folders = (j["folders"]?.array ?? []).map(FolderView.init).filter { !$0.archived }
         lists = (j["lists"]?.array ?? []).map(ListView.init).filter { !$0.archived }
         privateOwner = j["private_owner"]?.uint
+        icon = j["icon"]?.string ?? ""
         archived = j["archived"]?.bool ?? false
     }
 

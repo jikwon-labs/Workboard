@@ -34,14 +34,14 @@ struct DocsView: View {
                         let n = docs.filter { $0.space == s.id }.count
                         if n > 0 {
                             NavigationLink(value: Nav.Route.docsIn(space: s.id)) {
-                                spaceRow(Text(s.privateOwner != nil ? String(localized: "Personal") : s.name), color: Color(rgb: s.color), count: n)
+                                spaceRow(Text(s.privateOwner != nil ? String(localized: "Personal") : s.name), space: s, count: n)
                             }
                             .accessibilityIdentifier("docsIn-\(s.id)")
                         }
                     }
                     if !noSpace.isEmpty {
                         NavigationLink(value: Nav.Route.docsIn(space: nil)) {
-                            spaceRow(Text("No space"), color: .secondary, count: noSpace.count)
+                            spaceRow(Text("No space"), space: nil, count: noSpace.count)
                         }
                         .accessibilityIdentifier("docsIn-none")
                     }
@@ -57,9 +57,9 @@ struct DocsView: View {
         .confirmDeleteDocFolder($deletingFolder)
     }
 
-    func spaceRow(_ name: Text, color: Color, count: Int) -> some View {
+    func spaceRow(_ name: Text, space: SpaceView?, count: Int) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: "shippingbox").font(.system(size: 17)).foregroundStyle(color).frame(width: 26)
+            SpaceBadge(space, size: 24).frame(width: 26)
             name.font(.system(size: 16))
             Spacer()
             Text("\(count)").font(.system(size: 15)).foregroundStyle(.secondary).monospacedDigit()
@@ -98,7 +98,7 @@ struct DocsInSpaceView: View {
             .sorted { $0.updated > $1.updated }
         let name = space.map { $0.privateOwner != nil ? String(localized: "Personal") : $0.name } ?? String(localized: "No space")
         List {
-            CalmTitle(verbatim: name, icon: Image(systemName: "shippingbox").font(.system(size: 24, weight: .semibold)).foregroundStyle(space.map { Color(rgb: $0.color) } ?? .secondary))
+            CalmTitle(verbatim: name, icon: SpaceBadge(space, size: 30))
             Section {
                 ForEach(docs) { d in DocRow(doc: d) }
             }

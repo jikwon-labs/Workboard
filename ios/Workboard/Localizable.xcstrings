@@ -2002,6 +2002,16 @@
         }
       }
     },
+    "Color & Icon": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "색상 및 아이콘"
+          }
+        }
+      }
+    },
     "Colour of %@": {
       "localizations": {
         "ko": {
@@ -3678,6 +3688,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "초대 코드가 있습니다"
+          }
+        }
+      }
+    },
+    "Icon": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아이콘"
           }
         }
       }
@@ -7817,6 +7837,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "소리"
+          }
+        }
+      }
+    },
+    "Space color": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스페이스 색상"
           }
         }
       }

@@ -520,8 +520,11 @@ fn huddle_bar_and_screen_chooser_fit_the_window() {
 /// The huddle bar is dragged out of the way with the mouse (it came up over
 /// the middle of the page and stayed there): it follows the pointer from its
 /// title row or from a button pressed and moved (which then doesn't press),
-/// its buttons still click where it went, it never leaves the window, and
-/// the next huddle comes up where it was left.
+/// the spot it was picked up by stays under the pointer (it trailed by the
+/// first few points of a slow drag), its buttons still click where it went,
+/// it stays on the page clear of the rail, the top bar and the window's
+/// edges (it sat on slivers of them in a corner), and the next huddle comes
+/// up where it was left.
 #[test]
 fn huddle_bar_moves_where_it_is_dragged() {
     let mut h = Ui1::new();
@@ -555,22 +558,97 @@ fn huddle_bar_moves_where_it_is_dragged() {
     assert!(h.app.huddle.channel.is_some(), "still in the huddle");
     let moved = bar(&h);
     assert!(h.rect("Leave").contains(leave + vec2(150.0, 60.0)));
-    // dragged past the window's corner: it stops at the edges
+    // press, then move through these points a frame each, then let go
+    let drag_through = |h: &mut Ui1, points: &[Pos2]| {
+        h.frame(vec![egui::Event::PointerMoved(points[0])]);
+        h.frame(vec![egui::Event::PointerButton {
+            pos: points[0],
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        }]);
+        for p in &points[1..] {
+            h.frame(vec![egui::Event::PointerMoved(*p)]);
+        }
+        h.frame(vec![egui::Event::PointerButton {
+            pos: *points.last().unwrap(),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        }]);
+        h.settle();
+    };
+    // a slow start, two points a frame: none of it is lost
     let title = pos2(moved.left() + 120.0, moved.top() + 23.0);
-    h.drag_by(title, title + vec2(3000.0, 3000.0));
+    let slow: Vec<Pos2> = (0..=15)
+        .map(|i| title + vec2(2.0 * i as f32, 0.0))
+        .collect();
+    drag_through(&mut h, &slow);
+    let slowed = bar(&h);
+    assert!(
+        (slowed.min - (moved.min + vec2(30.0, 0.0))).length() < 0.5,
+        "all 30 points: {:?} -> {:?}",
+        moved,
+        slowed
+    );
+    // past the window's corner and back in one drag: it stops at the
+    // page's edges, and the spot it was picked up by comes back under the
+    // pointer
     let window = Rect::from_min_max(pos2(0.0, 0.0), h.size.to_pos2());
-    let corner = bar(&h);
-    assert!(window.contains_rect(corner), "inside: {:?}", corner);
-    assert!(corner.right() > window.right() - 20.0 && corner.bottom() > window.bottom() - 20.0);
-    // and comes back from there at once (no dead zone past the edge)
-    let title = pos2(corner.left() + 120.0, corner.top() + 23.0);
-    h.drag_by(title, title + vec2(-100.0, -100.0));
+    let title = pos2(slowed.left() + 120.0, slowed.top() + 23.0);
+    let far = title + vec2(3000.0, 3000.0);
+    let mut there: Vec<Pos2> = (0..=12)
+        .map(|i| title + (far - title) * (i as f32 / 12.0))
+        .collect();
+    there.extend((1..=12).map(|i| far + (title + vec2(-50.0, 0.0) - far) * (i as f32 / 12.0)));
+    let mut seen = None;
+    for (i, p) in there.iter().enumerate() {
+        if i == 0 {
+            h.frame(vec![egui::Event::PointerMoved(*p)]);
+            h.frame(vec![egui::Event::PointerButton {
+                pos: *p,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }]);
+        } else {
+            h.frame(vec![egui::Event::PointerMoved(*p)]);
+        }
+        if i == 12 {
+            seen = Some(bar(&h));
+        }
+    }
+    h.frame(vec![egui::Event::PointerButton {
+        pos: *there.last().unwrap(),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    }]);
+    h.settle();
+    let corner = seen.unwrap();
+    assert!(
+        (corner.right() - (window.right() - 6.0)).abs() < 0.5
+            && (corner.bottom() - (window.bottom() - 6.0)).abs() < 0.5,
+        "6 points from the window's corner, as the rail is: {:?}",
+        corner
+    );
     let back = bar(&h);
-    assert!((back.min - (corner.min + vec2(-100.0, -100.0))).length() < 1.5);
-    // at the window's top, the screen chooser still fits above it
+    assert!(
+        (back.min - (slowed.min + vec2(-50.0, 0.0))).length() < 0.5,
+        "picked-up spot under the pointer: {:?} -> {:?}",
+        slowed,
+        back
+    );
+    // the other corner: clear of the rail (58 wide) and the top bar (40 high)
     let title = pos2(back.left() + 120.0, back.top() + 23.0);
-    h.drag_by(title, title + vec2(0.0, -3000.0));
-    assert!(bar(&h).top() < 20.0, "at the top: {:?}", bar(&h));
+    h.drag_by(title, title + vec2(-3000.0, -3000.0));
+    let top_left = bar(&h);
+    assert!(
+        (top_left.left() - (58.0 + 6.0)).abs() < 0.5 && (top_left.top() - (40.0 + 6.0)).abs() < 0.5,
+        "beside the rail, under the top bar: {:?}",
+        top_left
+    );
+    // at the top, the screen chooser still fits above it
     h.click("Share screen");
     assert!(h.app.huddle.share_menu);
     let menu = h
@@ -588,7 +666,11 @@ fn huddle_bar_moves_where_it_is_dragged() {
     h.app.huddle.share_menu = false;
     h.settle();
     let back = bar(&h);
-    assert!(back.top() < 20.0, "back at the top: {:?}", back);
+    assert!(
+        (back.min - top_left.min).length() < 0.5,
+        "back at the top: {:?}",
+        back
+    );
     // the next huddle comes up there too
     h.app.leave_huddle();
     h.settle();

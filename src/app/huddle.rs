@@ -143,6 +143,13 @@ pub struct HuddleRt {
     /// Where the bar was dragged to (the middle of its bottom edge); None:
     /// its usual place. Kept for the next huddle while the app runs.
     pub(super) place: Option<egui::Pos2>,
+    /// Where the bar was when the drag going on began: it follows the
+    /// pointer from there, so the spot it was picked up by stays under it.
+    pub(super) grabbed_at: Option<egui::Pos2>,
+    /// The window less the top bar and the rail, as drawn this frame (the
+    /// pass): a dragged bar stays on it, off the rail's dark strip and the
+    /// window buttons.
+    pub(super) page: Option<(u64, Rect)>,
     /// Your hand is raised.
     pub(super) hand: bool,
     /// Reactions showing over their sender's tile: (tile key, emoji, when).
@@ -231,6 +238,8 @@ impl Default for HuddleRt {
             record_want: None,
             dock: None,
             place: None,
+            grabbed_at: None,
+            page: None,
             hand: false,
             reactions: vec![],
             menu: None,
@@ -1295,21 +1304,46 @@ impl App {
         let stage_max = (room - 2.0 * margin - 26.0 - buttons_h - 2.0 * s.gap).min(620.0);
         let stage = stage_max >= s.strip + 2.0 * s.pad;
         self.huddle_textures(ctx);
-        // dragged somewhere: there, inside the window and with room above
-        // for the chooser; the card is as large there as in its usual place
+        // dragged somewhere: there, on the page and with room above for the
+        // chooser; the card is as large there as in its usual place
         let bar_id = egui::Id::new("huddle_bar");
         let size = ctx
             .memory(|m| m.area_rect(bar_id))
             .map_or(vec2(width, 0.0), |r| r.size());
-        let pos = self
-            .huddle
-            .place
-            .map_or(at, |p| keep_inside(p, size, screen, menu_h));
+        let page = match self.huddle.page {
+            Some((pass, r)) if pass == ctx.cumulative_pass_nr() => r,
+            _ => screen,
+        };
+        let inside = |p| keep_inside(p, size, page, screen, menu_h);
+        // being dragged (from anywhere on it: its buttons and pictures only
+        // click, so egui gives a drag that starts on them to the card under
+        // them). Placed before it's drawn, by how far the pointer is from
+        // where it was pressed: the card is where the pointer is in this
+        // very frame, and the few points moved before egui calls it a drag
+        // aren't lost (it trailed the pointer by them).
+        let move_id = bar_id.with("move");
+        let (dragging, origin, now) = ctx.input(|i| {
+            (
+                i.pointer.is_decidedly_dragging(),
+                i.pointer.press_origin(),
+                i.pointer.interact_pos(),
+            )
+        });
+        match (origin, now) {
+            (Some(origin), Some(now)) if dragging && ctx.dragged_id() == Some(move_id) => {
+                let was = self.huddle.place.map_or(at, inside);
+                let from = *self.huddle.grabbed_at.get_or_insert(was);
+                self.huddle.place = Some(inside(from + (now - origin)));
+                ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+            _ => self.huddle.grabbed_at = None,
+        }
+        let pos = self.huddle.place.map_or(at, inside);
         let bar = egui::Area::new(bar_id)
             .order(egui::Order::Middle)
             .pivot(Align2::CENTER_BOTTOM)
-            .current_pos(pos)
-            .movable(true)
+            .fixed_pos(pos)
+            .sense(Sense::drag())
             .show(ctx, |ui| {
                 panel_frame(14, margin as i8)
                     .shadow(egui::epaint::Shadow {
@@ -1331,14 +1365,6 @@ impl App {
                         self.huddle_toolbar(ui, inner_w, s, chat, &mut press);
                     });
             });
-        // the card moves when dragged from anywhere on it: its buttons and
-        // pictures only click, so egui gives a drag that starts on them to
-        // the card under them
-        if bar.response.dragged() {
-            let to = pos + bar.response.drag_delta();
-            self.huddle.place = Some(keep_inside(to, bar.response.rect.size(), screen, menu_h));
-            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-        }
         // the screen chooser above the card
         let top = pos2(bar.response.rect.center().x, bar.response.rect.top() - 8.0);
         self.share_menu(ctx, &t, 380.0, Some(top));
@@ -1364,16 +1390,38 @@ impl App {
 }
 
 /// Where the huddle bar's bottom middle goes when dragged to `p`: the whole
-/// card (`size`) inside the window with a margin, and `above` free over it
-/// for the screen chooser. In a window too short for both, its top shows.
-fn keep_inside(p: egui::Pos2, size: egui::Vec2, screen: Rect, above: f32) -> egui::Pos2 {
-    let m = 8.0;
+/// card (`size`) on `page` (the window less the top bar and the rail) with
+/// the app's 6-point gutter (in line with the rail and the sidebar), and
+/// `above` free over it for the screen chooser. At its edges it stood 8
+/// points from the window's, with slivers of the rail and of the window's
+/// corner beside it, and could cover the window buttons. Along a side the
+/// page is too small for, inside the window instead; in a window too small
+/// for it, its top and left show.
+fn keep_inside(
+    p: egui::Pos2,
+    size: egui::Vec2,
+    page: Rect,
+    screen: Rect,
+    above: f32,
+) -> egui::Pos2 {
+    let m = 6.0;
+    let fit = |v: f32, (lo, hi): (f32, f32), (wlo, whi): (f32, f32)| {
+        let (lo, hi) = if lo <= hi { (lo, hi) } else { (wlo, whi) };
+        v.min(hi).max(lo)
+    };
     let half = size.x / 2.0;
+    let up = above + size.y;
     pos2(
-        p.x.min(screen.right() - m - half)
-            .max(screen.left() + m + half),
-        p.y.min(screen.bottom() - m)
-            .max(screen.top() + m + above + size.y),
+        fit(
+            p.x,
+            (page.left() + m + half, page.right() - m - half),
+            (screen.left() + 8.0 + half, screen.right() - 8.0 - half),
+        ),
+        fit(
+            p.y,
+            (page.top() + m + up, page.bottom() - m),
+            (screen.top() + 8.0 + up, screen.bottom() - 8.0),
+        ),
     )
 }
 

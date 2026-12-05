@@ -5901,6 +5901,8 @@ impl App {
             self.single_key_shortcuts(ctx);
             self.top_bar(ctx);
             self.rail(ctx);
+            // what's left of the window: where a dragged huddle bar may go
+            self.huddle.page = Some((ctx.cumulative_pass_nr(), ctx.available_rect()));
             self.popout_guard();
             self.popout_split(ctx);
             self.content(ctx);

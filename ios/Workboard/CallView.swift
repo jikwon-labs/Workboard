@@ -11,6 +11,10 @@ import WorkboardKit
 struct CallView: View {
     @Environment(SyncClient.self) private var client
     @Environment(CallManager.self) private var calls
+    @Environment(\.huddlePlace) private var place
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.supportsMultipleWindows) private var multipleWindows
     @State private var picking = false
 
     var body: some View {
@@ -125,12 +129,39 @@ struct CallView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemBackground))
         .overlay(alignment: .topTrailing) {
-            Button {
-                calls.showCall = false
-            } label: {
-                Image(systemName: "chevron.down").font(.headline).padding(12)
+            HStack(spacing: 0) {
+                // an iPad: from the panel beside the work to a window of its own
+                if place == .panel && multipleWindows {
+                    Button {
+                        openWindow(id: Windows.huddle)
+                    } label: {
+                        Image(systemName: "macwindow.badge.plus").font(.headline).padding(12)
+                    }
+                    .hoverEffect()
+                    .accessibilityLabel("Open in New Window")
+                    .accessibilityIdentifier("huddleNewWindow")
+                }
+                if place == .window {
+                    // back beside the work
+                    Button {
+                        calls.showCall = true
+                        dismissWindow(id: Windows.huddle)
+                    } label: {
+                        Image(systemName: "sidebar.trailing").font(.headline).padding(12)
+                    }
+                    .hoverEffect()
+                    .accessibilityLabel("Show beside the work")
+                } else {
+                    Button {
+                        calls.showCall = false
+                    } label: {
+                        Image(systemName: place == .panel ? "sidebar.trailing" : "chevron.down").font(.headline).padding(12)
+                    }
+                    .hoverEffect()
+                    .accessibilityLabel(place == .panel ? "Hide" : "Minimize")
+                    .accessibilityIdentifier("huddleMinimize")
+                }
             }
-            .accessibilityLabel("Minimize")
             .padding(8)
         }
     }
@@ -183,13 +214,19 @@ private struct ParticipantsGrid: View {
     let handUp: Bool
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(people, id: \.tileID) { p in
-                    tile(p)
+        // two side by side on an iPhone, as many as the width takes in an
+        // iPad's panel or window (HuddleTiles)
+        GeometryReader { geo in
+            let fit = HuddleTiles.layout(count: people.count, width: Double(geo.size.width - 32), height: Double(geo.size.height - 32), gap: 12)
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(CGFloat(fit.tile)), spacing: 12), count: fit.columns), spacing: 12) {
+                    ForEach(people, id: \.tileID) { p in
+                        tile(p)
+                    }
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity)
             }
-            .padding(16)
         }
     }
 
@@ -696,10 +733,18 @@ private struct AudioRoutePicker: UIViewRepresentable {
 struct OngoingCallBar: View {
     @Environment(SyncClient.self) private var client
     @Environment(CallManager.self) private var calls
+    @Environment(Windows.self) private var windows
+    @Environment(Nav.self) private var nav
+    /// Whether the huddle screen is in sight in this window (by default:
+    /// whether it is open; an iPad's window may have it in another window).
+    var onView: Bool?
 
     var body: some View {
-        if calls.phase == .inCall && !calls.showCall {
-            Button { calls.showCall = true } label: {
+        if calls.phase == .inCall && !(onView ?? calls.showCall) {
+            Button {
+                windows.key = nav
+                calls.showCall = true
+            } label: {
                 HStack(spacing: 8) {
                     if let s = calls.screens.first {
                         Image(systemName: "rectangle.inset.filled.and.person.filled")

@@ -8,6 +8,8 @@ import WorkboardKit
 struct HomeView: View {
     @Environment(SyncClient.self) private var client
     @Environment(Nav.self) private var nav
+    /// Home, or an iPad window's sidebar (WideViews.swift)
+    @Environment(\.navColumn) private var column
     @AppStorage(Place.upcoming.shownKey) private var showUpcoming = true
     @AppStorage(Place.ai.shownKey) private var showAI = true
     @AppStorage(Place.docs.shownKey) private var showDocs = true
@@ -25,7 +27,7 @@ struct HomeView: View {
         let spaces = v.visibleSpaces(me: me)
         List {
             Section {
-                Button { nav.path.append(.search) } label: {
+                Button { nav.push(.search, from: column) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .semibold))
                         Text("Quick find")
@@ -43,9 +45,11 @@ struct HomeView: View {
             }
             Section {
                 ForEach(places, id: \.self) { p in
-                    Button { nav.path.append(.place(p)) } label: { row(p).contentShape(Rectangle()) }
+                    Button { nav.push(.place(p), from: column) } label: { row(p).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
+                        .hoverEffect(.highlight)
                         .accessibilityIdentifier("place-\(p.rawValue)")
+                        .sidebarPicked(.place(p))
                 }
             }
             if spaces.isEmpty {
@@ -69,7 +73,6 @@ struct HomeView: View {
         .navigationTitle("Home")
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .bottom) { bottomBar }
-        .sheet(isPresented: $creating) { NewItemSheet() }
         .sheet(isPresented: Binding(isPresent: $sharing)) {
             if let id = sharing { SpaceSharingView(spaceId: id) }
         }
@@ -113,7 +116,7 @@ struct HomeView: View {
         let lists = s.lists.map { ($0, nil as String?) } + s.folders.flatMap { f in f.lists.map { ($0, f.name as String?) } }
         return Section {
             ForEach(lists, id: \.0.id) { l, folder in
-                Button { nav.path.append(.list(l.id)) } label: {
+                Button { nav.push(.list(l.id), from: column) } label: {
                     let tasks = v.tasks(inList: l.id).filter { $0.parent == nil }
                     let open = tasks.filter { !v.status(of: $0).isClosed }.count
                     HStack(spacing: 14) {
@@ -130,13 +133,15 @@ struct HomeView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .hoverEffect(.highlight)
                 .accessibilityIdentifier("list-\(l.id)")
+                .sidebarPicked(.list(l.id))
             }
             if lists.isEmpty {
                 Text("No lists in this space").font(.subheadline).foregroundStyle(.secondary)
             }
         } header: {
-            Button { nav.path.append(.space(s.id)) } label: {
+            Button { nav.push(.space(s.id), from: column) } label: {
                 HStack(spacing: 8) {
                     SpaceBadge(s, size: 18)
                     CalmHeader(text: s.privateOwner != nil ? Text("Personal") : Text(verbatim: s.name))
@@ -171,6 +176,8 @@ struct HomeView: View {
             SettingsButton()
             Spacer()
             FloatingAddButton(label: "Create new", id: "newItemButton") { creating = true }
+                // by the button on an iPad, a sheet on the iPhone
+                .quickSheet(isPresented: $creating) { NewItemSheet() }
         }
         .padding(.leading, 8)
         .padding(.trailing, 20)
@@ -276,7 +283,7 @@ struct UpcomingView: View {
             CalmTitle(place: .upcoming)
             ForEach(days, id: \.self) { d in
                 Section {
-                    DayHeading(day: d)
+                    DayHeading(day: d).taskDrop(day: d, client: client)
                     ForEach(meetings.filter { $0.date == d }) { m in MeetingLine(meeting: m) }
                     ForEach(day.later.filter { $0.due == d }) { t in CalmTaskRow(task: t, tags: .timeOnly) }
                 }
@@ -385,5 +392,6 @@ struct TaskRow: View {
             }
         }
         .padding(.vertical, 2)
+        .contextMenu { TaskMenuItems(task: task) }
     }
 }

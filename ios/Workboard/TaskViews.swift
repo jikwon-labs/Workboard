@@ -556,6 +556,8 @@ struct TaskDetailView: View {
                     }
                 }
             }
+            // files dragged in from another app beside it (iPad) join the task
+            .fileDrop(enabled: can && client.state.isConnected) { url in attachFile(url, toTask: t.id, client: client) }
             .sheet(item: $aiRequest) { AIResultSheet(request: $0) }
             .sheet(item: $sheet) { which in
                 switch which {

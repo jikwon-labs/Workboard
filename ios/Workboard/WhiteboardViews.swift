@@ -28,6 +28,9 @@ struct WhiteboardsView: View {
                     }
                 }
                 .deleteSwipe(client.canEdit) { client.edit { d, _ in Edits.deleteWhiteboard(&d, board: b.id) } }
+                .contextMenu { ItemMenuItems(route: .whiteboard(b.id)) }
+                .windowDrag(.whiteboard(b.id))
+                .sidebarPicked(.whiteboard(b.id))
                 .accessibilityIdentifier("board-\(b.id)")
             }
         }

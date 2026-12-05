@@ -294,6 +294,9 @@ struct CalmTaskRow: View {
             .accessibilityIdentifier("task-\(task.id)")
         }
         .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + 40 }
+        .sidebarPicked(.task(task.id))
+        .contextMenu { TaskMenuItems(task: task) }
+        .windowDrag(.task(task.id))
     }
 
     /// "Space · List".
@@ -424,6 +427,8 @@ struct FloatingAddButton: View {
                 .frame(width: 56, height: 56)
                 .background(Circle().fill(Color.wbAccent))
                 .shadow(color: Color.wbAccent.opacity(0.3), radius: 9, y: 6)
+                .contentShape(.hoverEffect, Circle())
+                .hoverEffect(.lift)
         }
         .buttonStyle(.plain)
         .disabled(needsEdit && !client.canEdit)

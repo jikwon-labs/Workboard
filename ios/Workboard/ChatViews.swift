@@ -100,6 +100,8 @@ struct ChatListView: View {
                 ForEach(list) { c in
                     NavigationLink(value: Nav.Route.channel(c.id)) { ChannelRow(channel: c) }
                         .accessibilityIdentifier("channel-\(c.id)")
+                        .sidebarPicked(.channel(c.id))
+                        .contextMenu { ChannelMenuItems(channel: c) }
                 }
             } header: {
                 CalmHeader(title)
@@ -1202,6 +1204,10 @@ struct Composer: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             for url in urls.prefix(max(0, maxFiles - pending.count)) { upload(file: url) }
+        }
+        // files dragged in from another app beside it (iPad)
+        .fileDrop(enabled: allowsAttachments && client.canEdit && client.state.isConnected) { url in
+            if pending.count < maxFiles { upload(file: url) }
         }
     }
 

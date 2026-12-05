@@ -32,7 +32,7 @@ import WorkboardKit
 struct WorkboardApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var client: SyncClient
-    @State private var nav: Nav
+    @State private var windows: Windows
     @State private var calls = CallManager()
     @State private var notifier: Notifier
 
@@ -70,7 +70,7 @@ struct WorkboardApp: App {
         }
         let nav = Nav(open: args.string(forKey: "wbOpen"))
         if let u = args.string(forKey: "wbOpenURL") { nav.openURL(u) }
-        _nav = State(initialValue: nav)
+        _windows = State(initialValue: Windows(first: nav))
     }
 
     @Environment(\.scenePhase) private var scenePhase
@@ -78,27 +78,42 @@ struct WorkboardApp: App {
     @AppStorage("accent") private var accent = "workboard"
 
     var body: some Scene {
+        // every window has its own Nav (WindowRoot); the first one gets the
+        // launch arguments'
         WindowGroup {
-            RootView()
-                .environment(client)
-                .environment(nav)
-                .environment(calls)
-                .environment(notifier)
-                .tint(Appearance.color(accent))
-                .preferredColorScheme(Appearance.scheme(appearance))
-                .onAppear(perform: wire)
-                .onOpenURL { url in nav.openURL(url.absoluteString) }
-                .task { await client.openSaved() }
-                .task { await notifier.refresh() }
-                // the copy is saved a moment after changes; leaving the app
-                // writes what isn't saved yet now, since iOS may stop the app
-                // before that: off the main thread, and going to the
-                // background with time asked of iOS to finish
-                .onChange(of: scenePhase) { _, p in
-                    if p == .background { saveInBackground() } else if p == .inactive { client.flushSoon {} }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in client.flushSnapshot() }
+            app(WindowRoot())
         }
+        .commands { WorkboardCommands(client: client) }
+        // a doc, task, whiteboard... in a window of its own ("Open in New
+        // Window", Nav(open:)'s words)
+        WindowGroup(id: Windows.item, for: String.self) { $open in
+            app(WindowRoot(open: open))
+        }
+        // the huddle beside the work, in a window of its own
+        WindowGroup(id: Windows.huddle) {
+            app(HuddleWindow())
+        }
+    }
+
+    func app(_ root: some View) -> some View {
+        root
+            .environment(client)
+            .environment(calls)
+            .environment(notifier)
+            .environment(windows)
+            .tint(Appearance.color(accent))
+            .preferredColorScheme(Appearance.scheme(appearance))
+            .onAppear(perform: wire)
+            .task { await client.openSaved() }
+            .task { await notifier.refresh() }
+            // the copy is saved a moment after changes; leaving the app
+            // writes what isn't saved yet now, since iOS may stop the app
+            // before that: off the main thread, and going to the
+            // background with time asked of iOS to finish
+            .onChange(of: scenePhase) { _, p in
+                if p == .background { saveInBackground() } else if p == .inactive { client.flushSoon {} }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in client.flushSnapshot() }
     }
 
     func saveInBackground() {
@@ -107,16 +122,21 @@ struct WorkboardApp: App {
         client.flushSoon { DispatchQueue.main.async { task.end() } }
     }
 
+    /// Once, whichever window comes first. Notifications and what is on
+    /// screen go by the window used last (Windows.key).
     func wire() {
         if client.state == .idle, !client.settings.server.isEmpty { client.connect() }
-        let (c, n, nv) = (client, notifier, nav)
-        c.onUpdate = { n.scanSoon(client: c, nav: nv) }
-        n.scan(client: c, nav: nv) // the first look only remembers what is there
-        appDelegate.currentChannel = { nv.currentChannel }
+        guard !windows.wired else { return }
+        windows.wired = true
+        let (c, n, w) = (client, notifier, windows)
+        c.onUpdate = { n.scanSoon(client: c, nav: w.key) }
+        n.scan(client: c, nav: w.key) // the first look only remembers what is there
+        appDelegate.currentChannel = { w.key.currentChannel }
         appDelegate.otherWorkspace = { ws in c.savedWorkspace(pushKey: ws) != nil }
         // a push from a workspace kept on this iPhone opens that workspace first
         let open: (PushTarget, String?) -> Void = { target, ws in
-            if let w = c.savedWorkspace(pushKey: ws) { c.switchTo(w) }
+            if let saved = c.savedWorkspace(pushKey: ws) { c.switchTo(saved) }
+            let nv = w.key
             switch target {
             case .chat(let ch, let thread): nv.open(channel: ch, parent: thread)
             case .task(let id): nv.open(task: id)
@@ -174,9 +194,44 @@ final class Nav {
             default: return false
             }
         }
+
+        /// A screen that lists things: the middle column of a wide window
+        /// (WideViews.swift). What opens from it goes to the right column.
+        var isList: Bool {
+            switch self {
+            case .place, .search, .space, .list, .docsIn, .docFolder, .app: return true
+            default: return false
+            }
+        }
+
+        /// How a new window is told to open it (Nav(open:)'s words), for
+        /// the things that can have a window of their own.
+        var windowKey: String? {
+            switch self {
+            case .task(let id): return "task:\(id)"
+            case .doc(let id): return "doc:\(id)"
+            case .whiteboard(let id): return "whiteboard:\(id)"
+            case .channel(let id): return "channel:\(id)"
+            case .dashboard(let id): return "dashboard:\(id)"
+            case .goal(let id): return "goal:\(id)"
+            case .meeting(let id): return "meeting:\(id)"
+            default: return nil
+            }
+        }
     }
 
-    var path: [Route] = []
+    /// The screens open, the first over Home. A wide window shows the same
+    /// path as columns (Nav.split).
+    var path: [Route] = [] { didSet { history.changed(from: oldValue, to: path) } }
+    /// What Back took away, for Forward (Cmd+]).
+    private(set) var history = RouteHistory<Route>()
+    /// This window is wide (an iPad): sidebar, lists and what's open side by side.
+    var wide = false
+    /// The wide window's columns: all three, or only the right one (a
+    /// window opened for one doc or task, or Cmd+\).
+    var columns: NavigationSplitViewVisibility = .all
+    /// What the keyboard's Cmd+N (a task) or Cmd+G (a message) asked to make.
+    var creating: NewItemSheet.Kind?
     var showSettings = false
     /// An invite link just opened, waiting for RootView to act on it.
     var openedLink: InviteLink?
@@ -257,6 +312,29 @@ final class Nav {
         showSettings = false
         path = [.place(.tools), .app("goals"), .goal(goal)]
     }
+
+    /// The wide window's columns for a path (lists in the middle, the rest
+    /// on the right; Inbox in the middle when nothing is open).
+    static let split = SplitPath<Route>(fallback: .place(.inbox)) { $0.isList }
+
+    /// Open a screen from one in `column`: on the iPhone it goes on top;
+    /// in a wide window the sidebar starts over and a list's row replaces
+    /// what the right column shows.
+    func push(_ route: Route, from column: NavColumn) {
+        path = Nav.split.push(route, from: wide ? column : .single, onto: path)
+    }
+
+    /// Cmd+[ : one screen back.
+    func back() {
+        if !path.isEmpty { path.removeLast() }
+    }
+
+    /// Cmd+] : the screen Back took away.
+    func forward() {
+        if let p = history.forwardPath(from: path) { path = p }
+    }
+
+    var canGoForward: Bool { !history.forward.isEmpty }
 
     /// The task on screen, if any (no notification for it).
     var currentTask: UInt64? {

@@ -140,6 +140,9 @@ struct DocRow: View {
             .padding(.vertical, 3)
         }
         .accessibilityIdentifier("doc-\(doc.id)")
+        .contextMenu { ItemMenuItems(route: .doc(doc.id)) }
+        .windowDrag(.doc(doc.id))
+        .sidebarPicked(.doc(doc.id))
     }
 }
 

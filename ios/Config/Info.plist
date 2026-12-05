@@ -38,6 +38,12 @@
 			</array>
 		</dict>
 	</array>
+	<!-- an iPad: a doc, task or whiteboard dragged to the screen's edge
+	     opens in a window of its own (Windows.activity in WideViews.swift) -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.seojigwon.workboard.open</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Workboard connects to your team's server on your network.</string>
 </dict>

@@ -39,6 +39,8 @@ struct MeetingsView: View {
             }
         }
         .accessibilityIdentifier("meeting-\(m.id)")
+        .contextMenu { ItemMenuItems(route: .meeting(m.id)) }
+        .sidebarPicked(.meeting(m.id))
     }
 }
 

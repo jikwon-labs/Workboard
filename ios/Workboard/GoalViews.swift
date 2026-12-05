@@ -29,6 +29,8 @@ struct GoalsView: View {
                     }
                 }
                 .accessibilityIdentifier("goal-\(g.id)")
+                .contextMenu { ItemMenuItems(route: .goal(g.id)) }
+                .sidebarPicked(.goal(g.id))
             }
         }
         .navigationTitle("Goals")

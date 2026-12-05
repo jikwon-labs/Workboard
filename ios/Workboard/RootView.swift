@@ -6,10 +6,10 @@ struct RootView: View {
     @Environment(Nav.self) private var nav
 
     @Environment(CallManager.self) private var calls
+    @Environment(Windows.self) private var windows
 
     var body: some View {
         @Bindable var nav = nav
-        @Bindable var calls = calls
         Group {
             if client.opening {
                 // the saved copy is being read (a moment)
@@ -25,7 +25,12 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $nav.showSettings) { SettingsView() }
-        .fullScreenCover(isPresented: $calls.showCall) { CallView() }
+        // over everything on the iPhone; a wide window has it beside the
+        // work (WideScreen), and the huddle's own window needs neither
+        .fullScreenCover(isPresented: Binding(
+            get: { calls.showCall && !nav.wide && !windows.huddleWindowOpen && windows.key === nav },
+            set: { calls.showCall = $0 }
+        )) { CallView() }
         .onChange(of: nav.openedLink) { if let l = nav.openedLink { nav.openedLink = nil; open(l) } }
         .onAppear { if let l = nav.openedLink { nav.openedLink = nil; open(l) } }
         // a sign-in code that worked needs no sign-in screen
@@ -97,6 +102,10 @@ struct MainScreen: View {
     @Environment(SyncClient.self) private var client
     @Environment(Nav.self) private var nav
 
+    @Environment(CallManager.self) private var calls
+    @Environment(Windows.self) private var windows
+    @Environment(\.horizontalSizeClass) private var width
+
     var body: some View {
         @Bindable var nav = nav
         @Bindable var polls = PollSheets.shared
@@ -104,11 +113,27 @@ struct MainScreen: View {
         // never covers the navigation bar's buttons
         VStack(spacing: 0) {
             ConnectionBanner()
-            OngoingCallBar()
-            NavigationStack(path: $nav.path) { HomeView().wbDestinations() }
-                // links to docs, tasks and whiteboards in text open on top (DocLinkViews.swift)
-                .itemLinks(client, nav)
+            if width == .regular {
+                // an iPad: sidebar, lists and what's open side by side
+                // (WideViews.swift), the huddle in a panel at the right
+                OngoingCallBar(onView: huddlePanel.wrappedValue || windows.huddleWindowOpen)
+                WideScreen()
+                    .itemLinks(client, nav)
+                    .inspector(isPresented: huddlePanel) {
+                        CallView()
+                            .environment(\.huddlePlace, .panel)
+                            .inspectorColumnWidth(min: 300, ideal: 360, max: 480)
+                    }
+            } else {
+                OngoingCallBar(onView: calls.showCall && !windows.huddleWindowOpen && windows.key === nav || windows.huddleWindowOpen)
+                NavigationStack(path: $nav.path) { HomeView().wbDestinations() }
+                    // links to docs, tasks and whiteboards in text open on top (DocLinkViews.swift)
+                    .itemLinks(client, nav)
+            }
         }
+        .onChange(of: width, initial: true) { nav.wide = width == .regular }
+        // the keyboard's Cmd+N and Cmd+G
+        .sheet(item: $nav.creating) { NewItemSheet(kind: $0) }
         .animation(.default, value: client.state.isConnected)
         .overlay(alignment: .top) { NoticeToast() }
         // following someone on a shared page opens the page they go to (HereViews.swift)
@@ -116,35 +141,51 @@ struct MainScreen: View {
         // "/poll" in any message box
         .sheet(item: $polls.request) { NewPollSheet(request: $0) }
     }
+
+    /// The huddle beside the work: in the window used last, unless it has
+    /// a window of its own.
+    var huddlePanel: Binding<Bool> {
+        Binding(
+            get: { calls.showCall && !windows.huddleWindowOpen && windows.key === nav },
+            set: { calls.showCall = $0 }
+        )
+    }
 }
 
 extension View {
     func wbDestinations() -> some View {
-        navigationDestination(for: Nav.Route.self) { r in
-            switch r {
-            case .place(.inbox): InboxScreen()
-            case .place(.today): TodayView()
-            case .place(.upcoming): UpcomingView()
-            case .place(.chats): ChatListView()
-            case .place(.ai): AIView()
-            case .place(.docs): DocsView()
-            case .place(.tools): ToolsView()
-            case .search: SearchView()
-            case .channel(let id): ConversationView(channelId: id)
-            case let .thread(c, m): ThreadView(channelId: c, messageId: m)
-            case .space(let id): SpaceDetailView(spaceId: id)
-            case .list(let id): ListTasksView(listId: id)
-            case .task(let id): TaskDetailView(taskId: id)
-            case .doc(let id): DocDetailView(docId: id)
-            case .docsIn(let space): DocsInSpaceView(spaceId: space)
-            case .docFolder(let id): DocsInFolderView(folderId: id)
-            case .statuses(let id): StatusEditorView(spaceId: id)
-            case .app(let name): AppPage(name: name)
-            case .goal(let id): GoalDetailView(goalId: id)
-            case .meeting(let id): MeetingDetailView(meetingId: id)
-            case .whiteboard(let id): WhiteboardCanvas(boardId: id)
-            case .dashboard(let id): DashboardDetailView(dashboardId: id)
-            }
+        navigationDestination(for: Nav.Route.self) { r in RouteView(route: r) }
+    }
+}
+
+/// The screen for a route.
+struct RouteView: View {
+    let route: Nav.Route
+
+    var body: some View {
+        switch route {
+        case .place(.inbox): InboxScreen()
+        case .place(.today): TodayView()
+        case .place(.upcoming): UpcomingView()
+        case .place(.chats): ChatListView()
+        case .place(.ai): AIView()
+        case .place(.docs): DocsView()
+        case .place(.tools): ToolsView()
+        case .search: SearchView()
+        case .channel(let id): ConversationView(channelId: id)
+        case let .thread(c, m): ThreadView(channelId: c, messageId: m)
+        case .space(let id): SpaceDetailView(spaceId: id)
+        case .list(let id): ListTasksView(listId: id)
+        case .task(let id): TaskDetailView(taskId: id)
+        case .doc(let id): DocDetailView(docId: id)
+        case .docsIn(let space): DocsInSpaceView(spaceId: space)
+        case .docFolder(let id): DocsInFolderView(folderId: id)
+        case .statuses(let id): StatusEditorView(spaceId: id)
+        case .app(let name): AppPage(name: name)
+        case .goal(let id): GoalDetailView(goalId: id)
+        case .meeting(let id): MeetingDetailView(meetingId: id)
+        case .whiteboard(let id): WhiteboardCanvas(boardId: id)
+        case .dashboard(let id): DashboardDetailView(dashboardId: id)
         }
     }
 }
@@ -163,6 +204,7 @@ struct SettingsButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hoverEffect(.highlight)
         .accessibilityIdentifier("settingsButton")
     }
 }

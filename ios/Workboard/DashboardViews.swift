@@ -21,6 +21,8 @@ struct DashboardsView: View {
                 }
                 .deleteSwipe(client.canEdit) { client.edit { data, _ in Edits.deleteDashboard(&data, dashboard: d.id) } }
                 .accessibilityIdentifier("dashboard-\(d.id)")
+                .contextMenu { ItemMenuItems(route: .dashboard(d.id)) }
+                .sidebarPicked(.dashboard(d.id))
             }
         }
         .navigationTitle("Dashboards")

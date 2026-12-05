@@ -1780,6 +1780,17 @@
         }
       }
     },
+    "Back": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "뒤로"
+          }
+        }
+      }
+    },
     "Back to Inbox": {
       "localizations": {
         "ko": {
@@ -2582,6 +2593,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "코드 복사"
+          }
+        }
+      }
+    },
+    "Copy ID": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID 복사"
           }
         }
       }
@@ -4084,6 +4106,17 @@
         }
       }
     },
+    "Go": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이동"
+          }
+        }
+      }
+    },
     "Go back to an earlier copy of the team's workspace. Deleted items come back; anything made since stays. The server keeps a copy from just before.": {
       "localizations": {
         "ko": {
@@ -4201,6 +4234,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "접힘"
+          }
+        }
+      }
+    },
+    "Hide": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "숨기기"
           }
         }
       }
@@ -5183,6 +5227,17 @@
         }
       }
     },
+    "Mark as read": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽음으로 표시"
+          }
+        }
+      }
+    },
     "Mark complete": {
       "localizations": {
         "ko": {
@@ -5989,6 +6044,17 @@
         }
       }
     },
+    "New Task": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 작업"
+          }
+        }
+      }
+    },
     "New task in %@": {
       "localizations": {
         "ko": {
@@ -6005,6 +6071,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "새 화이트보드"
+          }
+        }
+      }
+    },
+    "New Window": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 창"
           }
         }
       }
@@ -6098,6 +6175,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "폴더 없음"
+          }
+        }
+      }
+    },
+    "No huddle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 없음"
           }
         }
       }
@@ -6602,6 +6690,17 @@
         }
       }
     },
+    "Nothing open": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "열린 항목 없음"
+          }
+        }
+      }
+    },
     "Nothing overdue": {
       "localizations": {
         "ko": {
@@ -6968,6 +7067,17 @@
         }
       }
     },
+    "Open in New Window": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 창에서 열기"
+          }
+        }
+      }
+    },
     "Open Settings": {
       "localizations": {
         "ko": {
@@ -7240,6 +7350,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "사진"
+          }
+        }
+      }
+    },
+    "Pick a conversation, task or doc to open it here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화, 작업이나 문서를 고르면 여기에 열립니다."
           }
         }
       }
@@ -8798,6 +8919,17 @@
         }
       }
     },
+    "Settings…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정…"
+          }
+        }
+      }
+    },
     "Several people are typing...": {
       "localizations": {
         "ko": {
@@ -8940,6 +9072,17 @@
         }
       }
     },
+    "Show beside the work": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 옆에 보기"
+          }
+        }
+      }
+    },
     "Show in conversation": {
       "extractionState": "manual",
       "localizations": {
@@ -8977,6 +9120,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "첫 화면에 보일 곳"
+          }
+        }
+      }
+    },
+    "Show or hide the sidebar": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사이드바 표시/숨기기"
           }
         }
       }

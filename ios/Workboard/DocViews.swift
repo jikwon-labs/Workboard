@@ -327,8 +327,7 @@ struct DocDetailView: View {
     /// The doc and its pages as one Markdown file, the Mac's export, handed
     /// to the share sheet (Save to Files, AirDrop, Mail...).
     func export(_ d: DocView) {
-        let v = client.view
-        guard let text = v.docMarkdown(d.id), let name = v.docExportName(d.id) else { return }
+        guard let data = client.data, let text = Edits.docMarkdown(data, doc: d.id), let name = Edits.docExportName(data, doc: d.id) else { return }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Docs export", isDirectory: true)
         let file = dir.appendingPathComponent(name)
         do {
@@ -343,9 +342,8 @@ struct DocDetailView: View {
 
     /// A copy of the doc with its pages, right after it, opened in its place.
     func duplicate(_ d: DocView) {
-        let ids = client.view.docSubtree(d.id).map { _ in client.newId() }
         var copy: UInt64?
-        client.edit { data, me in copy = Edits.duplicateDoc(&data, doc: d.id, newIds: ids, me: me, ts: nowTs()) }
+        client.edit { data, me in copy = Edits.duplicateDoc(&data, doc: d.id, me: me, ts: nowTs(), newId: client.newId) }
         guard let copy else { return }
         client.showNotice(String(localized: "Doc duplicated"))
         if nav.path.last == .doc(d.id) {

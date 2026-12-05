@@ -33,10 +33,9 @@ final class DocActionsTests: XCTestCase {
     func testExportIsTheMacsMarkdownWithItsPagesAsSections() {
         var d = withPages()
         d.updateItem(at: "docs", id: 401) { $0["updated"] = .int(1_764_900_000) }
-        let v = WorkspaceView(d)
         let utc = TimeZone(identifier: "UTC")!
-        XCTAssertEqual(v.docSubtree(401), [401, 501, 503, 502])
-        XCTAssertEqual(v.docMarkdown(401, timeZone: utc), """
+        XCTAssertEqual(Edits.docSubtree(d, 401), [401, 501, 503, 502])
+        XCTAssertEqual(Edits.docMarkdown(d, doc: 401, timeZone: utc), """
         # Launch plan
 
         _Jamie Park \u{2022} last updated 2025-12-05 02:00_
@@ -62,9 +61,12 @@ final class DocActionsTests: XCTestCase {
 
         """)
         // a page exports with its own pages only
-        XCTAssertEqual(v.docMarkdown(501, timeZone: utc)?.hasSuffix("\n\n## Details\n\n\n"), true)
-        XCTAssertNil(v.docMarkdown(999))
-        XCTAssertEqual(v.docExportName(401), "Launch plan (401).md")
+        XCTAssertEqual(Edits.docMarkdown(d, doc: 501, timeZone: utc)?.hasSuffix("\n\n## Details\n\n\n"), true)
+        XCTAssertNil(Edits.docMarkdown(d, doc: 999))
+        XCTAssertEqual(Edits.docExportName(d, doc: 401), "Launch plan (401).md")
+        // an archived page is in it too, as on the Mac
+        Edits.setDocArchived(&d, doc: 503, true, ts: 20)
+        XCTAssertEqual(Edits.docMarkdown(d, doc: 401, timeZone: utc)?.hasSuffix("\n## Risks\n\nRain.\n"), true)
     }
 
     func testTheExportedFileIsNamedLikeTheMacsArchive() {
@@ -74,10 +76,9 @@ final class DocActionsTests: XCTestCase {
         Edits.setDocTitle(&d, doc: 900, to: " ** ", ts: 2)
         Edits.addDoc(&d, title: "x", space: nil, me: 1, id: 901, ts: 1)
         Edits.setDocTitle(&d, doc: 901, to: "회의록 12월", ts: 2)
-        let v = WorkspaceView(d)
-        XCTAssertEqual(v.docExportName(1_838_994_293_429_845), "Q3_ budget_plan_ (29845).md")
-        XCTAssertEqual(v.docExportName(900), "__ (900).md", "only spaces trimmed, as the Mac trims")
-        XCTAssertEqual(v.docExportName(901), "회의록 12월 (901).md")
+        XCTAssertEqual(Edits.docExportName(d, doc: 1_838_994_293_429_845), "Q3_ budget_plan_ (29845).md")
+        XCTAssertEqual(Edits.docExportName(d, doc: 900), "__ (900).md", "only spaces trimmed, as the Mac trims")
+        XCTAssertEqual(Edits.docExportName(d, doc: 901), "회의록 12월 (901).md")
     }
 
     func testDuplicateCopiesThePageAndItsPagesRightAfterIt() {
@@ -90,7 +91,9 @@ final class DocActionsTests: XCTestCase {
             $0["tags"] = ["q3"]
         }
         let order = docs(d).map { $0["id"]!.uint! }
-        XCTAssertEqual(Edits.duplicateDoc(&d, doc: 401, newIds: [901, 902, 903, 904], me: 3, ts: 99), 901)
+        var ids: [UInt64] = [901, 902, 903, 904]
+        XCTAssertEqual(Edits.duplicateDoc(&d, doc: 401, me: 3, ts: 99) { ids.removeFirst() }, 901)
+        XCTAssertTrue(ids.isEmpty, "one id per page")
         let at = order.firstIndex(of: 401)! + 1
         XCTAssertEqual(docs(d).map { $0["id"]!.uint! }, Array(order[..<at]) + [901, 902, 903, 904] + Array(order[at...]),
                        "right after the original, the page first")
@@ -120,11 +123,11 @@ final class DocActionsTests: XCTestCase {
 
     func testDuplicatingASubPageKeepsItUnderTheSameParent() {
         var d = withPages()
-        XCTAssertEqual(Edits.duplicateDoc(&d, doc: 501, newIds: [911, 912], me: 1, ts: 99), 911)
+        var ids: [UInt64] = [911, 912]
+        XCTAssertEqual(Edits.duplicateDoc(&d, doc: 501, me: 1, ts: 99) { ids.removeFirst() }, 911)
         XCTAssertEqual(doc(d, 911)["title"], "Scope (copy)")
         XCTAssertEqual(doc(d, 911)["parent"], 401, "beside the original")
         XCTAssertEqual(doc(d, 912)["parent"], 911)
-        XCTAssertNil(Edits.duplicateDoc(&d, doc: 999, newIds: [1], me: 1, ts: 99))
-        XCTAssertNil(Edits.duplicateDoc(&d, doc: 501, newIds: [1], me: 1, ts: 99), "an id for every page")
+        XCTAssertNil(Edits.duplicateDoc(&d, doc: 999, me: 1, ts: 99) { 1 })
     }
 }

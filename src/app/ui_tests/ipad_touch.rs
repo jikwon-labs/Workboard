@@ -192,3 +192,57 @@ fn files_chosen_on_ipad_arrive_where_they_were_asked_for() {
     assert_eq!(h.app.chat.composer_mut(false).files.len(), 1);
     let _ = std::fs::remove_file(&f);
 }
+
+fn finger_n(n: u64, phase: egui::TouchPhase, p: Pos2) -> egui::Event {
+    egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(n),
+        phase,
+        pos: p,
+        force: None,
+    }
+}
+
+/// Spreading two fingers on a whiteboard zooms in; the first finger
+/// doesn't also scroll the board or draw.
+#[test]
+fn two_fingers_zoom_a_whiteboard() {
+    let mut h = ipad();
+    h.app.new_whiteboard();
+    h.app.section = Section::Whiteboards;
+    let wid = h.app.sweep.wb.open.unwrap();
+    h.settle();
+    let view = |h: &Ui1| h.app.sweep.wb.view.get(&wid).copied().unwrap_or_default();
+    let strokes = |h: &Ui1| {
+        h.app
+            .data
+            .extra
+            .whiteboards
+            .iter()
+            .find(|w| w.id == wid)
+            .map_or(0, |w| w.strokes.len())
+    };
+    h.app.sweep.wb.tool = crate::app::more::WbTool::Pen;
+    let c = h.rect("Whiteboard canvas").center();
+    let (n, before) = (strokes(&h), view(&h));
+    h.frame(vec![finger_n(1, Start, c - vec2(40.0, 0.0))]);
+    h.frame(vec![finger_n(2, Start, c + vec2(40.0, 0.0))]);
+    for i in 1..=10 {
+        let d = 40.0 + 12.0 * i as f32;
+        h.frame(vec![
+            finger_n(1, Move, c - vec2(d, 0.0)),
+            finger_n(2, Move, c + vec2(d, 0.0)),
+        ]);
+    }
+    h.frame(vec![finger_n(2, End, c + vec2(160.0, 0.0))]);
+    h.frame(vec![finger_n(1, End, c - vec2(160.0, 0.0))]);
+    h.settle();
+    let v = view(&h);
+    assert!(
+        v.zoom > before.zoom * 1.5,
+        "zoomed in: {} -> {}",
+        before.zoom,
+        v.zoom
+    );
+    assert_eq!(strokes(&h), n, "the pinch drew nothing");
+}

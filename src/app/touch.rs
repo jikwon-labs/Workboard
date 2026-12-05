@@ -14,7 +14,10 @@
 // - after a tap the pointer stays where the finger was, so the tapped row
 //   counts as hovered: the buttons a mouse shows over a row (a message's
 //   reactions and More, a list row's menu button) are there for the next
-//   tap.
+//   tap;
+// - two fingers pinch: egui zooms from both (its own multi-touch), the
+//   pointer sits between them and moving them together pans; the first
+//   finger no longer scrolls or clicks on its own.
 //
 // Only on iPad (`enabled`); tests turn it on.
 
@@ -56,6 +59,13 @@ enum State {
     },
     /// Held, then moved: egui gets the finger as the mouse, as before.
     Dragging { id: TouchId },
+    /// Two fingers down: a pinch (`a` the first finger, `b` the second).
+    Pinching {
+        a: (TouchId, Pos2),
+        b: (TouchId, Pos2),
+    },
+    /// A pinch lost one finger: the other is nothing until it's lifted too.
+    PinchEnding { id: TouchId },
     /// Held until a right-click went out: the rest of this finger is
     /// nothing, so the menu stays as it opened.
     Menu { id: TouchId },
@@ -139,6 +149,53 @@ impl TouchScroll {
             _ => None,
         };
         match (&mut self.state, touch) {
+            // a second finger while the first hasn't clicked or dragged: a
+            // pinch (the first finger's held-back press never goes out)
+            (
+                State::Pending { id, last: at, .. }
+                | State::Held { id, start: at, .. }
+                | State::Scrolling { id, last: at, .. },
+                Some((tid, TouchPhase::Start, pos)),
+            ) if tid != *id => {
+                let a = (*id, *at);
+                self.state = State::Pinching { a, b: (tid, pos) };
+                self.drop_release = true;
+                out.push(Event::PointerMoved(a.1.lerp(pos, 0.5)));
+                out.push(e);
+            }
+            (State::Pinching { a, b }, Some((tid, phase, pos))) if tid == a.0 || tid == b.0 => {
+                match phase {
+                    TouchPhase::Move => {
+                        let mid = a.1.lerp(b.1, 0.5);
+                        if tid == a.0 {
+                            a.1 = pos;
+                        } else {
+                            b.1 = pos;
+                        }
+                        let now_mid = a.1.lerp(b.1, 0.5);
+                        // both fingers moving together pan (half of one
+                        // finger's move, as the middle moves that much)
+                        scroll(out, now_mid - mid);
+                        out.push(Event::PointerMoved(now_mid));
+                    }
+                    _ => {
+                        let other = if tid == a.0 { b.0 } else { a.0 };
+                        self.state = State::PinchEnding { id: other };
+                    }
+                }
+                out.push(e);
+            }
+            (State::PinchEnding { id }, Some((tid, phase, _))) if tid == *id => {
+                if matches!(phase, TouchPhase::End | TouchPhase::Cancel) {
+                    self.state = State::Idle;
+                    self.drop_release = true;
+                    self.keep_pointer = true;
+                }
+                out.push(e);
+            }
+            // during a pinch the pointer stays between the fingers
+            (State::Pinching { .. } | State::PinchEnding { .. }, None)
+                if matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }) => {}
             // a new finger (or one that stops a fling)
             (State::Idle | State::Flinging { .. }, Some((id, TouchPhase::Start, pos))) => {
                 self.state = State::Pending {
@@ -318,6 +375,119 @@ fn scroll(out: &mut Vec<Event>, d: Vec2) {
 mod tests {
     use super::*;
     use egui::{pos2, PointerButton};
+
+    fn finger_n(n: u64, phase: TouchPhase, x: f32, y: f32) -> Event {
+        Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: TouchId(n),
+            phase,
+            pos: pos2(x, y),
+            force: None,
+        }
+    }
+
+    #[test]
+    fn two_fingers_pinch_without_scrolling_or_clicking() {
+        let mut t = TouchScroll::new();
+        t.enabled = true;
+        let press = Event::PointerButton {
+            pos: pos2(100.0, 100.0),
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::default(),
+        };
+        frame(
+            &mut t,
+            0.0,
+            vec![finger_n(1, TouchPhase::Start, 100.0, 100.0), press],
+        );
+        let out = frame(
+            &mut t,
+            0.05,
+            vec![finger_n(2, TouchPhase::Start, 200.0, 100.0)],
+        );
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, Event::PointerMoved(p) if *p == pos2(150.0, 100.0))),
+            "the pointer goes between the fingers: {out:?}"
+        );
+        // spreading apart: no scroll (the middle stays), touches go on to
+        // egui for its zoom, the first finger's pointer doesn't
+        let out = frame(
+            &mut t,
+            0.1,
+            vec![
+                finger_n(1, TouchPhase::Move, 60.0, 100.0),
+                Event::PointerMoved(pos2(60.0, 100.0)),
+                finger_n(2, TouchPhase::Move, 240.0, 100.0),
+            ],
+        );
+        let wheel: Vec2 = out
+            .iter()
+            .filter_map(|e| match e {
+                Event::MouseWheel { delta, .. } => Some(*delta),
+                _ => None,
+            })
+            .fold(Vec2::ZERO, |a, d| a + d);
+        assert!(wheel.length() < 0.01, "scrolled {wheel:?}");
+        assert_eq!(
+            out.iter()
+                .filter(|e| matches!(e, Event::Touch { .. }))
+                .count(),
+            2
+        );
+        assert!(!out
+            .iter()
+            .any(|e| matches!(e, Event::PointerMoved(p) if p.x == 60.0)));
+        // both moving down together pans
+        let out = frame(
+            &mut t,
+            0.15,
+            vec![
+                finger_n(1, TouchPhase::Move, 60.0, 140.0),
+                finger_n(2, TouchPhase::Move, 240.0, 140.0),
+            ],
+        );
+        let wheel: Vec2 = out
+            .iter()
+            .filter_map(|e| match e {
+                Event::MouseWheel { delta, .. } => Some(*delta),
+                _ => None,
+            })
+            .fold(Vec2::ZERO, |a, d| a + d);
+        assert!((wheel.y - 40.0).abs() < 0.01, "panned {wheel:?}");
+        // lifting both: no click anywhere, and the leftover finger
+        // doesn't scroll
+        let out = frame(
+            &mut t,
+            0.2,
+            vec![finger_n(2, TouchPhase::End, 240.0, 140.0)],
+        );
+        assert!(!out
+            .iter()
+            .any(|e| matches!(e, Event::PointerButton { pressed: true, .. })));
+        let out = frame(
+            &mut t,
+            0.25,
+            vec![finger_n(1, TouchPhase::Move, 60.0, 300.0)],
+        );
+        assert!(!out.iter().any(|e| matches!(e, Event::MouseWheel { .. })));
+        let out = frame(
+            &mut t,
+            0.3,
+            vec![
+                finger_n(1, TouchPhase::End, 60.0, 300.0),
+                Event::PointerButton {
+                    pos: pos2(60.0, 300.0),
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::default(),
+                },
+            ],
+        );
+        assert!(!out.iter().any(|e| matches!(e, Event::PointerButton { .. })));
+        assert!(matches!(t.state, State::Idle));
+    }
 
     fn touch(phase: TouchPhase, x: f32, y: f32) -> Event {
         Event::Touch {

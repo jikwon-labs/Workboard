@@ -1027,6 +1027,17 @@
         }
       }
     },
+    "Add a column (Custom Field)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "열 추가 (사용자 지정 필드)"
+          }
+        }
+      }
+    },
     "Add a template": {
       "extractionState": "manual",
       "localizations": {

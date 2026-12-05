@@ -341,9 +341,16 @@ struct FieldsSheet: View {
                 Section("Properties") {
                     ForEach(ListColumns.properties, id: \.self) { c in toggle(c, L(c)) }
                 }
-                if v.apps.customFields && !v.fields.isEmpty {
+                if v.apps.customFields && (!v.fields.isEmpty || client.mayManage) {
                     Section("Custom fields") {
                         ForEach(v.fields) { f in toggle(ListColumns.fieldKey(f.id), LocalizedStringKey(stringLiteral: f.name), verbatim: f.name) }
+                        // the Mac's "+" at the end of the column titles
+                        if client.canEdit && client.mayManage {
+                            NavigationLink { CustomFieldsView() } label: {
+                                Label("Add a column (Custom Field)", systemImage: "plus")
+                            }
+                            .accessibilityIdentifier("manageCustomFields")
+                        }
                     }
                 }
             }

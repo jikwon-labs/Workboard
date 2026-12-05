@@ -173,6 +173,10 @@ public enum TimeBars {
         }
     }
 
+    /// The days the outline covers while a finger drags across an empty
+    /// Gantt row from the day `from` to the day `at` (either way round).
+    public static func ghost(from: String, at: String) -> (String, String) { (min(from, at), max(from, at)) }
+
     /// The days the bar for `r` covers while `part` is dragged `days`.
     public static func dragged(_ r: (String, String), part: Part, days: Int) -> (String, String) {
         let k = shift(r, part: part, days: days)
@@ -287,6 +291,38 @@ extension WorkspaceView {
             return Lane(group: g, bars: bars, rows: max(n, 1))
         }
     }
+
+    /// A lane's name as groups_by writes it, in capitals: the person, the
+    /// status, the priority or the list, and UNASSIGNED for the lane of
+    /// tasks nobody has. `tr` translates the Mac's own words (UNASSIGNED,
+    /// the priority names and, as status_text does, the built-in statuses
+    /// "to do", "in progress" and "complete"); people's, statuses' and
+    /// lists' own names stay as typed.
+    public func laneLabel(_ l: Lane, tr: (String) -> String = { $0 }) -> String {
+        switch l.group {
+        case .assignee(let m): return m.flatMap { member($0)?.name }.map { $0.uppercased() } ?? tr("UNASSIGNED")
+        case .status(let s): return (StatusView.builtInNames.contains(s.name) ? tr(s.name) : s.name).uppercased()
+        case .priority(let p): return tr(Edits.priorityLabels[min(max(p, 0), 4)]).uppercased()
+        case .list(let id): return (list(id)?.name ?? "").uppercased()
+        }
+    }
+
+    /// The colour of a lane's dot: the person's, the status's, the
+    /// priority's or the list's own; nil for the theme's grey (Unassigned,
+    /// no priority, a list without a colour).
+    public func laneColor(_ l: Lane) -> [Int]? {
+        switch l.group {
+        case .assignee(let m): return m.flatMap { member($0)?.color }
+        case .status(let s): return s.color
+        case .priority(let p): return TaskList.priorityColor(p)
+        case .list(let id): return list(id)?.color
+        }
+    }
+}
+
+extension StatusView {
+    /// The statuses the Mac translates when it shows them (status_text).
+    public static let builtInNames: Set<String> = ["to do", "in progress", "complete"]
 }
 
 // MARK: changing dates from the bars

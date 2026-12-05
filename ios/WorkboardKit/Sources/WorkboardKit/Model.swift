@@ -82,11 +82,15 @@ public struct ListView: Identifiable, Hashable, Sendable {
     public let id: UInt64
     public let name: String
     public let archived: Bool
+    /// The list's colour (List menu > Color on the Mac), or nil for none.
+    public let color: [Int]?
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
         name = j["name"]?.string ?? ""
         archived = j["archived"]?.bool ?? false
+        let c = (j["color"]?.array ?? []).compactMap { $0.int.map(Int.init) }
+        color = c.count == 3 ? c : nil
     }
 }
 

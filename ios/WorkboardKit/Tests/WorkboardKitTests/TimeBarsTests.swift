@@ -138,6 +138,41 @@ final class TimeBarsTests: XCTestCase {
         XCTAssertEqual(task(other, 205)["due"], .string(d(6)))
     }
 
+    func testDraggingAcrossAnEmptyRowOutlinesTheDaysAndSetsBoth() {
+        // gantt_view: the outline covers min(from, at)..max(from, at)
+        XCTAssertTrue(TimeBars.ghost(from: d(5), at: d(2)) == (d(2), d(5)))
+        XCTAssertTrue(TimeBars.ghost(from: d(2), at: d(2)) == (d(2), d(2)))
+        // on release: start = a0 when a0 < a1, due = a1
+        var data = SampleWorkspace.make()
+        let (a0, a1) = TimeBars.ghost(from: d(3), at: d(1))
+        XCTAssertTrue(Edits.schedule(&data, task: 205, from: a0, to: a1, me: 1, ts: 2))
+        XCTAssertEqual(task(data, 205)["start"], .string(d(1)))
+        XCTAssertEqual(task(data, 205)["due"], .string(d(3)))
+        let lines = task(data, 205)["activity"]!.array!.compactMap { $0["text"]?.string }
+        XCTAssertTrue(lines.contains { $0.hasPrefix("changed start date to ") } && lines.contains { $0.hasPrefix("changed due date to ") }, "\(lines)")
+    }
+
+    /// The Table, Gantt and Timeline take the tasks the Mac's filtered()
+    /// gives: top level, closed ones only with Show closed on.
+    func testTheViewsHideClosedTasksUnlessShowClosed() {
+        let v = WorkspaceView(SampleWorkspace.make())
+        var p = ListPrefs()
+        XCTAssertFalse(p.showClosed, "off by default, as prefs.show_closed")
+        XCTAssertEqual(TaskList.shown(v, list: 120, prefs: p, me: 1, at: ListMoment()).map(\.id), [205])
+        p.showClosed = true
+        XCTAssertEqual(Set(TaskList.shown(v, list: 120, prefs: p, me: 1, at: ListMoment()).map(\.id)), [205, 206])
+    }
+
+    func testGanttExportsTheViewsTasksInTheMacsCsv() {
+        var data = SampleWorkspace.make()
+        Edits.rename(&data, task: 205, to: "Dark \"mode\", settings", ts: 2)
+        let v = WorkspaceView(data)
+        let shown = TaskList.shown(v, list: 120, prefs: ListPrefs(), me: 1, at: ListMoment())
+        let csv = Csv.text(shown, view: v)
+        XCTAssertEqual(csv, "name,status,priority,due,assignee,list\n\"Dark \"\"mode\"\", settings\",\"to do\",\"Low\",\"\",\"\",\"Backlog\"\n")
+        XCTAssertEqual(Csv.fileName(today: "2026-12-05"), "tasks-2026-12-05.csv")
+    }
+
     // MARK: lanes
 
     /// (lane id, task ids) for the sample's tasks with these changes.
@@ -185,6 +220,90 @@ final class TimeBarsTests: XCTestCase {
         lane = v.timelineLanes(mine, by: .assignee) { _, r in s.reach(r, nameWidth: 100) }[0]
         XCTAssertNotEqual(lane.bars[0].row, lane.bars[1].row)
         XCTAssertEqual(lane.rows, 2)
+    }
+
+    func testLaneNamesAreInCapitalsWithTheMacsColours() {
+        var data = SampleWorkspace.make()
+        // a list colour as the Mac's List menu > Color saves it
+        data.updateItem(at: "spaces", id: 100) { s in
+            var lists = s["lists"]!.array!
+            lists[0]["color"] = [16, 144, 224]
+            s["lists"] = .array(lists)
+        }
+        let v = WorkspaceView(data)
+        let ko = ["UNASSIGNED": "담당자 없음", "to do": "할 일", "Urgent": "긴급"]
+        let tr = { (s: String) in ko[s] ?? s }
+        let byA = v.timelineLanes(v.tasks, by: .assignee)
+        XCTAssertEqual(byA.map { v.laneLabel($0) }, ["JAMIE PARK", "ALEX KIM", "UNASSIGNED"])
+        XCTAssertEqual(v.laneLabel(byA[2], tr: tr), "담당자 없음")
+        XCTAssertEqual(v.laneColor(byA[0]), [95, 85, 238])
+        XCTAssertNil(v.laneColor(byA[2]), "the theme's grey")
+        let byS = v.timelineLanes(v.tasks, by: .status)
+        XCTAssertEqual(byS.map { v.laneLabel($0) }, ["TO DO", "IN PROGRESS", "REVIEW", "COMPLETE"])
+        XCTAssertEqual(v.laneLabel(byS[0], tr: tr), "할 일", "status_text translates the built-in statuses")
+        XCTAssertEqual(v.laneLabel(byS[2], tr: { _ in "x" }), "REVIEW", "a status of the team's own stays")
+        XCTAssertEqual(v.laneColor(byS[1]), [8, 128, 234])
+        let byP = v.timelineLanes(v.tasks, by: .priority)
+        XCTAssertEqual(byP.map { v.laneLabel($0) }, ["URGENT", "HIGH", "NO PRIORITY"])
+        XCTAssertEqual(v.laneLabel(byP[0], tr: tr), "긴급")
+        XCTAssertEqual(byP.map { v.laneColor($0) }, [[0xf5, 0, 0], [0xff, 0xcc, 0], nil])
+        let byL = v.timelineLanes(v.tasks, by: .list)
+        XCTAssertEqual(byL.map { v.laneLabel($0) }, ["WEBSITE", "APP", "BACKLOG"])
+        XCTAssertEqual(byL.map { v.laneColor($0) }, [nil, nil, [16, 144, 224]])
+        XCTAssertEqual(v.list(120)?.color, [16, 144, 224])
+        XCTAssertNil(v.list(111)?.color, "null: no colour")
+    }
+}
+
+// The task menu against the Mac's (task_menu_items in
+// src/app/parity/context_menus.rs, assignee_menu in src/widgets/menu.rs).
+final class TaskMenuTests: XCTestCase {
+    func testPickingSomeoneAddsOrReplacesByTheMultipleAssigneesApp() {
+        XCTAssertEqual(TaskMenu.picked([1], member: 2, multiple: true), [1, 2])
+        XCTAssertEqual(TaskMenu.picked([1], member: 2, multiple: false), [2])
+        XCTAssertEqual(TaskMenu.picked([1, 2], member: 1, multiple: false), [2], "someone assigned is taken off")
+        XCTAssertEqual(TaskMenu.priorities, [1, 2, 3, 4, 0])
+    }
+
+    func testReplacingTheAssigneeLogsTheAddedOneFirst() {
+        var data = SampleWorkspace.make()
+        let before = task(data, 203)["activity"]?.array?.count ?? 0
+        XCTAssertTrue(Edits.pickAssignee(&data, task: 203, member: 1, multiple: false, me: 1, ts: 5))
+        XCTAssertEqual(task(data, 203)["assignees"], [1])
+        let lines = task(data, 203)["activity"]!.array!.dropFirst(before).compactMap { $0["text"]?.string }
+        XCTAssertEqual(lines, ["assigned to Jamie Park", "removed assignee Alex Kim"], "as log_changes writes a replaced task")
+        // picked again: taken off
+        XCTAssertTrue(Edits.pickAssignee(&data, task: 203, member: 1, multiple: false, me: 1, ts: 6))
+        XCTAssertEqual(task(data, 203)["assignees"], [])
+        XCTAssertFalse(Edits.pickAssignee(&data, task: 999, member: 1, multiple: true, me: 1, ts: 7))
+    }
+
+    func testDueChoicesAreTheMacs() {
+        // 2026-03-04 is a Wednesday: next week is the coming Monday
+        let c = TaskMenu.dueChoices(today: "2026-03-04")
+        XCTAssertEqual(c.map(\.label), ["Today", "Tomorrow", "Next week", "2 weeks", "Clear"])
+        XCTAssertEqual(c.map(\.day), ["2026-03-04", "2026-03-05", "2026-03-09", "2026-03-18", nil])
+        // on a Monday, next week is a week on
+        XCTAssertEqual(TaskMenu.dueChoices(today: "2026-03-02")[2].day, "2026-03-09")
+    }
+
+    func testSaveAsTemplateKeepsTheTasksParts() {
+        var data = SampleWorkspace.make()
+        Edits.addCheckItem(&data, task: 201, text: "Outline", ts: 2)
+        Edits.addTag(&data, task: 201, tag: "blog", me: 1, ts: 2)
+        XCTAssertTrue(Edits.saveTaskAsTemplate(&data, task: 201, id: 900))
+        let t = data.at("extra.templates")!.array!.last!
+        XCTAssertEqual(t["id"], 900)
+        XCTAssertEqual(t["name"], "Write the launch post")
+        XCTAssertEqual(t["task_name"], "Write the launch post")
+        XCTAssertEqual(t["description"], "Draft for the blog and the newsletter.")
+        XCTAssertEqual(t["checklist"], ["Outline"])
+        XCTAssertEqual(t["tags"], ["blog"])
+        XCTAssertEqual(t["priority"], 2)
+        XCTAssertNil(t["kind"], "a task template has no kind, as the Mac skips an empty one")
+        let made = WorkspaceView(data).templates(data).first { $0.teamId == 900 }
+        XCTAssertEqual(made?.kind, "")
+        XCTAssertEqual(made?.checklist, ["Outline"])
     }
 }
 

@@ -44,6 +44,10 @@ pub const T: &[(&str, &str)] = &[
     ("Conversations about {}", "{}에 관한 대화"),
     ("\u{2014} You", "\u{2014} 나"),
     ("DM Settings", "DM 설정"),
+    // tips of sidebar rows with a huddle's headphones
+    ("Huddle going on: {}", "허들 진행 중: {}"),
+    ("In a huddle in {}", "{} 허들에 참여 중"),
+    ("In a huddle", "허들에 참여 중"),
     ("New List", "새 목록"),
     // page header
     (

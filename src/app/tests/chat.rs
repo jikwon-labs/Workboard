@@ -500,6 +500,57 @@ fn a_huddle_recorded_from_the_app_brings_meeting_notes() {
     b.leave_huddle();
 }
 
+/// Being in a huddle reaches teammates through the server (their sidebars
+/// mark it by the conversation and by the person), and so does leaving it,
+/// by hand or by the app going away.
+#[test]
+fn teammates_hear_who_is_in_a_huddle_through_the_server() {
+    let ServerTeam {
+        server: _server,
+        mut a,
+        mut b,
+    } = ServerTeam::start();
+    let ch = channel_id(&a, "general");
+    let owner = a.data.me;
+    net_until(&mut b, "B hears no huddle going on", |b| {
+        b.sync_rt.calls.as_deref() == Some(&[])
+    });
+    // A gets into #general's huddle (the call itself needs LiveKit: taken
+    // as joined)
+    let join = |a: &mut App| {
+        a.huddle.channel = Some(ch);
+        a.huddle.joined = true;
+    };
+    join(&mut a);
+    net_until(&mut a, "A told the server", |a| {
+        a.sync_rt.call_told == Some(ch)
+    });
+    net_until(&mut b, "B hears A in #general's huddle", |b| {
+        b.huddle_members_in(ch) == vec![owner]
+    });
+    assert_eq!(b.huddle_of(owner), Some(Some(ch)));
+    a.leave_huddle();
+    net_until(&mut a, "A told the server it left", |a| {
+        a.sync_rt.call_told.is_none()
+    });
+    net_until(&mut b, "B hears the huddle ended", |b| {
+        b.huddle_members_in(ch).is_empty()
+    });
+    assert_eq!(b.huddle_of(owner), None);
+    // back in, then A's app goes away
+    join(&mut a);
+    net_until(&mut a, "A told the server again", |a| {
+        a.sync_rt.call_told == Some(ch)
+    });
+    net_until(&mut b, "B hears A back", |b| {
+        b.huddle_of(owner) == Some(Some(ch))
+    });
+    drop(a);
+    net_until(&mut b, "B hears A's app left the huddle", |b| {
+        b.huddle_of(owner).is_none()
+    });
+}
+
 #[test]
 fn without_a_server_the_huddle_button_still_opens_a_browser_call() {
     let mut a = app();

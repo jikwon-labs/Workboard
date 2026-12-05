@@ -909,3 +909,151 @@ fn huddle_shows_how_long_it_has_gone_on() {
     assert!(name.starts_with("Huddle time 01:0"), "{}", name);
     assert!(h.rect("mini_window").contains_rect(clock));
 }
+
+/// The headphones drawn in `row`, if any: the box their two green ear
+/// cups fill.
+fn headphones_in(h: &Ui1, row: Rect) -> Option<Rect> {
+    let green = crate::app::huddle::HUDDLE_GREEN;
+    let cups = h.shapes_where(|s| match s {
+        egui::Shape::Rect(r) if r.fill == green && row.contains_rect(r.rect) => Some(r.rect),
+        _ => None,
+    });
+    (cups.len() == 2).then(|| cups[0].union(cups[1]))
+}
+
+/// The sidebar's row with this name.
+fn side_row(h: &Ui1, name: &str) -> Rect {
+    h.tree
+        .iter()
+        .find(|(n, r)| n == name && r.left() < 400.0 && (r.height() - 30.0).abs() < 1.0)
+        .map(|(_, r)| *r)
+        .unwrap_or_else(|| panic!("no sidebar row {name:?}"))
+}
+
+/// Whether resting the pointer on `row` brings up a tip saying `text`.
+fn row_tip(h: &mut Ui1, row: Rect, text: &str) -> bool {
+    h.hover(pos2(row.left() + 40.0, row.center().y));
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    let shown = !h.painted_text(text).is_empty();
+    h.hover(pos2(900.0, 450.0));
+    shown
+}
+
+/// A huddle going on shows as green headphones in the sidebar: by its
+/// channel, with who is in it on hover, and by the DM of each person in a
+/// huddle, with where it is; left of an unread count, not over it, and
+/// not over the name. They go when it ends or the server can't be reached.
+#[test]
+fn the_sidebar_marks_huddles_going_on_and_the_people_in_them() {
+    // tall enough for every channel and DM without scrolling
+    let mut h = Ui1::sized(1440.0, 1500.0);
+    // on a team server (huddles go through it)
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    // the pointer is on the window, as it is for a person
+    h.hover(pos2(900.0, 450.0));
+    let general = h.channel_id("general");
+    let redesign = h.channel_id("website-redesign");
+    let names = ["general", "website-redesign", "Alex Kim", "Sam Lee"];
+    let marked = |h: &Ui1| names.map(|n| headphones_in(h, side_row(h, n)).is_some());
+    assert_eq!(marked(&h), [false; 4], "no huddle going on");
+
+    // the server says: Alex is in #general's huddle, Sam in one I can't see
+    let calls = |general: Option<u64>| {
+        let mut c = vec![wb_net::LiveCall {
+            channel: None,
+            members: vec![3],
+        }];
+        c.extend(general.map(|g| wb_net::LiveCall {
+            channel: Some(g),
+            members: vec![2],
+        }));
+        wb_net::Event::Calls(c)
+    };
+    h.app.take_net_events(vec![calls(Some(general))]);
+    h.settle();
+    assert_eq!(marked(&h), [true, false, true, true]);
+    let row = side_row(&h, "general");
+    assert!(row_tip(&mut h, row, "Huddle going on: Alex Kim"));
+    let row = side_row(&h, "Alex Kim");
+    assert!(row_tip(&mut h, row, "In a huddle in #general"));
+    let row = side_row(&h, "Sam Lee");
+    assert!(row_tip(&mut h, row, "In a huddle"));
+
+    // Alex's DM has an unread message: the headphones sit left of its count
+    let alex = side_row(&h, "Alex Kim");
+    let phones = headphones_in(&h, alex).unwrap();
+    let danger = h.app.t().danger;
+    let pill = h.shapes_where(|s| match s {
+        egui::Shape::Rect(r) if r.fill == danger && alex.contains_rect(r.rect) => Some(r.rect),
+        _ => None,
+    });
+    assert_eq!(pill.len(), 1, "the unread count shows");
+    assert!(
+        phones.right() + 4.0 <= pill[0].left(),
+        "{phones:?} {:?}",
+        pill[0]
+    );
+    // and right of the name
+    let name = h.painted_text("Alex Kim");
+    assert!(name
+        .iter()
+        .any(|(r, _)| alex.contains_rect(*r) && r.right() < phones.left()));
+
+    // I'm in #website-redesign's huddle: it shows there too, with me in it
+    h.app.huddle.channel = Some(redesign);
+    h.app.huddle.joined = true;
+    h.settle();
+    assert_eq!(marked(&h), [true, true, true, true]);
+    let row = side_row(&h, "website-redesign");
+    assert!(row_tip(&mut h, row, "Huddle going on: Me"));
+
+    // I leave, Alex's ends: only Sam's (somewhere I can't see) is left
+    h.app.leave_huddle();
+    h.app.take_net_events(vec![calls(None)]);
+    h.settle();
+    assert_eq!(marked(&h), [false, false, false, true]);
+
+    // the connection drops: nothing is known about huddles any more
+    h.app
+        .take_net_events(vec![wb_net::Event::Status(wb_net::Status::Reconnecting(
+            "gone".into(),
+        ))]);
+    h.settle();
+    assert_eq!(marked(&h), [false; 4]);
+}
+
+/// In a huddle, the app tells the server once, and again on each new
+/// connection; leaving, that it left.
+#[test]
+fn the_app_tells_the_server_which_huddle_it_is_in() {
+    let mut h = Ui1::new();
+    let general = h.channel_id("general");
+    h.app.sync_rt.net_status = Some(wb_net::Status::Connected);
+    h.app.huddle.channel = Some(general);
+    h.app.call_in_tick();
+    assert_eq!(h.app.sync_rt.call_told, None, "still joining: not yet");
+    h.app.huddle.joined = true;
+    h.app.call_in_tick();
+    assert_eq!(h.app.sync_rt.call_told, Some(general));
+    // a new connection knows nothing of it: told again once connected
+    h.app
+        .take_net_events(vec![wb_net::Event::Status(wb_net::Status::Reconnecting(
+            "gone".into(),
+        ))]);
+    h.app.call_in_tick();
+    assert_eq!(h.app.sync_rt.call_told, None);
+    h.app
+        .take_net_events(vec![wb_net::Event::Status(wb_net::Status::Connected)]);
+    h.app.call_in_tick();
+    assert_eq!(h.app.sync_rt.call_told, Some(general));
+    h.app.leave_huddle();
+    h.app.call_in_tick();
+    assert_eq!(h.app.sync_rt.call_told, None);
+}

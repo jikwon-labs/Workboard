@@ -251,7 +251,10 @@ impl App {
         } else {
             None
         };
-        let r = self.side_row(
+        // a huddle going on here: headphones on the right, who is in it on hover
+        let huddle = self.huddle_members_in(id);
+        let room = self.huddle_room(ui, unread, !huddle.is_empty());
+        let r = self.side_row_room(
             ui,
             0.0,
             sel,
@@ -266,10 +269,13 @@ impl App {
             },
             name,
             sub.as_deref(),
-            None,
             quiet,
+            room,
         );
         self.unread_pill(ui, r.rect, unread);
+        if !huddle.is_empty() {
+            self.huddle_mark(ui, r.rect, unread);
+        }
         if unread > 0 {
             self.side.unread_rows.push(r.rect);
         }
@@ -295,6 +301,11 @@ impl App {
         }
         // dragged onto another channel (or a category's name) to move it
         let r = r.interact(Sense::click_and_drag());
+        let r = if huddle.is_empty() {
+            r
+        } else {
+            r.on_hover_text(self.huddle_tip(&huddle))
+        };
         if r.drag_started() {
             egui::DragAndDrop::set_payload(ui.ctx(), ChannelDrag(id));
         }

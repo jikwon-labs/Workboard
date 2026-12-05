@@ -13,7 +13,7 @@ use super::*;
 use std::collections::HashMap;
 
 mod panel;
-pub(super) use panel::{clock_info, panel_frame, Sizes, PANEL_BG, REACTION_SECS};
+pub(super) use panel::{clock_info, paint_headphones, panel_frame, Sizes, PANEL_BG, REACTION_SECS};
 use wb_voice::{
     screen_key, screen_owner, Audio, Call, Event as VoiceEvent, Join, Person, Picture,
     ScreenTrouble, Share, Source, SourceKind, Video, ME,
@@ -76,6 +76,10 @@ fn test_screens() -> ScreenEnv {
         ],
     }
 }
+
+/// The green of huddles: the Join button, and the headphones in the
+/// sidebar by a huddle going on.
+pub(super) const HUDDLE_GREEN: Color32 = Color32::from_rgb(0x00, 0x88, 0x44);
 
 /// The `call` field of a chat message announcing an in-app huddle.
 pub(super) const HUDDLE_PREFIX: &str = "workboard-huddle:";
@@ -273,6 +277,62 @@ impl App {
     /// In-app huddles need a signed-in server connection.
     pub(super) fn huddles_on_server(&self) -> bool {
         self.on_server() && self.sync_rt.net_status == Some(wb_net::Status::Connected)
+    }
+
+    /// Tell the server which huddle I'm in when that changed, and again on
+    /// every new connection (`Msg::CallIn`), so teammates' sidebars show it.
+    pub(super) fn call_in_tick(&mut self) {
+        if self.sync_rt.net_status != Some(wb_net::Status::Connected) {
+            return;
+        }
+        let want = self.huddle.channel.filter(|_| self.huddle.joined);
+        if want == self.sync_rt.call_told {
+            return;
+        }
+        // (no connection in tests: what would go is kept all the same)
+        if let Some(net) = &self.sync_rt.net {
+            net.send(wb_net::Msg::CallIn { channel: want });
+        }
+        self.sync_rt.call_told = want;
+    }
+
+    /// Who is in the huddle of conversation `ch`, as the server says, and
+    /// everyone in it with me while I'm in it here (phones included, which
+    /// don't tell the server). Empty: no huddle going on there.
+    pub(in crate::app) fn huddle_members_in(&self, ch: u64) -> Vec<u64> {
+        let mut out: Vec<u64> = vec![];
+        if self.huddle.joined && self.huddle.channel == Some(ch) {
+            out.push(self.data.me);
+            out.extend(self.huddle.people.iter().filter_map(|p| p.member()));
+        }
+        for c in self.sync_rt.calls.iter().flatten() {
+            if c.channel == Some(ch) {
+                out.extend(&c.members);
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|m| seen.insert(*m));
+        out
+    }
+
+    /// The huddle `member` is in: `Some(Some(ch))` in conversation `ch`,
+    /// `Some(None)` in one I can't see, None in none.
+    pub(in crate::app) fn huddle_of(&self, member: u64) -> Option<Option<u64>> {
+        if self.huddle.joined {
+            let here = member == self.data.me
+                || self
+                    .huddle
+                    .people
+                    .iter()
+                    .any(|p| p.member() == Some(member));
+            if here {
+                return Some(self.huddle.channel);
+            }
+        }
+        let calls = self.sync_rt.calls.as_deref().unwrap_or_default();
+        let has = |c: &&wb_net::LiveCall| c.members.contains(&member);
+        let seen = calls.iter().filter(has).find(|c| c.channel.is_some());
+        seen.or_else(|| calls.iter().find(has)).map(|c| c.channel)
     }
 
     /// Start a huddle in a conversation and tell everyone in it.

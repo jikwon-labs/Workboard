@@ -86,6 +86,8 @@ pub enum Event {
     Restored(String),
     /// The members connected to the server right now.
     Presence(Vec<u64>),
+    /// The huddles going on and who is in them (`Msg::Calls`).
+    Calls(Vec<LiveCall>),
     /// `member` is typing in `channel`, in the thread of message `thread`
     /// when there is one (see `Msg::Typing`).
     Typing {
@@ -929,6 +931,7 @@ fn on_server_msg(
         Some(Msg::Backups { backups }) => emit(Event::Backups(backups)),
         Some(Msg::Restored { name }) => emit(Event::Restored(name)),
         Some(Msg::Presence { online }) => emit(Event::Presence(online)),
+        Some(Msg::Calls { calls }) => emit(Event::Calls(calls)),
         Some(Msg::Scheduled { items }) => emit(Event::Scheduled(items)),
         Some(Msg::Mine { data }) => emit(Event::Mine(data)),
         Some(Msg::MinePart { data }) => emit(Event::MinePart(data)),

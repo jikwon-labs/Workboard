@@ -313,6 +313,70 @@ impl Hub {
     }
 }
 
+/// Who is in which huddle in a workspace, as their apps say
+/// (`Msg::CallIn`): connection -> (member, conversation), while the
+/// connection lasts.
+pub(crate) struct InCalls {
+    by_conn: Mutex<BTreeMap<u64, (u64, u64)>>,
+    /// bumped whenever someone gets into a huddle or leaves one
+    changed: watch::Sender<u64>,
+}
+
+impl Default for InCalls {
+    fn default() -> Self {
+        InCalls {
+            by_conn: Mutex::new(Default::default()),
+            changed: watch::channel(0).0,
+        }
+    }
+}
+
+impl Hub {
+    /// Connection `conn` of `member` is in the huddle of `channel` now
+    /// (None: in none). A conversation they can't be in counts as none.
+    pub(crate) fn call_in(&self, conn: u64, member: u64, channel: Option<u64>) {
+        let channel = channel.filter(|c| self.huddle_channel(member, *c).is_ok());
+        let was = {
+            let mut m = self.in_calls.by_conn.locked();
+            match channel {
+                Some(c) => m.insert(conn, (member, c)),
+                None => m.remove(&conn),
+            }
+        };
+        if was.map(|w| w.1) != channel {
+            self.in_calls
+                .changed
+                .send_modify(|n| *n = n.wrapping_add(1));
+        }
+    }
+
+    /// The huddles going on, as someone whose copy leaves out `hidden` may
+    /// see them: by conversation, each one's people in order; the people
+    /// in ones they can't see together, without the conversation.
+    pub(crate) fn calls_for(&self, hidden: &[u64]) -> Vec<wb_net::LiveCall> {
+        let mut by: BTreeMap<Option<u64>, std::collections::BTreeSet<u64>> = BTreeMap::new();
+        for (member, channel) in self.in_calls.by_conn.locked().values() {
+            let seen = (!hidden.contains(channel)).then_some(*channel);
+            by.entry(seen).or_default().insert(*member);
+        }
+        by.into_iter()
+            .map(|(channel, members)| wb_net::LiveCall {
+                channel,
+                members: members.into_iter().collect(),
+            })
+            .collect()
+    }
+}
+
+/// A connection's place in a huddle, given up when the connection ends.
+struct CallSeat(Arc<Hub>, u64);
+
+impl Drop for CallSeat {
+    fn drop(&mut self) {
+        self.0.call_in(self.1, 0, None);
+    }
+}
+
 /// An access broadcast no connection's request caused: every connection
 /// re-sends its list. Connections are numbered from 1.
 pub(crate) const EVERYONE: u64 = 0;
@@ -711,6 +775,10 @@ impl Conn {
                     Err(why) => Msg::call_denied(&why, channel).to_json(),
                 })
             }
+            Some(Msg::CallIn { channel }) => {
+                hub.call_in(conn, member, channel);
+                None
+            }
             Some(Msg::CallRecord { channel, on, lang }) => {
                 let h = hub.clone();
                 // reads setup files and makes a folder
@@ -865,9 +933,12 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
     let mut presence = hub.everyone.changed.subscribe();
     let mut typing = hub.typing.subscribe();
     let mut heres = hub.here.subscribe();
+    let mut calls = hub.in_calls.changed.subscribe();
     let mut mines = hub.mines.subscribe();
     // this connection's requests don't bring it the access broadcast too
     let conn = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
+    // out of its huddle however the connection ends
+    let _seat = CallSeat(hub.clone(), conn);
     // a reconnect to this run of the server: only what changed since the
     // copy its last connection sent, when the server can say
     let before = have
@@ -924,6 +995,15 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
         ai_going: Default::default(),
     };
     me.sent(rev, was_hidden);
+    // the huddles going on (also: this server says who is in them)
+    calls.borrow_and_update();
+    let mut calls_shown = hub.calls_for(&me.was_hidden);
+    let m = Msg::Calls {
+        calls: calls_shown.clone(),
+    };
+    if !send(&mut socket, &m.to_json()).await {
+        return;
+    }
     let silent = Duration::from_secs(wb_net::SILENT_SECS + 15);
     loop {
         tokio::select! {
@@ -971,6 +1051,22 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
                 }
                 shown = online.clone();
                 if !send(&mut socket, &Msg::Presence { online }.to_json()).await {
+                    break;
+                }
+            }
+            c = calls.changed() => {
+                if c.is_err() {
+                    break;
+                }
+                calls.borrow_and_update();
+                // someone moving between huddles this person can't see:
+                // nothing new to say here
+                let now = hub.calls_for(&me.was_hidden);
+                if now == calls_shown {
+                    continue;
+                }
+                calls_shown = now.clone();
+                if !send(&mut socket, &Msg::Calls { calls: now }.to_json()).await {
                     break;
                 }
             }

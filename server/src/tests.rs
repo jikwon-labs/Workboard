@@ -512,6 +512,7 @@ fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         everyone: Default::default(),
         typing: broadcast::channel(64).0,
         here: broadcast::channel(256).0,
+        in_calls: Default::default(),
         mines: broadcast::channel(64).0,
         closed: watch::channel(false).0,
         epoch: 1,

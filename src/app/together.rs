@@ -230,6 +230,13 @@ pub struct SyncRt {
     /// The members connected to the server, as it last said (None until it
     /// says, or after the connection drops; older servers never say).
     pub(super) online: Option<Vec<u64>>,
+    /// The huddles going on and who is in them, as the server last said
+    /// (None until it says, or after the connection drops; older servers
+    /// never say).
+    pub(super) calls: Option<Vec<wb_net::LiveCall>>,
+    /// The huddle this connection last told the server I'm in (None: none,
+    /// as a new connection starts).
+    pub(super) call_told: Option<u64>,
     /// Who the server says is typing where (see typing.rs).
     pub(super) typing: Vec<super::typing::Typist>,
     /// The conversation (and thread) I last told the server I'm typing in,

@@ -1334,8 +1334,9 @@ fn paint_screen(p: &egui::Painter, c: Pos2, color: Color32) {
     p.line_segment([c + vec2(-4.5, 8.0), c + vec2(4.5, 8.0)], s);
 }
 
-/// Headphones (the huddle's sign in its title).
-fn paint_headphones(p: &egui::Painter, c: Pos2, color: Color32) {
+/// Headphones (the huddle's sign in its title, and in the sidebar by a
+/// conversation with one going on and by the people in one).
+pub(in crate::app) fn paint_headphones(p: &egui::Painter, c: Pos2, color: Color32) {
     use std::f32::consts::PI;
     let s = Stroke::new(1.6_f32, color);
     let pts: Vec<Pos2> = (0..=16)

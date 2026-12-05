@@ -46,6 +46,8 @@ struct App {
     restored: Vec<String>,
     /// the members online, from the last presence message
     online: Option<Vec<u64>>,
+    /// the huddles going on, from the last `calls` message
+    calls: Option<Vec<wb_net::LiveCall>>,
     /// (conversation, member) for each "typing" heard
     typing: Vec<(u64, u64)>,
     /// typing heard in a thread: (channel, member, thread message)
@@ -162,6 +164,7 @@ impl App {
             backups: None,
             restored: vec![],
             online: None,
+            calls: None,
             typing: vec![],
             thread_typing: vec![],
             here: vec![],
@@ -331,6 +334,7 @@ impl App {
                 Event::Backups(b) => self.backups = Some(b),
                 Event::Restored(n) => self.restored.push(n),
                 Event::Presence(o) => self.online = Some(o),
+                Event::Calls(c) => self.calls = Some(c),
                 Event::Typing {
                     channel,
                     member,
@@ -1009,6 +1013,67 @@ fn typing_reaches_only_the_others_who_see_the_conversation() {
     });
     b.until("B hears A in the thread", |b| !b.thread_typing.is_empty());
     assert_eq!(b.thread_typing, [(10, 1, 77)]);
+    server.stop();
+}
+
+/// Who is in which huddle reaches everyone, with the conversation only for
+/// those who see it; it goes when its app leaves the huddle or closes.
+#[test]
+fn everyone_hears_who_is_in_a_huddle_and_where_if_they_see_it() {
+    let home = TempHome::new("calls");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b) = two_apps(server.port);
+    let call = |channel: Option<u64>, members: &[u64]| wb_net::LiveCall {
+        channel,
+        members: members.to_vec(),
+    };
+    let call_in = |channel| Msg::CallIn { channel };
+    b.until("B hears no huddle going on", |b| {
+        b.calls.as_deref() == Some(&[])
+    });
+    // a direct message between A and B
+    a.change(|d| {
+        d["channels"].as_array_mut().unwrap().push(json!({
+            "id": 20, "name": "", "kind": "Direct", "topic": "", "members": [1, 2],
+            "messages": [], "last_read": 0
+        }))
+    });
+    b.wait("the DM at B", |d| {
+        d["channels"].as_array().unwrap().len() == 2
+    });
+    // A in #general's huddle, B in their DM's: both hear both
+    a.client.send(call_in(Some(10)));
+    b.client.send(call_in(Some(20)));
+    let both = [call(Some(10), &[1]), call(Some(20), &[2])];
+    a.until("A hears both huddles", |a| {
+        a.calls.as_deref() == Some(&both)
+    });
+    b.until("B hears both huddles", |b| {
+        b.calls.as_deref() == Some(&both)
+    });
+    // C, who isn't in the DM, hears right after welcome that B is in a
+    // huddle, not where; and can't say it is in that one, or in one that
+    // isn't there
+    let code = a.invite(3, Role::Member);
+    let mut c = App::join(server.port, &code);
+    let for_c = [call(None, &[2]), call(Some(10), &[1])];
+    c.until("C hears B in a huddle it can't see", |c| {
+        c.calls.as_deref() == Some(&for_c)
+    });
+    c.client.send(call_in(Some(20)));
+    c.client.send(call_in(Some(99)));
+    std::thread::sleep(Duration::from_millis(300));
+    // A leaves (after C's words, so B has heard all before it)
+    a.client.send(call_in(None));
+    b.until("B hears A left", |b| {
+        b.calls.as_deref() == Some(&[call(Some(20), &[2])])
+    });
+    // B's app closes: nobody is in a huddle
+    drop(b);
+    a.until("A hears B's huddle ended", |a| {
+        a.calls.as_deref() == Some(&[])
+    });
+    c.until("C hears it too", |c| c.calls.as_deref() == Some(&[]));
     server.stop();
 }
 

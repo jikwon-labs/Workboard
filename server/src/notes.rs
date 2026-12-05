@@ -185,7 +185,7 @@ impl Hub {
     }
 
     /// The conversation `channel` when `member` may be in its huddle.
-    fn huddle_channel(&self, member: u64, channel: u64) -> Result<Value, String> {
+    pub(crate) fn huddle_channel(&self, member: u64, channel: u64) -> Result<Value, String> {
         let g = self.state();
         let canon = g
             .canon

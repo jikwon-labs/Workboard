@@ -59,6 +59,44 @@ impl App {
         trailing: Option<String>,
         muted: bool,
     ) -> Response {
+        self.side_row_at(
+            ui, indent, selected, lead, label, shown, sub, trailing, muted, 28.0,
+        )
+    }
+
+    /// `side_row` whose name leaves `room` free on the right of the row
+    /// for what is drawn there (28: its "..." button).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn side_row_room(
+        &self,
+        ui: &mut Ui,
+        indent: f32,
+        selected: bool,
+        lead: impl FnOnce(&egui::Painter, Pos2),
+        label: &str,
+        sub: Option<&str>,
+        muted: bool,
+        room: f32,
+    ) -> Response {
+        self.side_row_at(
+            ui, indent, selected, lead, label, label, sub, None, muted, room,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn side_row_at(
+        &self,
+        ui: &mut Ui,
+        indent: f32,
+        selected: bool,
+        lead: impl FnOnce(&egui::Painter, Pos2),
+        label: &str,
+        shown: &str,
+        sub: Option<&str>,
+        trailing: Option<String>,
+        muted: bool,
+        room: f32,
+    ) -> Response {
         let t = self.t();
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
@@ -73,7 +111,7 @@ impl App {
         let col = if muted && !selected { t.text2 } else { t.text };
         let clip = Rect::from_min_max(
             pos2(x + 24.0, rect.top()),
-            pos2(rect.right() - 28.0, rect.bottom()),
+            pos2(rect.right() - room, rect.bottom()),
         );
         // too long for the row: shortened with an ellipsis, whole on hover;
         // the grey note after the name keeps up to 40% of the room

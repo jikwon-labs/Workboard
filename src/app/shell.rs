@@ -37,17 +37,26 @@ pub(super) fn paint_unread_badge(
     align: Align2,
     n: usize,
 ) -> Rect {
+    let g = unread_badge_text(p, n);
+    let h = 16.0;
+    let r = align.anchor_size(at, vec2(unread_badge_width(p, n), h));
+    p.rect_filled(r, h / 2.0, danger);
+    p.galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
+    r
+}
+
+fn unread_badge_text(p: &egui::Painter, n: usize) -> std::sync::Arc<egui::Galley> {
     let label = if n > 99 {
         "99+".to_string()
     } else {
         n.to_string()
     };
-    let g = p.layout_no_wrap(label, FontId::proportional(11.0), Color32::WHITE);
-    let h = 16.0;
-    let r = align.anchor_size(at, vec2((g.size().x + 10.0).max(h), h));
-    p.rect_filled(r, h / 2.0, danger);
-    p.galley(r.center() - g.size() / 2.0, g, Color32::WHITE);
-    r
+    p.layout_no_wrap(label, FontId::proportional(11.0), Color32::WHITE)
+}
+
+/// How wide `paint_unread_badge` draws the count `n`.
+pub(super) fn unread_badge_width(p: &egui::Painter, n: usize) -> f32 {
+    (unread_badge_text(p, n).size().x + 10.0).max(16.0)
 }
 
 /// The red count on a rail icon: smaller than the sidebar's, with a ring in

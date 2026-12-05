@@ -650,6 +650,9 @@ struct Hub {
     /// someone's pointer on a page people look at together (`Msg::Here`):
     /// each connection passes it on when that member can see the page
     here: broadcast::Sender<ws::Here>,
+    /// who is in which huddle, as their apps say (`Msg::CallIn`): each
+    /// connection tells its app the huddles it can see when this changes
+    in_calls: ws::InCalls,
     /// a member's own reading state changed (mine.rs): their connections
     /// send it to their apps
     mines: broadcast::Sender<(u64, Arc<Value>, Option<Arc<Value>>)>,
@@ -762,6 +765,7 @@ impl Hub {
             everyone,
             typing: broadcast::channel(64).0,
             here: broadcast::channel(256).0,
+            in_calls: Default::default(),
             mines: broadcast::channel(64).0,
             closed: watch::channel(false).0,
             read_pending: Mutex::new(Default::default()),

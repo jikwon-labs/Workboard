@@ -461,6 +461,16 @@ pub struct HerePage {
     pub id: u64,
 }
 
+/// A huddle going on (`Msg::Calls`): its conversation, and the people in
+/// it. `channel` None: conversations the one told can't see (a DM or
+/// private channel of others); their people show as in a huddle, not where.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LiveCall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u64>,
+    pub members: Vec<u64>,
+}
+
 pub const HERE_WHITEBOARD: &str = "whiteboard";
 pub const HERE_DOC: &str = "doc";
 pub const HERE_BOARD: &str = "board";
@@ -791,6 +801,21 @@ pub enum Msg {
         on: bool,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         lang: String,
+    },
+    /// This connection's person is in the huddle of `channel` now (None:
+    /// in none). The app sends it when it gets into a huddle's call and
+    /// when it leaves, and again after every welcome; the server keeps it
+    /// while the connection lasts and tells everyone (`calls`). Older
+    /// servers and apps ignore it.
+    CallIn {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        channel: Option<u64>,
+    },
+    /// The huddles going on and who is in them, by conversation, sent
+    /// after welcome and whenever it changes, so the apps mark them in
+    /// their sidebars. Older servers never send it; older apps ignore it.
+    Calls {
+        calls: Vec<LiveCall>,
     },
     Access {
         people: Vec<Person>,

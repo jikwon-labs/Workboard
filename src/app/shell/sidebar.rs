@@ -843,7 +843,19 @@ impl App {
                 let grey = t.text3;
                 // a dot only when the server says who is online
                 let online = who.as_ref().and_then(|m| self.is_online(m.id));
-                let r = self.side_row(
+                // in a huddle (this conversation's or one elsewhere), or one
+                // going on here: headphones on the right, where on hover
+                let here = self.huddle_members_in(id);
+                let tip = match who.as_ref().and_then(|m| self.huddle_of(m.id)) {
+                    Some(Some(ch)) if ch != id => {
+                        Some(trf!("In a huddle in {}", self.huddle_place(ch)))
+                    }
+                    Some(None) => Some(tr("In a huddle").to_string()),
+                    _ if !here.is_empty() => Some(self.huddle_tip(&here)),
+                    _ => None,
+                };
+                let room = self.huddle_room(ui, unread, tip.is_some());
+                let r = self.side_row_room(
                     ui,
                     0.0,
                     sel,
@@ -864,8 +876,8 @@ impl App {
                     },
                     &name,
                     sub.as_deref(),
-                    None,
                     false,
+                    room,
                 );
                 // the other person writing: moving dots right after their name
                 if let Some(c) = self.data.channels.iter().find(|c| c.id == id) {
@@ -874,12 +886,19 @@ impl App {
                         .layout_no_wrap(name.clone(), FontId::proportional(14.0), t.text)
                         .size()
                         .x;
-                    let left = (r.rect.left() + 34.0 + name_w).min(r.rect.right() - 54.0);
+                    let left = (r.rect.left() + 34.0 + name_w).min(r.rect.right() - room - 26.0);
                     let dots =
                         Rect::from_min_size(pos2(left, r.rect.center().y - 8.0), vec2(26.0, 16.0));
                     self.typing_dots(ui, c, dots);
                 }
                 self.unread_pill(ui, r.rect, unread);
+                let r = match tip {
+                    Some(tip) => {
+                        self.huddle_mark(ui, r.rect, unread);
+                        r.on_hover_text(tip)
+                    }
+                    None => r,
+                };
                 if unread > 0 {
                     self.side.unread_rows.push(r.rect);
                 }
@@ -998,6 +1017,37 @@ impl App {
         }
     }
 
+    /// The room the name of a sidebar row with `unread` shown leaves on its
+    /// right (`side_row_room`): with a `huddle` mark, for it and the count.
+    pub(super) fn huddle_room(&self, ui: &Ui, unread: usize, huddle: bool) -> f32 {
+        if !huddle {
+            return 28.0;
+        }
+        (8.0 + pill_room(ui, unread) + 16.0 + 4.0).max(28.0)
+    }
+
+    /// The headphones of a huddle on the right of sidebar row `row`, left of
+    /// its unread count. Its "..." covers them while the row is pointed at,
+    /// as it does the count; the row's tip says who is in it.
+    pub(super) fn huddle_mark(&self, ui: &Ui, row: Rect, unread: usize) {
+        let x = row.right() - 8.0 - pill_room(ui, unread) - 8.0;
+        crate::app::huddle::paint_headphones(
+            ui.painter(),
+            pos2(x, row.center().y - 1.0),
+            crate::app::huddle::HUDDLE_GREEN,
+        );
+    }
+
+    /// The tip of a conversation's row with a huddle going on: who is in it.
+    pub(super) fn huddle_tip(&self, members: &[u64]) -> String {
+        let names: Vec<String> = members
+            .iter()
+            .filter_map(|m| self.data.member(*m))
+            .map(|m| m.shown().to_string())
+            .collect();
+        trf!("Huddle going on: {}", names.join(", "))
+    }
+
     /// A channel set to notify about nothing: dimmed, no count.
     pub(in crate::app) fn quiet_channel(&self, c: &Channel) -> bool {
         c.kind == ChannelKind::Channel && self.data.extra.notify.channel_mode(c.id) == "nothing"
@@ -1032,5 +1082,14 @@ impl App {
             .filter(|t| self.data.task_live(t))
             .map(|t| (t.id, t.name.clone()))
             .collect()
+    }
+}
+
+/// The width of a row's unread count and the gap before it (0: none shown).
+fn pill_room(ui: &Ui, unread: usize) -> f32 {
+    if unread > 0 {
+        unread_badge_width(ui.painter(), unread) + 6.0
+    } else {
+        0.0
     }
 }

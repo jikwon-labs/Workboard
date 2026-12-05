@@ -216,6 +216,7 @@ impl App {
             };
             self.sync_rt.net_status = None;
             self.sync_rt.fails = 0;
+            (self.sync_rt.calls, self.sync_rt.call_told) = (None, None);
             self.sync_rt.net = Some(wb_net::Client::start(&addr, sign_in, wake));
         }
         let events = self
@@ -224,7 +225,9 @@ impl App {
             .as_ref()
             .map(|n| n.events())
             .unwrap_or_default();
-        self.take_net_events(events)
+        let changed = self.take_net_events(events);
+        self.call_in_tick();
+        changed
     }
 
     /// What the server connection said since the last frame. Teammates'
@@ -263,6 +266,9 @@ impl App {
                         self.ai_lost();
                         // the list comes again after the next welcome
                         self.sync_rt.online = None;
+                        // and the huddles; the next connection starts in none
+                        self.sync_rt.calls = None;
+                        self.sync_rt.call_told = None;
                         // and my reading state with it, from servers that keep it
                         self.sync_rt.mine_ok = false;
                     }
@@ -388,6 +394,7 @@ impl App {
                 } => self.huddle_token(channel, url, token, record),
                 NetEvent::Backups(list) => self.sync_rt.backups = Some(list),
                 NetEvent::Presence(online) => self.sync_rt.online = Some(online),
+                NetEvent::Calls(calls) => self.sync_rt.calls = Some(calls),
                 NetEvent::Scheduled(items) => self.sync_rt.scheduled = Some(items),
                 NetEvent::Mine(m) => {
                     self.take_mine(m);

@@ -21,10 +21,16 @@ enum ListPrefsStore {
         UserDefaults.standard.set(p.json.serialized(), forKey: key(list))
     }
 
-    /// For -wbReset: every list back to grouped by status, sorted by hand.
+    /// For -wbReset: every list back to its List view (ListTasksView's
+    /// "listMode-"), grouped by status, sorted by hand, with every Table
+    /// column shown. A list left on its Board by an earlier run opened on
+    /// the Board again after a reset.
     static func removeAll() {
         let d = UserDefaults.standard
-        for k in d.dictionaryRepresentation().keys where k.hasPrefix("listPrefs-") { d.removeObject(forKey: k) }
+        for k in d.dictionaryRepresentation().keys where k.hasPrefix("listPrefs-") || k.hasPrefix("listMode-") {
+            d.removeObject(forKey: k)
+        }
+        d.removeObject(forKey: "table.hiddenColumns")
     }
 }
 
@@ -547,42 +553,42 @@ struct TaskListBody: View {
         Menu {
             Button { withAnimation { editMode = .active } } label: { Label("Select tasks", systemImage: "checkmark.circle") }
                 .accessibilityIdentifier("selectTasks")
-            Section {
-                Menu {
-                    Picker("Group", selection: $prefs.groupBy) {
-                        ForEach(GroupBy.allCases, id: \.self) { g in Label(L(g.label), systemImage: groupIcon(g)).tag(g) }
-                    }
-                } label: {
-                    Label { Text("Group: \(String(localized: String.LocalizationValue(prefs.groupBy.label)))") } icon: { Image(systemName: "square.stack.3d.up") }
+            // Dividers rather than Sections: iOS 27 drops the accessibility
+            // identifiers of the rows inside a menu's Section
+            Divider()
+            Menu {
+                Picker("Group", selection: $prefs.groupBy) {
+                    ForEach(GroupBy.allCases, id: \.self) { g in Label(L(g.label), systemImage: groupIcon(g)).tag(g) }
                 }
-                .accessibilityIdentifier("groupMenu")
-                Menu {
-                    Picker("Sort", selection: $prefs.sortBy) {
-                        ForEach(SortBy.allCases, id: \.self) { s in Label(L(s.label), systemImage: sortIcon(s)).tag(s) }
-                    }
-                    if prefs.sortBy != .manual {
-                        Picker("Order", selection: $prefs.sortDesc) {
-                            Label("Ascending", systemImage: "arrow.up").tag(false)
-                            Label("Descending", systemImage: "arrow.down").tag(true)
-                        }
-                    }
-                } label: {
-                    Label { Text("Sort: \(String(localized: String.LocalizationValue(prefs.sortBy.label)))") } icon: { Image(systemName: "arrow.up.arrow.down") }
-                }
-                .accessibilityIdentifier("sortMenu")
-                Button { sheet = .filter } label: {
-                    Label(lookNote ?? String(localized: "Filter"), systemImage: "line.3.horizontal.decrease.circle")
-                }
-                .accessibilityIdentifier("filterButton")
-                Button { sheet = .fields } label: { Label("Fields", systemImage: "list.bullet.rectangle") }
-                    .accessibilityIdentifier("fieldsButton")
+            } label: {
+                Label { Text("Group: \(String(localized: String.LocalizationValue(prefs.groupBy.label)))") } icon: { Image(systemName: "square.stack.3d.up") }
             }
-            Section {
-                Toggle(isOn: $prefs.showClosed) { Label("Show closed tasks", systemImage: "checkmark.circle") }
-                    .accessibilityIdentifier("showClosedToggle")
-                Toggle(isOn: $prefs.subtasksOpen) { Label("Show all subtasks", systemImage: "arrow.turn.down.right") }
-                    .accessibilityIdentifier("subtasksToggle")
+            .accessibilityIdentifier("groupMenu")
+            Menu {
+                Picker("Sort", selection: $prefs.sortBy) {
+                    ForEach(SortBy.allCases, id: \.self) { s in Label(L(s.label), systemImage: sortIcon(s)).tag(s) }
+                }
+                if prefs.sortBy != .manual {
+                    Picker("Order", selection: $prefs.sortDesc) {
+                        Label("Ascending", systemImage: "arrow.up").tag(false)
+                        Label("Descending", systemImage: "arrow.down").tag(true)
+                    }
+                }
+            } label: {
+                Label { Text("Sort: \(String(localized: String.LocalizationValue(prefs.sortBy.label)))") } icon: { Image(systemName: "arrow.up.arrow.down") }
             }
+            .accessibilityIdentifier("sortMenu")
+            Button { sheet = .filter } label: {
+                Label(lookNote ?? String(localized: "Filter"), systemImage: "line.3.horizontal.decrease.circle")
+            }
+            .accessibilityIdentifier("filterButton")
+            Button { sheet = .fields } label: { Label("Fields", systemImage: "list.bullet.rectangle") }
+                .accessibilityIdentifier("fieldsButton")
+            Divider()
+            Toggle(isOn: $prefs.showClosed) { Label("Show closed tasks", systemImage: "checkmark.circle") }
+                .accessibilityIdentifier("showClosedToggle")
+            Toggle(isOn: $prefs.subtasksOpen) { Label("Show all subtasks", systemImage: "arrow.turn.down.right") }
+                .accessibilityIdentifier("subtasksToggle")
         } label: {
             Image(systemName: lookNote == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
         }

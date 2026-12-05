@@ -116,6 +116,9 @@ struct PlannerView: View {
                     .padding(.vertical, 6)
             }
         }
+        // a box of its own, so its name doesn't replace its chips' (iOS 27
+        // gave every chip in it the box's identifier)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("plannerToSchedule")
     }
 
@@ -129,6 +132,7 @@ struct PlannerView: View {
             ForEach(tasks) { t in chip(t, days: days) }
             addRow(d)
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("plannerDay-\(d)")
     }
 

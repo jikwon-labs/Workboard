@@ -3,8 +3,8 @@
 // closes again. They need a real LiveKit server and someone sharing, so they
 // run only when asked (TEST_RUNNER_WB_SCREEN_SHARE=1 on xcodebuild test):
 //
-//   livekit-server --dev --node-ip <this Mac's LAN address>   (the simulator
-//                    can't reach media on 127.0.0.1; signalling stays there)
+//   livekit-server --dev --bind 127.0.0.1 --bind <LAN address> --node-ip <LAN address>
+//                    (the simulator can't reach media on 127.0.0.1; signalling stays there)
 //   swift run wb-fake-server --port 18790 --livekit-dev       (from ios/WorkboardKit)
 //   cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 \
 //       --secret secret --room wb-301 --identity 2-mac --name "Alex Kim"
@@ -45,6 +45,10 @@ final class ScreenShareUITests: WorkboardUITestCase {
         a.buttons["screenDone"].tap()
         XCTAssertTrue(screen.waitForExistence(timeout: 5), "back on the huddle screen")
         XCTAssertTrue(a.buttons["callLeave"].isHittable, "upright again")
+
+        // sharing your own screen starts from here (iOS's sheet takes it from there)
+        XCTAssertEqual(a.buttons["callShareScreen"].label, "Share screen")
+        XCTAssertFalse(a.descendants(matching: .any)["sharingScreen"].exists)
 
         a.buttons["callLeave"].tap()
     }

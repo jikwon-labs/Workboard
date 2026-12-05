@@ -7387,6 +7387,16 @@
         }
       }
     },
+    "Sharing your screen": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 화면 공유 중"
+          }
+        }
+      }
+    },
     "Short text": {
       "extractionState": "manual",
       "localizations": {

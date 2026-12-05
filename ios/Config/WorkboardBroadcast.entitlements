@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The app group the screen broadcast extension shares with the app
+	     (the socket its frames go through). Same group as
+	     Workboard.entitlements; see docs/ios-design.md, "화면 공유". -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(WB_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

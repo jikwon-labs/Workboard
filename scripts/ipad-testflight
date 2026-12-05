@@ -41,9 +41,12 @@ rm -rf "$out"
 mkdir -p "$out"
 archive="$out/Desk.xcarchive"
 echo "ipad-testflight: archiving (the iPhone app's project, as $bundle $version)"
+# WB_BUNDLE_ID, not PRODUCT_BUNDLE_IDENTIFIER: the iPhone app's screen
+# broadcast extension is built too, as $bundle.broadcast (it goes away with
+# the rest of the iPhone app below)
 xcodebuild -project ios/Workboard.xcodeproj -scheme Workboard -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$out/dd" \
-    -allowProvisioningUpdates PRODUCT_BUNDLE_IDENTIFIER="$bundle" CODE_SIGN_ENTITLEMENTS="$PWD/ios/Config/Workboard.entitlements" \
+    -allowProvisioningUpdates WB_BUNDLE_ID="$bundle" CODE_SIGN_ENTITLEMENTS="$PWD/ios/ipad-egui/Desk.entitlements" \
     MARKETING_VERSION="$version" archive >"$out/archive.log" 2>&1 ||
     { grep -E "error" "$out/archive.log" | tail -20 >&2; exit 1; }
 

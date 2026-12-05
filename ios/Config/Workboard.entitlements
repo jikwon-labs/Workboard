@@ -8,5 +8,12 @@
 	     builds. See docs/ios-design.md, "Push". -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- Shared with the screen broadcast extension (WorkboardBroadcast):
+	     its frames come to the app through a socket in this group's folder.
+	     See docs/ios-design.md, "화면 공유". -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(WB_BUNDLE_ID)</string>
+	</array>
 </dict>
 </plist>

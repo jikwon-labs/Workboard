@@ -4,8 +4,8 @@ import SwiftUI
 import WorkboardKit
 
 /// The huddle screen: who is in it, who is talking and who has a hand up,
-/// reactions over the tiles, and the buttons: hand, reactions, the other
-/// camera, where the sound plays, mute, video, leave. Someone's shared
+/// reactions over the tiles, and the buttons: hand, reactions, share screen,
+/// the other camera, where the sound plays, mute, video, leave. Someone's shared
 /// screen fills the stage, with their name under it and everyone's tiles in
 /// a strip below, as on the Mac; a tap opens it full screen (ScreenViewer).
 struct CallView: View {
@@ -22,6 +22,19 @@ struct CallView: View {
             }
             .padding(.top, 24)
             .padding(.bottom, 12)
+
+            // as on the Mac; your own screen isn't drawn here (it would show
+            // this screen inside itself)
+            if calls.phase == .inCall && calls.sharingScreen {
+                Label("Sharing your screen", systemImage: "rectangle.on.rectangle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.wbAccent))
+                    .accessibilityIdentifier("sharingScreen")
+                    .padding(.bottom, 4)
+            }
 
             switch calls.phase {
             case .idle:
@@ -75,6 +88,11 @@ struct CallView: View {
                         withAnimation(.easeOut(duration: 0.15)) { picking.toggle() }
                     }
                     .accessibilityIdentifier("callReactions")
+                    // the whole phone, through iOS's broadcast sheet (WorkboardBroadcast)
+                    SmallCallButton(icon: "rectangle.on.rectangle", label: calls.sharingScreen ? "Stop sharing screen" : "Share screen", on: calls.sharingScreen) {
+                        calls.toggleScreenShare()
+                    }
+                    .accessibilityIdentifier("callShareScreen")
                     if calls.cameraOn {
                         SmallCallButton(icon: "arrow.triangle.2.circlepath.camera", label: "Switch camera", on: false) {
                             Task { await calls.flipCamera() }

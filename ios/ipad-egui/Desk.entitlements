@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- What scripts/ipad-device and scripts/ipad-testflight sign the
+	     borrowed iPhone project with for com.seojigwon.workboard.desk: push
+	     only. The iPhone app's own entitlements also have the app group of
+	     its screen broadcast extension, which the Desk app doesn't use. -->
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>

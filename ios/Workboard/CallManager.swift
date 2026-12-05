@@ -16,6 +16,15 @@
 // (`screens`, laid out by HuddleScreens). LiveKit's adaptive stream asks the
 // server for the layer that fits how large each video is drawn, as the Mac
 // app does.
+//
+// Sharing your own screen shares the whole iPhone, other apps included,
+// through the WorkboardBroadcast extension (ReplayKit): Share screen opens
+// iOS's broadcast sheet, and once the broadcast starts LiveKit publishes its
+// frames as this huddle's screen share, with the Mac's screen settings. Stop
+// sharing, iOS's red status bar button, or leaving the huddle ends it.
+// (On iOS 27 LiveKit would rather capture with ScreenCaptureKit in the app;
+// that stops when the app goes to the background unless the app has a
+// background mode for it, so the extension is used on every iOS version.)
 
 import LiveKit
 import SwiftUI
@@ -41,6 +50,8 @@ final class CallManager {
     private(set) var signals = HuddleSignals()
     /// The others' shared screens, in the order they show (HuddleScreens).
     private(set) var screens: [SharedScreen] = []
+    /// Your screen is being shared (published).
+    private(set) var sharingScreen = false
     /// The LiveKit room; replaced for every call.
     private(set) var room = Room(roomOptions: CallManager.roomOptions)
     var showCall = false
@@ -55,8 +66,27 @@ final class CallManager {
     /// How huddles receive and send video. Receiving: adaptive stream (the
     /// server sends each video at the size it is drawn, and none while it
     /// isn't seen), as the Mac app asks for the layer that fits each picture.
-    /// Sending: dynacast (layers nobody watches stop).
-    static let roomOptions = RoomOptions(adaptiveStream: true, dynacast: true)
+    /// Sending: dynacast (layers nobody watches stop), and your screen the
+    /// way the Mac sends one (crates/wb-voice/src/quality.rs): up to 1920
+    /// on its long side at 10 frames a second and 2.5 Mbps, with a
+    /// 960-wide layer at 5 for small views. LiveKit keeps a shared screen's
+    /// resolution and drops frames when the network is short, as the Mac does.
+    static let roomOptions = RoomOptions(
+        defaultScreenShareCaptureOptions: ScreenShareCaptureOptions(
+            dimensions: Dimensions(width: 1920, height: 1080),
+            fps: 10,
+            useBroadcastExtension: true,
+            useScreenCaptureKit: false
+        ),
+        defaultVideoPublishOptions: VideoPublishOptions(
+            screenShareEncoding: VideoEncoding(maxBitrate: 2_500_000, maxFps: 10),
+            screenShareSimulcastLayers: [
+                VideoParameters(dimensions: Dimensions(width: 960, height: 540), encoding: VideoEncoding(maxBitrate: 400_000, maxFps: 5)),
+            ]
+        ),
+        adaptiveStream: true,
+        dynacast: true
+    )
 
     init() {
         callKit.actions = self
@@ -175,10 +205,24 @@ final class CallManager {
         _ = try? await camera.switchCameraPosition()
     }
 
-    /// The others' shared screens there are now: subscribed, and not paused
-    /// by their sharer.
+    /// Share screen opens iOS's broadcast sheet with Workboard chosen; Stop
+    /// sharing ends the broadcast, and LiveKit takes the screen off the
+    /// huddle when it ends.
+    func toggleScreenShare() {
+        guard phase == .inCall else { return }
+        if sharingScreen || BroadcastManager.shared.isBroadcasting {
+            BroadcastManager.shared.requestStop()
+        } else {
+            BroadcastManager.shared.requestActivation()
+        }
+    }
+
+    /// The others' shared screens there are now (subscribed, and not paused
+    /// by their sharer), and whether yours is shared.
     func refreshScreens() {
         guard phase == .inCall else { return }
+        let mine = room.localParticipant.isScreenShareEnabled()
+        if mine != sharingScreen { sharingScreen = mine }
         var found: [String: SharedScreen] = [:]
         for p in room.remoteParticipants.values {
             guard let id = p.identity?.stringValue else { continue }
@@ -220,6 +264,7 @@ final class CallManager {
         handUp = false
         signals = HuddleSignals()
         screens = []
+        stopSharing()
         if error != nil {
             phase = .failed("The huddle was cut off. Check the connection and join again.")
         } else {
@@ -238,7 +283,16 @@ final class CallManager {
         handUp = false
         signals = HuddleSignals()
         screens = []
+        stopSharing()
         await r.disconnect()
+    }
+
+    /// The huddle is over: a running screen broadcast has nowhere to go.
+    private func stopSharing() {
+        if sharingScreen || BroadcastManager.shared.isBroadcasting {
+            BroadcastManager.shared.requestStop()
+        }
+        sharingScreen = false
     }
 
     func dismissFailure() {

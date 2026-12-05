@@ -495,6 +495,17 @@ cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --sec
 - **UI 테스트용 실행 인자:** `-wbSlackZip PATH` 를 주면 Files 대신 그 zip 을 읽는다(파일 고르기는 다른 앱이라 UI 테스트가 닿지 않는다).
 - **검증:** `swift test` 383개(그중 `SlackImportTests` 12개, `SlackClientTests` 2개(가짜 서버로 소유자가 가져오기, 멤버는 못 함), `SlackGoldenTests` 2개). Rust `slack_import_matches_the_golden` 통과. UI 테스트 `SlackImportUITests.testAnOwnerImportsASlackExportFromSettings` 는 썼고 `build-for-testing` 으로 컴파일했지만, Xcode 16.4 에서는 실행기가 시작하지 않아 돌리지 못했다. 대신 iPhone 16e 시뮬레이터(iOS 18.6)에서 가짜 서버(19601·19602)로 영어·한국어 화면을 찍었다. 소유자가 가져온 메시지·스레드·파일 링크가 서버에 닿는 것, 내가 정한 매핑만 stamp 가 찍히는 것, 개인 목록이 올라가지 않는 것을 확인했다.
 
+## 스페이스 공유와 권한 (2026-12-05)
+
+맥(`src/app/sharing.rs`)·팀 서버(`server/src/spaces.rs`)와 같은 규칙이다. iPhone 은 스페이스의 `sharing` 을 몰라서 공유 대상을 정할 수 없었고, 보기·댓글로 공유받은 사람도 무엇이든 고쳤다(서버가 말없이 되돌렸다).
+
+- **수준** (WorkboardKit `Sharing.swift`): `SpaceLevel` View < Comment < Edit < Full, 모르는 단어는 View. 내 수준은 `wb_sync::space_level` 과 같다: Personal 스페이스는 주인만, owner·admin(`myRole.manages`)과 모두에게 열린 스페이스는 Full, 아니면 사람 목록의 수준(없으면 볼 수 없다). 로그인하는 팀 서버(`meFromServer`)에서만 지키고 그 밖에서는 모두 Full 이다(맥과 같다). 목록·작업·문서는 그 스페이스의 수준을 따른다(하위 페이지는 맨 위 문서의 스페이스).
+- **막기** (`SpaceGuard.swift`): `SyncClient.edit` 이 바꾸기 전과 뒤의 사본을 서버 `spaces::guard` 와 같은 규칙으로 견주어, 서버가 되돌릴 변경이면 적용하지 않고 한 줄로 알린다(맥 `refused_here` 와 같은 "You can only view this space." 등, 폰 언어로). View·Comment: 스페이스 아래 전부 그대로(Comment 는 자기 댓글만, 문서 열람 기록은 된다). 자기가 만든 작업·문서는 휴지통으로 지울 수 있다. Edit: 스페이스 자신의 필드와 삭제만 막는다. 휴지통에서 되살리기는 되살리는 항목만 허용한다. 서버가 그래도 되돌리면(`put_back`) 맥과 같은 "Some changes were put back..." 을 폰 언어로 띄운다.
+- **공유 화면** (`SharingViews.swift`): 스페이스 ⋯ 메뉴와 홈의 스페이스 행 메뉴에 Share & permissions(Personal 은 없다). 모두 / 아래에서 고른 사람만, 사람 추가(Edit 로 들어간다)·제거, 사람마다 수준 메뉴(Full·Edit·Comment·View 와 한 줄 설명). Full·owner·admin 만 저장하고 나머지는 보기만 한다. 로그인 없는 서버에서는 권한이 지켜지지 않는다고 적는다. 쓰는 모양은 맥과 같다(공유한 적 없는 스페이스를 모두로 두면 필드를 쓰지 않고, 모두로 되돌려도 사람 목록은 남는다).
+- **보기·댓글일 때:** 목록·작업·문서 머리에 "View only"/"Can comment"(누르면 설명, 맥 `level_note`). + 버튼·밀어서 완료·보드 끌기·캘린더 추가·간트 끌기·체크박스·작업 필드·체크리스트·하위 작업·문서 편집이 꺼진다. Comment 는 댓글 칸이 있다. 작업·문서 ⋯ 메뉴는 알림, 버전 기록, 내가 만든 것 삭제처럼 할 수 있는 것만. 스페이스 메뉴는 View·Comment 면 공유 보기만, Edit 면 새 목록·새 폴더도 있고 목록 아래에 "스페이스 자체는 Full 만 바꾼다" 안내가 붙는다. 새로 만드는 곳(새 문서·양식·템플릿, 채팅에서 작업 만들기, 목록 고르기)은 편집할 수 있는 스페이스만 고르게 한다.
+- **검증:** `swift test` 375개 통과(`SpaceSharingTests` 5개, `SpaceSharingClientTests` 3개 추가). 서버와 같은지: 53가지 변경(`SpaceSharingTests.cases`)을 실제 `spaces::guard` 에 넣는 임시 Rust 하네스로 받아들임·되돌림이 모두 같은 것을 확인했다(하네스는 커밋하지 않음). UI 테스트 `SpaceSharingUITests` 1개는 썼지만 Xcode 16.4 에서 XCUITest 가 돌지 않아 `build-for-testing` 으로 컴파일만 확인했다. 대신 iPhone 16 Pro Max 시뮬레이터(iOS 18.6)에서 로그인 가짜 서버로 owner·Edit·Comment·View 화면을 영어·한국어로 봤다. 또 이 맥에서 띄운 실제 `workboard-server` 에 붙여 View 인 사람의 화면, 앱의 막기를 임시로 끄고 보낸 이름 바꾸기를 서버가 되돌리고 한국어 안내가 뜨며 이름이 돌아오는 것, iPhone 의 owner 가 바꾼 공유를 서버가 받아 상대 화면이 Can comment 로 바뀌는 것을 확인했다.
+- **남은 것:** 가짜 서버는 공유 권한을 흉내 내지 않는다(사람마다 거르기·되돌리기 없음). 대시보드·양식 화면은 미리 막지 않고 편집할 때 안내만 한다. 목록·문서의 Save as template 은 일반 멤버에게도 보이지만 서버는 템플릿을 owner·admin 만 바꾸게 한다(`guard_people`, 이번 범위 밖).
+
 ## 설계와 달라진 점
 
 1. **merge 도 Swift 로 옮겼다(1단계 설계 6번 변경).** 프로토콜에 "push 가 반영됐다"는 확인이 없어서, 다시 얹을 변경을 언제 지울지 알 수 없었다. 이제 iOS 는 맥 앱처럼 `merge(내 것, [정본])` 을 한다. Rust 정적 라이브러리 방식은 크로스 컴파일과 FFI 부담에 비해 이득이 적어 쓰지 않았다.
@@ -567,10 +578,10 @@ cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --sec
 - 스크린샷(`ios/screenshots/`)은 예전 초대 코드 화면 그대로다. 새 로그인 화면은 아직 찍지 않았다.
 ## 아직 안 된 것
 
-- **실제 workboard-server 로 손 검증:** 계정까지 들어간 서버가 Mac mini 에 설치돼 있지만(2026-11-16, `ee1e990`) iPhone 으로 붙여 보지는 않았다. 위 "실제 서버와 아직 다른 점" 참고.
+- **실제 workboard-server 로 손 검증:** 계정까지 들어간 서버가 Mac mini 에 설치돼 있지만(2026-11-16, `ee1e990`) iPhone 으로 붙여 보지는 않았다. 위 "실제 서버와 아직 다른 점" 참고. 이 맥에서 띄운 실제 서버에는 2026-12-05 에 시뮬레이터로 붙여 공유 권한을 확인했다(위 "스페이스 공유와 권한").
 - **실제 LiveKit 음성·영상, 원격 푸시:** 실기기가 필요하다. 푸시는 번들 ID·Push capability·entitlements·.p8 키·서버 설정까지 끝났고 실기기에서 배너를 확인하는 일만 남았다(위 "알림").
 - **iOS 17·18 런타임 실행 확인:** 이 맥에 런타임이 없다. 배포 대상은 17.0.
-- **맥에만 남은 것:** 없다. 화면 공유는 보기·보내기 모두 2026-12-05 에 들어갔다(위 "화면 공유", 보내기는 실기기 확인 전). Slack 가져오기는 2026-12-05 에 들어갔다(위 "Slack 가져오기와 워크스페이스 만들기"). 2026-11-17 에 작업 필드·보기·스페이스 관리·앱 화면·자동화·그룹 대화·문서 하위 페이지가 들어갔다(위 두 절). 함께 보기(얼굴·포인터·말풍선·따라가기)는 2026-12-05 에 들어갔다(위 "함께 보기").
+- **맥에만 남은 것:** 없다. 화면 공유는 보기·보내기 모두 2026-12-05 에 들어갔다(위 "화면 공유", 보내기는 실기기 확인 전). Slack 가져오기는 2026-12-05 에 들어갔다(위 "Slack 가져오기와 워크스페이스 만들기"). 2026-11-17 에 작업 필드·보기·스페이스 관리·앱 화면·자동화·그룹 대화·문서 하위 페이지가 들어갔다(위 두 절). 함께 보기(얼굴·포인터·말풍선·따라가기)는 2026-12-05 에 들어갔다(위 "함께 보기"). 2026-12-05 에 스페이스 공유와 권한(Share & permissions, 보기·댓글 전용 화면)이 들어갔다(위 "스페이스 공유와 권한").
 - **iPad:** 깨지지 않는 정도.
 - **한 서버의 여러 워크스페이스(2026-11-18):** 서버 하나가 워크스페이스를 여러 개 두게 됐다(`docs/server-design.md` "한 서버에 여러 워크스페이스"). iPhone 은 `/w/<id>` 주소로 로그인하고 초대 링크로 들어오는 것까지 된다(`ServerAddress`, `InviteLink`, `CallAPI.room`). 여러 워크스페이스를 보관하고 오가는 것은 2026-11-19 에 들어갔다(위 "워크스페이스 전환"). 로그인 때 `POST /auth/workspaces` 로 목록을 받아 고르게 하는 일이 남았다. 열려 있지 않은 워크스페이스의 push 는 2026-11-19 에 들어갔다.
 

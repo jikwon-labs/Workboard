@@ -1329,8 +1329,8 @@ mod mac {
     }
 
     /// iPad: a picture on the clipboard (a screenshot, a photo copied in
-    /// Photos or Safari). Reading it may make iOS ask once whether the app
-    /// may paste from the other app.
+    /// Photos or Safari), or else files copied in Files. Reading it may
+    /// make iOS ask once whether the app may paste from the other app.
     #[cfg(target_os = "ios")]
     #[cfg_attr(test, allow(dead_code))]
     pub fn pasteboard() -> Pasted {
@@ -1340,6 +1340,7 @@ mod mac {
             // (asking whether there is one doesn't make iOS ask)
             let has: BOOL = msg_send![pb, hasImages];
             if has == NO {
+                out.files = crate::os::pasteboard_files();
                 return out;
             }
             let img: *mut Object = msg_send![pb, image];

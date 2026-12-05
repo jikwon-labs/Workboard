@@ -1079,6 +1079,13 @@ pub fn http_get(url: &str, agent: &str) -> Option<Vec<u8>> {
     ios::http_get(url, agent)
 }
 
+/// iPad: files copied in another app (Copy in Files) on the clipboard, as
+/// copies of the app's own, for `media::pasteboard`.
+#[cfg(target_os = "ios")]
+pub fn pasteboard_files() -> Vec<PathBuf> {
+    ios::pasteboard_files()
+}
+
 /// What a picker is asked for (`App::pick`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PickKind {
@@ -1943,6 +1950,105 @@ mod ios {
             .filter(|b| !b.is_empty())
     }
 
+    /// Files copied in another app (Copy in Files), as copies of the
+    /// app's own. Not links or copied text (`file_type`).
+    pub fn pasteboard_files() -> Vec<std::path::PathBuf> {
+        // SAFETY: UIPasteboard on the main thread (the app's paste)
+        unsafe {
+            let pb: *mut Object = msg_send![class!(UIPasteboard), generalPasteboard];
+            let providers: *mut Object = msg_send![pb, itemProviders];
+            let n: usize = if providers.is_null() {
+                0
+            } else {
+                msg_send![providers, count]
+            };
+            let dir = std::env::temp_dir().join("pasted");
+            let mut out = vec![];
+            for i in 0..n {
+                let provider: *mut Object = msg_send![providers, objectAtIndex: i];
+                let Some(kind) = file_type(provider) else {
+                    continue;
+                };
+                let set: *mut Object = msg_send![class!(NSIndexSet), indexSetWithIndex: i];
+                let all: *mut Object =
+                    msg_send![pb, dataForPasteboardType: ns_string_of(&kind) inItemSet: set];
+                let data: *mut Object = if all.is_null() {
+                    null_mut()
+                } else {
+                    msg_send![all, firstObject]
+                };
+                if data.is_null() {
+                    continue;
+                }
+                let len: usize = msg_send![data, length];
+                let bytes: *const u8 = msg_send![data, bytes];
+                if bytes.is_null() {
+                    continue;
+                }
+                let t: *mut Object =
+                    msg_send![class!(UTType), typeWithIdentifier: ns_string_of(&kind)];
+                let ext = if t.is_null() {
+                    None
+                } else {
+                    ns_string(msg_send![t, preferredFilenameExtension])
+                };
+                // its name, or the last part of its address in the other app
+                let named: *mut Object = msg_send![provider, suggestedName];
+                let url_name = || -> Option<String> {
+                    let all: *mut Object = msg_send![pb, dataForPasteboardType: ns_string_of("public.file-url") inItemSet: set];
+                    let d: *mut Object = if all.is_null() {
+                        null_mut()
+                    } else {
+                        msg_send![all, firstObject]
+                    };
+                    if d.is_null() {
+                        return None;
+                    }
+                    // an NSURL as a property list ([address, ...]), or the
+                    // address as text
+                    let list: *mut Object = msg_send![class!(NSPropertyListSerialization), propertyListWithData: d options: 0usize format: null_mut::<usize>() error: null_mut::<*mut Object>()];
+                    let is_kind = |o: *mut Object, c: &objc::runtime::Class| -> bool {
+                        !o.is_null() && msg_send![o, isKindOfClass: c]
+                    };
+                    let text: *mut Object = if is_kind(list, class!(NSArray)) {
+                        msg_send![list, firstObject]
+                    } else if is_kind(list, class!(NSString)) {
+                        list
+                    } else {
+                        let alloc: *mut Object = msg_send![class!(NSString), alloc];
+                        let s: *mut Object = msg_send![alloc, initWithData: d encoding: 4usize];
+                        msg_send![s, autorelease]
+                    };
+                    if !is_kind(text, class!(NSString)) {
+                        return None;
+                    }
+                    let u: *mut Object = msg_send![class!(NSURL), URLWithString: text];
+                    if u.is_null() {
+                        return None;
+                    }
+                    ns_string(msg_send![u, lastPathComponent])
+                };
+                let mut name = ns_string(named)
+                    .or_else(url_name)
+                    .filter(|n| !n.is_empty() && n != "/")
+                    .unwrap_or_else(|| "file".into());
+                if let Some(e) = ext.filter(|e| !name.to_lowercase().ends_with(&format!(".{e}"))) {
+                    name = format!("{name}.{e}");
+                }
+                // a folder each, so the name stays as it is
+                let to = dir.join(format!("{}-{}", now_ns(), i));
+                if std::fs::create_dir_all(&to).is_err() {
+                    continue;
+                }
+                let to = to.join(name);
+                if std::fs::write(&to, std::slice::from_raw_parts(bytes, len)).is_ok() {
+                    out.push(to);
+                }
+            }
+            out
+        }
+    }
+
     pub fn pasteboard_text() -> Option<String> {
         // SAFETY: UIPasteboard on the main thread
         unsafe {
@@ -2227,17 +2333,20 @@ mod ios {
         }
     }
 
-    /// The type to load a dragged item's file as, if it is a file: the
-    /// first of its types that is data other than text, or (for a text file
-    /// from Files, which comes with a name) text. A link or picked text is
-    /// no file (on the Mac only files drop on the window).
+    /// The type to load a dragged or copied item's file as, if it is a
+    /// file: the first of its types that is data other than text, or (for a
+    /// text file from Files, which comes with a name) text. A link, or text
+    /// picked in a page or note (which comes as plain text too, often with
+    /// a rich copy that is data), is no file: on the Mac only files drop on
+    /// the window.
     unsafe fn file_type(provider: *mut Object) -> Option<String> {
         let ut = |id: &str| -> *mut Object {
             msg_send![class!(UTType), typeWithIdentifier: ns_string_of(id)]
         };
-        let (data, text, url, folder) = (
+        let (data, text, plain, url, folder) = (
             ut("public.data"),
             ut("public.text"),
+            ut("public.plain-text"),
             ut("public.url"),
             ut("public.folder"),
         );
@@ -2247,6 +2356,15 @@ mod ios {
         } else {
             msg_send![types, count]
         };
+        // a file from Files comes with its name, or its address
+        let named: *mut Object = msg_send![provider, suggestedName];
+        let file_url: bool =
+            msg_send![provider, hasItemConformingToTypeIdentifier: ns_string_of("public.file-url")];
+        let named = file_url || ns_string(named).is_some_and(|n| !n.is_empty());
+        let has_plain: bool = msg_send![provider, hasItemConformingToTypeIdentifier: ns_string_of("public.plain-text")];
+        if has_plain && !named {
+            return None;
+        }
         let mut texts = None;
         for i in 0..n {
             let id: *mut Object = msg_send![types, objectAtIndex: i];
@@ -2257,10 +2375,11 @@ mod ios {
             let is = |other: *mut Object| -> bool {
                 !other.is_null() && msg_send![t, conformsToType: other]
             };
-            if is(url) {
+            // a link or text first (the best it has): not a file
+            if i == 0 && (is(url) || (is(plain) && !named)) {
                 return None;
             }
-            if is(folder) || !is(data) {
+            if is(url) || is(folder) || !is(data) {
                 continue;
             }
             if is(text) {
@@ -2269,8 +2388,7 @@ mod ios {
             }
             return ns_string(id);
         }
-        let named: *mut Object = msg_send![provider, suggestedName];
-        texts.filter(|_| ns_string(named).is_some_and(|n| !n.is_empty()))
+        texts.filter(|_| named)
     }
 
     /// The dragged items that are files, with the type to load each as.

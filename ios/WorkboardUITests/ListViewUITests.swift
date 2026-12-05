@@ -1,0 +1,117 @@
+// UI tests for a list's List view: grouping, sorting, the condition filter
+// and saved filters, the fields a row shows, and changing several tasks at
+// once. Needs the open fake server:
+//   swift run wb-fake-server --port 18787
+
+import XCTest
+
+final class ListViewUITests: WorkboardUITestCase {
+    /// Website (111): "Write the launch post" (201) and "Check pricing page copy" (202).
+    func openList() -> XCUIApplication {
+        let a = launchFresh(["-wbOpen", "list:100:111"])
+        XCTAssertTrue(a.buttons["listOptions"].waitForExistence(timeout: 10))
+        return a
+    }
+
+    func option(_ a: XCUIApplication, _ path: String...) {
+        a.buttons["listOptions"].tap()
+        for p in path {
+            let item = a.buttons[p]
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "menu row \(p)")
+            item.tap()
+        }
+    }
+
+    func testGroupingAndSortingChangeTheGroups() {
+        let a = openList()
+        XCTAssertTrue(a.buttons["group-s:in progress"].waitForExistence(timeout: 5), "grouped by status at first")
+        option(a, "groupMenu", "Priority")
+        XCTAssertTrue(a.buttons["group-p:1"].waitForExistence(timeout: 5), "Urgent: the pricing page")
+        XCTAssertTrue(a.buttons["group-p:2"].exists)
+        option(a, "groupMenu", "None")
+        XCTAssertTrue(a.buttons["group-all"].waitForExistence(timeout: 5))
+        option(a, "sortMenu", "Task name")
+        let check = a.buttons["task-202"], write = a.buttons["task-201"]
+        XCTAssertTrue(check.waitForExistence(timeout: 5))
+        XCTAssertLessThan(check.frame.minY, write.frame.minY, "Check before Write")
+        option(a, "sortMenu", "Descending")
+        XCTAssertGreaterThan(a.buttons["task-202"].frame.minY, a.buttons["task-201"].frame.minY)
+        // put back for the other tests
+        option(a, "sortMenu", "Manual")
+        option(a, "groupMenu", "Status")
+    }
+
+    func testAConditionFiltersAndIsSavedByName() {
+        let a = openList()
+        option(a, "filterButton")
+        a.buttons["addFilter"].tap()
+        let field = a.buttons["conditionField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        a.buttons["Priority"].tap()
+        a.buttons["conditionValue-1"].tap()
+        a.navigationBars.buttons.element(boundBy: 0).tap()
+        let name = a.textFields["savedFilterName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        type(name, "Urgent only")
+        a.buttons["saveFilter"].tap()
+        XCTAssertTrue(a.buttons["savedFilter-Urgent only"].waitForExistence(timeout: 5))
+        a.buttons["filterDone"].tap()
+        XCTAssertTrue(a.buttons["task-202"].waitForExistence(timeout: 5))
+        XCTAssertFalse(a.buttons["task-201"].exists, "High is filtered out")
+        XCTAssertTrue(a.buttons["filterSummary"].exists)
+        a.buttons["clearFilters"].tap()
+        XCTAssertTrue(a.buttons["task-201"].waitForExistence(timeout: 5))
+        // the saved one brings the condition back
+        option(a, "filterButton")
+        a.buttons["savedFilter-Urgent only"].tap()
+        a.buttons["filterDone"].tap()
+        XCTAssertFalse(a.buttons["task-201"].waitForExistence(timeout: 2))
+        a.buttons["clearFilters"].tap()
+    }
+
+    func testFieldsChooseWhatARowShows() {
+        let a = openList()
+        option(a, "fieldsButton")
+        let tags = a.switches["field-Date created"]
+        XCTAssertTrue(tags.waitForExistence(timeout: 5))
+        tags.tap()
+        a.buttons["fieldsDone"].tap()
+        let row = a.buttons["task-201"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        waitLabel(row, contains: "Date created")
+        option(a, "fieldsButton")
+        a.switches["field-Date created"].tap()
+        a.buttons["fieldsDone"].tap()
+    }
+
+    func testSelectingSeveralTasksChangesThemAtOnce() {
+        let a = openList()
+        option(a, "selectTasks")
+        a.buttons["task-201"].tap()
+        a.buttons["task-202"].tap()
+        waitLabel(a.staticTexts["selectedCount"], contains: "2")
+        a.buttons["bulkActions"].tap()
+        a.buttons["Priority"].tap()
+        a.buttons["Low"].tap()
+        a.buttons["selectDone"].tap()
+        option(a, "groupMenu", "Priority")
+        XCTAssertTrue(a.buttons["group-p:4"].waitForExistence(timeout: 5), "both are Low now")
+        XCTAssertFalse(a.buttons["group-p:1"].exists)
+        option(a, "groupMenu", "Status")
+    }
+
+    func testDeletingSelectedTasksCanBeUndone() {
+        let a = openList()
+        option(a, "selectTasks")
+        a.buttons["task-202"].tap()
+        a.buttons["bulkActions"].tap()
+        a.buttons["Delete"].tap()
+        a.buttons["confirmBulkDelete"].tap()
+        XCTAssertFalse(a.buttons["task-202"].waitForExistence(timeout: 2))
+        let undo = a.buttons["undoDelete"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssertTrue(a.buttons["task-202"].waitForExistence(timeout: 5), "back from Trash")
+    }
+}

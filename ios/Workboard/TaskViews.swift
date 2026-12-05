@@ -144,10 +144,6 @@ struct SpaceDetailView: View {
 struct ListTasksView: View {
     @Environment(SyncClient.self) private var client
     let listId: UInt64
-    @State private var adding = false
-    @State private var newName = ""
-    @State private var showDone = false
-    @FocusState private var newFocused: Bool
     /// List, Board or Calendar, remembered per list on this phone.
     @State private var mode: ListMode = .list
 
@@ -178,7 +174,7 @@ struct ListTasksView: View {
     /// The list view draws its title in the page; the others keep it in the bar.
     @ViewBuilder func titled(_ name: String) -> some View {
         if mode == .list {
-            listBody.calmBar(name)
+            TaskListBody(listId: listId).calmBar(name)
         } else {
             let level = client.level(ofList: listId)
             content.navigationTitle(name).navigationBarTitleDisplayMode(.inline).toolbarRole(.editor)
@@ -198,104 +194,12 @@ struct ListTasksView: View {
 
     @ViewBuilder var content: some View {
         switch mode {
-        case .list: listBody
+        case .list: TaskListBody(listId: listId)
         case .board: BoardView(listId: listId)
         case .calendar: CalendarListView(listId: listId)
         case .gantt: BarsView(listId: listId, lanes: false)
         case .timeline: BarsView(listId: listId, lanes: true)
         case .table: TableListView(listId: listId)
-        }
-    }
-
-    var listBody: some View {
-        let v = client.view
-        let tasks = v.tasks(inList: listId)
-        let statuses = v.statuses(forList: listId)
-        let top = tasks.filter { $0.parent == nil }
-        let closedCount = tasks.filter { v.status(of: $0).isClosed }.count
-        let space = v.space(ofList: listId)
-        let level = client.level(ofList: listId)
-        let canEdit = client.canEdit && level >= .edit
-        return List {
-            CalmTitle(verbatim: v.list(listId)?.name ?? "",
-                      detail: space.map { $0.privateOwner != nil ? String(localized: "Personal") : $0.name },
-                      level: level,
-                      icon: ProgressRing(done: top.isEmpty ? 0 : Double(top.filter { v.status(of: $0).isClosed }.count) / Double(top.count), color: .wbAccent, size: 24))
-            if adding {
-                Section {
-                    TextField("Task name", text: $newName)
-                        .focused($newFocused)
-                        .submitLabel(.done)
-                        .onSubmit(add)
-                        .accessibilityIdentifier("newTaskField")
-                }
-            }
-            ForEach(statuses, id: \.name) { st in
-                let group = tasks.filter { v.status(of: $0).name == st.name }
-                if !group.isEmpty && (!st.isClosed || showDone) {
-                    Section {
-                        ForEach(group) { t in
-                            CalmTaskRow(task: t, showList: false, showPeople: true)
-                                .swipeActions(edge: .leading) {
-                                    if canEdit {
-                                        Button(st.isClosed ? "Reopen" : "Complete") {
-                                            client.edit { d, me in Edits.setDone(&d, task: t.id, done: !st.isClosed, me: me, ts: nowTs()) }
-                                        }
-                                        .tint(st.isClosed ? .gray : .green)
-                                    }
-                                }
-                        }
-                    } header: {
-                        HStack(spacing: 6) {
-                            StatusDot(status: st, size: 9)
-                            CalmHeader(verbatim: st.name)
-                            Text("\(group.count)").font(.system(size: 13)).foregroundStyle(.tertiary)
-                        }
-                    }
-                }
-            }
-            if closedCount > 0 {
-                Section {
-                    Button(showDone ? String(localized: "Hide completed tasks") : String(localized: "Show \(closedCount) completed")) {
-                        withAnimation { showDone.toggle() }
-                    }
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("showCompleted")
-                }
-            }
-            if tasks.isEmpty && !adding {
-                EmptyNote(title: "No tasks yet", systemImage: "checklist").listRowBackground(Color.clear)
-            }
-        }
-        .calmList()
-        .floatingAdd("New task", id: "addTaskButton", allowed: level >= .edit) {
-            if adding { add() } else {
-                adding = true
-                newFocused = true
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if adding {
-                    Button("Add", action: add)
-                        .disabled(newName.isBlank)
-                        .accessibilityIdentifier("addTaskDone")
-                }
-            }
-        }
-    }
-
-    func add() {
-        let name = newName.trimmed
-        guard !name.isEmpty else { adding = false; return }
-        let ok = client.edit { d, me in
-            Edits.addTask(&d, list: listId, name: name, assignees: [me], me: me, id: client.newId(), ts: nowTs())
-        }
-        if ok {
-            newName = ""
-            adding = false
         }
     }
 }

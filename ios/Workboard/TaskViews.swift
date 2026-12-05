@@ -506,26 +506,27 @@ struct TaskDetailView: View {
                         .disabled(!client.canEdit)
                         .accessibilityLabel("More")
                         .accessibilityIdentifier("taskMoreMenu")
+                        // by the More button on an iPad
+                        .quickSheet(item: $sheet, width: 380, height: sheet == .remind ? 165 : sheet == .move ? ListPickerSheet.height(client) : 520) { which in
+                            switch which {
+                            case .move:
+                                ListPickerSheet(current: t.listId) { list in
+                                    client.edit { d, me in Edits.moveTasks(&d, ids: [t.id], to: list, me: me, ts: nowTs()) }
+                                }
+                            case .parent:
+                                TaskPickerSheet(title: "Make subtask of", tasks: v.parentCandidates(for: t.id)) { p in
+                                    client.edit { d, me in Edits.setParent(&d, task: t.id, to: p, me: me, ts: nowTs()) }
+                                }
+                            case .remind:
+                                NewReminderView(task: t)
+                            }
+                        }
                     }
                 }
             }
             // files dragged in from another app beside it (iPad) join the task
             .fileDrop(enabled: can && client.state.isConnected) { url in attachFile(url, toTask: t.id, client: client) }
             .sheet(item: $aiRequest) { AIResultSheet(request: $0) }
-            .sheet(item: $sheet) { which in
-                switch which {
-                case .move:
-                    ListPickerSheet(current: t.listId) { list in
-                        client.edit { d, me in Edits.moveTasks(&d, ids: [t.id], to: list, me: me, ts: nowTs()) }
-                    }
-                case .parent:
-                    TaskPickerSheet(title: "Make subtask of", tasks: v.parentCandidates(for: t.id)) { p in
-                        client.edit { d, me in Edits.setParent(&d, task: t.id, to: p, me: me, ts: nowTs()) }
-                    }
-                case .remind:
-                    NewReminderView(task: t)
-                }
-            }
             .alert("Rename item", isPresented: Binding(isPresent: $renaming)) {
                 TextField("Item", text: $renameText).accessibilityIdentifier("renameCheckField")
                 Button("Cancel", role: .cancel) { renaming = nil }
@@ -809,7 +810,7 @@ struct DueRow: View {
         .foregroundStyle(.primary)
         .disabled(!enabled)
         .accessibilityIdentifier("dueButton")
-        .sheet(isPresented: $picking) {
+        .quickSheet(isPresented: $picking, width: 360, height: 405) {
             DuePicker(task: task).presentationDetents([.medium, .large])
         }
     }

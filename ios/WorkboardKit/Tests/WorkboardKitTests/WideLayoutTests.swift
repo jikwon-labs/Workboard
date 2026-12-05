@@ -93,7 +93,43 @@ final class WideLayoutTests: XCTestCase {
         has("1", .command, .priority(1))
         has("4", .command, .priority(4))
         has("0", .command, .priority(0))
+        has("f", .command, .find)
         XCTAssertEqual(KeyCommands.command(for: .quickFind)?.key, "k")
+    }
+
+    func testLettersActOnlyWhenNothingTakesText() {
+        let all = KeyCommands.all + KeyCommands.letters
+        let combos = all.map { "\($0.modifiers.rawValue)-\($0.key)" }
+        XCTAssertEqual(Set(combos).count, combos.count)
+        // the Mac's single keys: T, Option+T, R, N, P
+        func letter(_ key: Character, _ m: KeyCommand.Modifiers, _ a: KeyCommand.Action) {
+            XCTAssertTrue(KeyCommands.letters.contains { $0.key == key && $0.modifiers == m && $0.action == a }, "\(key)")
+        }
+        letter("t", [], .newTask)
+        letter("t", .option, .newTask)
+        letter("r", [], .newReminder)
+        letter("n", [], .notepad)
+        letter("p", [], .notepad)
+        // nothing taking text: all of them
+        XCTAssertEqual(KeyCommands.active(typing: false).count, all.count)
+        // typing in a box: no key that types a character is taken
+        let typing = KeyCommands.active(typing: true)
+        XCTAssertFalse(typing.contains { $0.modifiers.isEmpty || $0.modifiers == .option || $0.modifiers == .shift })
+        XCTAssertTrue(typing.allSatisfy { $0.modifiers.contains(.command) || $0.modifiers.contains(.control) })
+        // Cmd and Ctrl shortcuts still work while typing
+        XCTAssertTrue(typing.contains { $0.action == .newTask && $0.key == "n" })
+        XCTAssertTrue(typing.contains { $0.action == .place(0) })
+        XCTAssertTrue(typing.contains { $0.action == .find })
+        XCTAssertFalse(typing.contains { $0.action == .newReminder || $0.action == .notepad })
+        // the Cmd+N task comes first for the menu's title
+        XCTAssertEqual(KeyCommands.command(for: .newTask)?.key, "n")
+        XCTAssertEqual(KeyCommands.command(for: .notepad)?.key, "n")
+    }
+
+    func testTheNotepadKeyOpensAndCloses() {
+        XCTAssertEqual(KeyCommands.togglingNotepad("NOTE", in: ["CHATS", "channel"]), ["CHATS", "channel", "NOTE"])
+        XCTAssertEqual(KeyCommands.togglingNotepad("NOTE", in: ["CHATS", "channel", "NOTE"]), ["CHATS", "channel"])
+        XCTAssertEqual(KeyCommands.togglingNotepad("NOTE", in: []), ["NOTE"])
     }
 
     func testHuddleTilesFitTheWidth() {

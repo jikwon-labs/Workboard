@@ -85,7 +85,7 @@ struct GoalDetailView: View {
                     Button { addingTarget = true } label: { Label("Add target", systemImage: "plus") }
                         .disabled(!can)
                         .accessibilityIdentifier("addTargetButton")
-                        .sheet(isPresented: $addingTarget) { NewTargetView(goal: g.id) }
+                        .quickSheet(isPresented: $addingTarget, width: 400, height: 420) { NewTargetView(goal: g.id) }
                 }
             }
             .navigationTitle("Goal")

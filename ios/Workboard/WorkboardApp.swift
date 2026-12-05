@@ -129,6 +129,7 @@ struct WorkboardApp: App {
         if client.state == .idle, !client.settings.server.isEmpty { client.connect() }
         guard !windows.wired else { return }
         windows.wired = true
+        KeyFocus.shared.start()
         let (c, n, w) = (client, notifier, windows)
         c.onUpdate = { n.scanSoon(client: c, nav: w.key) }
         n.scan(client: c, nav: w.key) // the first look only remembers what is there
@@ -235,6 +236,11 @@ final class Nav {
     var columns: NavigationSplitViewVisibility = .all
     /// What the keyboard's Cmd+N (a task) or Cmd+G (a message) asked to make.
     var creating: NewItemSheet.Kind?
+    /// The keyboard's R asked for a new reminder.
+    var creatingReminder = false
+    /// Opens the find bar of the conversation open in this window (Cmd+F);
+    /// set by the conversation while it shows, nil when none can find.
+    var findInConversation: (() -> Void)?
     var showSettings = false
     /// An invite link just opened, waiting for RootView to act on it.
     var openedLink: InviteLink?

@@ -44,9 +44,9 @@ struct RemindersView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 AddButton("New reminder", id: "newReminderButton", needsEdit: false) { adding = true }
+                    .quickSheet(isPresented: $adding, width: 380, height: 165) { NewReminderView(task: nil) }
             }
         }
-        .sheet(isPresented: $adding) { NewReminderView(task: nil) }
     }
 
     func row(_ r: ReminderView, overdue: Bool) -> some View {

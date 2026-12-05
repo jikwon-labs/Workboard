@@ -452,4 +452,16 @@ extension View {
                     .padding(.bottom, 12)
             }
     }
+
+    /// The same, opening a small form: by the button on an iPad, a sheet
+    /// on the iPhone.
+    func floatingAdd<Sheet: View>(_ label: LocalizedStringKey, id: String, isPresented: Binding<Bool>, @ViewBuilder sheet: @escaping () -> Sheet) -> some View {
+        contentMargins(.bottom, 84, for: .scrollContent)
+            .overlay(alignment: .bottomTrailing) {
+                FloatingAddButton(label: label, id: id) { isPresented.wrappedValue = true }
+                    .quickSheet(isPresented: isPresented, content: sheet)
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 12)
+            }
+    }
 }

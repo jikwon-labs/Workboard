@@ -1214,7 +1214,8 @@ struct Composer: View {
         }
         // a recording isn't left going in a box no one sees
         .onDisappear { recorder.cancel(for: recId) }
-        .sheet(isPresented: $customTime) {
+        // above the message box on an iPad
+        .quickSheet(isPresented: $customTime, width: 400, height: 200) {
             NavigationStack {
                 Form {
                     DatePicker("Send at", selection: $customAt, in: Date()..., displayedComponents: [.date, .hourAndMinute])

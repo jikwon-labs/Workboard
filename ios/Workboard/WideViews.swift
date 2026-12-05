@@ -109,6 +109,46 @@ struct WindowRoot: View {
     }
 }
 
+/// Whether a text box (a field, a message box, a doc) has the keyboard,
+/// kept for the single-key shortcuts: they are left out of the menu while
+/// one does, so the key types its letter as usual.
+@MainActor @Observable
+final class KeyFocus {
+    static let shared = KeyFocus()
+    private(set) var typing = false
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+
+    func start() {
+        guard observers.isEmpty else { return }
+        let names = [UITextField.textDidBeginEditingNotification, UITextField.textDidEndEditingNotification,
+                     UITextView.textDidBeginEditingNotification, UITextView.textDidEndEditingNotification]
+        for name in names {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                // after the change has settled (moving from one box to the next ends one and begins the other)
+                Task { @MainActor in KeyFocus.shared.check() }
+            })
+        }
+    }
+
+    func check() {
+        let now = UIResponder.wbFirst is UIKeyInput
+        if now != typing { typing = now }
+    }
+}
+
+extension UIResponder {
+    @MainActor private static weak var found: UIResponder?
+
+    /// The keyboard's first responder in the app, if any.
+    @MainActor static var wbFirst: UIResponder? {
+        found = nil
+        UIApplication.shared.sendAction(#selector(wbFound), to: nil, from: nil, for: nil)
+        return found
+    }
+
+    @MainActor @objc private func wbFound() { UIResponder.found = self }
+}
+
 struct NavFocusKey: FocusedValueKey {
     typealias Value = Nav
 }
@@ -351,6 +391,15 @@ struct WorkboardCommands: Commands {
             key(.newTask, "New Task") { nav?.creating = .task }
             key(.newMessage, "New Message") { nav?.creating = .message }
             key(.newWindow, "New Window", enabled: true) { openWindow(id: Windows.item, value: "inbox") }
+            // the Mac's single keys (T, Option+T, R, N, P): only while no
+            // text box has the keyboard, so they never take a typed letter
+            if !KeyFocus.shared.typing {
+                ForEach(KeyCommands.letters, id: \.self) { k in
+                    Button(LocalizedStringKey(k.title)) { letter(k.action) }
+                        .keyboardShortcut(k.swiftUI)
+                        .disabled(nav == nil)
+                }
+            }
         }
         CommandGroup(replacing: .appSettings) {
             key(.settings, "Settings…") { nav?.showSettings = true }
@@ -361,6 +410,7 @@ struct WorkboardCommands: Commands {
                     .keyboardShortcut(k.swiftUI)
                     .disabled(nav == nil)
             }
+            key(.find, "Find in a conversation", enabled: nav?.findInConversation != nil) { nav?.findInConversation?() }
             key(.back, "Back", enabled: !(nav?.path.isEmpty ?? true)) { nav?.back() }
             key(.forward, "Forward", enabled: nav?.canGoForward ?? false) { nav?.forward() }
             key(.toggleSidebar, "Show or hide the sidebar", enabled: nav?.wide ?? false) {
@@ -379,6 +429,16 @@ struct WorkboardCommands: Commands {
                     client.edit { d, me in Edits.setPriority(&d, task: id, to: p, me: me, ts: nowTs()) }
                 }
             }
+        }
+    }
+
+    func letter(_ action: KeyCommand.Action) {
+        guard let nav, nav.creating == nil, !nav.creatingReminder, !nav.showSettings else { return }
+        switch action {
+        case .newTask: nav.creating = .task
+        case .newReminder: nav.creatingReminder = true
+        case .notepad: nav.path = KeyCommands.togglingNotepad(.app("notepad"), in: nav.path)
+        default: break
         }
     }
 
@@ -508,9 +568,30 @@ private struct TaskDrop: ViewModifier {
 
 extension View {
     /// A small form opened from this button: a popover by it in a wide
-    /// window (iPad), the usual sheet on the iPhone.
-    func quickSheet<Sheet: View>(isPresented: Binding<Bool>, width: CGFloat = 460, @ViewBuilder content: @escaping () -> Sheet) -> some View {
-        modifier(QuickSheet(isPresented: isPresented, width: width, sheet: content))
+    /// window (iPad), the usual sheet on the iPhone. `height`: for a list
+    /// or a form that scrolls (they have no height of their own); without
+    /// it the popover is as tall as what it shows.
+    func quickSheet<Sheet: View>(isPresented: Binding<Bool>, width: CGFloat = 460, height: CGFloat? = nil, @ViewBuilder content: @escaping () -> Sheet) -> some View {
+        modifier(QuickSheet(isPresented: isPresented, width: width, height: height, sheet: content))
+    }
+
+    /// The same for a sheet shown for an item.
+    func quickSheet<Item: Identifiable, Sheet: View>(item: Binding<Item?>, width: CGFloat = 460, height: CGFloat? = nil, @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
+        modifier(QuickItemSheet(item: item, width: width, height: height, sheet: content))
+    }
+}
+
+/// A popover's size: the width given, and the height given or what it shows.
+private struct PopoverSize: ViewModifier {
+    let width: CGFloat
+    let height: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let height {
+            content.frame(width: width, height: height)
+        } else {
+            content.frame(width: width).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -520,15 +601,34 @@ private struct QuickSheet<Sheet: View>: ViewModifier {
     @Environment(\.navColumn) private var column
     @Binding var isPresented: Bool
     let width: CGFloat
+    let height: CGFloat?
     let sheet: () -> Sheet
 
     func body(content: Content) -> some View {
         if column != .single {
-            content.popover(isPresented: $isPresented, arrowEdge: .bottom) {
-                sheet().frame(width: width).fixedSize(horizontal: false, vertical: true)
+            content.popover(isPresented: $isPresented) {
+                sheet().modifier(PopoverSize(width: width, height: height))
             }
         } else {
             content.sheet(isPresented: $isPresented, content: sheet)
+        }
+    }
+}
+
+private struct QuickItemSheet<Item: Identifiable, Sheet: View>: ViewModifier {
+    @Environment(\.navColumn) private var column
+    @Binding var item: Item?
+    let width: CGFloat
+    let height: CGFloat?
+    let sheet: (Item) -> Sheet
+
+    func body(content: Content) -> some View {
+        if column != .single {
+            content.popover(item: $item) { i in
+                sheet(i).modifier(PopoverSize(width: width, height: height))
+            }
+        } else {
+            content.sheet(item: $item, content: sheet)
         }
     }
 }

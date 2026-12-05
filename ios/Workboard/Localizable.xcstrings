@@ -3443,6 +3443,17 @@
         }
       }
     },
+    "Create reminder": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "리마인더 만들기"
+          }
+        }
+      }
+    },
     "Create skill": {
       "localizations": {
         "ko": {
@@ -4863,6 +4874,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "화이트보드 찾기"
+          }
+        }
+      }
+    },
+    "Find in a conversation": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화에서 찾기"
           }
         }
       }
@@ -7108,6 +7130,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "꼭 하나"
+          }
+        }
+      }
+    },
+    "Open or close the notepad": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메모장 열기/닫기"
           }
         }
       }

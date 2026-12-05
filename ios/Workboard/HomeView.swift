@@ -267,8 +267,7 @@ struct TodayView: View {
         }
         .calmList()
         .calmBar(String(localized: "Today"))
-        .floatingAdd("New task", id: "newTaskButton") { creating = true }
-        .sheet(isPresented: $creating) { NewItemSheet(kind: .task, dueToday: true) }
+        .floatingAdd("New task", id: "newTaskButton", isPresented: $creating) { NewItemSheet(kind: .task, dueToday: true) }
     }
 }
 
@@ -305,8 +304,7 @@ struct UpcomingView: View {
         }
         .calmList()
         .calmBar(String(localized: "Upcoming"))
-        .floatingAdd("New task", id: "newTaskButton") { creating = true }
-        .sheet(isPresented: $creating) { NewItemSheet(kind: .task) }
+        .floatingAdd("New task", id: "newTaskButton", isPresented: $creating) { NewItemSheet(kind: .task) }
     }
 }
 

@@ -18,6 +18,22 @@ struct TaskDetailsSection: View {
 
     enum DateField: Identifiable { case start, startTime, dueTime; var id: Self { self } }
 
+    /// The date or time picker for one of the rows, by that row on an iPad.
+    func dateSheet(_ f: DateField) -> some ViewModifier {
+        DateSheet(picking: Binding(get: { picking == f ? f : nil }, set: { picking = $0 }), task: task)
+    }
+
+    private struct DateSheet: ViewModifier {
+        @Binding var picking: DateField?
+        let task: TaskView
+
+        func body(content: Content) -> some View {
+            content.quickSheet(item: $picking, width: 360, height: picking == .start ? 405 : 320) { f in
+                TaskDateSheet(task: task, field: f).presentationDetents([.medium, .large])
+            }
+        }
+    }
+
     var body: some View {
         let v = client.view
         let apps = v.apps
@@ -48,9 +64,7 @@ struct TaskDetailsSection: View {
             .foregroundStyle(.primary)
             .disabled(!can)
             .accessibilityIdentifier("startButton")
-            .sheet(item: $picking) { f in
-                TaskDateSheet(task: task, field: f).presentationDetents([.medium, .large])
-            }
+            .modifier(dateSheet(.start))
             if task.start != nil {
                 Button { picking = .startTime } label: {
                     LabeledContent("Start time", value: task.startTime.map(Fmt.clock) ?? String(localized: "None"))
@@ -58,6 +72,7 @@ struct TaskDetailsSection: View {
                 .foregroundStyle(.primary)
                 .disabled(!can)
                 .accessibilityIdentifier("startTimeButton")
+                .modifier(dateSheet(.startTime))
             }
             if task.due != nil {
                 Button { picking = .dueTime } label: {
@@ -66,6 +81,7 @@ struct TaskDetailsSection: View {
                 .foregroundStyle(.primary)
                 .disabled(!can)
                 .accessibilityIdentifier("dueTimeButton")
+                .modifier(dateSheet(.dueTime))
             }
 
             Menu {
@@ -95,7 +111,7 @@ struct TaskDetailsSection: View {
                 .foregroundStyle(.primary)
                 .disabled(!can)
                 .accessibilityIdentifier("estimateButton")
-                .sheet(isPresented: $estimating) {
+                .quickSheet(isPresented: $estimating, width: 360, height: 480) {
                     EstimateSheet(task: task).presentationDetents([.large])
                 }
             }
@@ -126,7 +142,7 @@ struct TaskDetailsSection: View {
                             .disabled(!can)
                             .accessibilityLabel("Add tag")
                             .accessibilityIdentifier("addTagButton")
-                            .sheet(isPresented: $addingTag) {
+                            .quickSheet(isPresented: $addingTag, width: 360, height: 440) {
                                 AddTagSheet(task: task).presentationDetents([.medium, .large])
                             }
                     }
@@ -445,7 +461,7 @@ struct TimeSection: View {
             Button { addingTime = true } label: { Label("Add time", systemImage: "plus") }
                 .disabled(!can)
                 .accessibilityIdentifier("addTimeButton")
-                .sheet(isPresented: $addingTime) {
+                .quickSheet(isPresented: $addingTime, width: 400, height: 480) {
                     AddTimeSheet(task: task).presentationDetents([.large])
                 }
         } header: {
@@ -576,7 +592,7 @@ struct RelationshipsSection: View {
                         Button(L(rel.rawValue)) { adding = rel }
                     }
                 }
-                .sheet(item: $adding) { rel in
+                .quickSheet(item: $adding, width: 380, height: 520) { rel in
                     let have = Set(groups.first { $0.0 == rel }?.1.map(\.id) ?? [])
                     TaskPickerSheet(title: rel.rawValue, tasks: client.view.tasks.filter { $0.id != task.id && !have.contains($0.id) }) { other in
                         client.edit { d, me in Edits.addRelation(&d, task: task.id, rel, other: other, me: me, ts: nowTs()) }
@@ -630,6 +646,14 @@ struct ListPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     let current: UInt64
     let pick: (UInt64) -> Void
+
+    /// About how tall it is with every list showing, for a popover that
+    /// fits it (it scrolls past that).
+    @MainActor static func height(_ client: SyncClient) -> CGFloat {
+        let spaces = client.editableSpaces
+        let rows = spaces.reduce(0) { $0 + $1.lists.count + $1.folders.reduce(0) { $0 + $1.lists.count } }
+        return min(560, max(240, 90 + CGFloat(spaces.count) * 56 + CGFloat(rows) * 44))
+    }
 
     var body: some View {
         NavigationStack {

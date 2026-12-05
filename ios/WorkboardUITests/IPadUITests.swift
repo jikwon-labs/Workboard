@@ -96,6 +96,22 @@ final class IPadUITests: WorkboardUITestCase {
         XCTAssertTrue(a.popovers.firstMatch.exists, "a popover, not a sheet over the whole window")
     }
 
+    func testTaskPickersArePopoversByTheirButtons() {
+        let a = launchFresh(["-wbOpen", "task:203"])
+        let more = a.buttons["taskMoreMenu"]
+        waitEnabled(more)
+        more.tap()
+        a.buttons["moveTaskButton"].tap()
+        XCTAssertTrue(a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pickList-'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(a.popovers.firstMatch.exists, "Move to by the More button, not a sheet")
+        a.buttons["Cancel"].firstMatch.tap()
+        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: a.popovers.firstMatch)], timeout: 5)
+        // the due date's calendar by its row
+        a.buttons["dueButton"].tap()
+        XCTAssertTrue(a.buttons["dueSet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(a.popovers.firstMatch.exists)
+    }
+
     func testHuddleSitsBesideTheWork() {
         // a server with calls but no LiveKit: joining fails, in the panel
         let a = launchApp(["-wbReset", "YES", "-wbServer", signInServer])

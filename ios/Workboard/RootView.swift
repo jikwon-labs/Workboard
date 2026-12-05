@@ -134,6 +134,8 @@ struct MainScreen: View {
         .onChange(of: width, initial: true) { nav.wide = width == .regular }
         // the keyboard's Cmd+N and Cmd+G
         .sheet(item: $nav.creating) { NewItemSheet(kind: $0) }
+        // the keyboard's R
+        .sheet(isPresented: $nav.creatingReminder) { NewReminderView(task: nil) }
         .animation(.default, value: client.state.isConnected)
         .overlay(alignment: .top) { NoticeToast() }
         .overlay(alignment: .top) { CelebrationOverlay() }

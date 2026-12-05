@@ -114,6 +114,9 @@ public struct KeyCommand: Hashable, Sendable {
     public enum Action: Hashable, Sendable {
         case quickFind, newTask, newMessage, newWindow
         case toggleSidebar, back, forward, settings
+        case newReminder, notepad
+        /// the find bar in the open conversation
+        case find
         /// the left bar's n-th place (from 0)
         case place(Int)
         /// set the open task's priority 1-4; 0 clears it
@@ -145,11 +148,10 @@ public struct KeyCommand: Hashable, Sendable {
 }
 
 public enum KeyCommands {
-    /// The Mac's shortcuts that do the same on the iPad. Left out: the
-    /// single keys (T, R, N, P: an iPad can't tell whether a text field
-    /// wants them), Cmd+arrows (they move the cursor in text), Cmd+F (no
-    /// find bar in a conversation yet) and Cmd+1-9 for workspaces (the
-    /// iPad's Cmd+1-4 set an open task's priority, as on the Mac).
+    /// The Mac's shortcuts that do the same on the iPad. Left out:
+    /// Cmd+arrows (they move the cursor in text) and Cmd+1-9 for
+    /// workspaces (the iPad's Cmd+1-4 set an open task's priority, as on
+    /// the Mac). The keys that type a letter are in `letters`.
     public static let all: [KeyCommand] = [
         KeyCommand(.quickFind, "k", .command, "Search"),
         KeyCommand(.quickFind, "j", .command, "Search"),
@@ -160,14 +162,45 @@ public enum KeyCommands {
         KeyCommand(.back, "[", .command, "Back"),
         KeyCommand(.forward, "]", .command, "Forward"),
         KeyCommand(.settings, ",", .command, "Settings"),
+        KeyCommand(.find, "f", .command, "Find in a conversation"),
     ]
         + (1...9).map { KeyCommand(.place($0 - 1), Character("\($0)"), .control, "Go to a left bar item") }
         + (1...4).map { KeyCommand(.priority($0), Character("\($0)"), .command, "Set priority") }
         + [KeyCommand(.priority(0), "0", .command, "Clear priority")]
 
+    /// The Mac's shortcuts that are a key which would otherwise type
+    /// something (T, R, N, P, Option+T): they act only while nothing is
+    /// taking text, so typing in a box is never taken over.
+    public static let letters: [KeyCommand] = [
+        KeyCommand(.newTask, "t", [], "Create task"),
+        KeyCommand(.newTask, "t", .option, "Create task"),
+        KeyCommand(.newReminder, "r", [], "Create reminder"),
+        KeyCommand(.notepad, "n", [], "Open or close the notepad"),
+        KeyCommand(.notepad, "p", [], "Open or close the notepad"),
+    ]
+
+    /// Whether a key types a character when a text box has it: anything
+    /// without Cmd or Ctrl (a letter, Shift+letter, Option+letter).
+    public static func types(_ c: KeyCommand) -> Bool {
+        !c.modifiers.contains(.command) && !c.modifiers.contains(.control)
+    }
+
+    /// The shortcuts that may act now. `typing`: a text box (a field, a
+    /// message box, a doc) is the keyboard's first responder.
+    public static func active(typing: Bool) -> [KeyCommand] {
+        (all + letters).filter { !typing || !types($0) }
+    }
+
     /// The shortcut for an action (its first, when it has two).
     public static func command(for action: KeyCommand.Action) -> KeyCommand? {
-        all.first { $0.action == action }
+        (all + letters).first { $0.action == action }
+    }
+
+    /// The path after the notepad key (N or P): the notepad opens on top
+    /// of what is open, or closes when it is what is open, as the Mac's
+    /// notepad panel comes and goes.
+    public static func togglingNotepad<Route: Equatable>(_ notepad: Route, in path: [Route]) -> [Route] {
+        path.last == notepad ? Array(path.dropLast()) : path + [notepad]
     }
 }
 

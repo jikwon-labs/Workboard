@@ -9,7 +9,7 @@
 //   -wbOpen channel:301  a place (inbox, today, upcoming, chats, docs,
 //                        tools, search), or task:ID, doc:ID,
 //                        thread:CHANNEL:MESSAGE, list:SPACE:LIST, app:NAME,
-//                        goal:ID, meeting:ID, whiteboard:ID, settings
+//                        goal:ID, meeting:ID, whiteboard:ID, docfolder:ID, settings
 //   -wbOpenURL URL       open a link at launch, as if tapped (workboard://join?...,
 //                        workboard://whiteboard/ID)
 //   -wbNoPasswordAutoFill YES  no saved or strong passwords offered in the
@@ -154,6 +154,8 @@ final class Nav {
         case doc(UInt64)
         /// a space's docs (nil: docs in no space)
         case docsIn(space: UInt64?)
+        /// a Docs folder's page
+        case docFolder(UInt64)
         case statuses(UInt64)
         case app(String)
         case goal(UInt64)
@@ -179,7 +181,7 @@ final class Nav {
 
     /// `open`: inbox, today, upcoming, chats, docs, tools, search,
     /// channel:ID, thread:CHANNEL:MESSAGE, task:ID, list:SPACE:LIST, doc:ID,
-    /// app:NAME, goal:ID, meeting:ID, whiteboard:ID or settings.
+    /// app:NAME, goal:ID, meeting:ID, whiteboard:ID, docfolder:ID or settings.
     init(open: String? = nil) {
         guard let open else { return }
         if let p = Place(rawValue: open) { path = [.place(p)]; return }
@@ -192,6 +194,7 @@ final class Nav {
         case ("task", 1): path = [.task(ids[0])]
         case ("list", 2): path = [.space(ids[0]), .list(ids[1])]
         case ("doc", 1): path = [.place(.docs), .doc(ids[0])]
+        case ("docfolder", 1): path = [.place(.docs), .docFolder(ids[0])]
         case ("settings", _): showSettings = true
         case ("app", _) where parts.count == 2: path = [.place(.tools), .app(parts[1])]
         case ("goal", 1): path = [.place(.tools), .app("goals"), .goal(ids[0])]

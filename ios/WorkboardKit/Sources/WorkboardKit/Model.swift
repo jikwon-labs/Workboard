@@ -384,6 +384,10 @@ public struct DocView: Identifiable, Hashable, Sendable {
     public let updated: Int64
     /// Earlier texts (Version history), newest first.
     public let versions: [DocVersionView]
+    /// The Docs folder a top level doc is filed in (Doc::folder_id: 0, as
+    /// written when taken out of one, is none). A folder since deleted
+    /// counts as none: see WorkspaceView.folder(of:).
+    public let folder: UInt64?
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
@@ -392,6 +396,7 @@ public struct DocView: Identifiable, Hashable, Sendable {
         isPrivate = j["private"]?.bool ?? false
         archived = j["archived"]?.bool ?? false
         parent = j["parent"]?.uint
+        folder = j["folder"]?.uint.flatMap { $0 == 0 ? nil : $0 }
         title = j["title"]?.string ?? ""
         body = j["body"]?.string ?? ""
         updated = j["updated"]?.int ?? 0
@@ -655,6 +660,8 @@ public struct WorkspaceView: Sendable {
     public let spaces: [SpaceView]
     public let tasks: [TaskView]
     public let docs: [DocView]
+    /// The Docs folders (extra.doc_folders), as they are in the copy.
+    public let docFolders: [DocFolderView]
     public let channels: [ChannelView]
     public let fields: [CustomFieldView]
     public let apps: AppsView
@@ -710,6 +717,7 @@ public struct WorkspaceView: Sendable {
         tasks = allTasks.filter { !$0.archived }
         goalTaskClosed = WorkspaceView.closedTasks(allTasks, spaces: data["spaces"]?.array ?? [])
         docs = (data["docs"]?.array ?? []).map(DocView.init).filter { !$0.archived }
+        docFolders = (data.at("extra.doc_folders")?.array ?? []).map(DocFolderView.init)
         let chJSON = data["channels"]?.array ?? []
         if let prev, let old = prev.data["channels"]?.array, old.count == prev.view.channels.count {
             var byId: [UInt64: Int] = [:]

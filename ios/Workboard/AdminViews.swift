@@ -230,11 +230,11 @@ struct TrashView: View {
                 }
                 ForEach(client.trash.reversed()) { item in
                     HStack {
-                        Image(systemName: item.kind == "Doc" ? "doc.text" : "checkmark.circle")
+                        Image(systemName: item.kind == "Doc" ? "doc.text" : item.kind == "Doc folder" ? "folder" : "checkmark.circle")
                             .foregroundStyle(.secondary)
                         VStack(alignment: .leading) {
                             Text(item.title.isEmpty ? String(localized: "Untitled") : item.title)
-                            Text("\(item.kind == "Doc" ? "Doc" : "Task") · deleted \(Fmt.relative(item.deleted))")
+                            Text("\(Text(L(item.kind == "Doc" ? "Doc" : item.kind == "Doc folder" ? "Doc folder" : "Task"))) · deleted \(Fmt.relative(item.deleted))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()

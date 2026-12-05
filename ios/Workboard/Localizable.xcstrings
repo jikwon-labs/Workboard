@@ -2084,6 +2084,16 @@
         }
       }
     },
+    "Create folder": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더 만들기"
+          }
+        }
+      }
+    },
     "Create poll": {
       "localizations": {
         "ko": {
@@ -2247,6 +2257,16 @@
         }
       }
     },
+    "Delete folder": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더 삭제"
+          }
+        }
+      }
+    },
     "Delete form": {
       "localizations": {
         "ko": {
@@ -2293,6 +2313,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "작업 삭제"
+          }
+        }
+      }
+    },
+    "Delete the folder \"%@\" for everyone? It goes to Trash. Its docs stay, in no folder.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\" 폴더를 모두에게서 삭제할까요? 휴지통으로 갑니다. 안에 있던 문서는 폴더 밖에 그대로 남습니다."
           }
         }
       }
@@ -2424,6 +2454,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "문서"
+          }
+        }
+      }
+    },
+    "Doc folder": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "문서 폴더"
           }
         }
       }
@@ -2785,6 +2825,16 @@
         }
       }
     },
+    "Everyone in the workspace sees the folder.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스의 모든 사람에게 이 폴더가 보입니다."
+          }
+        }
+      }
+    },
     "Everyone in this conversation": {
       "localizations": {
         "ko": {
@@ -2907,6 +2957,26 @@
         }
       }
     },
+    "Folder options": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더 옵션"
+          }
+        }
+      }
+    },
+    "Folders": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더"
+          }
+        }
+      }
+    },
     "For 1 hour": {
       "localizations": {
         "ko": {
@@ -2923,6 +2993,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "4시간 동안"
+          }
+        }
+      }
+    },
+    "For example: Meeting notes": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예: 회의록"
           }
         }
       }
@@ -3820,6 +3900,16 @@
         }
       }
     },
+    "Make one with +, or move a doc here from its ⋯ menu.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+로 만들거나, 문서의 ⋯ 메뉴에서 이 폴더로 옮기세요."
+          }
+        }
+      }
+    },
     "Make private": {
       "localizations": {
         "ko": {
@@ -4166,6 +4256,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "목록으로 이동"
+          }
+        }
+      }
+    },
+    "Move to folder": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더로 이동"
           }
         }
       }
@@ -4572,6 +4672,16 @@
         }
       }
     },
+    "No docs in this folder": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 폴더에 문서가 없습니다"
+          }
+        }
+      }
+    },
     "No files in this conversation yet": {
       "extractionState": "manual",
       "localizations": {
@@ -4579,6 +4689,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 대화에 아직 파일이 없습니다"
+          }
+        }
+      }
+    },
+    "No folder": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더 없음"
           }
         }
       }
@@ -7708,6 +7828,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "오늘 저녁"
+          }
+        }
+      }
+    },
+    "This folder is gone": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 폴더는 없어졌습니다"
           }
         }
       }

@@ -132,6 +132,7 @@ extension View {
             case .task(let id): TaskDetailView(taskId: id)
             case .doc(let id): DocDetailView(docId: id)
             case .docsIn(let space): DocsInSpaceView(spaceId: space)
+            case .docFolder(let id): DocsInFolderView(folderId: id)
             case .statuses(let id): StatusEditorView(spaceId: id)
             case .app(let name): AppPage(name: name)
             case .goal(let id): GoalDetailView(goalId: id)

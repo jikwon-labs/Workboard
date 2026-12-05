@@ -137,6 +137,9 @@ extension Edits {
             }
             data["docs"] = .array(docs)
             return .restored
+        case "Doc folder":
+            restoreDocFolder(&data, item)
+            return .restored
         default:
             return .nowhere("This kind of item can only be restored in Workboard on the Mac.")
         }

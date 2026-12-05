@@ -6,6 +6,8 @@ import WorkboardKit
 struct DocsView: View {
     @Environment(SyncClient.self) private var client
     @Environment(Nav.self) private var nav
+    @State private var folderPrompt: DocFolderPrompt?
+    @State private var deletingFolder: UInt64?
 
     var body: some View {
         let v = client.view
@@ -25,6 +27,7 @@ struct DocsView: View {
                     CalmHeader("Recent")
                 }
             }
+            DocFoldersSection(prompt: $folderPrompt, deleting: $deletingFolder)
             if !docs.isEmpty {
                 Section {
                     ForEach(spaces) { s in
@@ -50,6 +53,8 @@ struct DocsView: View {
         .calmList()
         .calmBar(String(localized: "Docs"))
         .floatingAdd("New doc", id: "newDocButton", action: newDoc)
+        .docFolderPrompt($folderPrompt)
+        .confirmDeleteDocFolder($deletingFolder)
     }
 
     func spaceRow(_ name: Text, color: Color, count: Int) -> some View {
@@ -150,6 +155,7 @@ struct DocDetailView: View {
     @State private var draft = ""
     @State private var bodyFocused = false
     @State private var showVersions = false
+    @State private var folderPrompt: DocFolderPrompt?
 
     var body: some View {
         if let d = client.view.docs.first(where: { $0.id == docId }) {
@@ -253,6 +259,9 @@ struct DocDetailView: View {
                             }
                             Button { showVersions = true } label: { Label("Version history", systemImage: "clock.arrow.circlepath") }
                                 .accessibilityIdentifier("docVersionsButton")
+                            if d.parent == nil {
+                                MoveToFolderMenu(doc: d, prompt: $folderPrompt)
+                            }
                             Button {
                                 let id = client.newId()
                                 client.edit { data, _ in Edits.saveDocAsTemplate(&data, doc: d.id, id: id) }
@@ -275,6 +284,7 @@ struct DocDetailView: View {
             .sheet(isPresented: $showVersions) {
                 DocVersionsView(docId: d.id)
             }
+            .docFolderPrompt($folderPrompt)
             .confirmationDialog("Delete this doc?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     if client.trashDoc(d.id) { dismiss() }

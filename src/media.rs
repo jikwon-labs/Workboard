@@ -245,6 +245,8 @@ pub fn clock(secs: f32) -> String {
 }
 
 /// How long a WAV file plays, from its header (None when it isn't one).
+// (the test recorder and the players outside macOS and iPad)
+#[cfg_attr(any(target_os = "macos", target_os = "ios"), allow(dead_code))]
 pub fn wav_secs(b: &[u8]) -> Option<f32> {
     if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
         return None;
@@ -267,6 +269,8 @@ pub fn wav_secs(b: &[u8]) -> Option<f32> {
 
 /// `secs` of silence as a 16-bit mono 8 kHz WAV file (the test recorder's
 /// voice message).
+// (the test recorder and the players outside macOS and iPad)
+#[cfg_attr(any(target_os = "macos", target_os = "ios"), allow(dead_code))]
 pub fn silent_wav(secs: f32) -> Vec<u8> {
     let rate = 8000u32;
     let n = (secs.max(0.1) * rate as f32) as u32 * 2;
@@ -307,15 +311,15 @@ pub enum MicAccess {
     Denied,
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 pub use mac::{mic_access, Recorder};
-#[cfg(not(any(target_os = "macos", test)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", test)))]
 pub use no_mic::{mic_access, Recorder};
 #[cfg(test)]
 pub use test_mic::{mic_access, Recorder};
 
 /// No recording here: the record button isn't shown (`crate::os::records_audio`).
-#[cfg(not(any(target_os = "macos", test)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", test)))]
 mod no_mic {
     use super::*;
     pub fn mic_access() -> MicAccess {
@@ -393,11 +397,11 @@ pub struct Pasted {
     pub png: Option<Vec<u8>>,
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 pub use mac::pick_picture;
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 pub use mac::pick_zip;
-#[cfg(all(not(target_os = "macos"), not(test)))]
+#[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(test)))]
 pub use other::pick_picture;
 
 #[cfg(test)]
@@ -411,11 +415,11 @@ thread_local! {
 pub fn pick_picture(_message: &str) -> Option<PathBuf> {
     PICKED_PICTURE.with(|p| p.borrow_mut().take())
 }
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 pub use mac::pasteboard;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use mac::{converted, pick_files, probe, thumbnail, video_still_jpeg, Player};
-#[cfg(all(not(target_os = "macos"), not(test)))]
+#[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(test)))]
 pub use other::pasteboard;
 
 #[cfg(test)]
@@ -434,7 +438,9 @@ pub fn pasteboard() -> Pasted {
 /// Longer side of the still sent along with a video.
 pub const STILL: u32 = 480;
 
-#[cfg(not(target_os = "macos"))]
+// iPad uses the Mac's code below (AVFoundation and ImageIO are the same
+// there); only the pickers and the clipboard differ.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod other {
     use super::*;
     use image::ImageDecoder;
@@ -643,10 +649,10 @@ mod other {
         }
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub use other::{converted, pick_files, pick_zip, probe, thumbnail, video_still_jpeg, Player};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 mod mac {
     use super::*;
     use objc::rc::autoreleasepool;
@@ -776,6 +782,11 @@ mod mac {
         static AVNumberOfChannelsKey: *mut Object;
         static AVEncoderBitRateKey: *mut Object;
     }
+    #[cfg(target_os = "ios")]
+    #[link(name = "AVFoundation", kind = "framework")]
+    extern "C" {
+        static AVAudioSessionCategoryPlayAndRecord: *mut Object;
+    }
     #[link(name = "CoreMedia", kind = "framework")]
     extern "C" {}
     #[link(name = "CoreVideo", kind = "framework")]
@@ -795,6 +806,7 @@ mod mac {
     extern "C" {
         fn CACurrentMediaTime() -> f64;
     }
+    #[cfg(target_os = "macos")]
     #[link(name = "AppKit", kind = "framework")]
     extern "C" {
         static NSPasteboardTypePNG: *mut Object;
@@ -811,6 +823,7 @@ mod mac {
         msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
     }
 
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     unsafe fn from_ns(s: *mut Object) -> Option<String> {
         if s.is_null() {
             return None;
@@ -840,6 +853,7 @@ mod mac {
         msg_send![class!(NSDictionary), dictionaryWithObjects: vals.as_ptr() forKeys: keys.as_ptr() count: pairs.len()]
     }
 
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     unsafe fn array(items: &[*mut Object]) -> *mut Object {
         msg_send![class!(NSArray), arrayWithObjects: items.as_ptr() count: items.len()]
     }
@@ -1132,6 +1146,16 @@ mod mac {
         pub fn start(dir: &Path) -> Result<Recorder, String> {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             let path = dir.join(voice_name("m4a"));
+            // iPad: the app's sound has to be allowed to record first (and
+            // still come out of the speaker, not the earpiece)
+            #[cfg(target_os = "ios")]
+            unsafe {
+                let session: *mut Object = msg_send![class!(AVAudioSession), sharedInstance];
+                let mut err: *mut Object = null_mut();
+                // DefaultToSpeaker | AllowBluetooth
+                let _: BOOL = msg_send![session, setCategory: AVAudioSessionCategoryPlayAndRecord withOptions: 0x8usize | 0x4 error: &mut err];
+                let _: BOOL = msg_send![session, setActive: YES error: &mut err];
+            }
             autoreleasepool(|| unsafe {
                 const AAC: i64 = u32::from_be_bytes(*b"aac ") as i64;
                 let settings = dict(&[
@@ -1198,7 +1222,7 @@ mod mac {
         }
     }
 
-    #[cfg(not(test))]
+    #[cfg(all(target_os = "macos", not(test)))]
     /// The system file picker for one .zip file (a Slack export). Blocks
     /// until the person chooses or cancels. Main thread only.
     pub fn pick_zip(message: &str) -> Option<PathBuf> {
@@ -1228,6 +1252,7 @@ mod mac {
 
     /// The system file picker for files to send (several at once, any
     /// kind). Blocks until the person chooses or cancels. Main thread only.
+    #[cfg(target_os = "macos")]
     pub fn pick_files() -> Vec<PathBuf> {
         autoreleasepool(|| unsafe {
             let panel: *mut Object = msg_send![class!(NSOpenPanel), openPanel];
@@ -1252,7 +1277,7 @@ mod mac {
 
     /// One picture (a profile photo, the bot's icon); `message` is the
     /// panel's message, translated.
-    #[cfg(not(test))]
+    #[cfg(all(target_os = "macos", not(test)))]
     pub fn pick_picture(message: &str) -> Option<PathBuf> {
         autoreleasepool(|| unsafe {
             let panel: *mut Object = msg_send![class!(NSOpenPanel), openPanel];
@@ -1282,7 +1307,59 @@ mod mac {
         })
     }
 
+    // iPad: its pickers open over the app and answer later
+    // (`crate::os::start_pick`), so these are never asked
+    #[cfg(target_os = "ios")]
+    pub fn pick_files() -> Vec<PathBuf> {
+        vec![]
+    }
+    #[cfg(all(target_os = "ios", not(test)))]
+    pub fn pick_picture(_message: &str) -> Option<PathBuf> {
+        None
+    }
+    #[cfg(all(target_os = "ios", not(test)))]
+    pub fn pick_zip(_message: &str) -> Option<PathBuf> {
+        None
+    }
+
+    #[cfg(target_os = "ios")]
+    #[link(name = "UIKit", kind = "framework")]
+    extern "C" {
+        fn UIImagePNGRepresentation(image: *mut Object) -> *mut Object;
+    }
+
+    /// iPad: a picture on the clipboard (a screenshot, a photo copied in
+    /// Photos or Safari). Reading it may make iOS ask once whether the app
+    /// may paste from the other app.
+    #[cfg(target_os = "ios")]
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn pasteboard() -> Pasted {
+        autoreleasepool(|| unsafe {
+            let mut out = Pasted::default();
+            let pb: *mut Object = msg_send![class!(UIPasteboard), generalPasteboard];
+            // (asking whether there is one doesn't make iOS ask)
+            let has: BOOL = msg_send![pb, hasImages];
+            if has == NO {
+                return out;
+            }
+            let img: *mut Object = msg_send![pb, image];
+            if img.is_null() {
+                return out;
+            }
+            let data = UIImagePNGRepresentation(img);
+            if !data.is_null() {
+                let len: usize = msg_send![data, length];
+                let bytes: *const u8 = msg_send![data, bytes];
+                if len > 0 && !bytes.is_null() {
+                    out.png = Some(std::slice::from_raw_parts(bytes, len).to_vec());
+                }
+            }
+            out
+        })
+    }
+
     /// Files or a picture on the clipboard.
+    #[cfg(target_os = "macos")]
     #[cfg_attr(test, allow(dead_code))]
     pub fn pasteboard() -> Pasted {
         autoreleasepool(|| unsafe {

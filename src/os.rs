@@ -125,6 +125,7 @@ pub fn take_redo(i: &mut egui::InputState) -> bool {
 /// An iPad hardware keyboard's key (UIKey.keyCode, its USB HID usage) as
 /// egui's key. winit gives egui only typed text on iPad: no shortcuts,
 /// arrows, Escape or Return, so the app reads the keys itself (`ios`).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub fn hid_key(code: i64) -> Option<egui::Key> {
     use egui::Key::*;
     const LETTERS: [egui::Key; 26] = [
@@ -167,6 +168,7 @@ pub fn hid_key(code: i64) -> Option<egui::Key> {
 
 /// The modifier keys an iPad reports (UIKeyModifierFlags) as egui's: Cmd
 /// is the command key, as on the Mac.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub fn hid_modifiers(flags: i64) -> egui::Modifiers {
     let cmd = flags & (1 << 20) != 0;
     egui::Modifiers {
@@ -182,6 +184,7 @@ pub fn hid_modifiers(flags: i64) -> egui::Modifiers {
 /// shortcut (Cmd or Ctrl held) or a key that types nothing (arrows,
 /// Escape, Return, Tab, Home...). Letters, digits, space and Backspace
 /// otherwise go on to iOS, which types them (Korean too).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub fn hid_takes(key: egui::Key, m: egui::Modifiers) -> bool {
     use egui::Key::*;
     if m.command || m.ctrl {
@@ -219,6 +222,7 @@ pub fn hid_takes(key: egui::Key, m: egui::Modifiers) -> bool {
 /// The egui events for a key the app takes (`hid_takes`). Cmd+C, X and V
 /// are Copy, Cut and Paste, as egui-winit makes them on the Mac; `paste`
 /// reads the clipboard for V.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 pub fn hid_events(
     key: egui::Key,
     m: egui::Modifiers,
@@ -248,6 +252,7 @@ pub fn hid_events(
     vec![key_event(key, m, pressed)]
 }
 
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 fn key_event(key: egui::Key, modifiers: egui::Modifiers, pressed: bool) -> egui::Event {
     egui::Event::Key {
         key,
@@ -338,16 +343,16 @@ pub fn mac_pc_or_ipad<T>(mac: T, pc: T, ipad: T) -> T {
 }
 
 /// Whether voice messages can be recorded here (the microphone button in
-/// the message box): macOS records with AVFoundation (src/media.rs).
-/// Windows has no recorder yet, so the button isn't shown there.
+/// the message box): macOS and iPad record with AVFoundation
+/// (src/media.rs). Windows has no recorder yet, so the button isn't shown there.
 pub fn records_audio() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(any(target_os = "macos", target_os = "ios"))
 }
 
-/// Whether sounds (voice messages) play inside the app: macOS plays them
-/// with AVFoundation. Elsewhere they show as a file to save and open.
+/// Whether sounds (voice messages) play inside the app: macOS and iPad
+/// play them with AVFoundation. Elsewhere they show as a file to save and open.
 pub fn plays_audio() -> bool {
-    cfg!(target_os = "macos")
+    cfg!(any(target_os = "macos", target_os = "ios"))
 }
 
 /// Whether the system keeps the app's secrets: the macOS Keychain. Elsewhere
@@ -1901,16 +1906,14 @@ mod ios {
                         (tr("Files"), 0, 1),
                         (tr("Cancel"), 1, 2),
                     ] {
+                        // (UIKit, on the main thread: an alert's handler)
                         let block = ConcreteBlock::new(move |_action: *mut Object| {
-                            // SAFETY: UIKit, on the main thread (alert handler)
-                            unsafe {
-                                let top = top_controller();
-                                match which {
-                                    _ if top.is_null() => picked(vec![]),
-                                    0 => present_photos(top, 0, true),
-                                    1 => present_files(top, &["public.item"], true),
-                                    _ => picked(vec![]),
-                                }
+                            let top = top_controller();
+                            match which {
+                                _ if top.is_null() => picked(vec![]),
+                                0 => present_photos(top, 0, true),
+                                1 => present_files(top, &["public.item"], true),
+                                _ => picked(vec![]),
                             }
                         })
                         .copy();

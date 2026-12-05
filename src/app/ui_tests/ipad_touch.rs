@@ -1,0 +1,98 @@
+// A finger on an iPad reaches what a mouse reaches on the Mac: the
+// buttons a mouse shows over a row (src/app/touch.rs keeps the pointer
+// where the last tap was) and right-click menus (a long press).
+
+use super::sign_in::finger;
+use super::*;
+use egui::TouchPhase::*;
+
+fn ipad() -> Ui1 {
+    let mut h = Ui1::sized(1133.0, 744.0);
+    h.app.touch.enabled = true;
+    h
+}
+
+fn tap(h: &mut Ui1, p: Pos2) {
+    h.frame(finger(Start, p));
+    h.frame(finger(End, p));
+    h.settle();
+}
+
+/// A finger held still until the menu opens (half a second, at 0.05 s a
+/// frame), then lifted.
+fn long_press(h: &mut Ui1, p: Pos2) {
+    h.frame(finger(Start, p));
+    for _ in 0..12 {
+        h.frame(vec![]);
+    }
+    h.frame(finger(End, p));
+    h.settle();
+}
+
+/// A message's reactions, Reply in thread and the rest show over it for
+/// a mouse only. A tap on the message shows them, and the next tap
+/// presses one.
+#[test]
+fn a_tap_on_a_message_shows_its_buttons_for_the_next_tap() {
+    let mut h = ipad();
+    h.click("general");
+    h.send_message("tap me for the toolbar");
+    let cid = h.app.chat.open.unwrap();
+    let msg = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .id;
+    // no pointer on the window (as after a swipe): no toolbar
+    h.frame(vec![egui::Event::PointerGone]);
+    h.settle();
+    assert!(!h.has("Reply in thread"), "no toolbar before the tap");
+    let text = h.find("tap me for the toolbar").unwrap();
+    tap(&mut h, text);
+    assert!(h.has("Reply in thread"), "the toolbar stays after the tap");
+    let reply = h.rect("Reply in thread").center();
+    tap(&mut h, reply);
+    assert_eq!(h.app.chat.thread_open, Some(msg), "the thread opened");
+}
+
+/// A long press is a right-click: a channel's menu opens, and a tap on
+/// one of its rows does it.
+#[test]
+fn a_long_press_opens_a_channels_menu() {
+    let mut d = Data::seed();
+    d.channels.push(Channel {
+        id: 9001,
+        name: "design".into(),
+        kind: ChannelKind::Channel,
+        members: vec![1, 2, 3, 4],
+        last_read: now_ts(),
+        ..Default::default()
+    });
+    // an iPad on its side is 744 high; the rows reach further down
+    let mut h = Ui1::sized_with(1133.0, 1194.0, d);
+    h.app.touch.enabled = true;
+    h.settle();
+    let design = |h: &Ui1| -> Rect {
+        h.tree
+            .iter()
+            .filter(|(n, r)| n == "design" && r.left() < 400.0)
+            .map(|(_, r)| *r)
+            .next()
+            .unwrap()
+    };
+    let row = design(&h);
+    let before = h.app.loc.clone();
+    long_press(&mut h, row.center());
+    assert!(h.has("Move up"), "the channel's menu is open");
+    assert_eq!(h.app.loc, before, "and nothing else happened");
+    let up = h.rect("Move up").center();
+    tap(&mut h, up);
+    assert!(!h.has("Move up"), "the menu closed");
+    assert!(design(&h).top() < row.top() - 10.0, "design moved up");
+}

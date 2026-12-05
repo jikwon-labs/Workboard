@@ -213,6 +213,11 @@ pub fn apply(ctx: &egui::Context, t: &Theme) {
         // none in tests and screenshots, which read one frame
         s.animation_time = if crate::motion::enabled() { 0.14 } else { 0.0 };
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        // a finger is wider than a pointer: on iPad a tap a little beside
+        // a small button still presses it (nothing is drawn bigger)
+        if cfg!(target_os = "ios") {
+            s.interaction.interact_radius = 10.0;
+        }
         // 5.5 above and below 14 px text (17 px tall) makes framed buttons
         // and drop-downs 28 px, the height of a primary button and a text
         // field (widgets::CONTROL_H), so a row of them lines up

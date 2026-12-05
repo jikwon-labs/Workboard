@@ -8,7 +8,13 @@
 //   swipe keeps scrolling for a moment after the finger leaves;
 // - a finger lifted without moving is a click (the press is held back until
 //   then);
-// - a finger held still for a moment, then moved, drags as before.
+// - a finger held still for a moment, then moved, drags as before;
+// - a finger held still a little longer is a right-click: the row's menu
+//   opens, as a long press does in iPad apps;
+// - after a tap the pointer stays where the finger was, so the tapped row
+//   counts as hovered: the buttons a mouse shows over a row (a message's
+//   reactions and More, a list row's menu button) are there for the next
+//   tap.
 //
 // Only on iPad (`enabled`); tests turn it on.
 
@@ -18,6 +24,8 @@ use egui::{Event, Modifiers, MouseWheelUnit, Pos2, RawInput, TouchId, TouchPhase
 const MOVE_TO_SCROLL: f32 = 10.0;
 /// How long a finger stays still (seconds) before it drags instead.
 const HOLD_TO_DRAG: f64 = 0.35;
+/// How long a finger stays still (seconds) before it is a right-click.
+const HOLD_FOR_MENU: f64 = 0.5;
 /// Below this speed (points a second) a let-go list stops.
 const FLING_MIN: f32 = 60.0;
 
@@ -38,8 +46,19 @@ enum State {
         last: Pos2,
         moves: Vec<(f64, Vec2)>,
     },
+    /// Held still long enough to drag; the press still waits. Moving now
+    /// drags, lifting clicks, holding on opens the menu.
+    Held {
+        id: TouchId,
+        start: Pos2,
+        at: f64,
+        press: Option<Event>,
+    },
     /// Held, then moved: egui gets the finger as the mouse, as before.
     Dragging { id: TouchId },
+    /// Held until a right-click went out: the rest of this finger is
+    /// nothing, so the menu stays as it opened.
+    Menu { id: TouchId },
     /// Let go while moving: the list goes on, slowing down.
     Flinging { speed: Vec2, at: f64 },
 }
@@ -50,6 +69,8 @@ pub(super) struct TouchScroll {
     state: State,
     /// The release of a finger that scrolled, which was never pressed.
     drop_release: bool,
+    /// After a tap or a menu: the pointer stays (no PointerGone).
+    keep_pointer: bool,
 }
 
 impl TouchScroll {
@@ -70,9 +91,23 @@ impl TouchScroll {
         let mut out = Vec::with_capacity(raw.events.len() + 4);
         // what time alone does: a still finger becomes a drag, a fling moves
         match &mut self.state {
-            State::Pending { id, at, press, .. } if now - *at >= HOLD_TO_DRAG => {
-                out.extend(press.take());
-                self.state = State::Dragging { id: *id };
+            State::Pending {
+                id,
+                start,
+                at,
+                press,
+                ..
+            } if now - *at >= HOLD_TO_DRAG => {
+                self.state = State::Held {
+                    id: *id,
+                    start: *start,
+                    at: *at,
+                    press: press.take(),
+                };
+            }
+            State::Held { id, start, at, .. } if now - *at >= HOLD_FOR_MENU => {
+                right_click(&mut out, *start);
+                self.state = State::Menu { id: *id };
             }
             State::Flinging { speed, at } => {
                 let dt = (now - *at).clamp(0.0, 0.1) as f32;
@@ -92,6 +127,7 @@ impl TouchScroll {
         raw.events = out;
         match &self.state {
             State::Pending { at, .. } => Some((HOLD_TO_DRAG - (now - at)).max(0.0)),
+            State::Held { at, .. } => Some((HOLD_FOR_MENU - (now - at)).max(0.0)),
             State::Flinging { .. } => Some(0.0),
             _ => None,
         }
@@ -113,6 +149,7 @@ impl TouchScroll {
                     press: None,
                 };
                 self.drop_release = false;
+                self.keep_pointer = false;
                 out.push(e);
             }
             (
@@ -141,11 +178,47 @@ impl TouchScroll {
                     TouchPhase::End => {
                         out.extend(press.take());
                         self.state = State::Idle;
+                        self.keep_pointer = true;
                     }
                     _ => self.state = State::Idle,
                 }
                 out.push(e);
             }
+            (
+                State::Held {
+                    id, start, press, ..
+                },
+                Some((tid, phase, pos)),
+            ) if tid == *id => {
+                match phase {
+                    // the press goes out where the finger went down, then
+                    // the move: a drag from there
+                    TouchPhase::Move if (pos - *start).length() > MOVE_TO_SCROLL => {
+                        out.extend(press.take());
+                        self.state = State::Dragging { id: tid };
+                    }
+                    TouchPhase::Move => {}
+                    TouchPhase::End => {
+                        out.extend(press.take());
+                        self.state = State::Idle;
+                        self.keep_pointer = true;
+                    }
+                    _ => self.state = State::Idle,
+                }
+                out.push(e);
+            }
+            (State::Menu { id }, Some((tid, phase, _))) if tid == *id => {
+                if matches!(phase, TouchPhase::End | TouchPhase::Cancel) {
+                    self.state = State::Idle;
+                    self.drop_release = true;
+                    self.keep_pointer = true;
+                }
+                out.push(e);
+            }
+            // a held finger's pointer stays put, and its menu takes no click
+            (State::Held { .. } | State::Menu { .. }, None)
+                if matches!(e, Event::PointerMoved(_)) => {}
+            (State::Menu { .. }, None) if matches!(e, Event::PointerButton { .. }) => {}
             (State::Scrolling { id, last, moves }, Some((tid, phase, pos))) if tid == *id => {
                 match phase {
                     TouchPhase::Move => {
@@ -181,7 +254,7 @@ impl TouchScroll {
                 out.push(e);
             }
             // the press waits until it's known to be a click or a drag
-            (State::Pending { press, .. }, None)
+            (State::Pending { press, .. } | State::Held { press, .. }, None)
                 if press.is_none()
                     && matches!(
                         e,
@@ -205,8 +278,23 @@ impl TouchScroll {
             }
             // a fling needs the pointer over its list until it stops
             (State::Flinging { .. }, None) if matches!(e, Event::PointerGone) => {}
+            (State::Idle, None) if self.keep_pointer && matches!(e, Event::PointerGone) => {
+                self.keep_pointer = false;
+            }
             _ => out.push(e),
         }
+    }
+}
+
+/// A right-click (press and release) at `pos`.
+fn right_click(out: &mut Vec<Event>, pos: Pos2) {
+    for pressed in [true, false] {
+        out.push(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::default(),
+        });
     }
 }
 
@@ -379,14 +467,89 @@ mod tests {
         let mut t = on();
         frame(&mut t, 0.0, down(100.0, 100.0));
         let held = frame(&mut t, 0.4, vec![]);
-        assert_eq!(presses(&held), 1, "the press goes through");
-        let m = frame(&mut t, 0.5, moved(100.0, 200.0));
-        assert!(m.iter().any(|e| matches!(e, Event::PointerMoved(_))));
+        assert_eq!(presses(&held), 0, "still waiting: a drag or a menu");
+        let m = frame(&mut t, 0.45, moved(100.0, 200.0));
+        let press = m.iter().position(
+            |e| matches!(e, Event::PointerButton { pressed: true, pos, .. } if pos.y == 100.0),
+        );
+        let moved_to = m
+            .iter()
+            .position(|e| matches!(e, Event::PointerMoved(p) if p.y == 200.0));
+        assert!(
+            press.is_some() && press < moved_to,
+            "pressed where it went down, then moved: {m:?}"
+        );
         assert_eq!(scrolled(&m), Vec2::ZERO);
         let u = frame(&mut t, 0.6, up(100.0, 200.0));
         assert!(u
             .iter()
             .any(|e| matches!(e, Event::PointerButton { pressed: false, .. })));
+    }
+
+    fn buttons(events: &[Event]) -> Vec<(PointerButton, bool)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::PointerButton {
+                    button, pressed, ..
+                } => Some((*button, *pressed)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn holding_on_is_a_right_click_and_nothing_more() {
+        let mut t = on();
+        let mut all = frame(&mut t, 0.0, down(100.0, 100.0));
+        all.extend(frame(&mut t, 0.4, vec![]));
+        all.extend(frame(&mut t, 0.55, vec![]));
+        assert_eq!(
+            buttons(&all),
+            vec![
+                (PointerButton::Secondary, true),
+                (PointerButton::Secondary, false)
+            ]
+        );
+        // the finger wobbles and comes up: the menu stays as it opened
+        let rest = [
+            frame(&mut t, 0.6, moved(104.0, 103.0)),
+            frame(&mut t, 0.7, up(104.0, 103.0)),
+        ]
+        .concat();
+        assert!(buttons(&rest).is_empty(), "{rest:?}");
+        assert!(!rest
+            .iter()
+            .any(|e| matches!(e, Event::PointerMoved(_) | Event::PointerGone)));
+    }
+
+    #[test]
+    fn a_short_hold_lifted_is_still_a_click() {
+        let mut t = on();
+        frame(&mut t, 0.0, down(100.0, 100.0));
+        frame(&mut t, 0.4, vec![]);
+        let u = frame(&mut t, 0.45, up(100.0, 100.0));
+        assert_eq!(
+            buttons(&u),
+            vec![
+                (PointerButton::Primary, true),
+                (PointerButton::Primary, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn after_a_tap_the_pointer_stays_until_the_next_finger() {
+        let mut t = on();
+        frame(&mut t, 0.0, down(100.0, 100.0));
+        let u = frame(&mut t, 0.1, up(100.0, 100.0));
+        assert!(!u.iter().any(|e| matches!(e, Event::PointerGone)), "{u:?}");
+        // a swipe later lets it go as before
+        frame(&mut t, 1.0, down(100.0, 400.0));
+        frame(&mut t, 1.02, moved(100.0, 395.0));
+        frame(&mut t, 1.04, moved(100.0, 380.0));
+        let s = frame(&mut t, 1.5, up(100.0, 380.0));
+        assert!(s.iter().any(|e| matches!(e, Event::PointerGone)), "{s:?}");
     }
 
     #[test]

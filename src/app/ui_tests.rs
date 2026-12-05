@@ -27,6 +27,7 @@ mod hub_sidebars;
 mod huddle;
 mod i18n_tests;
 mod inbox;
+mod ipad_touch;
 mod layout_audit;
 mod layout_audit_screens;
 mod layout_tests;

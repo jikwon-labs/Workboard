@@ -23,6 +23,10 @@ objc = "0.2"
 block = "0.1"
 nokhwa = { version = "0.10", features = ["input-avfoundation"] }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+# a real iPad has no root files for native-roots (see wb-net's Cargo.toml)
+livekit = { version = "0.11", features = ["rustls-tls-webpki-roots"] }
+
 [target.'cfg(windows)'.dependencies]
 nokhwa = { version = "0.10", features = ["input-msmf"] }
 

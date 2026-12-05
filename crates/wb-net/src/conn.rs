@@ -83,15 +83,26 @@ fn shared_tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
     Ok(cfg)
 }
 
+/// The roots the system trusts. None on iPad, where rustls-native-certs
+/// finds nothing on a device and the Mac's files in the simulator, so the
+/// simulator would pass where an iPad fails (the bundled roots stand in).
 fn system_roots() -> &'static [CertificateDer<'static>] {
     static ROOTS: OnceLock<Vec<CertificateDer<'static>>> = OnceLock::new();
-    ROOTS.get_or_init(|| rustls_native_certs::load_native_certs().certs)
+    ROOTS.get_or_init(|| {
+        if cfg!(target_os = "ios") {
+            return Vec::new();
+        }
+        rustls_native_certs::load_native_certs().certs
+    })
 }
 
 fn tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
     let mut roots = rustls::RootCertStore::empty();
     // a certificate the system has that this TLS library can't read is skipped
     let _ = roots.add_parsable_certificates(system_roots().iter().cloned());
+    // iPad: the public roots that come with the app (see Cargo.toml)
+    #[cfg(target_os = "ios")]
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     for c in EXTRA_ROOTS.lock().unwrap().iter() {
         roots.add(c.clone()).map_err(|e| e.to_string())?;
     }

@@ -19,3 +19,9 @@ rustls-native-certs = "0.8"
 wb-sync = { path = "../wb-sync" }
 # dates in the task history lines notifications tell (src/notice.rs)
 chrono = "0.4"
+
+# iOS keeps its trusted roots out of reach of rustls-native-certs (it looks
+# for OpenSSL's files, which a real iPad doesn't have; the simulator reads
+# the Mac's, which hid it): the public roots come with the app instead
+[target.'cfg(target_os = "ios")'.dependencies]
+webpki-roots = "1"

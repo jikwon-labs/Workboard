@@ -2,7 +2,9 @@
 // workboard://join?server=...&code=...&email=...). macOS hands them to the
 // app as a "get URL" Apple event, which can come before the window exists;
 // they wait here until the app takes them on its next frame. The bundle
-// declares the scheme (CFBundleURLTypes in scripts/bundle.sh).
+// declares the scheme (CFBundleURLTypes in scripts/bundle.sh). On iPad the
+// scene delegate hands them on (src/os.rs `ios::links_from`; the scheme is
+// in ios/ipad-egui/Info.plist).
 
 use std::sync::Mutex;
 

@@ -1157,11 +1157,28 @@ mod ios {
             _: Sel,
             scene: *mut Object,
             _session: *mut Object,
-            _options: *mut Object,
+            options: *mut Object,
         ) {
             SCENE.store(scene, Ordering::SeqCst);
             DELEGATE.store(this as *mut Object, Ordering::SeqCst);
             put_in_scene();
+            // started by a workboard:// link (an invite)
+            // SAFETY: UISceneConnectionOptions, on the main thread
+            unsafe {
+                if !options.is_null() {
+                    let urls: *mut Object = msg_send![options, URLContexts];
+                    links_from(urls);
+                }
+            }
+        }
+        extern "C" fn open_urls(
+            _this: &mut Object,
+            _: Sel,
+            _scene: *mut Object,
+            urls: *mut Object,
+        ) {
+            // SAFETY: an NSSet of UIOpenURLContext, on the main thread
+            unsafe { links_from(urls) };
         }
         extern "C" fn window(this: &Object, _: Sel) -> *mut Object {
             // SAFETY: declared above
@@ -1183,6 +1200,10 @@ mod ios {
                 window as extern "C" fn(&Object, Sel) -> *mut Object,
             );
             decl.add_method(
+                sel!(scene:openURLContexts:),
+                open_urls as extern "C" fn(&mut Object, Sel, *mut Object, *mut Object),
+            );
+            decl.add_method(
                 sel!(setWindow:),
                 set_window as extern "C" fn(&mut Object, Sel, *mut Object),
             );
@@ -1191,6 +1212,27 @@ mod ios {
             decl.add_protocol(p);
         }
         decl.register();
+    }
+
+    /// workboard:// links iOS opened the app with (an NSSet of
+    /// UIOpenURLContext), handed on as macOS's are (src/links.rs).
+    unsafe fn links_from(urls: *mut Object) {
+        if urls.is_null() {
+            return;
+        }
+        let all: *mut Object = msg_send![urls, allObjects];
+        let n: usize = msg_send![all, count];
+        for i in 0..n {
+            let ctx: *mut Object = msg_send![all, objectAtIndex: i];
+            let url: *mut Object = msg_send![ctx, URL];
+            if url.is_null() {
+                continue;
+            }
+            let text: *mut Object = msg_send![url, absoluteString];
+            if let Some(t) = ns_string(text) {
+                crate::links::arrived(t);
+            }
+        }
     }
 
     pub fn attach_window(cc: &eframe::CreationContext<'_>) {

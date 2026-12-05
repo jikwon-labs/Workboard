@@ -1,0 +1,33 @@
+[
+ {
+  "type": "message",
+  "subtype": "bot_message",
+  "username": "deploybot",
+  "text": "Deployed <https://ci.example/1>",
+  "ts": "1700200000.000100"
+ },
+ {
+  "type": "message",
+  "subtype": "bot_message",
+  "bot_profile": {
+   "name": "Standup Bot"
+  },
+  "text": "Daily standup",
+  "ts": "1700200100.000100"
+ },
+ {
+  "type": "message",
+  "text": "from nowhere",
+  "ts": "1700200200.000100"
+ },
+ {
+  "type": "message",
+  "user": "U9",
+  "user_profile": {
+   "real_name": "",
+   "display_name": "nina"
+  },
+  "text": "hi news",
+  "ts": "1700200300.000100"
+ }
+]

@@ -432,6 +432,21 @@ workboard://join?server=<host[:port]>&code=<XXXX-XXXX-XXXX>&email=<선택>
 - **검증:** `swift test` 376개 통과(`HereTests` 9개, 골든 `here`·`here_left` 양방향). Rust 쪽은 `crates/wb-net/tests/protocol.rs` 에 골든 4개를 더했다. UI 테스트 `HereUITests` 4개는 `build-for-testing` 으로 컴파일만 했다(Xcode 16.4 에서는 실행기가 시작하지 않는다). 대신 iPhone 16 Plus 시뮬레이터에 깔고 가짜 서버로 봤다: 문서·화이트보드·보드·대시보드의 얼굴·포인터·말풍선, 입력 바(서버가 받은 `say` 확인), 따라가기(문서에서 화이트보드가 열림, 테두리와 탭, 나가면 안내). 영어·한국어와 큰 글자 크기(XXXL)로 찍었다.
 - **못 한 것:** 실제 workboard-server 와 맥 앱을 붙여 같은 페이지에서 서로 보는 확인. 두 앱 모두 로그인부터 손으로 해야 해서 이번에는 하지 않았다. 메시지 모양은 Rust serde 골든으로, 서버가 전하는 규칙은 `server/tests/together.rs` 로 확인돼 있다. 문서를 편집하는 동안에는 와 있다는 것만 알리고 포인터·얼굴은 그리지 않는다. 맥의 "/" 단축키는 없다(말풍선 버튼이 대신한다).
 
+## Slack 가져오기와 워크스페이스 만들기 (2026-12-05)
+
+### Slack 가져오기
+
+맥 `src/app/slack.rs` 를 WorkboardKit `SlackImport.swift` 로 그대로 옮겼다. 화면은 `SlackImportView.swift`.
+
+- **자리와 권한:** 설정 > 워크스페이스 > "Slack에서 가져오기". 소유자·관리자에게만 보인다(`SyncClient.mayImportFromSlack`, 맥과 같은 판단). `importSlack` 도 한 번 더 막는다. 맥은 빈 채널의 환영 화면과 가져오기/내보내기 창에도 있지만 iPhone 은 설정에만 둔다.
+- **흐름:** Files 에서 zip 을 고르면(`.fileImporter`) 백그라운드에서 읽고, 맞추기 화면을 띄운다. 채널·메시지 수와 이미 멤버인 사람 수가 위에 나온다. 그 아래에 Slack 사람마다 한 줄이 있고, 누르면 "새 멤버 / 내 이름으로 가져오기 / 멤버들" 목록이 나온다(맥의 콤보 상자). 두 사람 이상이 한 멤버로 가면 맥과 같은 경고를 띄운다. "가져오기"를 누르면 결과("메시지 N개를 채널 M개로 가져왔습니다.")와, 아무도 멤버가 아니어서 나만 들어간 비공개 채널 목록을 보인다.
+- **규칙(맥과 같다):** 이메일, 그다음 이름으로 멤버를 찾는다. 다시 가져와도 메시지가 겹치지 않는다(`slack_ts`). 파일은 Slack 링크로 들어오고, 스레드 답글은 스레드에 들어간다. 시각은 Slack 의 것을 쓰고, 멘션·답글은 받은함에 새로 뜨지 않는다. 사람마다 고른 것은 `extra.slack_map` 에 부분별 stamp 로 남아 팀원에게도 간다. "내 이름으로 가져오기"는 `extra.slack_under_me` 등 개인 목록에 남고 올라가지 않는다. 새 id 는 `IdMaker`(ms*1024+tag)로 한 번에 만들고 `lastId` 를 한 번 저장한다.
+- **맥과 다른 점 하나:** 맥은 합친 뒤에 "물려받은" 매핑(내가 정하지 않고 받아 온 것)을 표시하는데, iPhone 은 가져올 때 표시한다(`noteCarried`). stamp 가 없는 매핑은 물려받은 것으로 친다. 내가 정한 것은 모두 stamp 를 찍기 때문이다. 물려받은 매핑은 `Sync.carryMapEntry` 로 stamp 없이 값만 맞춘다(`SyncClient.editCarrying`).
+- **zip 읽기** (`Zip.swift`, 외부 의존 없음): 끝의 중앙 디렉터리를 읽고, ZIP64(locator·record·extra 0x0001)도 맥이 읽는 만큼 읽는다. stored 와 deflate 만 받는다. deflate 는 Apple Compression `COMPRESSION_ZLIB`(raw deflate)로 1MB씩 읽어 64KB씩 푼다. 항목 하나는 최대 1GB이고, 내보내기 전체를 메모리에 올리지 않는다. CRC 를 확인한다. `..`, 절대 경로, 드라이브 문자, NUL 이 든 이름은 건너뛴다. Finder 로 압축해 생긴 `__MACOSX` 도 건너뛴다.
+- **맥과 같은 결과인지:** 골든 `src/app/tests/slack_golden/` 을 Rust 와 Swift 가 함께 쓴다. 내보내기 폴더(`export/`), 가져오기 전 워크스페이스(`workspace.json`), 맞추기 두 가지(`scenarios.json`), 결과(`expected.json`)가 들어 있다. Rust `slack_import_matches_the_golden` 이 `expected.json` 을 만들고 비교한다(`WB_GOLDEN_WRITE=1` 이면 다시 쓴다). Swift `SlackGoldenTests` 는 같은 폴더를 zip 으로 묶어 같은 결과가 나오는지 본다. 사용자 목록, 제안된 매칭, 멤버 선택지 이름, 가져온 채널·메시지·멤버·새 id, 다시 가져온 결과까지 비교한다. zip 은 `zip`, Finder 식(`ditto`), ZIP64(`zip -fz`), stored(`zip -0`) 네 가지로 묶는다. 맥의 버릇도 그대로 옮겼다: 예전 방식 중복은 작성자로만 찾는다. 그래서 "as matched" 를 다시 가져오면 메시지 1개가 더 들어온다. 첨부 앞의 "이름: " 줄과, 닫히지 않은 `<` 가 다음 `>` 까지 먹는 것도 같다.
+- **UI 테스트용 실행 인자:** `-wbSlackZip PATH` 를 주면 Files 대신 그 zip 을 읽는다(파일 고르기는 다른 앱이라 UI 테스트가 닿지 않는다).
+- **검증:** `swift test` 383개(그중 `SlackImportTests` 12개, `SlackClientTests` 2개(가짜 서버로 소유자가 가져오기, 멤버는 못 함), `SlackGoldenTests` 2개). Rust `slack_import_matches_the_golden` 통과. UI 테스트 `SlackImportUITests.testAnOwnerImportsASlackExportFromSettings` 는 썼고 `build-for-testing` 으로 컴파일했지만, Xcode 16.4 에서는 실행기가 시작하지 않아 돌리지 못했다. 대신 iPhone 16e 시뮬레이터(iOS 18.6)에서 가짜 서버(19601·19602)로 영어·한국어 화면을 찍었다. 소유자가 가져온 메시지·스레드·파일 링크가 서버에 닿는 것, 내가 정한 매핑만 stamp 가 찍히는 것, 개인 목록이 올라가지 않는 것을 확인했다.
+
 ## 설계와 달라진 점
 
 1. **merge 도 Swift 로 옮겼다(1단계 설계 6번 변경).** 프로토콜에 "push 가 반영됐다"는 확인이 없어서, 다시 얹을 변경을 언제 지울지 알 수 없었다. 이제 iOS 는 맥 앱처럼 `merge(내 것, [정본])` 을 한다. Rust 정적 라이브러리 방식은 크로스 컴파일과 FFI 부담에 비해 이득이 적어 쓰지 않았다.
@@ -507,7 +522,7 @@ workboard://join?server=<host[:port]>&code=<XXXX-XXXX-XXXX>&email=<선택>
 - **실제 workboard-server 로 손 검증:** 계정까지 들어간 서버가 Mac mini 에 설치돼 있지만(2026-11-16, `ee1e990`) iPhone 으로 붙여 보지는 않았다. 위 "실제 서버와 아직 다른 점" 참고.
 - **실제 LiveKit 음성·영상, 원격 푸시:** 실기기가 필요하다. 푸시는 번들 ID·Push capability·entitlements·.p8 키·서버 설정까지 끝났고 실기기에서 배너를 확인하는 일만 남았다(위 "알림").
 - **iOS 17·18 런타임 실행 확인:** 이 맥에 런타임이 없다. 배포 대상은 17.0.
-- **맥에만 남은 것:** Slack 가져오기(데스크톱에서 내보낸 zip 을 읽는 일), 화면 공유 보내기. 2026-11-17 에 작업 필드·보기·스페이스 관리·앱 화면·자동화·그룹 대화·문서 하위 페이지가 들어갔다(위 두 절). 함께 보기(얼굴·포인터·말풍선·따라가기)는 2026-12-05 에 들어갔다(위 "함께 보기").
+- **맥에만 남은 것:** 화면 공유 보내기. Slack 가져오기는 2026-12-05 에 들어갔다(위 "Slack 가져오기와 워크스페이스 만들기"). 2026-11-17 에 작업 필드·보기·스페이스 관리·앱 화면·자동화·그룹 대화·문서 하위 페이지가 들어갔다(위 두 절). 함께 보기(얼굴·포인터·말풍선·따라가기)는 2026-12-05 에 들어갔다(위 "함께 보기").
 - **iPad:** 깨지지 않는 정도.
 - **한 서버의 여러 워크스페이스(2026-11-18):** 서버 하나가 워크스페이스를 여러 개 두게 됐다(`docs/server-design.md` "한 서버에 여러 워크스페이스"). iPhone 은 `/w/<id>` 주소로 로그인하고 초대 링크로 들어오는 것까지 된다(`ServerAddress`, `InviteLink`, `CallAPI.room`). 여러 워크스페이스를 보관하고 오가는 것은 2026-11-19 에 들어갔다(위 "워크스페이스 전환"). 로그인 때 `POST /auth/workspaces` 로 목록을 받아 고르게 하는 일이 남았다. 열려 있지 않은 워크스페이스의 push 는 2026-11-19 에 들어갔다.
 

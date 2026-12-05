@@ -1,0 +1,67 @@
+[
+ {
+  "id": "C1",
+  "name": "general",
+  "members": [
+   "U1",
+   "U2",
+   "U3",
+   "U7",
+   "U10",
+   5
+  ],
+  "topic": {
+   "value": "Everything"
+  },
+  "purpose": {
+   "value": "Not this"
+  }
+ },
+ {
+  "id": "C2",
+  "name": "random",
+  "members": [
+   "U1"
+  ],
+  "topic": {
+   "value": ""
+  },
+  "purpose": {
+   "value": "Off topic"
+  }
+ },
+ {
+  "id": "C3",
+  "name": "Team News",
+  "members": []
+ },
+ {
+  "id": "C4",
+  "name": "../evil",
+  "members": [
+   "U1"
+  ]
+ },
+ {
+  "id": "C5",
+  "name": "a/b",
+  "members": [
+   "U1"
+  ]
+ },
+ {
+  "id": "C6",
+  "name": "",
+  "members": [
+   "U1"
+  ]
+ },
+ {
+  "id": "C7",
+  "name": "empty",
+  "members": [
+   "U1",
+   "U13"
+  ]
+ }
+]

@@ -58,6 +58,16 @@
       }
     },
     "%@ / %@": {},
+    "%@ all go to %@: their messages will look like one person's.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 모두 %@(으)로 들어갑니다: 메시지가 한 사람이 쓴 것처럼 보입니다."
+          }
+        }
+      }
+    },
     "%@ and %@ are typing...": {
       "localizations": {
         "ko": {
@@ -330,6 +340,16 @@
         }
       }
     },
+    "%lld channels and %lld messages in this export.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 내보내기 파일에 채널 %lld개, 메시지 %lld개가 있습니다."
+          }
+        }
+      }
+    },
     "%lld due today, %lld overdue": {
       "extractionState": "manual",
       "localizations": {
@@ -438,6 +458,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld명"
+          }
+        }
+      }
+    },
+    "%lld people are already members here (matched by email or name).": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld명은 이미 여기 멤버입니다(이메일이나 이름으로 찾음)."
           }
         }
       }
@@ -784,6 +814,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "예산, 고객, 스프린트처럼 작업에 나만의 열을 추가하세요. 모든 작업과 표 보기에 표시됩니다."
+          }
+        }
+      }
+    },
+    "Admin": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "관리자"
           }
         }
       }
@@ -2130,6 +2170,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "참여하지 못했습니다"
+          }
+        }
+      }
+    },
+    "Couldn't read the Slack export: %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slack 내보내기 파일을 읽지 못했습니다: %@"
           }
         }
       }
@@ -3552,6 +3602,46 @@
         }
       }
     },
+    "Import": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "가져오기"
+          }
+        }
+      }
+    },
+    "Import from Slack": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slack에서 가져오기"
+          }
+        }
+      }
+    },
+    "Import under my name": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 이름으로 가져오기"
+          }
+        }
+      }
+    },
+    "Imported %lld messages into %lld channels.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메시지 %lld개를 채널 %lld개로 가져왔습니다."
+          }
+        }
+      }
+    },
     "In 1 hour": {
       "localizations": {
         "ko": {
@@ -4231,6 +4321,16 @@
         }
       }
     },
+    "Member": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "멤버"
+          }
+        }
+      }
+    },
     "Members": {
       "localizations": {
         "ko": {
@@ -4277,6 +4377,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "다른 사람의 메시지는 앱이 열려 있거나 방금 닫혔을 때 나타납니다. 푸시 알림은 팀 서버의 Apple 푸시 키와 푸시가 켜진 앱 빌드가 있어야 하며, 둘 다 갖춰지기 전에는 앱을 닫은 지 오래되면 아무것도 오지 않습니다."
+          }
+        }
+      }
+    },
+    "Messages keep their dates and thread replies stay in their threads. Files come in as links to Slack. Old mentions and replies don't show up as new in anyone's Inbox.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "메시지는 원래 날짜를 그대로 갖고, 스레드 답글은 스레드 안에 들어갑니다. 파일은 Slack 링크로 들어옵니다. 예전 멘션과 답글은 누구의 받은 편지함에도 새 항목으로 뜨지 않습니다."
           }
         }
       }
@@ -4588,6 +4698,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "새 메시지"
+          }
+        }
+      }
+    },
+    "New member": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 멤버"
           }
         }
       }
@@ -4950,6 +5070,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 대화에 아직 링크가 없습니다"
+          }
+        }
+      }
+    },
+    "No one in these private channels is a member here, so only you are in them for now: %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 비공개 채널의 사람 중 여기 멤버가 없어서, 지금은 나만 들어가 있습니다: %@"
           }
         }
       }
@@ -5573,6 +5703,16 @@
         }
       }
     },
+    "Only the owner or an admin of this workspace can import from Slack.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 워크스페이스의 소유자나 관리자만 Slack에서 가져올 수 있습니다."
+          }
+        }
+      }
+    },
     "Only the people here see this conversation.": {
       "localizations": {
         "ko": {
@@ -5745,6 +5885,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "기한이 지난 작업"
+          }
+        }
+      }
+    },
+    "Owner": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "소유자"
           }
         }
       }
@@ -6276,6 +6426,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "여기까지 읽음"
+          }
+        }
+      }
+    },
+    "Reading the Slack export...": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slack 내보내기 파일을 읽는 중..."
           }
         }
       }
@@ -8012,6 +8172,16 @@
         }
       }
     },
+    "That file couldn't be opened as a .zip.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그 파일을 .zip 으로 열 수 없습니다."
+          }
+        }
+      }
+    },
     "That isn't a Workboard sign-in code. On your computer, open Work together > Sign in on your phone.": {
       "localizations": {
         "ko": {
@@ -8322,6 +8492,16 @@
         }
       }
     },
+    "This isn't a Slack export: channels.json is missing.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slack 내보내기 파일이 아닙니다: channels.json 이 없습니다."
+          }
+        }
+      }
+    },
     "This meeting is gone": {
       "localizations": {
         "ko": {
@@ -8368,6 +8548,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 로그인 코드는 %1$@용입니다. 지금 로그인된 %2$@ 은(는) 이 iPhone 에 남아 있어서 설정 > 워크스페이스에서 다시 돌아갈 수 있습니다."
+          }
+        }
+      }
+    },
+    "This Slack export has no channels.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Slack 내보내기 파일에는 채널이 없습니다."
           }
         }
       }
@@ -9275,6 +9465,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "누구의"
+          }
+        }
+      }
+    },
+    "Whose messages go where:": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "누구의 메시지를 누구 것으로 가져올지:"
           }
         }
       }

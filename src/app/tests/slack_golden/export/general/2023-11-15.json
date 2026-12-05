@@ -1,0 +1,21 @@
+[
+ {
+  "type": "message",
+  "user": "U13",
+  "text": "early bird",
+  "ts": "1700000050.000000"
+ },
+ {
+  "type": "message",
+  "user": "U1",
+  "text": "next day",
+  "ts": "1700086400.000100"
+ },
+ {
+  "type": "message",
+  "user": "U3",
+  "text": "a reply to the plan",
+  "ts": "1700086500.000100",
+  "thread_ts": "1700000000.000200"
+ }
+]

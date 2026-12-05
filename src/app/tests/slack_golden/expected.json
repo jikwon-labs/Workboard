@@ -1,0 +1,1772 @@
+{
+  "channels_read": [
+    {
+      "members": [
+        "U1",
+        "U2",
+        "U3",
+        "U7",
+        "U10"
+      ],
+      "messages": [
+        {
+          "files": [],
+          "name": "",
+          "text": "Plan for <#C2|random> &amp; <https://example.com|the site>, cc <@U2>",
+          "thread": null,
+          "ts": "1700000000.000200",
+          "user": "U1"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "early bird",
+          "thread": null,
+          "ts": "1700000050.000000",
+          "user": "U13"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "on it",
+          "thread": "1700000000.000200",
+          "ts": "1700000100.000300",
+          "user": "U2"
+        },
+        {
+          "files": [
+            [
+              "spec.pdf",
+              "https://slack.example/spec"
+            ]
+          ],
+          "name": "",
+          "text": "",
+          "thread": null,
+          "ts": "1700000200.000400",
+          "user": "U2"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "<!here> standup in 5 &lt;3",
+          "thread": null,
+          "ts": "1700000300.000100",
+          "user": "U3"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "notes <mailto:jo@example.com|jo@example.com> or <mailto:x@y.z|me>, &amp;lt; stays",
+          "thread": null,
+          "ts": "1700000310.000100",
+          "user": "U3"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "boss says <!subteam^S1|@leads> go <!channel>",
+          "thread": null,
+          "ts": "1700000320.000100",
+          "user": "U6"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "ok",
+          "thread": null,
+          "ts": "1700000400.000100",
+          "user": "U1"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "ok",
+          "thread": null,
+          "ts": "1700000400.000200",
+          "user": "U1"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "a <b and <@U1> <@U99> <#C1> 안녕 👋",
+          "thread": null,
+          "ts": "1700000500.000100",
+          "user": "U1"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "me too",
+          "thread": "1700000000.000200",
+          "ts": "1700000600.000100",
+          "user": "U8"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "pat here",
+          "thread": null,
+          "ts": "1700000700.000100",
+          "user": "U10"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "joanne <https://a.example|https://a.example>",
+          "thread": null,
+          "ts": "1700000800.000100",
+          "user": "U11"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "legacy hi",
+          "thread": null,
+          "ts": "1700000900.000100",
+          "user": "U5"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "lost reply",
+          "thread": "1600000000.000000",
+          "ts": "1700001000.000100",
+          "user": "U1"
+        },
+        {
+          "files": [
+            [
+              "Screenshot",
+              "https://files.slack/x.png"
+            ],
+            [
+              "file",
+              ""
+            ]
+          ],
+          "name": "",
+          "text": "see",
+          "thread": null,
+          "ts": "1700001400.000100",
+          "user": "U2"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "next day",
+          "thread": null,
+          "ts": "1700086400.000100",
+          "user": "U1"
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "a reply to the plan",
+          "thread": "1700000000.000200",
+          "ts": "1700086500.000100",
+          "user": "U3"
+        }
+      ],
+      "name": "general",
+      "private": false,
+      "topic": "Everything"
+    },
+    {
+      "members": [
+        "U1"
+      ],
+      "messages": [
+        {
+          "files": [],
+          "name": "",
+          "text": "hello random",
+          "thread": null,
+          "ts": "1700086400.000000",
+          "user": "U1"
+        }
+      ],
+      "name": "random",
+      "private": false,
+      "topic": "Off topic"
+    },
+    {
+      "members": [],
+      "messages": [
+        {
+          "files": [],
+          "name": "deploybot",
+          "text": "Deployed <https://ci.example/1>",
+          "thread": null,
+          "ts": "1700200000.000100",
+          "user": ""
+        },
+        {
+          "files": [],
+          "name": "Standup Bot",
+          "text": "Daily standup",
+          "thread": null,
+          "ts": "1700200100.000100",
+          "user": ""
+        },
+        {
+          "files": [],
+          "name": "",
+          "text": "from nowhere",
+          "thread": null,
+          "ts": "1700200200.000100",
+          "user": ""
+        },
+        {
+          "files": [],
+          "name": "nina",
+          "text": "hi news",
+          "thread": null,
+          "ts": "1700200300.000100",
+          "user": "U9"
+        }
+      ],
+      "name": "Team News",
+      "private": false,
+      "topic": ""
+    },
+    {
+      "members": [
+        "U1",
+        "U13"
+      ],
+      "messages": [],
+      "name": "empty",
+      "private": false,
+      "topic": ""
+    },
+    {
+      "members": [
+        "U4",
+        "U12"
+      ],
+      "messages": [
+        {
+          "files": [],
+          "name": "",
+          "text": "mockups are up",
+          "thread": null,
+          "ts": "1700100000.000100",
+          "user": "U4"
+        }
+      ],
+      "name": "design",
+      "private": true,
+      "topic": "Mockups"
+    },
+    {
+      "members": [
+        "U9"
+      ],
+      "messages": [
+        {
+          "files": [],
+          "name": "Nina Nine",
+          "text": "psst",
+          "thread": null,
+          "ts": "1700110000.000100",
+          "user": "U9"
+        },
+        {
+          "files": [],
+          "name": "Nina Nine",
+          "text": "reply",
+          "thread": "1700110000.000100",
+          "ts": "1700110100.000100",
+          "user": "U9"
+        }
+      ],
+      "name": "secret",
+      "private": true,
+      "topic": ""
+    }
+  ],
+  "member_choices": [
+    [
+      1,
+      "Me Owner (owner@example.com)"
+    ],
+    [
+      10,
+      "Mia Park (mia@example.com)"
+    ],
+    [
+      11,
+      "Jo Lee"
+    ],
+    [
+      12,
+      "Sam Kim (Admin)"
+    ],
+    [
+      13,
+      "Sam Kim (Member)"
+    ],
+    [
+      14,
+      "Olive"
+    ],
+    [
+      15,
+      "Quinn Q (QUINN@example.com)"
+    ],
+    [
+      16,
+      "Twin #0016"
+    ],
+    [
+      17,
+      "Twin #0017"
+    ],
+    [
+      18,
+      "Pat"
+    ],
+    [
+      19,
+      "Pat Two"
+    ]
+  ],
+  "scenarios": [
+    {
+      "again": {
+        "alone": [],
+        "channels": 1,
+        "messages": 1,
+        "plan": {
+          "assign": {
+            "U1": "member:10",
+            "U10": "member:18",
+            "U11": "member:11",
+            "U13": "member:102",
+            "U2": "member:104",
+            "U3": "member:107",
+            "U4": "member:131",
+            "U5": "member:14",
+            "U6": "me",
+            "U7": "member:15",
+            "U8": "member:113",
+            "U9": "new"
+          },
+          "messages": 26,
+          "people": [
+            "U1",
+            "U13",
+            "U2",
+            "U3",
+            "U6",
+            "U8",
+            "U10",
+            "U11",
+            "U5",
+            "U9",
+            "U4",
+            "U7"
+          ],
+          "proposed": {
+            "U1": "member:10",
+            "U10": "member:18",
+            "U11": "member:11",
+            "U13": "member:102",
+            "U2": "member:104",
+            "U3": "member:107",
+            "U4": "member:131",
+            "U5": "member:14",
+            "U6": "me",
+            "U7": "member:15",
+            "U8": "member:113",
+            "U9": "new"
+          },
+          "shared": [],
+          "unmatched": [
+            "U6",
+            "U9"
+          ]
+        }
+      },
+      "name": "as matched",
+      "plan": {
+        "assign": {
+          "U1": "member:10",
+          "U10": "member:18",
+          "U11": "member:11",
+          "U13": "new",
+          "U2": "new",
+          "U3": "new",
+          "U4": "new",
+          "U5": "member:14",
+          "U6": "me",
+          "U7": "member:15",
+          "U8": "new",
+          "U9": "new"
+        },
+        "messages": 26,
+        "people": [
+          "U1",
+          "U13",
+          "U2",
+          "U3",
+          "U6",
+          "U8",
+          "U10",
+          "U11",
+          "U5",
+          "U9",
+          "U4",
+          "U7"
+        ],
+        "proposed": {
+          "U1": "member:10",
+          "U10": "member:18",
+          "U11": "member:11",
+          "U13": "new",
+          "U2": "new",
+          "U3": "new",
+          "U4": "new",
+          "U5": "member:14",
+          "U6": "me",
+          "U7": "member:15",
+          "U8": "new",
+          "U9": "new"
+        },
+        "shared": [],
+        "unmatched": [
+          "U13",
+          "U2",
+          "U3",
+          "U6",
+          "U8",
+          "U9",
+          "U4"
+        ]
+      },
+      "result": {
+        "alone": [
+          "secret"
+        ],
+        "channels": 6,
+        "messages": 25
+      },
+      "workspace": {
+        "channels": [
+          {
+            "creator": 0,
+            "id": 4,
+            "kind": "Channel",
+            "members": [
+              1,
+              10,
+              11
+            ],
+            "messages": [
+              {
+                "author": 10,
+                "id": 101,
+                "imported": "slack:general:1700000000.000200",
+                "replies": [
+                  {
+                    "author": 104,
+                    "id": 105,
+                    "imported": "slack:general:1700000100.000300",
+                    "replies": [],
+                    "text": "on it",
+                    "ts": 1700000100
+                  },
+                  {
+                    "author": 113,
+                    "id": 114,
+                    "imported": "slack:general:1700000600.000100",
+                    "replies": [],
+                    "text": "me too",
+                    "ts": 1700000600
+                  },
+                  {
+                    "author": 107,
+                    "id": 121,
+                    "imported": "slack:general:1700086500.000100",
+                    "replies": [],
+                    "text": "a reply to the plan",
+                    "ts": 1700086500
+                  }
+                ],
+                "text": "Plan for #random & the site (https://example.com), cc @Casper Ghost",
+                "ts": 1700000000
+              },
+              {
+                "author": 102,
+                "id": 103,
+                "imported": "slack:general:1700000050.000000",
+                "replies": [],
+                "text": "early bird",
+                "ts": 1700000050
+              },
+              {
+                "author": 104,
+                "id": 106,
+                "imported": "slack:general:1700000200.000400",
+                "replies": [],
+                "text": "[spec.pdf] https://slack.example/spec",
+                "ts": 1700000200
+              },
+              {
+                "author": 11,
+                "id": 50,
+                "imported": null,
+                "replies": [],
+                "text": "@here standup in 5 <3",
+                "ts": 1700000300
+              },
+              {
+                "author": 107,
+                "id": 108,
+                "imported": "slack:general:1700000310.000100",
+                "replies": [],
+                "text": "notes jo@example.com or me (x@y.z), &lt; stays",
+                "ts": 1700000310
+              },
+              {
+                "author": 1,
+                "id": 109,
+                "imported": "slack:general:1700000320.000100",
+                "replies": [],
+                "text": "Big Boss: boss says @@leads go @channel",
+                "ts": 1700000320
+              },
+              {
+                "author": 10,
+                "id": 110,
+                "imported": "slack:general:1700000400.000100",
+                "replies": [],
+                "text": "ok",
+                "ts": 1700000400
+              },
+              {
+                "author": 10,
+                "id": 111,
+                "imported": "slack:general:1700000400.000200",
+                "replies": [],
+                "text": "ok",
+                "ts": 1700000400
+              },
+              {
+                "author": 10,
+                "id": 112,
+                "imported": "slack:general:1700000500.000100",
+                "replies": [],
+                "text": "a b and <@U1 @U99 #C1 안녕 👋",
+                "ts": 1700000500
+              },
+              {
+                "author": 18,
+                "id": 115,
+                "imported": "slack:general:1700000700.000100",
+                "replies": [],
+                "text": "pat here",
+                "ts": 1700000700
+              },
+              {
+                "author": 11,
+                "id": 116,
+                "imported": "slack:general:1700000800.000100",
+                "replies": [],
+                "text": "joanne https://a.example",
+                "ts": 1700000800
+              },
+              {
+                "author": 14,
+                "id": 117,
+                "imported": "slack:general:1700000900.000100",
+                "replies": [],
+                "text": "legacy hi",
+                "ts": 1700000900
+              },
+              {
+                "author": 10,
+                "id": 118,
+                "imported": "slack:general:1700001000.000100",
+                "replies": [],
+                "text": "lost reply",
+                "ts": 1700001000
+              },
+              {
+                "author": 104,
+                "id": 119,
+                "imported": "slack:general:1700001400.000100",
+                "replies": [],
+                "text": "see\n[Screenshot] https://files.slack/x.png\n[file]",
+                "ts": 1700001400
+              },
+              {
+                "author": 10,
+                "id": 120,
+                "imported": "slack:general:1700086400.000100",
+                "replies": [],
+                "text": "next day",
+                "ts": 1700086400
+              }
+            ],
+            "name": "general",
+            "private": false,
+            "read": true,
+            "topic": "Ours"
+          },
+          {
+            "creator": 1,
+            "id": 5,
+            "kind": "Channel",
+            "members": [
+              1
+            ],
+            "messages": [],
+            "name": "random",
+            "private": true,
+            "read": true,
+            "topic": ""
+          },
+          {
+            "creator": 1,
+            "id": 122,
+            "kind": "Channel",
+            "members": [
+              10,
+              1
+            ],
+            "messages": [
+              {
+                "author": 10,
+                "id": 123,
+                "imported": "slack:random:1700086400.000000",
+                "replies": [],
+                "text": "hello random",
+                "ts": 1700086400
+              }
+            ],
+            "name": "random-public",
+            "private": false,
+            "read": true,
+            "topic": "Off topic"
+          },
+          {
+            "creator": 1,
+            "id": 124,
+            "kind": "Channel",
+            "members": [
+              1,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              102,
+              104,
+              107,
+              113
+            ],
+            "messages": [
+              {
+                "author": 1,
+                "id": 125,
+                "imported": "slack:Team News:1700200000.000100",
+                "replies": [],
+                "text": "deploybot: Deployed https://ci.example/1",
+                "ts": 1700200000
+              },
+              {
+                "author": 1,
+                "id": 126,
+                "imported": "slack:Team News:1700200100.000100",
+                "replies": [],
+                "text": "Standup Bot: Daily standup",
+                "ts": 1700200100
+              },
+              {
+                "author": 1,
+                "id": 127,
+                "imported": "slack:Team News:1700200200.000100",
+                "replies": [],
+                "text": "Slack: from nowhere",
+                "ts": 1700200200
+              },
+              {
+                "author": 1,
+                "id": 128,
+                "imported": "slack:Team News:1700200300.000100",
+                "replies": [],
+                "text": "nina: hi news",
+                "ts": 1700200300
+              }
+            ],
+            "name": "team-news",
+            "private": false,
+            "read": true,
+            "topic": ""
+          },
+          {
+            "creator": 1,
+            "id": 129,
+            "kind": "Channel",
+            "members": [
+              10,
+              102,
+              1
+            ],
+            "messages": [],
+            "name": "empty",
+            "private": false,
+            "read": true,
+            "topic": ""
+          },
+          {
+            "creator": 1,
+            "id": 130,
+            "kind": "Channel",
+            "members": [
+              1,
+              131
+            ],
+            "messages": [
+              {
+                "author": 131,
+                "id": 132,
+                "imported": "slack:design:1700100000.000100",
+                "replies": [],
+                "text": "mockups are up",
+                "ts": 1700100000
+              }
+            ],
+            "name": "design",
+            "private": true,
+            "read": true,
+            "topic": "Mockups"
+          },
+          {
+            "creator": 1,
+            "id": 133,
+            "kind": "Channel",
+            "members": [
+              1
+            ],
+            "messages": [
+              {
+                "author": 1,
+                "id": 134,
+                "imported": "slack:secret:1700110000.000100",
+                "replies": [
+                  {
+                    "author": 1,
+                    "id": 135,
+                    "imported": "slack:secret:1700110100.000100",
+                    "replies": [],
+                    "text": "Nina Nine: reply",
+                    "ts": 1700110100
+                  }
+                ],
+                "text": "Nina Nine: psst",
+                "ts": 1700110000
+              }
+            ],
+            "name": "secret",
+            "private": true,
+            "read": true,
+            "topic": ""
+          }
+        ],
+        "members": [
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "owner@example.com",
+            "id": 1,
+            "invited": false,
+            "name": "Me Owner",
+            "role": "Owner"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "Mia",
+            "email": "mia@example.com",
+            "id": 10,
+            "invited": false,
+            "name": "Mia Park",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 11,
+            "invited": false,
+            "name": "Jo Lee",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 12,
+            "invited": false,
+            "name": "Sam Kim",
+            "role": "Admin"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 13,
+            "invited": false,
+            "name": "Sam Kim",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 14,
+            "invited": false,
+            "name": "Olive",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "QUINN@example.com ",
+            "id": 15,
+            "invited": false,
+            "name": "Quinn Q",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 16,
+            "invited": false,
+            "name": "Twin",
+            "role": ""
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 17,
+            "invited": false,
+            "name": "Twin",
+            "role": ""
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 18,
+            "invited": false,
+            "name": "Pat",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 19,
+            "invited": false,
+            "name": "Pat Two",
+            "role": "Member"
+          },
+          {
+            "color": [
+              170,
+              141,
+              128
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 102,
+            "invited": false,
+            "name": "Dee",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "casper@example.com",
+            "id": 104,
+            "invited": false,
+            "name": "Casper Ghost",
+            "role": "Member"
+          },
+          {
+            "color": [
+              15,
+              157,
+              159
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 107,
+            "invited": false,
+            "name": "Jo Lee",
+            "role": "Member"
+          },
+          {
+            "color": [
+              238,
+              94,
+              153
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 113,
+            "invited": false,
+            "name": "Mia Park",
+            "role": "Member"
+          },
+          {
+            "color": [
+              68,
+              102,
+              255
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 131,
+            "invited": false,
+            "name": "Sam Kim",
+            "role": "Member"
+          }
+        ],
+        "slack_carried": [
+          "U5",
+          "U1",
+          "U13",
+          "U2",
+          "U3",
+          "U8",
+          "U4",
+          "U7"
+        ],
+        "slack_map": {
+          "U1": 10,
+          "U11": 11,
+          "U13": 102,
+          "U2": 104,
+          "U3": 107,
+          "U4": 131,
+          "U5": 14,
+          "U7": 15,
+          "U8": 113
+        },
+        "slack_not_under_me": [],
+        "slack_under_me": [
+          "U6"
+        ]
+      }
+    },
+    {
+      "again": {
+        "alone": [],
+        "channels": 0,
+        "messages": 0,
+        "plan": {
+          "assign": {
+            "U1": "member:10",
+            "U10": "member:19",
+            "U11": "me",
+            "U13": "member:102",
+            "U2": "me",
+            "U3": "member:11",
+            "U4": "member:10",
+            "U5": "member:14",
+            "U6": "member:13",
+            "U7": "member:15",
+            "U8": "member:111",
+            "U9": "new"
+          },
+          "messages": 26,
+          "people": [
+            "U1",
+            "U13",
+            "U2",
+            "U3",
+            "U6",
+            "U8",
+            "U10",
+            "U11",
+            "U5",
+            "U9",
+            "U4",
+            "U7"
+          ],
+          "proposed": {
+            "U1": "member:10",
+            "U10": "member:19",
+            "U11": "me",
+            "U13": "member:102",
+            "U2": "me",
+            "U3": "member:11",
+            "U4": "member:10",
+            "U5": "member:14",
+            "U6": "member:13",
+            "U7": "member:15",
+            "U8": "member:111",
+            "U9": "new"
+          },
+          "shared": [
+            [
+              10,
+              [
+                "U1",
+                "U4"
+              ]
+            ]
+          ],
+          "unmatched": [
+            "U2",
+            "U11",
+            "U9"
+          ]
+        }
+      },
+      "name": "changed",
+      "plan": {
+        "assign": {
+          "U1": "member:10",
+          "U10": "member:19",
+          "U11": "me",
+          "U13": "new",
+          "U2": "me",
+          "U3": "member:11",
+          "U4": "member:10",
+          "U5": "member:14",
+          "U6": "member:13",
+          "U7": "member:15",
+          "U8": "new",
+          "U9": "new"
+        },
+        "messages": 26,
+        "people": [
+          "U1",
+          "U13",
+          "U2",
+          "U3",
+          "U6",
+          "U8",
+          "U10",
+          "U11",
+          "U5",
+          "U9",
+          "U4",
+          "U7"
+        ],
+        "proposed": {
+          "U1": "member:10",
+          "U10": "member:18",
+          "U11": "member:11",
+          "U13": "new",
+          "U2": "new",
+          "U3": "new",
+          "U4": "new",
+          "U5": "member:14",
+          "U6": "me",
+          "U7": "member:15",
+          "U8": "new",
+          "U9": "new"
+        },
+        "shared": [
+          [
+            10,
+            [
+              "U1",
+              "U4"
+            ]
+          ]
+        ],
+        "unmatched": [
+          "U13",
+          "U2",
+          "U8",
+          "U11",
+          "U9"
+        ]
+      },
+      "result": {
+        "alone": [
+          "secret"
+        ],
+        "channels": 6,
+        "messages": 25
+      },
+      "workspace": {
+        "channels": [
+          {
+            "creator": 0,
+            "id": 4,
+            "kind": "Channel",
+            "members": [
+              1,
+              10,
+              11
+            ],
+            "messages": [
+              {
+                "author": 10,
+                "id": 101,
+                "imported": "slack:general:1700000000.000200",
+                "replies": [
+                  {
+                    "author": 1,
+                    "id": 104,
+                    "imported": "slack:general:1700000100.000300",
+                    "replies": [],
+                    "text": "Casper Ghost: on it",
+                    "ts": 1700000100
+                  },
+                  {
+                    "author": 111,
+                    "id": 112,
+                    "imported": "slack:general:1700000600.000100",
+                    "replies": [],
+                    "text": "me too",
+                    "ts": 1700000600
+                  },
+                  {
+                    "author": 11,
+                    "id": 119,
+                    "imported": "slack:general:1700086500.000100",
+                    "replies": [],
+                    "text": "a reply to the plan",
+                    "ts": 1700086500
+                  }
+                ],
+                "text": "Plan for #random & the site (https://example.com), cc @Casper Ghost",
+                "ts": 1700000000
+              },
+              {
+                "author": 102,
+                "id": 103,
+                "imported": "slack:general:1700000050.000000",
+                "replies": [],
+                "text": "early bird",
+                "ts": 1700000050
+              },
+              {
+                "author": 1,
+                "id": 105,
+                "imported": "slack:general:1700000200.000400",
+                "replies": [],
+                "text": "Casper Ghost: \n[spec.pdf] https://slack.example/spec",
+                "ts": 1700000200
+              },
+              {
+                "author": 11,
+                "id": 50,
+                "imported": null,
+                "replies": [],
+                "text": "@here standup in 5 <3",
+                "ts": 1700000300
+              },
+              {
+                "author": 11,
+                "id": 106,
+                "imported": "slack:general:1700000310.000100",
+                "replies": [],
+                "text": "notes jo@example.com or me (x@y.z), &lt; stays",
+                "ts": 1700000310
+              },
+              {
+                "author": 13,
+                "id": 107,
+                "imported": "slack:general:1700000320.000100",
+                "replies": [],
+                "text": "boss says @@leads go @channel",
+                "ts": 1700000320
+              },
+              {
+                "author": 10,
+                "id": 108,
+                "imported": "slack:general:1700000400.000100",
+                "replies": [],
+                "text": "ok",
+                "ts": 1700000400
+              },
+              {
+                "author": 10,
+                "id": 109,
+                "imported": "slack:general:1700000400.000200",
+                "replies": [],
+                "text": "ok",
+                "ts": 1700000400
+              },
+              {
+                "author": 10,
+                "id": 110,
+                "imported": "slack:general:1700000500.000100",
+                "replies": [],
+                "text": "a b and <@U1 @U99 #C1 안녕 👋",
+                "ts": 1700000500
+              },
+              {
+                "author": 19,
+                "id": 113,
+                "imported": "slack:general:1700000700.000100",
+                "replies": [],
+                "text": "pat here",
+                "ts": 1700000700
+              },
+              {
+                "author": 1,
+                "id": 114,
+                "imported": "slack:general:1700000800.000100",
+                "replies": [],
+                "text": "Joanne Lee: joanne https://a.example",
+                "ts": 1700000800
+              },
+              {
+                "author": 14,
+                "id": 115,
+                "imported": "slack:general:1700000900.000100",
+                "replies": [],
+                "text": "legacy hi",
+                "ts": 1700000900
+              },
+              {
+                "author": 10,
+                "id": 116,
+                "imported": "slack:general:1700001000.000100",
+                "replies": [],
+                "text": "lost reply",
+                "ts": 1700001000
+              },
+              {
+                "author": 1,
+                "id": 117,
+                "imported": "slack:general:1700001400.000100",
+                "replies": [],
+                "text": "Casper Ghost: see\n[Screenshot] https://files.slack/x.png\n[file]",
+                "ts": 1700001400
+              },
+              {
+                "author": 10,
+                "id": 118,
+                "imported": "slack:general:1700086400.000100",
+                "replies": [],
+                "text": "next day",
+                "ts": 1700086400
+              }
+            ],
+            "name": "general",
+            "private": false,
+            "read": true,
+            "topic": "Ours"
+          },
+          {
+            "creator": 1,
+            "id": 5,
+            "kind": "Channel",
+            "members": [
+              1
+            ],
+            "messages": [],
+            "name": "random",
+            "private": true,
+            "read": true,
+            "topic": ""
+          },
+          {
+            "creator": 1,
+            "id": 120,
+            "kind": "Channel",
+            "members": [
+              10,
+              1
+            ],
+            "messages": [
+              {
+                "author": 10,
+                "id": 121,
+                "imported": "slack:random:1700086400.000000",
+                "replies": [],
+                "text": "hello random",
+                "ts": 1700086400
+              }
+            ],
+            "name": "random-public",
+            "private": false,
+            "read": true,
+            "topic": "Off topic"
+          },
+          {
+            "creator": 1,
+            "id": 122,
+            "kind": "Channel",
+            "members": [
+              1,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              102,
+              111
+            ],
+            "messages": [
+              {
+                "author": 1,
+                "id": 123,
+                "imported": "slack:Team News:1700200000.000100",
+                "replies": [],
+                "text": "deploybot: Deployed https://ci.example/1",
+                "ts": 1700200000
+              },
+              {
+                "author": 1,
+                "id": 124,
+                "imported": "slack:Team News:1700200100.000100",
+                "replies": [],
+                "text": "Standup Bot: Daily standup",
+                "ts": 1700200100
+              },
+              {
+                "author": 1,
+                "id": 125,
+                "imported": "slack:Team News:1700200200.000100",
+                "replies": [],
+                "text": "Slack: from nowhere",
+                "ts": 1700200200
+              },
+              {
+                "author": 1,
+                "id": 126,
+                "imported": "slack:Team News:1700200300.000100",
+                "replies": [],
+                "text": "nina: hi news",
+                "ts": 1700200300
+              }
+            ],
+            "name": "team-news",
+            "private": false,
+            "read": true,
+            "topic": ""
+          },
+          {
+            "creator": 1,
+            "id": 127,
+            "kind": "Channel",
+            "members": [
+              10,
+              102,
+              1
+            ],
+            "messages": [],
+            "name": "empty",
+            "private": false,
+            "read": true,
+            "topic": ""
+          },
+          {
+            "creator": 1,
+            "id": 128,
+            "kind": "Channel",
+            "members": [
+              10,
+              1
+            ],
+            "messages": [
+              {
+                "author": 10,
+                "id": 129,
+                "imported": "slack:design:1700100000.000100",
+                "replies": [],
+                "text": "mockups are up",
+                "ts": 1700100000
+              }
+            ],
+            "name": "design",
+            "private": true,
+            "read": true,
+            "topic": "Mockups"
+          },
+          {
+            "creator": 1,
+            "id": 130,
+            "kind": "Channel",
+            "members": [
+              1
+            ],
+            "messages": [
+              {
+                "author": 1,
+                "id": 131,
+                "imported": "slack:secret:1700110000.000100",
+                "replies": [
+                  {
+                    "author": 1,
+                    "id": 132,
+                    "imported": "slack:secret:1700110100.000100",
+                    "replies": [],
+                    "text": "Nina Nine: reply",
+                    "ts": 1700110100
+                  }
+                ],
+                "text": "Nina Nine: psst",
+                "ts": 1700110000
+              }
+            ],
+            "name": "secret",
+            "private": true,
+            "read": true,
+            "topic": ""
+          }
+        ],
+        "members": [
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "owner@example.com",
+            "id": 1,
+            "invited": false,
+            "name": "Me Owner",
+            "role": "Owner"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "Mia",
+            "email": "mia@example.com",
+            "id": 10,
+            "invited": false,
+            "name": "Mia Park",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 11,
+            "invited": false,
+            "name": "Jo Lee",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 12,
+            "invited": false,
+            "name": "Sam Kim",
+            "role": "Admin"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 13,
+            "invited": false,
+            "name": "Sam Kim",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 14,
+            "invited": false,
+            "name": "Olive",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "QUINN@example.com ",
+            "id": 15,
+            "invited": false,
+            "name": "Quinn Q",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 16,
+            "invited": false,
+            "name": "Twin",
+            "role": ""
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 17,
+            "invited": false,
+            "name": "Twin",
+            "role": ""
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 18,
+            "invited": false,
+            "name": "Pat",
+            "role": "Member"
+          },
+          {
+            "color": [
+              95,
+              85,
+              238
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 19,
+            "invited": false,
+            "name": "Pat Two",
+            "role": "Member"
+          },
+          {
+            "color": [
+              170,
+              141,
+              128
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 102,
+            "invited": false,
+            "name": "Dee",
+            "role": "Member"
+          },
+          {
+            "color": [
+              225,
+              107,
+              22
+            ],
+            "display_name": "",
+            "email": "",
+            "id": 111,
+            "invited": false,
+            "name": "Mia Park",
+            "role": "Member"
+          }
+        ],
+        "slack_carried": [
+          "U5",
+          "U1",
+          "U13",
+          "U8",
+          "U7"
+        ],
+        "slack_map": {
+          "U1": 10,
+          "U10": 19,
+          "U11": 11,
+          "U13": 102,
+          "U3": 11,
+          "U4": 10,
+          "U5": 14,
+          "U6": 13,
+          "U7": 15,
+          "U8": 111
+        },
+        "slack_not_under_me": [
+          "U6"
+        ],
+        "slack_under_me": [
+          "U2",
+          "U11"
+        ]
+      }
+    }
+  ],
+  "users": [
+    {
+      "display": "mia",
+      "email": "MIA@example.com",
+      "handle": "mia",
+      "id": "U1",
+      "real_name": "Mia Park",
+      "shown": "Mia Park"
+    },
+    {
+      "display": "",
+      "email": "casper@example.com",
+      "handle": "ghost",
+      "id": "U2",
+      "real_name": "Casper Ghost",
+      "shown": "Casper Ghost"
+    },
+    {
+      "display": "",
+      "email": "",
+      "handle": "jo",
+      "id": "U3",
+      "real_name": "Jo Lee",
+      "shown": "Jo Lee"
+    },
+    {
+      "display": "",
+      "email": "",
+      "handle": "sam",
+      "id": "U4",
+      "real_name": "Sam Kim",
+      "shown": "Sam Kim"
+    },
+    {
+      "display": "",
+      "email": "",
+      "handle": "olive",
+      "id": "U5",
+      "real_name": "Olive Old",
+      "shown": "Olive Old"
+    },
+    {
+      "display": "",
+      "email": "boss@example.com",
+      "handle": "boss",
+      "id": "U6",
+      "real_name": "Big Boss",
+      "shown": "Big Boss"
+    },
+    {
+      "display": "",
+      "email": "quinn@example.com",
+      "handle": "quinn",
+      "id": "U7",
+      "real_name": "Quinn Quiet",
+      "shown": "Quinn Quiet"
+    },
+    {
+      "display": "Mia P",
+      "email": "",
+      "handle": "mia2",
+      "id": "U8",
+      "real_name": "Mia Park",
+      "shown": "Mia Park"
+    },
+    {
+      "display": "",
+      "email": "",
+      "handle": "pat",
+      "id": "U10",
+      "real_name": "Pat Doe",
+      "shown": "Pat Doe"
+    },
+    {
+      "display": "",
+      "email": "jo@elsewhere.example",
+      "handle": "joanne",
+      "id": "U11",
+      "real_name": "Joanne Lee",
+      "shown": "Joanne Lee"
+    },
+    {
+      "display": "Dee",
+      "email": "",
+      "handle": "  ",
+      "id": "U13",
+      "real_name": " ",
+      "shown": "Dee"
+    }
+  ]
+}

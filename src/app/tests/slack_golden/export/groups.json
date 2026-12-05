@@ -1,0 +1,20 @@
+[
+ {
+  "id": "G1",
+  "name": "design",
+  "members": [
+   "U4",
+   "U12"
+  ],
+  "purpose": {
+   "value": "Mockups"
+  }
+ },
+ {
+  "id": "G2",
+  "name": "secret",
+  "members": [
+   "U9"
+  ]
+ }
+]

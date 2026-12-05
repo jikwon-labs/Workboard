@@ -1,0 +1,141 @@
+[
+ {
+  "type": "message",
+  "subtype": "channel_join",
+  "user": "U2",
+  "text": "<@U2> has joined the channel",
+  "ts": "1699999000.000100"
+ },
+ {
+  "type": "message",
+  "user": "U1",
+  "text": "Plan for <#C2|random> &amp; <https://example.com|the site>, cc <@U2>",
+  "ts": "1700000000.000200",
+  "thread_ts": "1700000000.000200"
+ },
+ {
+  "type": "message",
+  "user": "U2",
+  "text": "on it",
+  "ts": "1700000100.000300",
+  "thread_ts": "1700000000.000200"
+ },
+ {
+  "type": "message",
+  "user": "U2",
+  "text": "",
+  "ts": "1700000200.000400",
+  "files": [
+   {
+    "name": "spec.pdf",
+    "permalink": "https://slack.example/spec"
+   }
+  ]
+ },
+ {
+  "type": "message",
+  "user": "U3",
+  "text": "<!here> standup in 5 &lt;3",
+  "ts": "1700000300.000100"
+ },
+ {
+  "type": "message",
+  "user": "U3",
+  "text": "notes <mailto:jo@example.com|jo@example.com> or <mailto:x@y.z|me>, &amp;lt; stays",
+  "ts": "1700000310.000100"
+ },
+ {
+  "type": "message",
+  "user": "U6",
+  "text": "boss says <!subteam^S1|@leads> go <!channel>",
+  "ts": "1700000320.000100"
+ },
+ {
+  "type": "message",
+  "user": "U1",
+  "text": "ok",
+  "ts": "1700000400.000100"
+ },
+ {
+  "type": "message",
+  "user": "U1",
+  "text": "ok",
+  "ts": "1700000400.000200"
+ },
+ {
+  "type": "message",
+  "user": "U1",
+  "text": "a <b and <@U1> <@U99> <#C1> 안녕 👋",
+  "ts": "1700000500.000100"
+ },
+ {
+  "type": "message",
+  "user": "U8",
+  "text": "me too",
+  "ts": "1700000600.000100",
+  "thread_ts": "1700000000.000200"
+ },
+ {
+  "type": "message",
+  "user": "U10",
+  "text": "pat here",
+  "ts": "1700000700.000100"
+ },
+ {
+  "type": "message",
+  "user": "U11",
+  "text": "joanne <https://a.example|https://a.example>",
+  "ts": "1700000800.000100"
+ },
+ {
+  "type": "message",
+  "user": "U5",
+  "text": "legacy hi",
+  "ts": "1700000900.000100"
+ },
+ {
+  "type": "message",
+  "user": "U1",
+  "text": "lost reply",
+  "ts": "1700001000.000100",
+  "thread_ts": "1600000000.000000"
+ },
+ {
+  "type": "event",
+  "user": "U1",
+  "text": "not a message",
+  "ts": "1700001100.000100"
+ },
+ {
+  "type": "message",
+  "subtype": "channel_topic",
+  "user": "U1",
+  "text": "set the topic",
+  "ts": "1700001200.000100"
+ },
+ {
+  "type": "message",
+  "user": "U1",
+  "text": "   ",
+  "ts": "1700001300.000100"
+ },
+ {
+  "type": "message",
+  "user": "U1",
+  "text": "no time"
+ },
+ {
+  "user": "U2",
+  "text": "see",
+  "ts": "1700001400.000100",
+  "files": [
+   {
+    "title": "Screenshot",
+    "url_private": "https://files.slack/x.png"
+   },
+   {
+    "id": "F1"
+   }
+  ]
+ }
+]

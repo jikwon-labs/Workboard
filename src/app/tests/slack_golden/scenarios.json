@@ -1,0 +1,18 @@
+[
+ {
+  "name": "as matched",
+  "assign": {}
+ },
+ {
+  "name": "changed",
+  "assign": {
+   "U2": "me",
+   "U4": "member:10",
+   "U3": "member:11",
+   "U6": "member:13",
+   "U11": "me",
+   "U10": "member:19",
+   "U8": "new"
+  }
+ }
+]

@@ -1,0 +1,311 @@
+{
+ "workspace": "Golden",
+ "me": 1,
+ "next_id": 100,
+ "favorites": [],
+ "tasks": [],
+ "docs": [],
+ "spaces": [
+  {
+   "id": 2,
+   "name": "Main space",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "statuses": [
+    {
+     "name": "to do",
+     "color": [
+      135,
+      144,
+      158
+     ],
+     "kind": "Open"
+    },
+    {
+     "name": "in progress",
+     "color": [
+      8,
+      128,
+      234
+     ],
+     "kind": "Custom"
+    },
+    {
+     "name": "complete",
+     "color": [
+      0,
+      136,
+      68
+     ],
+     "kind": "Closed"
+    }
+   ],
+   "folders": [],
+   "lists": [
+    {
+     "id": 3,
+     "name": "List",
+     "color": null,
+     "start": null,
+     "end": null,
+     "priority": 0,
+     "owner": null,
+     "description": "",
+     "archived": false
+    }
+   ],
+   "expanded": true,
+   "private_owner": null
+  }
+ ],
+ "members": [
+  {
+   "id": 1,
+   "name": "Me Owner",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "owner@example.com",
+   "role": "Owner",
+   "invited": false,
+   "status_text": "",
+   "slack_mine": [
+    "U6"
+   ]
+  },
+  {
+   "id": 10,
+   "name": "Mia Park",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "Mia",
+   "title": "",
+   "photo": null,
+   "email": "mia@example.com",
+   "role": "Member",
+   "invited": false,
+   "status_text": ""
+  },
+  {
+   "id": 11,
+   "name": "Jo Lee",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "",
+   "role": "Member",
+   "invited": false,
+   "status_text": ""
+  },
+  {
+   "id": 12,
+   "name": "Sam Kim",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "",
+   "role": "Admin",
+   "invited": false,
+   "status_text": ""
+  },
+  {
+   "id": 13,
+   "name": "Sam Kim",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "",
+   "role": "Member",
+   "invited": false,
+   "status_text": ""
+  },
+  {
+   "id": 14,
+   "name": "Olive",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "",
+   "role": "Member",
+   "invited": false,
+   "status_text": "",
+   "slack": [
+    "U5"
+   ]
+  },
+  {
+   "id": 15,
+   "name": "Quinn Q",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "QUINN@example.com ",
+   "role": "Member",
+   "invited": false,
+   "status_text": ""
+  },
+  {
+   "id": 16,
+   "name": "Twin",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "",
+   "role": "",
+   "invited": false,
+   "status_text": ""
+  },
+  {
+   "id": 17,
+   "name": "Twin",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "",
+   "role": "",
+   "invited": false,
+   "status_text": ""
+  },
+  {
+   "id": 18,
+   "name": "Pat",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "",
+   "role": "Member",
+   "invited": false,
+   "status_text": "",
+   "slack": [
+    "U10"
+   ]
+  },
+  {
+   "id": 19,
+   "name": "Pat Two",
+   "color": [
+    95,
+    85,
+    238
+   ],
+   "display_name": "",
+   "title": "",
+   "photo": null,
+   "email": "",
+   "role": "Member",
+   "invited": false,
+   "status_text": "",
+   "slack": [
+    "U10"
+   ]
+  }
+ ],
+ "channels": [
+  {
+   "id": 4,
+   "name": "general",
+   "kind": "Channel",
+   "topic": "Ours",
+   "members": [
+    1,
+    10,
+    11
+   ],
+   "last_read": 0,
+   "private": false,
+   "list": null,
+   "messages": [
+    {
+     "id": 50,
+     "author": 11,
+     "text": "@here standup in 5 <3",
+     "ts": 1700000300,
+     "reactions": [],
+     "replies": [],
+     "saved": false,
+     "task": null,
+     "post_title": null,
+     "post_type": "",
+     "pinned": false,
+     "call": null
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "name": "random",
+   "kind": "Channel",
+   "topic": "",
+   "members": [
+    1
+   ],
+   "last_read": 0,
+   "private": true,
+   "list": null,
+   "creator": 1,
+   "messages": []
+  }
+ ],
+ "extra": {
+  "demo_removed": true,
+  "slack_map": {
+   "U11": 11
+  },
+  "sync": {
+   "values": {
+    "extra.slack_map/U11": 1700000000000
+   }
+  }
+ }
+}

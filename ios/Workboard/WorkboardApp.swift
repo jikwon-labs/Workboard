@@ -17,6 +17,8 @@
 //                        sign-in fields (UI tests type passwords themselves)
 //   -wbAskTimeout 2      seconds to wait for the server's answer to an access
 //                        or backup request (15 by default)
+//   -wbSlackZip PATH     Settings > Import from Slack reads this .zip instead
+//                        of asking for one in Files (out of a UI test's reach)
 //
 // Links: workboard://join?server=HOST[:PORT]&code=XXXX-XXXX-XXXX&email=...
 // (the URL scheme is registered in Config/Info.plist) opens the invite form;

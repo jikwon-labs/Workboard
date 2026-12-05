@@ -1257,8 +1257,19 @@ public final class SyncClient {
     /// next reconnect). Returns false when editing is not allowed.
     @discardableResult
     public func edit(_ change: (inout JSON, _ me: UInt64) -> Void) -> Bool {
+        editCarrying { d, me in
+            change(&d, me)
+            return []
+        }
+    }
+
+    /// `edit`, for a change that also puts entries into a shared map that
+    /// are nobody's decision (`Sync.carryMapEntry`): returned by `change` as
+    /// (map path, key, value), they are noted without a stamp.
+    @discardableResult
+    func editCarrying(_ change: (inout JSON, _ me: UInt64) -> [(path: String, key: String, value: JSON)]) -> Bool {
         guard canEdit, var d = data, let me = settings.me else { return false }
-        change(&d, me)
+        let carried = change(&d, me)
         // activity lines are written without ids; give them theirs before
         // stamping, as the Mac app does before it saves
         Sync.fillActivityIds(&d)
@@ -1266,6 +1277,7 @@ public final class SyncClient {
         Sync.fillGoalIds(&d)
         let old = syncMeta
         var meta = old
+        for c in carried { Sync.carryMapEntry(&meta, c.path, c.key, c.value) }
         Sync.stamp(d, &meta, now: nowMs(), cache: prints)
         for (id, t) in meta.stamps where old.stamps[id] != t { settings.waitingStamps[id] = t }
         for (id, t) in meta.tombs where old.tombs[id] != t {

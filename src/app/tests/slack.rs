@@ -1704,3 +1704,149 @@ fn a_big_slack_export_comes_in_and_again_without_going_through_the_channel_per_m
     assert_eq!(a.data.members.len(), members);
     eprintln!("two imports of 20,000 messages: {:?}", started.elapsed());
 }
+
+/// The fixed export in `slack_golden/` imported into a fixed workspace:
+/// what is read, how people are matched and what the workspace holds
+/// after. The iPhone app imports from Slack on its own (ios/WorkboardKit,
+/// SlackImport.swift) and its SlackGoldenTests compare what it makes from
+/// the same files (zipped) with the expected.json this test keeps, so both
+/// make the same channels, messages, members and matches, new ids
+/// included.
+///
+/// To change it on purpose: WB_GOLDEN_WRITE=1 cargo test -p workboard
+/// slack_import_matches_the_golden, then review the diff of expected.json.
+#[test]
+fn slack_import_matches_the_golden() {
+    use crate::app::slack::{member_choices, plan, read_export, Assign, SlackPlan};
+    use serde_json::{json, Value};
+    let dir =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/app/tests/slack_golden");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let start: Data = serde_json::from_str(&read("workspace.json")).unwrap();
+    let scenarios: Value = serde_json::from_str(&read("scenarios.json")).unwrap();
+    let (users, channels) = read_export(&dir.join("export")).unwrap();
+    let assign_str = |a: &Assign| match a {
+        Assign::Member(m) => format!("member:{m}"),
+        Assign::New => "new".to_string(),
+        Assign::Me => "me".to_string(),
+    };
+    let assigns = |m: &HashMap<String, Assign>| -> Value {
+        m.iter()
+            .map(|(k, v)| (k.clone(), json!(assign_str(v))))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    let plan_json = |p: &SlackPlan| {
+        json!({
+            "people": p.people,
+            "assign": assigns(&p.assign),
+            "proposed": assigns(&p.proposed),
+            "unmatched": p.unmatched(),
+            "shared": p.shared_members(),
+            "messages": p.message_count(),
+        })
+    };
+    fn msg_json(m: &Message) -> Value {
+        json!({
+            "id": m.id,
+            "author": m.author,
+            "text": m.text,
+            "ts": m.ts,
+            "imported": m.imported,
+            "replies": m.replies.iter().map(msg_json).collect::<Vec<_>>(),
+        })
+    }
+    let workspace_json = |d: &Data| {
+        json!({
+            "channels": d.channels.iter().map(|c| json!({
+                "id": c.id,
+                "name": c.name,
+                "kind": serde_json::to_value(&c.kind).unwrap(),
+                "topic": c.topic,
+                "private": c.private,
+                "members": c.members,
+                "creator": c.creator,
+                "read": c.last_read >= c.messages.iter().map(|m| m.ts).max().unwrap_or(0),
+                "messages": c.messages.iter().map(msg_json).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "members": d.members.iter().map(|m| json!({
+                "id": m.id,
+                "name": m.name,
+                "display_name": m.display_name,
+                "email": m.email,
+                "role": m.role.name(),
+                "invited": m.invited,
+                "color": m.color,
+            })).collect::<Vec<_>>(),
+            "slack_map": d.extra.slack_map,
+            "slack_under_me": d.extra.slack_under_me,
+            "slack_not_under_me": d.extra.slack_not_under_me,
+            "slack_carried": d.extra.slack_carried,
+        })
+    };
+    let mut out = vec![];
+    for s in scenarios.as_array().unwrap() {
+        let mut a = App::build(None, Some(start.clone()));
+        let mut p = plan(&a.data, users.clone(), channels.clone());
+        for (sid, to) in s["assign"].as_object().unwrap() {
+            let to = match to.as_str().unwrap() {
+                "new" => Assign::New,
+                "me" => Assign::Me,
+                m => Assign::Member(m.trim_start_matches("member:").parse().unwrap()),
+            };
+            p.assign.insert(sid.clone(), to);
+        }
+        let ((chans, msgs), alone) = a.import_slack_report(&p);
+        let after = workspace_json(&a.data);
+        let again = plan(&a.data, users.clone(), channels.clone());
+        let again_plan = plan_json(&again);
+        let ((c2, m2), alone2) = a.import_slack_report(&again);
+        out.push(json!({
+            "name": s["name"],
+            "plan": plan_json(&p),
+            "result": {"channels": chans, "messages": msgs, "alone": alone},
+            "workspace": after,
+            "again": {"plan": again_plan, "channels": c2, "messages": m2, "alone": alone2},
+        }));
+    }
+    let computed = json!({
+        "users": users.iter().map(|u| json!({
+            "id": u.id,
+            "handle": u.handle,
+            "real_name": u.real_name,
+            "display": u.display,
+            "email": u.email,
+            "shown": u.shown(),
+        })).collect::<Vec<_>>(),
+        "channels_read": channels.iter().map(|c| json!({
+            "name": c.name,
+            "topic": c.topic,
+            "private": c.private,
+            "members": c.members,
+            "messages": c.messages.iter().map(|m| json!({
+                "user": m.user,
+                "name": m.name,
+                "text": m.text,
+                "ts": m.ts,
+                "thread": m.thread,
+                "files": m.files,
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "member_choices": member_choices(&start.members),
+        "scenarios": out,
+    });
+    let path = dir.join("expected.json");
+    if std::env::var_os("WB_GOLDEN_WRITE").is_some() || !path.exists() {
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&computed).unwrap() + "\n",
+        )
+        .unwrap();
+    }
+    let expected: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_string_pretty(&computed).unwrap(),
+        serde_json::to_string_pretty(&expected).unwrap(),
+        "src/app/tests/slack_golden/expected.json is out of date (see the comment above)"
+    );
+}

@@ -199,6 +199,8 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("tagManagerLink")
                     }
+                    // it brings people in: the owner's and admins' (as on the Mac)
+                    if client.mayImportFromSlack { SlackImportRow() }
                     LabeledContent("Name", value: client.view.name)
                     LabeledContent("Members", value: "\(client.view.members.count)")
                     LabeledContent("Server revision", value: "\(client.rev)")

@@ -991,6 +991,9 @@ public final class SyncClient {
             data = local
         } else {
             var fresh = snapshot
+            // favorites are each person's own (they come through `mine`):
+            // not those of whoever's copy the server has
+            if fresh["favorites"] != nil { fresh["favorites"] = .array([]) }
             Sync.fillActivityIds(&fresh)
             Sync.fillGoalIds(&fresh)
             prints.reset()

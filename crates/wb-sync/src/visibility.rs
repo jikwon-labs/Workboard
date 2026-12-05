@@ -45,8 +45,8 @@ pub(crate) const PERSONAL_EXTRA: &[&str] = &[
 ];
 
 /// The copy other people get: personal notes, reminders, settings and
-/// reading state (`PERSONAL_EXTRA`), items marked `personal` and this
-/// computer's fingerprints left out.
+/// reading state (`PERSONAL_EXTRA`), sidebar favorites, items marked
+/// `personal` and this computer's fingerprints left out.
 pub fn shareable(data: &Value) -> Value {
     let mut v = data.clone();
     make_shareable(&mut v);
@@ -62,6 +62,11 @@ pub fn make_shareable(v: &mut Value) {
         if let Some(a) = get_path_mut(v, path).and_then(|a| a.as_array_mut()) {
             a.retain(|x| x.get("personal").and_then(|p| p.as_bool()) != Some(true));
         }
+    }
+    // my sidebar favorites go only to my own devices (`mine`); empty, as
+    // the apps need the list
+    if let Some(f) = v.get_mut("favorites") {
+        *f = Value::Array(vec![]);
     }
     if let Some(e) = v.get_mut("extra").and_then(|e| e.as_object_mut()) {
         for k in PERSONAL_EXTRA {

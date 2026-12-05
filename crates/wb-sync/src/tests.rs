@@ -1196,6 +1196,7 @@ fn personal_settings_and_reading_state_stay_home() {
     let mut m = SyncMeta::default();
     m.hashes.insert(1, 2);
     let d = json!({"workspace": "W", "me": 1, "tasks": [{"id": 7, "name": "T"}],
+        "favorites": [{"List": 4}, "Home"],
         "extra": {"sync": m, "notepad": "secret note", "reminders": [{"id": 1}],
             "chat_seen": {"10": {"floor": 5, "ids": [11]}}, "closed_dm_seen": {"20": {"floor": 1, "ids": []}},
             "closed_dms": [[20, 5]], "starred": ["doc:1"], "recent": ["task:7"], "replies_seen": 9,
@@ -1210,6 +1211,11 @@ fn personal_settings_and_reading_state_stay_home() {
     }
     assert!(!out.to_string().contains("secret note"));
     assert!(!out.to_string().contains("Dropbox"));
+    assert_eq!(
+        out["favorites"],
+        json!([]),
+        "my favorites go only to my devices"
+    );
     assert_eq!(out["extra"]["sync"]["hashes"], json!({}));
     // what the team shares is all there
     assert_eq!(out["extra"]["dashboards"][0]["name"], "D");

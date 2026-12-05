@@ -566,6 +566,9 @@ extension Sync {
             let kept = a.filter { $0["personal"]?.bool != true }
             if kept.count != a.count { v.set(path, .array(kept)) }
         }
+        // my sidebar favorites go only to my own devices (`mine`); empty,
+        // as the apps need the list (wb_sync::shareable)
+        if v["favorites"] != nil { v["favorites"] = .array([]) }
         // each person's own reading state and choices (wb_sync::PERSONAL_EXTRA)
         if case .object(var extra)? = v["extra"] {
             for k in personalExtra { extra[k] = nil }

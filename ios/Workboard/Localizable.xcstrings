@@ -1567,6 +1567,26 @@
         }
       }
     },
+    "Bot icon": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "봇 아이콘"
+          }
+        }
+      }
+    },
+    "Bot name": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "봇 이름"
+          }
+        }
+      }
+    },
     "Bronze": {
       "extractionState": "manual",
       "localizations": {
@@ -8212,6 +8232,16 @@
         }
       }
     },
+    "The bot tells the conversation when a huddle is being recorded and when its meeting notes are ready.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 녹음을 시작할 때와 회의록이 준비됐을 때 봇이 대화에 알립니다."
+          }
+        }
+      }
+    },
     "The email you were invited with. Leave it empty if the invite came to your email. You can also paste the whole invite link or email here.": {
       "localizations": {
         "ko": {
@@ -9123,6 +9153,16 @@
         }
       }
     },
+    "Upload icon": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아이콘 업로드"
+          }
+        }
+      }
+    },
     "Upload photo": {
       "localizations": {
         "ko": {
@@ -9160,6 +9200,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "사용"
+          }
+        }
+      }
+    },
+    "Use app icon": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱 아이콘 사용"
           }
         }
       }
@@ -9566,6 +9616,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "워크스페이스"
+          }
+        }
+      }
+    },
+    "Workspace bot": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스 봇"
           }
         }
       }

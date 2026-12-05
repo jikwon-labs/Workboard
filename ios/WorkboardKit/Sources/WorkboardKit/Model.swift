@@ -506,6 +506,9 @@ public struct MessageView: Identifiable, Hashable, Sendable {
     /// Posted by a webhook, slash command or workflow: its name, shown in
     /// place of the person who set it up.
     public let bot: String?
+    /// Posted by the team server as the workspace's own bot (Bot.swift):
+    /// shown under the bot's name and icon, not its author's.
+    public let workboardBot: Bool
     /// A poll (Polls.swift): drawn instead of the text, which holds the
     /// question and choices written out for apps from before polls.
     public let poll: PollView?
@@ -529,6 +532,7 @@ public struct MessageView: Identifiable, Hashable, Sendable {
         forwarded = j["forwarded"].flatMap(ForwardedView.init)
         threadOf = j["thread_of"]?.uint
         bot = j["bot"]?.string
+        workboardBot = j["workboard_bot"]?.bool ?? false
         poll = j["poll"].flatMap(PollView.init)
         votes = Polls.votes(j["votes"])
         attachments = (j["attachments"]?.array ?? []).map(AttachmentView.init).filter { !$0.file.isEmpty }
@@ -545,9 +549,11 @@ public struct MessageView: Identifiable, Hashable, Sendable {
         call = j["call"]?.string
     }
 
-    /// Only my own messages, and not huddle or call cards or polls (the
-    /// Mac app offers no Edit for a message with `call` or `poll`).
-    public func isEditable(by me: UInt64?) -> Bool { me == author && call == nil && poll == nil }
+    /// Only my own messages, and not huddle or call cards, polls or what a
+    /// bot posted for me (the Mac app offers no Edit for a message with
+    /// `call`, `poll`, `bot` or `workboard_bot`: a bot's words are mine to
+    /// delete, not to edit).
+    public func isEditable(by me: UInt64?) -> Bool { me == author && call == nil && poll == nil && bot == nil && !workboardBot }
 }
 
 public struct LinkPreviewView: Hashable, Sendable {
@@ -667,6 +673,10 @@ public struct WorkspaceView: Sendable {
     public let apps: AppsView
     /// Status automations and workflows (extra.automations).
     public let automations: [AutomationView]
+    /// The workspace bot's name (extra.bot_name, the default while it has
+    /// none) and the icon its owner chose (extra.bot_icon; nil: the app's).
+    public let botName: String
+    public let botIcon: AttachmentView?
     /// Every task by id, archived ones too, and whether it is closed in its
     /// list's statuses (archived spaces and lists too): what a goal's tasks
     /// target counts, as goal_progress does on the Mac.
@@ -693,6 +703,8 @@ public struct WorkspaceView: Sendable {
         fields = (data.at("extra.fields")?.array ?? []).map(CustomFieldView.init)
         apps = AppsView(data.at("extra.apps"))
         automations = (data.at("extra.automations")?.array ?? []).map(AutomationView.init)
+        botName = Edits.botName(data.at("extra.bot_name")?.string ?? "")
+        botIcon = data.at("extra.bot_icon").flatMap { $0.object == nil ? nil : AttachmentView($0) }.flatMap { FileAPI.isFileName($0.file) ? $0 : nil }
         name = data["workspace"]?.string ?? ""
         members = (data["members"]?.array ?? []).map(MemberView.init)
         spaces = (data["spaces"]?.array ?? []).map(SpaceView.init).filter { !$0.archived }

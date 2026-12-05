@@ -199,6 +199,15 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("tagManagerLink")
                     }
+                    // the owner's alone, as on the Mac (the server keeps it so)
+                    if client.hasOwnerRights {
+                        NavigationLink {
+                            BotSettingsView()
+                        } label: {
+                            Label("Workspace bot", systemImage: "app.badge")
+                        }
+                        .accessibilityIdentifier("botSettingsLink")
+                    }
                     // it brings people in: the owner's and admins' (as on the Mac)
                     if client.mayImportFromSlack { SlackImportRow() }
                     LabeledContent("Name", value: client.view.name)

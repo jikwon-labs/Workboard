@@ -219,7 +219,7 @@ struct ConversationFilesView: View {
 
     /// Who sent it and when.
     func detail(_ f: ConversationFile) -> String {
-        let who = f.message.bot ?? client.view.member(f.message.author)?.name ?? String(localized: "Someone")
+        let who = client.view.botOf(f.message) ?? client.view.member(f.message.author)?.name ?? String(localized: "Someone")
         return "\(who) · \(Fmt.time(f.message.ts))"
     }
 }

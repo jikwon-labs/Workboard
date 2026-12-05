@@ -330,7 +330,7 @@ struct ConversationView: View {
                 } else if let n = c.latestAnnouncement, n.id != hiddenNotice {
                     AnnouncementBanner(
                         message: n,
-                        author: n.bot ?? v.member(n.author)?.name ?? String(localized: "Someone"),
+                        author: v.botOf(n) ?? v.member(n.author)?.name ?? String(localized: "Someone"),
                         show: { jump = n.id },
                         showAll: { withAnimation { filter = .announcements } },
                         hide: { withAnimation { hiddenNotice = n.id } }
@@ -456,7 +456,7 @@ struct ConversationView: View {
                 }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, m in
                     let prev = i > 0 ? shown[i - 1] : nil
-                    let grouped = prev != nil && prev!.author == m.author && m.ts - prev!.ts < 300 && prev!.replies.isEmpty && m.id != readLine
+                    let grouped = prev != nil && prev!.runKey == m.runKey && m.ts - prev!.ts < 300 && prev!.replies.isEmpty && m.id != readLine
                     VStack(alignment: .leading, spacing: 0) {
                         if m.id == readLine { ReadLine() }
                         MessageRow(message: m, channelId: c.id, compact: grouped)
@@ -691,6 +691,8 @@ struct MessageRow: View {
         HStack(alignment: .top, spacing: 12) {
             if compact {
                 Color.clear.frame(width: 36, height: 1)
+            } else if message.workboardBot {
+                BotIcon(client.view.botIcon, size: 36)
             } else {
                 Avatar(member: author, size: 36)
             }
@@ -723,8 +725,9 @@ struct MessageRow: View {
         VStack(alignment: .leading, spacing: 2) {
             if !compact {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(message.bot ?? author?.name ?? String(localized: "Someone")).font(.subheadline.weight(.semibold))
-                    if message.bot != nil {
+                    let bot = client.view.botOf(message)
+                    Text(bot ?? author?.name ?? String(localized: "Someone")).font(.subheadline.weight(.semibold))
+                    if bot != nil {
                         Text("APP").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 4).background(RoundedRectangle(cornerRadius: 3).fill(Color(.secondarySystemFill)))
                     }

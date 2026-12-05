@@ -1,5 +1,5 @@
-// UI tests for Settings' workspace pages the Mac has too: Custom fields
-// and Tag manager.
+// UI tests for Settings' workspace pages the Mac has too: Custom fields,
+// Tag manager and Workspace bot.
 // Needs the open fake server (member 1 is the workspace's owner):
 //   swift run wb-fake-server --port 18787
 
@@ -83,6 +83,23 @@ final class WorkspaceAdminUITests: WorkboardUITestCase {
         wait(for: [deleted], timeout: 5)
     }
 
+    /// The owner names the bot; the preview follows the typing, and the
+    /// name is there when the page opens again.
+    func testTheOwnerNamesTheBot() {
+        let a = launchFresh(["-wbOpen", "settings"])
+        openSettingsLink(a, "botSettingsLink")
+        let name = "Robo \(Int.random(in: 100000...999999))"
+        let field = a.textFields["botNameField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        type(field, name)
+        XCTAssertTrue(a.staticTexts[name].waitForExistence(timeout: 5), "the preview shows it")
+        a.buttons["saveBotButton"].tap()
+        openSettingsLink(a, "botSettingsLink")
+        let again = a.textFields["botNameField"]
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        XCTAssertEqual(again.value as? String, name)
+    }
+
     /// A member doesn't see the workspace's admin pages.
     func testAMemberDoesNotSeeCustomFields() {
         let a = launchApp(["-wbReset", "YES", "-wbServer", openServer, "-wbMe", "2", "-wbOpen", "settings"])
@@ -91,5 +108,6 @@ final class WorkspaceAdminUITests: WorkboardUITestCase {
         XCTAssertTrue(trash.waitForExistence(timeout: 10))
         XCTAssertFalse(a.buttons["customFieldsLink"].exists)
         XCTAssertFalse(a.buttons["tagManagerLink"].exists)
+        XCTAssertFalse(a.buttons["botSettingsLink"].exists)
     }
 }

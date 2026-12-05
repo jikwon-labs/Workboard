@@ -96,18 +96,20 @@ public struct SearchQuery: Equatable, Sendable {
     /// Any operator was typed: only messages are searched, and the text may be empty.
     public var hasOperators: Bool { hasFile || hasLink || !from.isEmpty }
 
-    /// Whether a message (or a thread reply) matches the operators and the text.
-    public func matches(_ m: MessageView, members: [MemberView], me: UInt64) -> Bool {
+    /// Whether a message (or a thread reply) matches the operators and the
+    /// text. `botName`: the workspace bot's (WorkspaceView.botName).
+    public func matches(_ m: MessageView, members: [MemberView], me: UInt64, botName: String = Edits.defaultBotName) -> Bool {
         if hasFile && !m.hasFiles { return false }
         if hasLink && !m.hasLink { return false }
-        if !from.isEmpty && !from.contains(where: { Self.isFrom(m, $0, members: members, me: me) }) { return false }
+        if !from.isEmpty && !from.contains(where: { Self.isFrom(m, $0, members: members, me: me, botName: botName) }) { return false }
         return text.isEmpty || m.text.localizedCaseInsensitiveContains(text)
     }
 
     /// `from:who` (lowercased): `me`, or the start of a name or of any word
-    /// in it; a bot's message goes by the bot's name.
-    static func isFrom(_ m: MessageView, _ who: String, members: [MemberView], me: UInt64) -> Bool {
-        if let bot = m.bot { return nameStarts(bot, who) }
+    /// in it; a bot's message goes by the bot's name (the workspace's own
+    /// bot's too).
+    static func isFrom(_ m: MessageView, _ who: String, members: [MemberView], me: UInt64, botName: String = Edits.defaultBotName) -> Bool {
+        if let bot = m.workboardBot ? botName : m.bot { return nameStarts(bot, who) }
         if who == "me" && m.author == me { return true }
         guard let p = members.first(where: { $0.id == m.author }) else { return false }
         return nameStarts(p.fullName, who) || nameStarts(p.displayName, who)

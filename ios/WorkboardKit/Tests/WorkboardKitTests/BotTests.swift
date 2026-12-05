@@ -1,0 +1,99 @@
+import XCTest
+@testable import WorkboardKit
+import WorkboardFakeServer
+
+/// The workspace's own bot, as on the Mac: its name and icon from Settings
+/// (extra.bot_name, extra.bot_icon) and its messages (`workboard_bot`)
+/// shown, run together, searched and told under it.
+final class BotTests: XCTestCase {
+    /// A message in #general (301) from member 2: the bot's (posted for
+    /// them), a webhook's, or their own.
+    func post(_ d: inout JSON, _ id: UInt64, workboardBot: Bool = false, bot: String? = nil, author: UInt64 = 2, ts: Int64 = 100) {
+        var m: [String: JSON] = ["id": .int(Int64(id)), "author": .int(Int64(author)), "text": .string("Recording started"), "ts": .int(ts)]
+        if workboardBot { m["workboard_bot"] = true }
+        if let bot { m["bot"] = .string(bot) }
+        d.updateItem(at: "channels", id: 301) { c in
+            c["messages"] = .array((c["messages"]?.array ?? []) + [.object(m)])
+        }
+    }
+
+    func message(_ d: JSON, _ id: UInt64) -> MessageView {
+        WorkspaceView(d).channels.first { $0.id == 301 }!.messages.first { $0.id == id }!
+    }
+
+    func testTheBotsNameIsTheDefaultUntilItHasOne() {
+        XCTAssertEqual(Edits.botName(""), "Workboard")
+        XCTAssertEqual(Edits.botName("  Chagok bot "), "Chagok bot")
+        XCTAssertEqual(Edits.botName(String(repeating: "가", count: 50)).count, 40, "40 characters at most")
+        XCTAssertEqual(WorkspaceView(SampleWorkspace.make()).botName, "Workboard")
+        XCTAssertNil(WorkspaceView(SampleWorkspace.make()).botIcon, "the app's icon")
+    }
+
+    func testSaveWritesTheNameAndIconAsTheMacDoes() {
+        var d = SampleWorkspace.make()
+        XCTAssertTrue(Edits.setBot(&d, name: " Chagok bot ", icon: nil))
+        XCTAssertEqual(d.at("extra.bot_name")?.string, "Chagok bot")
+        XCTAssertEqual(d.at("extra.bot_icon") ?? .null, .null)
+        XCTAssertFalse(Edits.setBot(&d, name: "Chagok bot", icon: nil), "nothing changed")
+
+        let icon = FileAPI.attachment(sha: String(repeating: "a", count: 64), name: Edits.botIconName, isVideo: false, bytes: 10, w: 512, h: 512, secs: 0)
+        XCTAssertTrue(Edits.setBot(&d, name: "Chagok bot", icon: icon))
+        let v = WorkspaceView(d)
+        XCTAssertEqual(v.botName, "Chagok bot")
+        XCTAssertEqual(v.botIcon?.file, String(repeating: "a", count: 64))
+        XCTAssertEqual(v.botIcon?.name, "Bot icon.png")
+
+        XCTAssertTrue(Edits.setBot(&d, name: "Workboard", icon: nil))
+        XCTAssertEqual(d.at("extra.bot_name")?.string, "", "the default's own name is the default")
+        XCTAssertEqual(d.at("extra.bot_icon"), .null, "none is written as null, so going back reaches everyone")
+        XCTAssertNil(WorkspaceView(d).botIcon)
+        XCTAssertTrue(Edits.setBot(&d, name: String(repeating: "x", count: 60), icon: nil))
+        XCTAssertEqual(d.at("extra.bot_name")?.string?.count, 40)
+    }
+
+    func testTheBotsMessagesGoUnderItsNameNotTheirAuthors() {
+        var d = SampleWorkspace.make()
+        Edits.setBot(&d, name: "Chagok bot", icon: nil)
+        post(&d, 901, workboardBot: true)
+        post(&d, 902, bot: "GitHub")
+        post(&d, 903)
+        let v = WorkspaceView(d)
+        XCTAssertEqual(v.botOf(message(d, 901)), "Chagok bot")
+        XCTAssertEqual(v.botOf(message(d, 902)), "GitHub")
+        XCTAssertNil(v.botOf(message(d, 903)))
+        // three runs: the bot, the webhook, then the person they posted for
+        XCTAssertEqual(Set([901, 902, 903].map { message(d, $0).runKey }).count, 3)
+    }
+
+    func testABotsWordsAreMineToDeleteNotToEdit() {
+        var d = SampleWorkspace.make()
+        post(&d, 901, workboardBot: true, author: 1)
+        post(&d, 902, bot: "GitHub", author: 1)
+        post(&d, 903, author: 1)
+        XCTAssertFalse(message(d, 901).isEditable(by: 1))
+        XCTAssertFalse(message(d, 902).isEditable(by: 1))
+        XCTAssertTrue(message(d, 903).isEditable(by: 1))
+    }
+
+    func testFromFindsTheBotByItsName() {
+        var d = SampleWorkspace.make()
+        Edits.setBot(&d, name: "Chagok bot", icon: nil)
+        post(&d, 901, workboardBot: true)
+        let v = WorkspaceView(d)
+        let q = SearchQuery("from:chagok")
+        XCTAssertTrue(q.matches(message(d, 901), members: v.members, me: 1, botName: v.botName))
+        XCTAssertFalse(SearchQuery("from:alex").matches(message(d, 901), members: v.members, me: 1, botName: v.botName), "not its author's")
+    }
+
+    func testNoticesOfTheBotsMessagesNameTheBot() {
+        var d = SampleWorkspace.make()
+        Edits.setBot(&d, name: "Chagok bot", icon: nil)
+        post(&d, 901, workboardBot: true)
+        post(&d, 902, bot: "GitHub")
+        var all = NotifyPrefs()
+        all.setChannelMode(301, "all")
+        let notes = Notify.candidates(d, prefs: all, me: 1, manager: false)
+        XCTAssertEqual(notes.first { $0.key == "chat:301:901" }?.who, "Chagok bot")
+        XCTAssertEqual(notes.first { $0.key == "chat:301:902" }?.who, "GitHub")
+    }
+}

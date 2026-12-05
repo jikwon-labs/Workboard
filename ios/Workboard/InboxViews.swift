@@ -260,7 +260,7 @@ struct Found: Sendable {
         docs = on(.docs) ? Array(v.visibleDocs(me: me).filter { has($0.title) || has($0.body) }.prefix(20)) : []
         let channels = v.visibleChannels(me: me)
         convs = on(.messages) && !only ? channels.filter { has(v.title(of: $0, me: me)) } : []
-        messages = on(.messages) ? Array(channels.flatMap { c in (c.messages + c.messages.flatMap(\.replies)).filter { parsed.matches($0, members: v.members, me: me) }.map { (c, $0) } }.suffix(30).reversed()) : []
+        messages = on(.messages) ? Array(channels.flatMap { c in (c.messages + c.messages.flatMap(\.replies)).filter { parsed.matches($0, members: v.members, me: me, botName: v.botName) }.map { (c, $0) } }.suffix(30).reversed()) : []
         people = on(.people) ? v.members.filter { has($0.name) || has($0.email) } : []
     }
 }

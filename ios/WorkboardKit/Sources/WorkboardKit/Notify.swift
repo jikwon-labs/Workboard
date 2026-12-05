@@ -332,6 +332,7 @@ public enum Notify {
         }
 
         // chat: direct messages, channels set to everything, huddles, reactions
+        let botName = Edits.botName(data.at("extra.bot_name")?.string ?? "")
         for c in data["channels"]?.array ?? [] {
             guard let cid = c["id"]?.uint else { continue }
             let dm = c["kind"]?.string == "Direct"
@@ -347,17 +348,19 @@ public enum Notify {
                 let ts = m["ts"]?.int ?? 0
                 // the channel's copy of a thread reply: the reply itself is told
                 if author != me && !old(ts) && !MessageView.isImported(m) && m["thread_of"]?.uint == nil {
+                    // a bot (the workspace's own, a webhook) posts under its own name
+                    let from = m["workboard_bot"]?.bool == true ? botName : (m["bot"]?.string ?? who(author))
                     if m["call"]?.string != nil {
                         if n.huddles {
-                            add(Note(key: key, kind: .huddle, title: dm ? "\(who(author)) is calling you" : "\(who(author)) started a huddle in \(place)",
-                                     body: "Join from the conversation", target: .channel(cid, thread: nil), ts: ts, who: who(author), subject: dm ? "" : place))
+                            add(Note(key: key, kind: .huddle, title: dm ? "\(from) is calling you" : "\(from) started a huddle in \(place)",
+                                     body: "Join from the conversation", target: .channel(cid, thread: nil), ts: ts, who: from, subject: dm ? "" : place))
                         }
                     } else if dm {
-                        if n.direct { add(Note(key: key, kind: .direct, title: who(author), body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: who(author))) }
+                        if n.direct { add(Note(key: key, kind: .direct, title: from, body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from)) }
                     } else if mode == "all" {
-                        add(Note(key: key, kind: .channel, title: "\(who(author)) in \(place)", body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: who(author), subject: place))
+                        add(Note(key: key, kind: .channel, title: "\(from) in \(place)", body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from, subject: place))
                     } else if let word = keywordHit(m) {
-                        var note = Note(key: key, kind: .keyword, title: "\(who(author)) said \"\(word)\" in \(place)", body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: who(author), subject: place)
+                        var note = Note(key: key, kind: .keyword, title: "\(from) said \"\(word)\" in \(place)", body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from, subject: place)
                         note.word = word
                         add(note)
                     }

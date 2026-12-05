@@ -319,6 +319,9 @@ final class MoreAppsUITests: WorkboardUITestCase {
         let second = rows.element(boundBy: before + 1)
         let starredId = first.identifier
         let secondName = second.label.components(separatedBy: ",").first ?? ""
+        // read now: once a filter or the search narrows the list, the row at
+        // this index is another one or none
+        let secondId = second.identifier
         first.swipeRight()
         a.buttons["Add to Favorites"].tap()
         // Favorites keeps only the starred one
@@ -334,7 +337,7 @@ final class MoreAppsUITests: WorkboardUITestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText(secondName.uppercased())
-        let found = NSPredicate(format: "identifier == %@", second.identifier)
+        let found = NSPredicate(format: "identifier == %@", secondId)
         XCTAssertTrue(rows.matching(found).firstMatch.waitForExistence(timeout: 5))
         field.typeText("zzz")
         XCTAssertTrue(a.staticTexts["No whiteboard has that name"].waitForExistence(timeout: 5))

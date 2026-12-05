@@ -59,10 +59,10 @@ final class SidebarUITests: WorkboardUITestCase {
         design.press(forDuration: 1)
         a.buttons["moveToCategory"].tap()
         a.buttons["New category"].tap()
-        let name = a.textFields["categoryNameField"]
+        let name = alertField(a, "categoryNameField")
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.typeText("Work")
-        a.buttons["categorySave"].tap()
+        a.buttons["categorySave"].firstMatch.tap() // an alert's button shows twice in iOS 27
         let header = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'category-'")).firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         header.tap()
@@ -79,8 +79,11 @@ final class SidebarUITests: WorkboardUITestCase {
         labs.tap()
         let confetti = a.switches["lab-confetti"]
         XCTAssertTrue(confetti.waitForExistence(timeout: 5))
-        confetti.tap()
-        XCTAssertEqual(confetti.value as? String, "1")
+        // the switch itself: since iOS 26 a tap on the row's middle (its
+        // label) doesn't turn a Form's toggle
+        confetti.switches.firstMatch.tap()
+        let on = expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: confetti)
+        wait(for: [on], timeout: 5)
     }
 
     /// A list's menu offers Export to CSV and Import from CSV.

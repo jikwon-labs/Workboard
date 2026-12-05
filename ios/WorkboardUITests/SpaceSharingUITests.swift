@@ -94,7 +94,9 @@ final class SpaceSharingUITests: WorkboardUITestCase {
         let note = a.buttons["levelNote"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         waitLabel(note, contains: "View only")
-        note.tap()
+        // on the badge itself: the element is as wide as its row, and since
+        // iOS 27 a tap on the empty part of the row misses the button
+        note.staticTexts.firstMatch.tap()
         let detail = a.staticTexts["levelNoteDetail"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         waitLabel(detail, contains: "shared with you to read")

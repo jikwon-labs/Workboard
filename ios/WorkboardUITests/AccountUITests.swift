@@ -30,6 +30,9 @@ final class AccountUITests: WorkboardUITestCase {
         a.buttons["joinButton"].tap()
         XCTAssertTrue(a.buttons["quickFind"].waitForExistence(timeout: 10), "signed in as the invited member; no member picker")
         a.buttons["settingsButton"].tap()
+        // the account rows are below Show on Home, Workspaces and Server:
+        // not made until scrolled to
+        XCTAssertTrue(reveal(a.staticTexts["signedInAs"], in: a))
         waitLabel(a.staticTexts["signedInAs"], contains: "Signed in as Sam Lee")
         waitLabel(a.staticTexts["accountEmail"], contains: "sam@example.com")
         a.buttons["Done"].tap()
@@ -151,6 +154,7 @@ final class AccountUITests: WorkboardUITestCase {
         a.buttons["linkSignInButton"].tap()
         XCTAssertTrue(a.buttons["quickFind"].waitForExistence(timeout: 10), "signed in as the computer's person")
         a.buttons["settingsButton"].tap()
+        XCTAssertTrue(reveal(a.staticTexts["signedInAs"], in: a), "below the fold")
         waitLabel(a.staticTexts["signedInAs"], contains: "Signed in as Sam Lee")
     }
 

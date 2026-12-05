@@ -150,6 +150,18 @@ extension XCTestCase {
         XCTAssertTrue(a.buttons["quickFind"].waitForExistence(timeout: 10), "signed in")
     }
 
+    /// Taps Allow on a system permission alert (microphone, Photos) if one
+    /// is up, in English or Korean: the alert is the simulator's language,
+    /// not the app's. iOS 27 shows its buttons twice, one inside the other.
+    @discardableResult
+    func allowSystemAlert(timeout: TimeInterval = 0) -> Bool {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label IN {'Allow', 'OK', '허용', '확인'}")).firstMatch
+        guard allow.waitForExistence(timeout: timeout) else { return false }
+        allow.tap()
+        return true
+    }
+
     func signOut(_ a: XCUIApplication) {
         a.buttons["settingsButton"].tap()
         let out = a.buttons["signOutButton"]

@@ -157,13 +157,10 @@ final class ChatFiltersUITests: WorkboardUITestCase {
         save.tap()
         // the system asks once to add to Photos (the first run on this
         // simulator); the note shows for a few seconds after
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let note = a.staticTexts["pictureNote"]
         let end = Date().addingTimeInterval(15)
         while !note.exists, Date() < end {
-            for label in ["Allow", "허용"] where springboard.alerts.buttons[label].exists {
-                springboard.alerts.buttons[label].tap()
-            }
+            allowSystemAlert()
             _ = note.waitForExistence(timeout: 0.5)
         }
         XCTAssertTrue(note.exists, "a note says it's saved")

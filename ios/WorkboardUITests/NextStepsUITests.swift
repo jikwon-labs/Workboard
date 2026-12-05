@@ -44,6 +44,8 @@ final class NextStepsUITests: WorkboardUITestCase {
         let a = launchApp(["-wbReset", "YES", "-wbServer", signInServer])
         join(a, member: 3, password: "sam-password-1")
         a.buttons["settingsButton"].tap()
+        // the account rows are below the fold: not made until scrolled to
+        XCTAssertTrue(reveal(a.staticTexts["signedInAs"], in: a))
         waitLabel(a.staticTexts["signedInAs"], contains: "Sam Lee")
         a.buttons["Done"].tap()
 

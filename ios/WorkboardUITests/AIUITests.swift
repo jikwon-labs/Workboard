@@ -144,7 +144,9 @@ final class AIUITests: WorkboardUITestCase {
         let row = a.staticTexts[name]
         row.swipeLeft()
         a.buttons["Delete skill"].tap()
-        a.buttons["confirmDeleteSkill"].tap()
+        // iOS 27 puts a confirmation dialog's button inside another of the
+        // same name: the outer one is the button
+        a.buttons["confirmDeleteSkill"].firstMatch.tap()
         XCTAssertTrue(run.waitForNonExistence(timeout: 5), "deleted")
     }
 
@@ -168,8 +170,9 @@ final class AIUITests: WorkboardUITestCase {
         waitLabel(state, contains: "AI is on")
         waitLabel(element(a, "aiKeyHint"), contains: "7788")
         a.buttons["aiRemoveKey"].tap()
-        a.buttons["aiConfirmRemoveKey"].tap()
-        XCTAssertTrue(state.waitForNonExistence(timeout: 10), "off again")
+        a.buttons["aiConfirmRemoveKey"].firstMatch.tap() // nested twice in iOS 27
+        // the same row says so, as before the key went in
+        waitLabel(state, contains: "AI is off", timeout: 10)
     }
 
     func testNoAIToolsWhileTheAIIsOff() {

@@ -51,9 +51,7 @@ final class VoiceMessagesUITests: WorkboardUITestCase {
         waitEnabled(mic)
         mic.tap()
         // the first time, the system asks for the microphone
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label IN {'Allow', 'OK'}")).firstMatch
-        if allow.waitForExistence(timeout: 3) { allow.tap() }
+        allowSystemAlert(timeout: 3)
         let stop = a.buttons["stopRecording"]
         XCTAssertTrue(stop.waitForExistence(timeout: 5), "recording: the bar with Stop shows")
         XCTAssertTrue(a.buttons["discardRecording"].exists)

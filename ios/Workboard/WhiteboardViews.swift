@@ -1,37 +1,69 @@
-// Whiteboards: pen, eraser, sticky notes, and the Mac app's shapes and
-// lines (WhiteboardShapeViews.swift) (More tab).
+// Whiteboards (More tab): the list with the Mac app's templates, and a
+// board's canvas with its pen, eraser, sticky notes and the Mac app's shapes
+// and lines. The Select tool picks things to move, resize, restyle, copy or
+// delete (the bar over them is in WhiteboardPickViews.swift); two fingers
+// move and zoom the board; Undo and Redo take back this iPhone's steps.
 
 import SwiftUI
+import UIKit
 import WorkboardKit
 
 struct WhiteboardsView: View {
     @Environment(SyncClient.self) private var client
+    @Environment(Nav.self) private var nav
 
     var body: some View {
         let boards = client.data.map { client.view.whiteboards($0) } ?? []
         List {
-            if boards.isEmpty {
-                EmptyNote(title: "No whiteboards yet", systemImage: "scribble").listRowBackground(Color.clear)
+            if client.canEdit {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            TemplateCard(template: nil) { make(nil) }
+                            ForEach(BoardTemplate.all) { t in TemplateCard(template: t) { make(t) } }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                } header: {
+                    Text("Start from a template")
+                }
             }
-            ForEach(boards) { b in
-                NavigationLink(value: Nav.Route.whiteboard(b.id)) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(b.name).fontWeight(.medium)
-                        Group {
-                            if b.shapeCount > 0 {
-                                Text("\(b.strokes.count) strokes · \(b.notes.count) notes · \(b.shapeCount) shapes")
-                            } else {
-                                Text("\(b.strokes.count) strokes · \(b.notes.count) notes")
+            Section {
+                if boards.isEmpty {
+                    EmptyNote(title: "No whiteboards yet", systemImage: "scribble").listRowBackground(Color.clear)
+                }
+                ForEach(boards) { b in
+                    NavigationLink(value: Nav.Route.whiteboard(b.id)) {
+                        HStack(spacing: 12) {
+                            BoardThumbnail(board: b)
+                                .frame(width: 64, height: 44)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(b.name).fontWeight(.medium)
+                                Group {
+                                    if b.shapeCount > 0 {
+                                        Text("\(b.strokes.count) strokes · \(b.notes.count) notes · \(b.shapeCount) shapes")
+                                    } else {
+                                        Text("\(b.strokes.count) strokes · \(b.notes.count) notes")
+                                    }
+                                }
+                                .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .font(.caption).foregroundStyle(.secondary)
                     }
+                    .deleteSwipe(client.canEdit) {
+                        client.edit { d, _ in Edits.deleteWhiteboard(&d, board: b.id) }
+                        BoardHistory.shared.steps.forget(b.id)
+                    }
+                    .contextMenu { ItemMenuItems(route: .whiteboard(b.id)) }
+                    .windowDrag(.whiteboard(b.id))
+                    .sidebarPicked(.whiteboard(b.id))
+                    .accessibilityIdentifier("board-\(b.id)")
                 }
-                .deleteSwipe(client.canEdit) { client.edit { d, _ in Edits.deleteWhiteboard(&d, board: b.id) } }
-                .contextMenu { ItemMenuItems(route: .whiteboard(b.id)) }
-                .windowDrag(.whiteboard(b.id))
-                .sidebarPicked(.whiteboard(b.id))
-                .accessibilityIdentifier("board-\(b.id)")
+            } header: {
+                if client.canEdit { Text("Boards") }
             }
         }
         .navigationTitle("Whiteboards")
@@ -44,161 +76,408 @@ struct WhiteboardsView: View {
             }
         }
     }
+
+    /// A board started blank or from a template (named after it), opened.
+    func make(_ t: BoardTemplate?) {
+        let id = client.newId()
+        let ids = (0..<(t?.idsNeeded ?? 0)).map { _ in client.newId() }
+        let ok = client.edit { d, me in
+            if let t {
+                Edits.addWhiteboard(&d, me: me, id: id, template: t, ids: ids, translate: localized)
+            } else {
+                Edits.addWhiteboard(&d, me: me, id: id)
+            }
+        }
+        if ok { nav.path.append(.whiteboard(id)) }
+    }
+}
+
+/// A template's words in the language of whoever makes the board, as the
+/// Mac app makes them.
+func localized(_ s: String) -> String { String(localized: String.LocalizationValue(s)) }
+
+/// This iPhone's Undo and Redo steps for each board, kept while the app runs
+/// (the Mac keeps them the same way).
+@MainActor
+@Observable
+final class BoardHistory {
+    static let shared = BoardHistory()
+    var steps = BoardUndo()
+}
+
+/// What the Select tool has picked: one or more shapes and lines, or a note.
+struct BoardPick: Equatable {
+    var shapes: [UInt64] = []
+    var lines: [UInt64] = []
+    var note: UInt64?
+
+    var isEmpty: Bool { shapes.isEmpty && lines.isEmpty && note == nil }
+    var count: Int { shapes.count + lines.count + (note == nil ? 0 : 1) }
+    var shape: UInt64? { shapes.count == 1 && lines.isEmpty ? shapes[0] : nil }
+    var line: UInt64? { lines.count == 1 && shapes.isEmpty ? lines[0] : nil }
+    var isGroup: Bool { shapes.count + lines.count > 1 }
+
+    /// What of it is still on the board (Undo or a teammate took the rest).
+    func kept(_ b: WhiteboardView?) -> BoardPick {
+        guard let b else { return BoardPick() }
+        return BoardPick(shapes: shapes.filter { id in b.shapes.contains { $0.id == id } },
+                         lines: lines.filter { id in b.lines.contains { $0.id == id } },
+                         note: note.flatMap { id in b.notes.contains { $0.id == id } ? id : nil })
+    }
 }
 
 struct WhiteboardCanvas: View {
     @Environment(SyncClient.self) private var client
-    let boardId: UInt64
-    enum Tool: String, CaseIterable { case pen = "Pen", eraser = "Eraser", note = "Sticky note", shape = "Shape", line = "Line", move = "Move" }
-    @State private var tool: Tool = .pen
     @Environment(\.colorScheme) private var scheme
-    /// What the Shape tool puts down.
+    let boardId: UInt64
+
+    enum Tool: String, CaseIterable { case select = "Select", pen = "Pen", eraser = "Eraser", note = "Sticky note", shape = "Shape", line = "Line" }
+    @State private var tool: Tool = .pen
+    /// What the Shape tool puts down, and how the Line tool draws.
     @State private var kind: BoardShape.Kind = .rect
-    /// A shape being moved with the Move tool, and how far.
-    @State private var movingShape: UInt64?
-    @State private var moved = CGSize.zero
-    /// The Line tool's drag: where it started and where the finger is.
+    @State private var lineStyle = BoardLineStyle()
+    @State private var color = WhiteboardView.colors[0]
+    /// The pen's width (the Mac's standard 2.5, up to 16).
+    @State private var penWidth = 2.5
+    /// The board's (0, 0) on screen, and points to a board unit.
+    @State private var offset = CGSize.zero
+    @State private var zoom: CGFloat = 1
+    @State private var size = CGSize.zero
+    @State private var pick = BoardPick()
+
+    /// What a finger took hold of.
+    enum Grab: Equatable {
+        case corner(UInt64, Int)
+        case plus(UInt64, Int)
+        case lineEnd(UInt64, Int)
+        case noteCorner(UInt64)
+        case shapes([UInt64: [Double]])
+        case note(UInt64, [Double])
+        /// The empty board: a pan, or after a touch and hold, a box picking
+        /// what it covers.
+        case press
+        case pan(CGSize)
+        case marquee(CGPoint)
+        /// Two fingers came down: this finger does nothing more.
+        case ignored
+    }
+
+    @State private var grab: Grab?
+    @State private var dragging = false
+    /// The touch and hold that turns a drag over the empty board into a box.
+    @State private var armed = false
+    @State private var holdTask: Task<Void, Never>?
+    /// Where shapes and notes are while a finger moves or resizes them.
+    @State private var shapePreview: [UInt64: CGRect] = [:]
+    @State private var notePreview: [UInt64: CGRect] = [:]
+    @State private var endPreview: (line: UInt64, side: Int, at: CGPoint)?
+    @State private var guides: [BoardGuide] = []
+    @State private var marquee: CGRect?
+    @State private var drawing: [[Double]] = []
+    /// The Line tool's (and a dragged +'s) line: from and to, board points.
     @State private var linking: (from: CGPoint, to: CGPoint)?
+    /// The eraser's last spot in a swipe (nil before its first).
+    @State private var erasedFrom: CGPoint?
+    @State private var swipeErased = false
+    /// Two fingers: the view when they came down.
+    @State private var pinchStart: (offset: CGSize, zoom: CGFloat, centre: CGPoint, distance: CGFloat)?
+
     @State private var editingShape: BoardShape?
     @State private var editingLine: BoardLine?
     @State private var lineText = ""
-    @State private var color = WhiteboardView.colors[0]
-    @State private var drawing: [[Double]] = []
-    /// Where the board's top left corner is on screen.
-    @State private var offset = CGSize.zero
-    @State private var panStart: CGSize?
-    @State private var dragging: (id: UInt64, start: [Double])?
     @State private var editing: StickyView?
     @State private var noteText = ""
     @State private var confirmClear = false
-    /// "Link copied" shows for a moment after Copy link.
-    @State private var linkCopied = false
+    @State private var showTemplates = false
+    /// A word for a moment at the bottom ("Link copied").
+    @State private var toast: LocalizedStringKey?
+    @State private var toastId = 0
     /// Who else is on the board, their pointers (HereViews.swift).
     @State private var hereLens = HereLens(.canvas)
+
+    var history: BoardUndo { BoardHistory.shared.steps }
 
     var body: some View {
         let board = client.data.flatMap { client.view.whiteboards($0).first { $0.id == boardId } }
         VStack(spacing: 0) {
             toolbar
-            GeometryReader { _ in
+            GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
                     Color(.systemBackground)
-                    Canvas { ctx, _ in
-                        let p = BoardPainter(ctx: ctx, dark: scheme == .dark, offset: offset)
-                        let shapes = movedShapes(board)
-                        for l in board?.lines ?? [] { p.line(l, shapes, picked: l.id == editingLine?.id) }
-                        for sh in shapes { p.shape(sh) }
-                        for s in board?.strokes ?? [] { draw(ctx, s.points, s.color, s.width) }
-                        draw(ctx, drawing, color, 2.5)
-                        if let (a, b) = linking {
-                            ctx.stroke(p.polyline([p.screen(a), p.screen(b)]), with: .color(Color(rgb: color)), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                        }
-                    }
-                    .accessibilityElement()
-                    .accessibilityLabel("Whiteboard canvas")
-                    .accessibilityValue("\(board?.shapes.count ?? 0) shapes, \(board?.lines.count ?? 0) lines")
-                    .accessibilityIdentifier("boardCanvas")
-                    ForEach(board?.notes ?? []) { n in
-                        Text(n.text.isEmpty ? " " : n.text)
-                            .font(.callout)
-                            .padding(10)
-                            .frame(width: n.size[0], height: n.size[1], alignment: .topLeading)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(Color(rgb: n.color).opacity(0.85)))
-                            .offset(x: n.pos[0] + offset.width + (dragging?.id == n.id ? 0 : 0), y: n.pos[1] + offset.height)
-                            .onTapGesture { if tool != .move { noteText = n.text; editing = n } }
-                            .accessibilityIdentifier("note-\(n.id)")
-                    }
+                    canvas(board)
+                    notes(board)
+                    Canvas { ctx, _ in picks(ctx, board) }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
                 .gesture(drag(board))
+                .background(TwoFingers { phase, centre, distance in pinched(phase, centre, distance) })
                 .clipped()
+                .onAppear { size = geo.size }
+                .onChange(of: geo.size) { size = geo.size }
             }
-            // which shape the Shape tool puts down, over the board's top so
-            // the board doesn't move when it shows
-            .overlay(alignment: .top) {
-                if tool == .shape {
-                    Picker("Shape", selection: $kind) {
-                        ForEach(BoardShape.Kind.allCases, id: \.self) { k in
-                            Image(systemName: k.systemImage).tag(k).accessibilityLabel(k.title)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(6)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal)
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("boardShapeKind")
-                }
-            }
+            .overlay(alignment: .top) { topBar(board) }
             .hereSurface(.whiteboard(boardId), lens: hereLens)
         }
         .hereEnter(.whiteboard(boardId))
         .onChange(of: offset, initial: true) { hereLens.pan = CGPoint(x: offset.width, y: offset.height) }
+        .onChange(of: zoom, initial: true) { hereLens.zoom = zoom }
+        .onChange(of: board) { pick = pick.kept(board) }
+        .onChange(of: tool) { if tool != .select { pick = BoardPick() } }
         .onAppear {
             // following someone: the board glides to their pointer
             hereLens.panTo = { p in withAnimation(.easeInOut(duration: 0.35)) { offset = CGSize(width: p.x, height: p.y) } }
         }
         .overlay(alignment: .bottom) {
-            if linkCopied {
-                Text("Link copied")
+            if let toast {
+                Text(toast)
                     .font(.callout)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(.regularMaterial, in: Capsule())
                     .padding(.bottom, 24)
-                    .accessibilityIdentifier("linkCopied")
+                    .accessibilityIdentifier("boardToast")
+            } else if pinchStart != nil {
+                Text(verbatim: "\(Int((zoom * 100).rounded()))%")
+                    .font(.callout.monospacedDigit())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 24)
             }
         }
         .navigationTitle(board?.name ?? "Whiteboard")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { copyLink() } label: { Image(systemName: "link") }
-                    .accessibilityLabel("Copy link")
-                    .accessibilityIdentifier("boardCopyLink")
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                    .disabled(!client.canEdit || !history.canUndo(boardId))
+                    .keyboardShortcut("z", modifiers: .command)
+                    .accessibilityLabel("Undo")
+                    .accessibilityIdentifier("boardUndo")
+                Button { redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                    .disabled(!client.canEdit || !history.canRedo(boardId))
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .accessibilityLabel("Redo")
+                    .accessibilityIdentifier("boardRedo")
+                boardMenu(board)
             }
         }
         .alert("Note", isPresented: Binding(isPresent: $editing)) {
             TextField("Text", text: $noteText)
             Button("Delete", role: .destructive) {
-                if let n = editing { client.edit { d, _ in Edits.deleteNote(&d, board: boardId, note: n.id) } }
+                if let n = editing { change { Edits.deleteNote(&$0, board: boardId, note: n.id) } }
                 editing = nil
             }
             Button("Save") {
-                if let n = editing { client.edit { d, _ in Edits.updateNote(&d, board: boardId, note: n.id, text: noteText) } }
+                let t = noteText
+                if let n = editing { change { Edits.updateNote(&$0, board: boardId, note: n.id, text: t) } }
                 editing = nil
             }
         }
-        .sheet(item: $editingShape) { s in ShapeEditor(boardId: boardId, shape: s) }
+        .sheet(item: $editingShape) { s in
+            ShapeEditor(shape: s) { text, filled, size in
+                change { d in
+                    Edits.updateShape(&d, board: boardId, shape: s.id, text: text, filled: filled)
+                    if let size { Edits.placeShape(&d, board: boardId, shape: s.id, rect: CGRect(origin: s.rect.origin, size: size)) }
+                }
+            } delete: {
+                change { Edits.deleteShape(&$0, board: boardId, shape: s.id) }
+            }
+        }
         .alert("Words on the line", isPresented: Binding(isPresent: $editingLine)) {
             TextField("Text", text: $lineText)
             Button("Delete", role: .destructive) {
-                if let l = editingLine { client.edit { d, _ in Edits.deleteLine(&d, board: boardId, line: l.id) } }
+                if let l = editingLine { change { Edits.deleteLine(&$0, board: boardId, line: l.id) } }
                 editingLine = nil
             }
             Button("Save") {
-                let t = lineText
-                if let l = editingLine { client.edit { d, _ in Edits.updateLine(&d, board: boardId, line: l.id, text: t) } }
+                let t = WhiteboardShapes.arrowsIn(lineText)
+                if let l = editingLine { change { Edits.updateLine(&$0, board: boardId, line: l.id, text: t) } }
                 editingLine = nil
             }
         }
         .confirmationDialog("Clear the whole board?", isPresented: $confirmClear, titleVisibility: .visible) {
-            Button("Clear", role: .destructive) { client.edit { d, _ in Edits.clearWhiteboard(&d, board: boardId) } }
+            Button("Clear", role: .destructive) {
+                pick = BoardPick()
+                change { Edits.clearWhiteboard(&$0, board: boardId) }
+            }
+        } message: {
+            Text("Everything on it is removed.")
+        }
+        .sheet(isPresented: $showTemplates) {
+            TemplatePicker { t in fill(t, board) }
         }
     }
+
+    // MARK: drawing
+
+    func canvas(_ board: WhiteboardView?) -> some View {
+        Canvas { ctx, size in
+            dots(ctx, size)
+            var c = ctx
+            c.translateBy(x: offset.width, y: offset.height)
+            c.scaleBy(x: zoom, y: zoom)
+            let p = BoardPainter(ctx: c, dark: scheme == .dark)
+            let shapes = shownShapes(board)
+            for l in shownLines(board) { p.line(l, shapes, picked: pick.lines.contains(l.id)) }
+            for sh in shapes { p.shape(sh) }
+            for s in board?.strokes ?? [] { p.stroke(s.points, s.color, s.width) }
+            p.stroke(drawing, color, penWidth)
+            if let (a, b) = linking {
+                c.stroke(p.polyline([a, b]), with: .color(Color(rgb: color)), style: StrokeStyle(lineWidth: 2 / zoom, dash: [6 / zoom, 4 / zoom]))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Whiteboard canvas")
+        .accessibilityValue("\(board?.shapes.count ?? 0) shapes, \(board?.lines.count ?? 0) lines")
+        .accessibilityIdentifier("boardCanvas")
+    }
+
+    /// The Mac's dot grid, moving and zooming with the board.
+    func dots(_ ctx: GraphicsContext, _ size: CGSize) {
+        let step = 24 * zoom
+        guard step >= 6 else { return }
+        func first(_ o: CGFloat) -> CGFloat { o - (o / step).rounded(.down) * step }
+        var path = Path()
+        var y = first(offset.height)
+        while y < size.height {
+            var x = first(offset.width)
+            while x < size.width {
+                path.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
+                x += step
+            }
+            y += step
+        }
+        ctx.fill(path, with: .color(Color(.separator).opacity(0.6)))
+    }
+
+    func notes(_ board: WhiteboardView?) -> some View {
+        ForEach(board?.notes ?? []) { n in
+            let r = notePreview[n.id] ?? n.rect
+            Text(n.text.isEmpty ? " " : n.text)
+                .font(.callout)
+                .padding(10)
+                .frame(width: r.width, height: r.height, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color(rgb: n.color).opacity(0.85)))
+                .scaleEffect(zoom, anchor: .topLeading)
+                .offset(x: offset.width + r.minX * zoom, y: offset.height + r.minY * zoom)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { edit(n) }
+                .accessibilityIdentifier("note-\(n.id)")
+        }
+    }
+
+    /// The pick's frames and handles, the lines things line up on and the
+    /// box being dragged, over the notes (screen points).
+    func picks(_ ctx: GraphicsContext, _ board: WhiteboardView?) {
+        let accent = Color.wbAccent
+        let page = Color(.systemBackground)
+        let shapes = shownShapes(board)
+        for g in guides {
+            let (a, b) = g.axis == 0
+                ? (screen(CGPoint(x: g.at, y: g.from)), screen(CGPoint(x: g.at, y: g.to)))
+                : (screen(CGPoint(x: g.from, y: g.at)), screen(CGPoint(x: g.to, y: g.at)))
+            var p = Path()
+            p.move(to: g.axis == 0 ? CGPoint(x: a.x, y: a.y - 12) : CGPoint(x: a.x - 12, y: a.y))
+            p.addLine(to: g.axis == 0 ? CGPoint(x: b.x, y: b.y + 12) : CGPoint(x: b.x + 12, y: b.y))
+            ctx.stroke(p, with: .color(Color(rgb: [0xe8, 0x3e, 0x8c])), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        }
+        if let m = marquee {
+            let r = screen(m)
+            ctx.fill(Path(roundedRect: r, cornerRadius: 2), with: .color(accent.opacity(0.08)))
+            ctx.stroke(Path(roundedRect: r, cornerRadius: 2), with: .color(accent), lineWidth: 1)
+        }
+        for s in shapes where pick.shapes.contains(s.id) {
+            ctx.stroke(Path(roundedRect: screen(s.rect).insetBy(dx: -3, dy: -3), cornerRadius: 4), with: .color(accent), lineWidth: 1.5)
+        }
+        if let id = pick.note, let n = board?.notes.first(where: { $0.id == id }) {
+            let r = screen(notePreview[id] ?? n.rect)
+            ctx.stroke(Path(roundedRect: r.insetBy(dx: -3, dy: -3), cornerRadius: 6), with: .color(accent), lineWidth: 1.5)
+            square(ctx, CGPoint(x: r.maxX, y: r.maxY), page, accent)
+        }
+        guard grab.map({ if case .shapes = $0 { return false }; return true }) ?? true else { return }
+        if let id = pick.shape, let s = shapes.first(where: { $0.id == id }) {
+            let r = screen(s.rect)
+            for c in corners(r) { square(ctx, c, page, accent) }
+            for (dir, c) in pluses(r).enumerated() {
+                let on: Bool = if case .plus(_, dir) = grab { true } else { false }
+                let disc = Path(ellipseIn: CGRect(x: c.x - 11, y: c.y - 11, width: 22, height: 22))
+                ctx.fill(disc, with: .color(on ? accent : page))
+                ctx.stroke(disc, with: .color(accent), lineWidth: 1.5)
+                var plus = Path()
+                plus.move(to: CGPoint(x: c.x - 5, y: c.y))
+                plus.addLine(to: CGPoint(x: c.x + 5, y: c.y))
+                plus.move(to: CGPoint(x: c.x, y: c.y - 5))
+                plus.addLine(to: CGPoint(x: c.x, y: c.y + 5))
+                ctx.stroke(plus, with: .color(on ? page : accent), style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+            }
+        }
+        if let id = pick.line, let l = shownLines(board).first(where: { $0.id == id }) {
+            for (side, c) in lineEnds(l, shapes) {
+                let disc = Path(ellipseIn: CGRect(x: c.x - 6, y: c.y - 6, width: 12, height: 12))
+                ctx.fill(disc, with: .color(page))
+                ctx.stroke(disc, with: .color(accent), lineWidth: 1.5)
+                _ = side
+            }
+        }
+    }
+
+    func square(_ ctx: GraphicsContext, _ c: CGPoint, _ fill: Color, _ edge: Color) {
+        let r = Path(roundedRect: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10), cornerRadius: 2)
+        ctx.fill(r, with: .color(fill))
+        ctx.stroke(r, with: .color(edge), lineWidth: 1.5)
+    }
+
+    /// The board's shapes where a finger has them now (lines follow).
+    func shownShapes(_ b: WhiteboardView?) -> [BoardShape] {
+        guard let b else { return [] }
+        if shapePreview.isEmpty { return b.shapes }
+        return b.shapes.map { s in shapePreview[s.id].map { s.placed($0) } ?? s }
+    }
+
+    /// The board's lines, a loose end where a finger has it now.
+    func shownLines(_ b: WhiteboardView?) -> [BoardLine] {
+        guard let b else { return [] }
+        guard let e = endPreview else { return b.lines }
+        return b.lines.map { $0.id == e.line ? $0.withEnd(e.side, at: e.at) : $0 }
+    }
+
+    // MARK: places on screen
+
+    func screen(_ p: CGPoint) -> CGPoint { CGPoint(x: offset.width + p.x * zoom, y: offset.height + p.y * zoom) }
+    func screen(_ r: CGRect) -> CGRect {
+        CGRect(x: offset.width + r.minX * zoom, y: offset.height + r.minY * zoom, width: r.width * zoom, height: r.height * zoom)
+    }
+    func toBoard(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - offset.width) / zoom, y: (p.y - offset.height) / zoom) }
+    func corners(_ r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+    }
+    /// The + on each side (up, right, down, left), a little off it.
+    func pluses(_ r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.midX, y: r.minY - 26), CGPoint(x: r.maxX + 26, y: r.midY), CGPoint(x: r.midX, y: r.maxY + 26), CGPoint(x: r.minX - 26, y: r.midY)]
+    }
+    /// A picked line's loose ends on screen: (side, place).
+    func lineEnds(_ l: BoardLine, _ shapes: [BoardShape]) -> [(Int, CGPoint)] {
+        let path = WhiteboardShapes.linePath(l, shapes)
+        guard let a = path.first, let b = path.last else { return [] }
+        return (l.from == 0 ? [(0, screen(a))] : []) + (l.to == 0 ? [(1, screen(b))] : [])
+    }
+
+    // MARK: the bars
 
     var toolbar: some View {
         HStack(spacing: 12) {
             Picker("Tool", selection: $tool) {
+                Image(systemName: "cursorarrow").tag(Tool.select).accessibilityLabel("Select")
                 Image(systemName: "pencil.tip").tag(Tool.pen).accessibilityLabel("Pen")
                 Image(systemName: "eraser").tag(Tool.eraser).accessibilityLabel("Eraser")
                 Image(systemName: "note.text").tag(Tool.note).accessibilityLabel("Sticky note")
                 Image(systemName: "square.on.circle").tag(Tool.shape).accessibilityLabel("Shape")
                 Image(systemName: "arrow.up.right").tag(Tool.line).accessibilityLabel("Line")
-                Image(systemName: "hand.draw").tag(Tool.move).accessibilityLabel("Move")
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 300)
             .accessibilityIdentifier("boardTool")
             Menu {
                 Picker("Color", selection: $color) {
@@ -207,164 +486,624 @@ struct WhiteboardCanvas: View {
                     }
                 }
                 .pickerStyle(.palette)
+                if tool == .pen {
+                    Picker("Width", selection: $penWidth) {
+                        ForEach([1.0, 2.5, 4, 6, 10, 16], id: \.self) { w in
+                            Label { Text(verbatim: String(format: "%g", w)) } icon: { Image(uiImage: BoardIcons.width(w)) }.tag(w)
+                        }
+                    }
+                    .pickerStyle(.palette)
+                }
             } label: {
-                Circle().fill(Color(rgb: color)).frame(width: 22, height: 22)
+                Circle().fill(Color(rgb: color)).frame(width: 24, height: 24)
                     .overlay(Circle().stroke(Color.primary.opacity(0.3), lineWidth: 1))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Color")
             .accessibilityIdentifier("boardColor")
-            Spacer(minLength: 0)
-            Button { confirmClear = true } label: { Image(systemName: "trash") }
-                .disabled(!client.canEdit)
-                .accessibilityLabel("Clear board")
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
     }
 
-    /// The board's shapes, the one being moved where the finger has it (its
-    /// lines follow it as they are drawn).
-    func movedShapes(_ b: WhiteboardView?) -> [BoardShape] {
-        guard let b, let id = movingShape else { return b?.shapes ?? [] }
-        return b.shapes.map { $0.id == id ? $0.moved(by: moved) : $0 }
+    /// Over the board's top: the picked things' bar, or the Shape tool's
+    /// kinds, or the Line tool's style. Laid over the board so it doesn't
+    /// move when one shows.
+    @ViewBuilder
+    func topBar(_ board: WhiteboardView?) -> some View {
+        Group {
+            if tool == .select, !pick.isEmpty, grab == nil || grab == .press, let board {
+                PickBar(board: board, pick: pick, actions: pickActions(board))
+                    .padding(.top, barTop(board) - 8)
+            } else if tool == .select, pick.isEmpty, grab == nil {
+                SelectHint()
+            } else if tool == .shape {
+                Picker("Shape", selection: $kind) {
+                    ForEach(BoardShape.Kind.allCases, id: \.self) { k in
+                        Image(systemName: k.systemImage).tag(k).accessibilityLabel(k.title)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(6)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityIdentifier("boardShapeKind")
+            } else if tool == .line {
+                LineStyleBar(style: $lineStyle)
+            }
+        }
+        .padding(.horizontal)
+        .padding(.top, 8)
+    }
+
+    /// Where the pick's bar goes, down from the board's top: above the
+    /// things picked when there is room (clear of their + handles), else
+    /// under them, else at the top.
+    func barTop(_ b: WhiteboardView) -> CGFloat {
+        var bb: CGRect?
+        func add(_ r: CGRect) { bb = bb.map { $0.union(r) } ?? r }
+        for s in b.shapes where pick.shapes.contains(s.id) { add(screen(s.rect)) }
+        for l in b.lines where pick.lines.contains(l.id) {
+            for p in WhiteboardShapes.linePath(l, b.shapes) { add(CGRect(origin: screen(p), size: .zero)) }
+        }
+        if let id = pick.note, let n = b.notes.first(where: { $0.id == id }) { add(screen(n.rect)) }
+        guard let bb else { return 8 }
+        let room: CGFloat = pick.shape != nil ? 40 : 10
+        let h: CGFloat = 44
+        if bb.minY - room - h >= 8 { return bb.minY - room - h }
+        if bb.maxY + room + h <= size.height - 8 { return bb.maxY + room }
+        return 8
+    }
+
+    func boardMenu(_ board: WhiteboardView?) -> some View {
+        let sql = board.map { WhiteboardShapes.boardSQL(shapes: $0.shapes, lines: $0.lines) } ?? ""
+        return Menu {
+            Section {
+                Button { selectAll(board) } label: { Label("Select all", systemImage: "checkmark.circle") }
+                    .disabled(board.map { $0.shapes.isEmpty && $0.lines.isEmpty } ?? true)
+                Button { paste(board) } label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                    .disabled(!client.canEdit || !UIPasteboard.general.hasStrings)
+                    .accessibilityIdentifier("boardPaste")
+                Button { showTemplates = true } label: { Label("Add a template", systemImage: "square.grid.2x2") }
+                    .disabled(!client.canEdit)
+                    .accessibilityIdentifier("boardTemplates")
+                if !sql.isEmpty {
+                    Button {
+                        UIPasteboard.general.string = sql
+                        say("Copied the tables as SQL")
+                    } label: { Label("Copy tables as SQL", systemImage: "tablecells") }
+                }
+            }
+            Section {
+                Button { resetView() } label: { Label("Reset view", systemImage: "arrow.up.left.and.arrow.down.right") }
+                Button { copyLink() } label: { Label("Copy link", systemImage: "link") }
+                    .accessibilityIdentifier("boardCopyLink")
+            }
+            Button(role: .destructive) { confirmClear = true } label: { Label("Clear board", systemImage: "trash") }
+                .disabled(!client.canEdit)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("Board menu")
+        .accessibilityIdentifier("boardMenu")
+    }
+
+    // MARK: changing the board
+
+    /// Changes the board and keeps the step for Undo; `merge` joins it to
+    /// the last one (an eraser swipe).
+    @discardableResult
+    func change(merge: Bool = false, _ f: (inout JSON) -> Void) -> Bool {
+        let before = client.data.flatMap { WhiteboardView.json($0, boardId) }
+        guard client.edit({ d, _ in f(&d) }) else { return false }
+        let after = client.data.flatMap { WhiteboardView.json($0, boardId) }
+        BoardHistory.shared.steps.record(boardId, BoardUndo.diff(before: before, after: after), merge: merge)
+        return true
+    }
+
+    var currentBoard: WhiteboardView? {
+        client.data.flatMap { client.view.whiteboards($0).first { $0.id == boardId } }
+    }
+
+    func undo() {
+        guard client.canEdit, let step = BoardHistory.shared.steps.takeUndo(boardId) else { return }
+        var back: [BoardChange] = []
+        client.edit { d, _ in back = Edits.applyBoardStep(&d, board: boardId, step) }
+        BoardHistory.shared.steps.undone(boardId, back)
+        pick = pick.kept(currentBoard)
+    }
+
+    func redo() {
+        guard client.canEdit, let step = BoardHistory.shared.steps.takeRedo(boardId) else { return }
+        var back: [BoardChange] = []
+        client.edit { d, _ in back = Edits.applyBoardStep(&d, board: boardId, step) }
+        BoardHistory.shared.steps.redone(boardId, back)
+        pick = pick.kept(currentBoard)
+    }
+
+    func say(_ s: LocalizedStringKey) {
+        toast = s
+        toastId += 1
+        let n = toastId
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            if toastId == n { toast = nil }
+        }
     }
 
     /// The board's link on the clipboard, the same the Mac copies: tapped in
     /// a message or opened on another device, it opens this board.
     func copyLink() {
         UIPasteboard.general.string = ItemLink.whiteboard(boardId).url
-        linkCopied = true
-        Task {
-            try? await Task.sleep(for: .seconds(3))
-            linkCopied = false
+        say("Link copied")
+    }
+
+    func resetView() {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            offset = .zero
+            zoom = 1
         }
     }
 
-    func draw(_ ctx: GraphicsContext, _ pts: [[Double]], _ c: [Int], _ w: Double) {
-        guard let first = pts.first else { return }
-        var p = Path()
-        p.move(to: CGPoint(x: first[0] + offset.width, y: first[1] + offset.height))
-        if pts.count == 1 { p.addLine(to: CGPoint(x: first[0] + offset.width + 0.1, y: first[1] + offset.height)) }
-        for q in pts.dropFirst() { p.addLine(to: CGPoint(x: q[0] + offset.width, y: q[1] + offset.height)) }
-        ctx.stroke(p, with: .color(Color(rgb: c)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
+    func selectAll(_ b: WhiteboardView?) {
+        guard let b else { return }
+        tool = .select
+        pick = BoardPick(shapes: b.shapes.map(\.id), lines: b.lines.map(\.id))
     }
 
-    /// Board coordinates of a point on screen.
-    func board(_ p: CGPoint) -> [Double] { [Double(p.x - offset.width), Double(p.y - offset.height)] }
+    /// The middle of what shows, on the board.
+    var middle: CGPoint { toBoard(CGPoint(x: size.width / 2, y: size.height / 2)) }
+
+    /// Shapes and lines copied on either app go on the board in the middle
+    /// of what shows, picked; words become a label.
+    func paste(_ b: WhiteboardView?) {
+        guard let text = UIPasteboard.general.string else { return }
+        let at = middle
+        if let clip = BoardClip(text: text) {
+            var made: (shapes: [UInt64], lines: [UInt64]) = ([], [])
+            change { d in made = Edits.paste(&d, board: boardId, clip: clip, at: at, newId: client.newId) }
+            tool = .select
+            pick = BoardPick(shapes: made.shapes, lines: made.lines)
+        } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let words = String(text.reversed().drop(while: \.isWhitespace).reversed())
+            let id = client.newId()
+            let size = ShapeEditor.labelSize(words)
+            let c = color
+            change { Edits.addLabel(&$0, board: boardId, id: id, text: words, at: at, size: size, color: c) }
+            tool = .select
+            pick = BoardPick(shapes: [id])
+        }
+    }
+
+    func copy(_ b: WhiteboardView, cut: Bool) {
+        guard let j = client.data.flatMap({ WhiteboardView.json($0, boardId) }) else { return }
+        let clip = BoardClip(board: j, shapes: pick.shapes, lines: pick.lines)
+        guard !clip.isEmpty else { return }
+        UIPasteboard.general.string = clip.text
+        if cut { deletePick() }
+    }
+
+    func duplicate(_ b: WhiteboardView) {
+        guard let j = client.data.flatMap({ WhiteboardView.json($0, boardId) }) else { return }
+        let clip = BoardClip(board: j, shapes: pick.shapes, lines: pick.lines)
+        var made: (shapes: [UInt64], lines: [UInt64]) = ([], [])
+        change { d in made = Edits.paste(&d, board: boardId, clip: clip, at: nil, newId: client.newId) }
+        pick = BoardPick(shapes: made.shapes, lines: made.lines)
+    }
+
+    func deletePick() {
+        let p = pick
+        pick = BoardPick()
+        change { Edits.deleteItems(&$0, board: boardId, shapes: p.shapes, lines: p.lines, notes: p.note.map { [$0] } ?? []) }
+    }
+
+    /// A template laid out on this board; an empty board still named as it
+    /// was made takes the template's name, as on the Mac.
+    func fill(_ t: BoardTemplate, _ b: WhiteboardView?) {
+        let ids = (0..<t.idsNeeded).map { _ in client.newId() }
+        let rename = b.map { $0.strokes.isEmpty && $0.notes.isEmpty && $0.shapes.isEmpty && $0.lines.isEmpty && $0.name.wholeMatch(of: /Whiteboard \d+/) != nil } ?? false
+        change { d in
+            Edits.fillTemplate(&d, board: boardId, template: t, ids: ids, translate: localized)
+            if rename { Edits.renameWhiteboard(&d, board: boardId, to: localized(t.name)) }
+        }
+        tool = .select
+        pick = BoardPick(shapes: ids, lines: ids).kept(currentBoard)
+    }
+
+    func edit(_ n: StickyView) {
+        noteText = n.text
+        editing = n
+    }
+
+    func editShape(_ id: UInt64) {
+        editingShape = client.data.flatMap { client.view.whiteboards($0).first { $0.id == boardId } }?.shapes.first { $0.id == id }
+    }
+
+    func pickActions(_ b: WhiteboardView) -> PickBar.Actions {
+        PickBar.Actions(
+            colour: { c in
+                if let n = pick.note {
+                    change { Edits.changeNote(&$0, board: boardId, note: n, color: c) }
+                } else {
+                    let p = pick
+                    change { Edits.colourItems(&$0, board: boardId, shapes: p.shapes, lines: p.lines, color: c) }
+                }
+            },
+            fill: { id, on in change { Edits.styleShape(&$0, board: boardId, shape: id, filled: on) } },
+            align: { id, a in change { Edits.styleShape(&$0, board: boardId, shape: id, align: a) } },
+            copySQL: { s in
+                UIPasteboard.general.string = WhiteboardShapes.tableSQL(s, shapes: b.shapes, lines: b.lines)
+                say("Copied the table as SQL")
+            },
+            lineStyle: { id, elbow, dashed in
+                change { Edits.styleLine(&$0, board: boardId, line: id, elbow: elbow, dashed: dashed) }
+                rememberStyle(id)
+            },
+            lineEnd: { id, side, key in
+                change { Edits.setLineEnd(&$0, board: boardId, line: id, side: side, key: key) }
+                rememberStyle(id)
+            },
+            lineUp: { k in
+                let ids = pick.shapes
+                change { Edits.lineUp(&$0, board: boardId, shapes: ids, k) }
+            },
+            edit: {
+                if let n = pick.note, let note = b.notes.first(where: { $0.id == n }) {
+                    edit(note)
+                } else if let id = pick.shape {
+                    editShape(id)
+                } else if let id = pick.line, let l = b.lines.first(where: { $0.id == id }) {
+                    lineText = l.text
+                    editingLine = l
+                }
+            },
+            copy: { copy(b, cut: false) },
+            cut: { copy(b, cut: true) },
+            duplicate: { duplicate(b) },
+            delete: { deletePick() }
+        )
+    }
+
+    /// The next line drawn with the Line tool looks like the one just
+    /// changed (wb_change_line).
+    func rememberStyle(_ id: UInt64) {
+        guard let l = client.data.flatMap({ client.view.whiteboards($0).first { $0.id == boardId } })?.lines.first(where: { $0.id == id }) else { return }
+        lineStyle = BoardLineStyle(elbow: l.elbow, dashed: l.dashed, arrow: l.arrow, start: l.startLook, end: l.end)
+    }
+
+    // MARK: fingers
+
+    /// Two fingers move and zoom the board, keeping the board point between
+    /// them under them; whatever one finger had begun stops.
+    func pinched(_ phase: TwoFingers.Phase, _ centre: CGPoint, _ distance: CGFloat) {
+        switch phase {
+        case .began:
+            holdTask?.cancel()
+            drawing = []
+            linking = nil
+            marquee = nil
+            shapePreview = [:]
+            notePreview = [:]
+            endPreview = nil
+            guides = []
+            grab = .ignored
+            pinchStart = (offset, zoom, centre, max(distance, 1))
+        case .changed:
+            guard let s = pinchStart else { return }
+            let z = min(max(s.zoom * distance / s.distance, 0.2), 4)
+            let b = CGPoint(x: (s.centre.x - s.offset.width) / s.zoom, y: (s.centre.y - s.offset.height) / s.zoom)
+            zoom = z
+            offset = CGSize(width: centre.x - b.x * z, height: centre.y - b.y * z)
+        case .ended:
+            pinchStart = nil
+            if !dragging { grab = nil }
+        }
+    }
 
     func drag(_ b: WhiteboardView?) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { g in
+                dragging = true
+                if grab == .ignored { return }
                 // the others on the board see my finger as my pointer
-                let at = board(g.location)
-                client.here.point(HerePoint(at[0], at[1]))
-                guard client.canEdit || tool == .move else { return }
+                let at = toBoard(g.location)
+                client.here.point(HerePoint(at.x, at.y))
                 switch tool {
-                case .pen: drawing.append(board(g.location))
+                case .select: selectMoved(g, b)
+                case .pen:
+                    guard client.canEdit else { return }
+                    drawing.append([at.x, at.y])
+                case .eraser:
+                    guard client.canEdit, let b else { return }
+                    erase(from: erasedFrom ?? toBoard(g.startLocation), to: at, b)
+                    erasedFrom = at
                 case .line:
-                    let a = board(g.startLocation)
-                    linking = (CGPoint(x: a[0], y: a[1]), CGPoint(x: at[0], y: at[1]))
-                case .move:
-                    // a note or shape under the finger moves; otherwise the board does
-                    let start = board(g.startLocation)
-                    if dragging == nil, panStart == nil, movingShape == nil {
-                        if client.canEdit, b?.notes.contains(where: { hits($0, start) }) != true,
-                           let s = b.flatMap({ WhiteboardShapes.shape(at: CGPoint(x: start[0], y: start[1]), in: $0.shapes) }) {
-                            movingShape = s.id
-                        } else if let n = b?.notes.last(where: { start[0] >= $0.pos[0] && start[0] <= $0.pos[0] + $0.size[0] && start[1] >= $0.pos[1] && start[1] <= $0.pos[1] + $0.size[1] }) {
-                            dragging = (n.id, n.pos)
-                        } else {
-                            panStart = offset
-                        }
-                    }
-                    if let p = panStart {
-                        offset = CGSize(width: p.width + g.translation.width, height: p.height + g.translation.height)
-                    }
-                    if movingShape != nil { moved = g.translation }
+                    guard client.canEdit else { return }
+                    linking = (toBoard(g.startLocation), at)
                 default: break
                 }
             }
             .onEnded { g in
+                dragging = false
                 client.here.point(nil)
+                defer {
+                    grab = nil
+                    erasedFrom = nil
+                    swipeErased = false
+                }
+                if grab == .ignored { return }
+                let at = toBoard(g.location)
+                let tapped = hypot(g.translation.width, g.translation.height) < 6
+                let note = tapped ? noteAt(b, g.location) : nil
                 switch tool {
+                case .select:
+                    selectEnded(g, b)
                 case .pen:
                     let pts = drawing
                     drawing = []
-                    client.edit { d, _ in Edits.addStroke(&d, board: boardId, points: pts, color: color, width: 2.5) }
+                    if let note {
+                        edit(note)
+                    } else if client.canEdit {
+                        let (c, w) = (color, penWidth)
+                        change { Edits.addStroke(&$0, board: boardId, points: pts, color: c, width: w) }
+                    }
                 case .eraser:
-                    let p = board(g.location)
-                    // the stroke passing nearest the finger
-                    if let s = b?.strokes.min(by: { dist($0, p) < dist($1, p) }), dist(s, p) < 24 {
-                        client.edit { d, _ in Edits.eraseStroke(&d, board: boardId, stroke: s.id) }
-                    }
+                    if let note { edit(note) }
                 case .note:
-                    let p = board(g.location)
-                    client.edit { d, _ in Edits.addNote(&d, board: boardId, at: p, color: color) }
-                case .shape:
-                    // put down where tapped, then its words (as the Mac opens them)
-                    let p = board(g.location)
-                    let (id, k, c) = (client.newId(), kind, color)
-                    client.edit { d, _ in Edits.addShape(&d, board: boardId, id: id, kind: k, at: p, color: c) }
-                    tool = .move
-                    if let s = client.data.flatMap({ client.view.whiteboards($0).first { $0.id == boardId } })?.shapes.first(where: { $0.id == id }) {
-                        editingShape = s
+                    if let note {
+                        edit(note)
+                    } else {
+                        let c = color
+                        change { Edits.addNote(&$0, board: boardId, at: [at.x, at.y], color: c) }
                     }
+                case .shape:
+                    if let note { edit(note); return }
+                    // put down where tapped, then its words (as the Mac opens them)
+                    let (id, k, c) = (client.newId(), kind, color)
+                    guard change({ Edits.addShape(&$0, board: boardId, id: id, kind: k, at: [at.x, at.y], color: c) }) else { return }
+                    tool = .select
+                    pick = BoardPick(shapes: [id])
+                    editShape(id)
                 case .line:
                     linking = nil
-                    addLine(b, from: board(g.startLocation), to: board(g.location))
-                case .move:
-                    let tapped = hypot(g.translation.width, g.translation.height) < 6
-                    if let id = movingShape {
-                        if tapped {
-                            editingShape = b?.shapes.first { $0.id == id }
-                        } else if let s = b?.shapes.first(where: { $0.id == id }) {
-                            let pos = [s.pos[0] + g.translation.width, s.pos[1] + g.translation.height]
-                            client.edit { d, _ in Edits.updateShape(&d, board: boardId, shape: id, pos: pos) }
-                        }
-                        movingShape = nil
-                        moved = .zero
-                    } else if tapped, dragging == nil, let l = lineNear(b, board(g.location)) {
-                        lineText = l.text
-                        editingLine = l
-                    }
-                    if let (id, start) = dragging {
-                        let pos = [start[0] + g.translation.width, start[1] + g.translation.height]
-                        client.edit { d, _ in Edits.updateNote(&d, board: boardId, note: id, pos: pos) }
-                    }
-                    dragging = nil
-                    panStart = nil
+                    if let note { edit(note); return }
+                    addLine(b, from: toBoard(g.startLocation), to: at)
                 }
             }
     }
 
-    func hits(_ n: StickyView, _ p: [Double]) -> Bool {
-        p[0] >= n.pos[0] && p[0] <= n.pos[0] + n.size[0] && p[1] >= n.pos[1] && p[1] <= n.pos[1] + n.size[1]
+    /// The topmost note at screen point `p`.
+    func noteAt(_ b: WhiteboardView?, _ p: CGPoint) -> StickyView? {
+        b?.notes.last { screen($0.rect).contains(p) }
+    }
+
+    func near(_ p: CGPoint, _ q: CGPoint, _ r: CGFloat = 22) -> Bool { hypot(p.x - q.x, p.y - q.y) <= r }
+
+    /// What a finger coming down at screen point `p` takes with the Select
+    /// tool: a handle of the pick, a note, a shape, or the board.
+    func grabAt(_ p: CGPoint, _ b: WhiteboardView) -> Grab {
+        let editable = client.canEdit
+        if editable, let id = pick.shape, let s = b.shapes.first(where: { $0.id == id }) {
+            let r = screen(s.rect)
+            // a corner's handle sits a little outside it: a drag just
+            // inside the corner moves the shape
+            for (k, c) in corners(r).enumerated() {
+                let out = CGPoint(x: c.x + (c.x < r.midX ? -6 : 6), y: c.y + (c.y < r.midY ? -6 : 6))
+                if near(p, out, 18) { return .corner(id, k) }
+            }
+            for (dir, c) in pluses(r).enumerated() where near(p, c) { return .plus(id, dir) }
+        }
+        if editable, let id = pick.line, let l = b.lines.first(where: { $0.id == id }) {
+            for (side, c) in lineEnds(l, b.shapes) where near(p, c) { return .lineEnd(id, side) }
+        }
+        if editable, let id = pick.note, let n = b.notes.first(where: { $0.id == id }) {
+            let r = screen(n.rect)
+            if near(p, CGPoint(x: r.maxX, y: r.maxY), 20) { return .noteCorner(id) }
+        }
+        if let n = noteAt(b, p) { return .note(n.id, n.pos) }
+        if let s = WhiteboardShapes.shape(at: toBoard(p), in: b.shapes) {
+            let ids = pick.shapes.contains(s.id) && pick.isGroup ? pick.shapes : [s.id]
+            var starts: [UInt64: [Double]] = [:]
+            for sh in b.shapes where ids.contains(sh.id) { starts[sh.id] = sh.pos }
+            return .shapes(starts)
+        }
+        return .press
+    }
+
+    func selectMoved(_ g: DragGesture.Value, _ b: WhiteboardView?) {
+        guard let b else { return }
+        if grab == nil {
+            grab = grabAt(g.startLocation, b)
+            if grab == .press {
+                // a touch and hold on the empty board, then a drag, picks
+                // what the box covers
+                holdTask?.cancel()
+                holdTask = Task {
+                    try? await Task.sleep(for: .seconds(0.4))
+                    guard !Task.isCancelled, grab == .press else { return }
+                    armed = true
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                }
+            }
+        }
+        let moved = hypot(g.translation.width, g.translation.height) >= 6
+        let d = CGSize(width: g.translation.width / zoom, height: g.translation.height / zoom)
+        let at = toBoard(g.location)
+        switch grab {
+        case let .corner(id, k):
+            guard let s = b.shapes.first(where: { $0.id == id }) else { return }
+            shapePreview = [id: WhiteboardShapes.resized(s, corner: k, to: at)]
+        case let .plus(id, _):
+            guard moved, let s = b.shapes.first(where: { $0.id == id }) else { return }
+            linking = (CGPoint(x: s.rect.midX, y: s.rect.midY), at)
+        case let .lineEnd(id, side):
+            endPreview = (id, side, at)
+        case let .noteCorner(id):
+            guard let n = b.notes.first(where: { $0.id == id }) else { return }
+            let s = WhiteboardShapes.noteResized(n.size, by: d)
+            notePreview = [id: CGRect(x: n.pos[0], y: n.pos[1], width: s[0], height: s[1])]
+        case let .shapes(starts):
+            guard moved, client.canEdit else { return }
+            let sizes = Dictionary(uniqueKeysWithValues: b.shapes.filter { starts[$0.id] != nil }.map { ($0.id, $0.size) })
+            var bb: CGRect?
+            for (id, p) in starts {
+                let r = CGRect(x: p[0], y: p[1], width: sizes[id]?[0] ?? 0, height: sizes[id]?[1] ?? 0)
+                bb = bb.map { $0.union(r) } ?? r
+            }
+            guard let bb else { return }
+            let others = b.shapes.filter { starts[$0.id] == nil }.map { ($0.pos, $0.size) } + b.notes.map { ($0.pos, $0.size) }
+            let (to, lines) = WhiteboardShapes.snap([bb.minX + d.width, bb.minY + d.height], size: [bb.width, bb.height], others: seen(others), reach: 6 / zoom)
+            let off = CGSize(width: to[0] - bb.minX, height: to[1] - bb.minY)
+            var preview: [UInt64: CGRect] = [:]
+            for (id, p) in starts {
+                preview[id] = CGRect(x: p[0] + off.width, y: p[1] + off.height, width: sizes[id]?[0] ?? 0, height: sizes[id]?[1] ?? 0)
+            }
+            shapePreview = preview
+            guides = lines
+        case let .note(id, start):
+            guard moved, client.canEdit, let n = b.notes.first(where: { $0.id == id }) else { return }
+            let others = b.notes.filter { $0.id != id }.map { ($0.pos, $0.size) } + b.shapes.map { ($0.pos, $0.size) }
+            let (to, lines) = WhiteboardShapes.snap([start[0] + d.width, start[1] + d.height], size: n.size, others: seen(others), reach: 6 / zoom)
+            notePreview = [id: CGRect(x: to[0], y: to[1], width: n.size[0], height: n.size[1])]
+            guides = lines
+        case .press:
+            guard moved else { return }
+            holdTask?.cancel()
+            grab = armed ? .marquee(toBoard(g.startLocation)) : .pan(offset)
+            selectMoved(g, b)
+        case let .pan(start):
+            offset = CGSize(width: start.width + g.translation.width, height: start.height + g.translation.height)
+        case let .marquee(a):
+            marquee = CGRect(x: min(a.x, at.x), y: min(a.y, at.y), width: abs(at.x - a.x), height: abs(at.y - a.y))
+        case .ignored, nil: break
+        }
+    }
+
+    /// Of these, the ones on screen: a dragged shape lines up only with
+    /// what can be seen.
+    func seen(_ items: [([Double], [Double])]) -> [([Double], [Double])] {
+        let view = CGRect(origin: .zero, size: size)
+        return items.filter { screen(CGRect(x: $0.0[0], y: $0.0[1], width: $0.1[0], height: $0.1[1])).intersects(view) }
+    }
+
+    func selectEnded(_ g: DragGesture.Value, _ b: WhiteboardView?) {
+        holdTask?.cancel()
+        defer {
+            armed = false
+            shapePreview = [:]
+            notePreview = [:]
+            endPreview = nil
+            guides = []
+            marquee = nil
+            linking = nil
+        }
+        guard let b else { return }
+        let tapped = hypot(g.translation.width, g.translation.height) < 6
+        let at = toBoard(g.location)
+        switch grab ?? grabAt(g.startLocation, b) {
+        case let .corner(id, _):
+            if let r = shapePreview[id], let s = b.shapes.first(where: { $0.id == id }), r != s.rect {
+                change { Edits.placeShape(&$0, board: boardId, shape: id, rect: r) }
+            }
+        case let .plus(id, dir):
+            guard let s = b.shapes.first(where: { $0.id == id }) else { return }
+            let (nid, lid) = (client.newId(), client.newId())
+            if tapped, s.kind == .table, dir == 2 {
+                change { Edits.addColumn(&$0, board: boardId, shape: id) }
+                editShape(id)
+            } else if tapped {
+                guard change({ Edits.grow(&$0, board: boardId, shape: id, dir: dir, id: nid, lineId: lid) }) else { return }
+                pick = BoardPick(shapes: [nid])
+                editShape(nid)
+            } else {
+                var made = Edits.GrowDrop.nothing
+                change { made = Edits.growDrop(&$0, board: boardId, shape: id, at: at, id: nid, lineId: lid) }
+                if made == .shape {
+                    pick = BoardPick(shapes: [nid])
+                    editShape(nid)
+                }
+            }
+        case let .lineEnd(id, side):
+            if !tapped { change { Edits.moveLineEnd(&$0, board: boardId, line: id, side: side, to: [at.x, at.y]) } }
+        case let .noteCorner(id):
+            if let r = notePreview[id], !tapped { change { Edits.changeNote(&$0, board: boardId, note: id, size: [r.width, r.height]) } }
+        case let .shapes(starts):
+            if tapped {
+                guard let id = WhiteboardShapes.shape(at: toBoard(g.startLocation), in: b.shapes)?.id else { return }
+                // a tap on the one picked writes in it
+                if pick.shape == id {
+                    editShape(id)
+                } else {
+                    pick = BoardPick(shapes: [id])
+                }
+            } else {
+                var to: [UInt64: [Double]] = [:]
+                for (id, p) in starts {
+                    if let r = shapePreview[id], [r.minX, r.minY] != p { to[id] = [r.minX, r.minY] }
+                }
+                if !to.isEmpty { change { Edits.moveItems(&$0, board: boardId, shapes: to) } }
+                if starts.count == 1, let id = starts.keys.first, !pick.shapes.contains(id) { pick = BoardPick(shapes: [id]) }
+            }
+        case let .note(id, start):
+            if tapped {
+                if pick.note == id, let n = b.notes.first(where: { $0.id == id }) {
+                    edit(n)
+                } else {
+                    pick = BoardPick(note: id)
+                }
+            } else if let r = notePreview[id], [r.minX, r.minY] != start {
+                change { Edits.moveItems(&$0, board: boardId, shapes: [:], notes: [id: [r.minX, r.minY]]) }
+                pick = BoardPick(note: id)
+            }
+        case .press:
+            // a tap on a line picks it (a second tap writes on it); on
+            // nothing, lets the pick go
+            if let l = lineNear(b, at) {
+                if pick.line == l.id {
+                    lineText = l.text
+                    editingLine = l
+                } else {
+                    pick = BoardPick(lines: [l.id])
+                }
+            } else {
+                pick = BoardPick()
+            }
+        case .marquee:
+            if let m = marquee {
+                let p = WhiteboardShapes.picked(in: m, b.shapes, b.lines)
+                pick = BoardPick(shapes: p.shapes, lines: p.lines)
+            }
+        case .pan, .ignored: break
+        }
+    }
+
+    /// The eraser's swipe from `a` to `b` takes the strokes it touches, all
+    /// in one Undo step.
+    func erase(from a: CGPoint, to p: CGPoint, _ b: WhiteboardView) {
+        let hit = b.strokes.filter { WhiteboardShapes.strokeHit($0.points, a, p, reach: $0.width + 14 / zoom) }.map(\.id)
+        guard !hit.isEmpty else { return }
+        if change(merge: swipeErased, { d in for id in hit { Edits.eraseStroke(&d, board: boardId, stroke: id) } }) {
+            swipeErased = true
+        }
     }
 
     /// The Line tool's drag: from the shape (and table row) it starts on to
     /// the one it ends on, or loose ends; nothing for a drag that stays
     /// inside one shape or barely moves.
-    func addLine(_ b: WhiteboardView?, from: [Double], to: [Double]) {
+    func addLine(_ b: WhiteboardView?, from pa: CGPoint, to pb: CGPoint) {
         guard let b else { return }
-        let (pa, pb) = (CGPoint(x: from[0], y: from[1]), CGPoint(x: to[0], y: to[1]))
         let sa = WhiteboardShapes.shape(at: pa, in: b.shapes)
         let sb = WhiteboardShapes.shape(at: pb, in: b.shapes)
         if let sa, sa.id == sb?.id { return }
         if sb == nil, hypot(pb.x - pa.x, pb.y - pa.y) < 12 { return }
         let f = (sa?.id ?? 0, sa.map { WhiteboardShapes.rowAt($0, pa) } ?? 0)
         let t = (sb?.id ?? 0, sb.map { WhiteboardShapes.rowAt($0, pb) } ?? 0)
-        let (id, c) = (client.newId(), color)
-        client.edit { d, _ in Edits.addLine(&d, board: boardId, id: id, from: f, to: t, a: from, b: to, color: c) }
+        let (id, c, st) = (client.newId(), color, lineStyle)
+        change { Edits.addLine(&$0, board: boardId, id: id, from: f, to: t, a: [pa.x, pa.y], b: [pb.x, pb.y], color: c, style: st) }
     }
 
-    func lineNear(_ b: WhiteboardView?, _ p: [Double]) -> BoardLine? {
-        guard let b else { return nil }
-        let q = CGPoint(x: p[0], y: p[1])
-        return b.lines.last { WhiteboardShapes.distance(q, to: WhiteboardShapes.linePath($0, b.shapes)) < 14 }
-    }
-
-    func dist(_ s: StrokeView, _ p: [Double]) -> Double {
-        s.points.map { hypot($0[0] - p[0], $0[1] - p[1]) }.min() ?? .infinity
+    func lineNear(_ b: WhiteboardView, _ q: CGPoint) -> BoardLine? {
+        b.lines.last { WhiteboardShapes.distance(q, to: WhiteboardShapes.linePath($0, b.shapes)) < 14 / zoom }
     }
 }

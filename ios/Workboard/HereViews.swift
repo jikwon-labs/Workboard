@@ -46,6 +46,10 @@ final class HereLens {
     @ObservationIgnored var pan: CGPoint = .zero {
         didSet { if pan != oldValue { tick &+= 1 } }
     }
+    /// Points to a board unit (whiteboard only: pinch zoom).
+    @ObservationIgnored var zoom: CGFloat = 1 {
+        didSet { if zoom != oldValue { tick &+= 1 } }
+    }
     /// Pans the whiteboard to show a spot (following).
     @ObservationIgnored var panTo: ((CGPoint) -> Void)?
     /// Where the page shows, in window points.
@@ -114,7 +118,7 @@ final class HereLens {
     private func toPage(content c: CGPoint) -> HerePoint {
         switch layout {
         case .board: return HereMap.Columns().toPage(c)
-        case .canvas: return HereMap.Canvas(pan: pan).toPage(c)
+        case .canvas: return HereMap.Canvas(pan: pan, zoom: zoom).toPage(c)
         case .doc, .dashboard: return column.toPage(c)
         }
     }
@@ -122,7 +126,7 @@ final class HereLens {
     private func toContent(_ p: HerePoint) -> CGPoint {
         switch layout {
         case .board: return HereMap.Columns().toPhone(p)
-        case .canvas: return HereMap.Canvas(pan: pan).toPhone(p)
+        case .canvas: return HereMap.Canvas(pan: pan, zoom: zoom).toPhone(p)
         case .doc, .dashboard: return column.toPhone(p)
         }
     }

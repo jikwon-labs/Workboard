@@ -9,8 +9,9 @@ import WorkboardKit
 struct BoardPainter {
     let ctx: GraphicsContext
     let dark: Bool
-    /// Where the board's top left corner is on screen.
-    let offset: CGSize
+    /// Where the board's top left corner is on screen (zero when the
+    /// context is already moved and zoomed to the board).
+    var offset: CGSize = .zero
 
     func screen(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + offset.width, y: p.y + offset.height) }
     func screen(_ r: CGRect) -> CGRect { r.offsetBy(dx: offset.width, dy: offset.height) }
@@ -157,6 +158,16 @@ struct BoardPainter {
         }
     }
 
+    /// A pen stroke; a single point shows as a dot.
+    func stroke(_ pts: [[Double]], _ c: [Int], _ w: Double) {
+        guard let first = pts.first else { return }
+        var p = Path()
+        p.move(to: screen(CGPoint(x: first[0], y: first[1])))
+        if pts.count == 1 { p.addLine(to: screen(CGPoint(x: first[0] + 0.1, y: first[1]))) }
+        for q in pts.dropFirst() { p.addLine(to: screen(CGPoint(x: q[0], y: q[1]))) }
+        ctx.stroke(p, with: .color(ink(c)), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
+    }
+
     func polyline(_ pts: [CGPoint]) -> Path {
         var p = Path()
         p.addLines(pts)
@@ -234,12 +245,14 @@ extension BoardShape.Kind {
 }
 
 /// A shape's words (a table: its name, then a column per line), Fill and
-/// Delete.
+/// Delete. "->" typed becomes an arrow, and a label grows to hold its words,
+/// as on the Mac.
 struct ShapeEditor: View {
-    @Environment(SyncClient.self) private var client
     @Environment(\.dismiss) private var dismiss
-    let boardId: UInt64
     let shape: BoardShape
+    /// The words, the fill, and a label's new size (nil: as it was).
+    let save: (String, Bool, CGSize?) -> Void
+    let delete: () -> Void
     @State private var text = ""
     @State private var filled = false
 
@@ -258,7 +271,7 @@ struct ShapeEditor: View {
                 }
                 Toggle("Fill", isOn: $filled).accessibilityIdentifier("shapeFill")
                 Button("Delete", role: .destructive) {
-                    client.edit { d, _ in Edits.deleteShape(&d, board: boardId, shape: shape.id) }
+                    delete()
                     dismiss()
                 }
                 .accessibilityIdentifier("shapeDelete")
@@ -269,8 +282,14 @@ struct ShapeEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        let (t, f) = (text, filled)
-                        client.edit { d, _ in Edits.updateShape(&d, board: boardId, shape: shape.id, text: t, filled: f) }
+                        let t = WhiteboardShapes.arrowsIn(text)
+                        var size: CGSize?
+                        if shape.kind == .text {
+                            let now = CGSize(width: shape.size[0], height: shape.size[1])
+                            let fit = Self.labelSize(t, atLeast: now)
+                            if fit != now { size = fit }
+                        }
+                        save(t, filled, size)
                         dismiss()
                     }
                     .accessibilityIdentifier("shapeSave")
@@ -282,5 +301,18 @@ struct ShapeEditor: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    /// How big a label is to hold `text` (fit_label in wb_shapes.rs): as
+    /// wide as its longest line (up to 600), then as tall as its wrapped
+    /// lines; never smaller than `atLeast`.
+    static func labelSize(_ text: String, atLeast: CGSize = CGSize(width: 40, height: 32)) -> CGSize {
+        let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 15)]
+        let s = text as NSString
+        let huge = CGFloat.greatestFiniteMagnitude
+        let one = s.boundingRect(with: CGSize(width: huge, height: huge), options: [.usesLineFragmentOrigin], attributes: attrs, context: nil)
+        let w = max(atLeast.width, min(ceil(one.width) + 14, 600))
+        let wrapped = s.boundingRect(with: CGSize(width: max(w - 8, 1), height: huge), options: [.usesLineFragmentOrigin], attributes: attrs, context: nil)
+        return CGSize(width: w, height: max(atLeast.height, ceil(wrapped.height) + 8))
     }
 }

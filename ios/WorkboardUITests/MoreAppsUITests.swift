@@ -205,9 +205,11 @@ final class MoreAppsUITests: WorkboardUITestCase {
         a.segmentedControls["boardTool"].buttons["Line"].tap()
         at(0.3, 0.3).press(forDuration: 0.1, thenDragTo: at(0.3, 0.7))
         XCTAssertEqual(canvas.value as? String, "2 shapes, 1 lines")
-        // moved with the Move tool; a tap opens it again, and Delete takes its line
-        a.segmentedControls["boardTool"].buttons["Move"].tap()
+        // moved with the Select tool, which leaves it picked with its bar;
+        // a tap on it then opens it again, and Delete takes its line
+        a.segmentedControls["boardTool"].buttons["Select"].tap()
         at(0.3, 0.3).press(forDuration: 0.1, thenDragTo: at(0.7, 0.3))
+        XCTAssertTrue(a.otherElements["pickBar"].waitForExistence(timeout: 5))
         at(0.7, 0.3).tap()
         XCTAssertTrue(a.buttons["shapeDelete"].waitForExistence(timeout: 5))
         XCTAssertEqual(text.value as? String, "Valid?")
@@ -228,6 +230,9 @@ final class MoreAppsUITests: WorkboardUITestCase {
         let board = rows.element(boundBy: before)
         let id = String(board.identifier.dropFirst("board-".count))
         board.tap()
+        let menu = a.buttons["boardMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
         let copy = a.buttons["boardCopyLink"]
         XCTAssertTrue(copy.waitForExistence(timeout: 5))
         copy.tap()
@@ -237,9 +242,66 @@ final class MoreAppsUITests: WorkboardUITestCase {
         a.terminate()
         let b = launchFresh(["-wbOpenURL", "workboard://whiteboard/\(id)"])
         XCTAssertTrue(b.segmentedControls["boardTool"].waitForExistence(timeout: 10))
-        XCTAssertTrue(b.buttons["boardCopyLink"].exists)
+        XCTAssertTrue(b.buttons["boardMenu"].exists)
         b.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(b.buttons["board-\(id)"].waitForExistence(timeout: 10))
+    }
+
+    /// A shape put down, made bigger by its corner, then both taken back
+    /// with Undo and one put back with Redo.
+    func testResizingAShapeThenUndoAndRedo() {
+        let a = launch("whiteboards")
+        let new = a.buttons["newBoardButton"]
+        waitEnabled(new)
+        let rows = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'board-'"))
+        let before = rows.count
+        new.tap()
+        wait(for: [expectation(for: NSPredicate(format: "count == %d", before + 1), evaluatedWith: rows)], timeout: 5)
+        rows.element(boundBy: before).tap()
+        let canvas = a.otherElements["boardCanvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        let mid = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        a.segmentedControls["boardTool"].buttons["Shape"].tap()
+        a.segmentedControls["boardShapeKind"].buttons["Rectangle"].tap()
+        mid.tap()
+        XCTAssertTrue(a.buttons["shapeSave"].waitForExistence(timeout: 5))
+        a.buttons["shapeSave"].tap()
+        XCTAssertEqual(canvas.value as? String, "1 shapes, 0 lines")
+        // picked, then its lower right corner (a 150 x 64 box) pulled out
+        a.segmentedControls["boardTool"].buttons["Select"].tap()
+        mid.tap()
+        XCTAssertTrue(a.otherElements["pickBar"].waitForExistence(timeout: 5))
+        mid.withOffset(CGVector(dx: 75, dy: 32)).press(forDuration: 0.1, thenDragTo: mid.withOffset(CGVector(dx: 130, dy: 80)))
+        let undo = a.buttons["boardUndo"]
+        undo.tap()
+        XCTAssertEqual(canvas.value as? String, "1 shapes, 0 lines")
+        undo.tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "0 shapes, 0 lines"), evaluatedWith: canvas)], timeout: 5)
+        XCTAssertFalse(undo.isEnabled)
+        a.buttons["boardRedo"].tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "1 shapes, 0 lines"), evaluatedWith: canvas)], timeout: 5)
+    }
+
+    /// A board started from the Mac's Organizational Chart template, everything on it
+    /// picked from the board's menu, then deleted together.
+    func testATemplateBoardPickedAndDeletedTogether() {
+        let a = launch("whiteboards")
+        let card = a.buttons["template-Organizational Chart"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+        let canvas = a.otherElements["boardCanvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        XCTAssertEqual(canvas.value as? String, "4 shapes, 3 lines")
+        a.segmentedControls["boardTool"].buttons["Select"].tap()
+        a.buttons["boardMenu"].tap()
+        a.buttons["Select all"].tap()
+        let delete = a.buttons["pickDelete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "0 shapes, 0 lines"), evaluatedWith: canvas)], timeout: 5)
+        // one Undo brings all of it back
+        a.buttons["boardUndo"].tap()
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "4 shapes, 3 lines"), evaluatedWith: canvas)], timeout: 5)
     }
 
     func testATaskTemplateMakesATaskWithItsChecklist() {

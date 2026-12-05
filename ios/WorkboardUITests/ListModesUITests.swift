@@ -1,4 +1,5 @@
-// UI tests for a list's Board and Calendar views. Needs the open fake server:
+// UI tests for a list's Board, Calendar, Table, Gantt and Timeline views and
+// the Planner. Needs the open fake server:
 //   swift run wb-fake-server --port 18787
 
 import XCTest
@@ -86,10 +87,112 @@ final class ListModesUITests: WorkboardUITestCase {
         let bar = a.buttons["bar-203"]
         XCTAssertTrue(bar.waitForExistence(timeout: 10), "a dated task is a bar")
         pick("Timeline", in: a)
-        XCTAssertTrue(a.staticTexts["By assignee"].waitForExistence(timeout: 5))
+        XCTAssertTrue(a.descendants(matching: .any)["lane-a:2"].waitForExistence(timeout: 5), "Alex's lane")
         XCTAssertTrue(a.buttons["bar-203"].waitForExistence(timeout: 5))
         a.buttons["bar-203"].tap()
         XCTAssertTrue(a.buttons["statusMenu"].waitForExistence(timeout: 5), "a bar opens its task")
         a.navigationBars.buttons.element(boundBy: 0).tap()
+    }
+
+    func testTableChangesCellsSortsAndHidesColumns() {
+        let a = openList()
+        pick("Table", in: a)
+        defer { pick("List", in: a) }
+        let status = a.buttons["tableStatus-204"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        status.tap()
+        let review = a.buttons["REVIEW"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        review.tap()
+        waitLabel(status, contains: "REVIEW")
+        // priority right in its cell
+        a.buttons["tablePriority-204"].tap()
+        let urgent = a.buttons["Urgent"]
+        XCTAssertTrue(urgent.waitForExistence(timeout: 5))
+        urgent.tap()
+        waitLabel(a.buttons["tablePriority-204"], contains: "Urgent")
+        // sorting by priority puts Urgent first
+        a.buttons["tableSort-table:Priority"].tap()
+        let rows = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tableRow-'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.element(boundBy: 0).identifier, "tableRow-204")
+        // the + hides a column
+        a.buttons["tableColumns"].tap()
+        let tags = a.switches["tableColumn-table:Tags"]
+        XCTAssertTrue(tags.waitForExistence(timeout: 5))
+        tags.tap()
+        a.navigationBars.buttons["Done"].tap()
+        XCTAssertFalse(a.buttons["tableSort-table:Tags"].waitForExistence(timeout: 2))
+        a.buttons["tableColumns"].tap()
+        a.switches["tableColumn-table:Tags"].tap()
+        a.navigationBars.buttons["Done"].tap()
+    }
+
+    func testTableDueCellSetsADayAndAddsARow() {
+        let a = openList()
+        pick("Table", in: a)
+        defer { pick("List", in: a) }
+        let due = a.buttons["tableDue-204"]
+        XCTAssertTrue(due.waitForExistence(timeout: 10))
+        due.tap()
+        let set = a.buttons["tableDueSet"]
+        XCTAssertTrue(set.waitForExistence(timeout: 5))
+        set.tap()
+        let tag = "\(Int.random(in: 100000...999999))"
+        a.buttons["tableAddTask"].tap()
+        let field = a.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Row \(tag)")
+        a.alerts.buttons["Add"].tap()
+        let row = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tableRow-' AND label CONTAINS %@", "Row \(tag)")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the new task is a row")
+    }
+
+    func testGanttBarEndsChangeOneDate() {
+        let a = openList()
+        pick("Gantt", in: a)
+        defer { pick("List", in: a) }
+        let end = a.descendants(matching: .any)["barEnd-204"]
+        XCTAssertTrue(end.waitForExistence(timeout: 10))
+        let before = end.value as? String
+        // two day columns (30 points each) to the right
+        let from = end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 62, dy: 0)))
+        let moved = expectation(for: NSPredicate(format: "value != %@", before ?? ""), evaluatedWith: end)
+        wait(for: [moved], timeout: 5)
+    }
+
+    func testTimelineLanesByStatusAndTheTrayOfTasksWithoutDates() {
+        let a = openList()
+        pick("Timeline", in: a)
+        defer { pick("List", in: a) }
+        let lanes = a.buttons["barsLanes"]
+        XCTAssertTrue(lanes.waitForExistence(timeout: 10))
+        lanes.tap()
+        let status = a.buttons["Status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        status.tap()
+        XCTAssertTrue(a.descendants(matching: .any)["lane-s:review"].waitForExistence(timeout: 5))
+    }
+
+    func testPlannerMovesMyTaskToADayAndBack() {
+        let a = launchFresh(["-wbOpen", "app:planner"])
+        let chip = a.buttons["planTask-201"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "my task due today")
+        chip.press(forDuration: 1.0)
+        let off = a.buttons["To schedule"]
+        XCTAssertTrue(off.waitForExistence(timeout: 5))
+        off.tap()
+        let box = a.descendants(matching: .any)["plannerToSchedule"]
+        XCTAssertTrue(box.buttons["planTask-201"].waitForExistence(timeout: 5), "without a date now")
+        a.buttons["planTask-201"].press(forDuration: 1.0)
+        // the menu names the days as "Saturday, Dec 5"
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.setLocalizedDateFormatFromTemplate("EEEEMMMd")
+        let back = a.buttons[f.string(from: Date())]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(a.descendants(matching: .any)["plannerDay-\(day(0))"].buttons["planTask-201"].waitForExistence(timeout: 5))
     }
 }

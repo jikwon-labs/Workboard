@@ -829,6 +829,17 @@
         }
       }
     },
+    "Add column": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "열 추가"
+          }
+        }
+      }
+    },
     "Add field": {
       "localizations": {
         "ko": {
@@ -845,6 +856,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "사람 추가"
+          }
+        }
+      }
+    },
+    "Add row": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "행 추가"
           }
         }
       }
@@ -1744,6 +1766,17 @@
         }
       }
     },
+    "Basic blocks": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본 블록"
+          }
+        }
+      }
+    },
     "Black": {
       "extractionState": "manual",
       "localizations": {
@@ -2285,6 +2318,17 @@
         }
       }
     },
+    "Column %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld열"
+          }
+        }
+      }
+    },
     "Comment": {
       "extractionState": "manual",
       "localizations": {
@@ -2781,6 +2825,17 @@
         }
       }
     },
+    "Delete column": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "열 삭제"
+          }
+        }
+      }
+    },
     "Delete doc": {
       "localizations": {
         "ko": {
@@ -2841,12 +2896,34 @@
         }
       }
     },
+    "Delete row": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "행 삭제"
+          }
+        }
+      }
+    },
     "Delete skill": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "스킬 삭제"
+          }
+        }
+      }
+    },
+    "Delete table": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표 삭제"
           }
         }
       }
@@ -2927,6 +3004,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 메시지를 삭제할까요?"
+          }
+        }
+      }
+    },
+    "Delete this table?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 표를 삭제할까요?"
           }
         }
       }
@@ -3303,6 +3391,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "상태 편집"
+          }
+        }
+      }
+    },
+    "Edit table": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표 편집"
           }
         }
       }
@@ -4269,6 +4368,50 @@
         }
       }
     },
+    "Insert column left": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "왼쪽에 열 넣기"
+          }
+        }
+      }
+    },
+    "Insert column right": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오른쪽에 열 넣기"
+          }
+        }
+      }
+    },
+    "Insert row above": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위에 행 넣기"
+          }
+        }
+      }
+    },
+    "Insert row below": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아래에 행 넣기"
+          }
+        }
+      }
+    },
     "Instructions": {
       "localizations": {
         "ko": {
@@ -4628,6 +4771,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "링크"
+          }
+        }
+      }
+    },
+    "Link %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 연결"
+          }
+        }
+      }
+    },
+    "Link a doc": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "문서 연결"
           }
         }
       }
@@ -5139,6 +5304,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "민트"
+          }
+        }
+      }
+    },
+    "missing task": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "없는 작업"
           }
         }
       }
@@ -5715,6 +5891,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "아직 사용자 지정 필드가 없습니다"
+          }
+        }
+      }
+    },
+    "No docs by that name": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그 이름의 문서가 없습니다"
           }
         }
       }
@@ -7792,6 +7979,28 @@
         }
       }
     },
+    "Row %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld행"
+          }
+        }
+      }
+    },
+    "Row %lld, column %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld행, %2$lld열"
+          }
+        }
+      }
+    },
     "Run": {
       "localizations": {
         "ko": {
@@ -8660,6 +8869,17 @@
         }
       }
     },
+    "Sub page": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 페이지"
+          }
+        }
+      }
+    },
     "The first line is the table's name; each line after it is a column, like \"team_id bigint FK -> teams.id\".": {
       "extractionState": "manual",
       "localizations": {
@@ -8667,6 +8887,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "첫 줄은 테이블 이름, 그 아래 한 줄마다 컬럼 하나입니다. 예: \"team_id bigint FK -> teams.id\""
+          }
+        }
+      }
+    },
+    "The table changed meanwhile. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그사이 표가 바뀌었습니다. 다시 해 보세요."
           }
         }
       }

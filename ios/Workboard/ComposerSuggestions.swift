@@ -1,5 +1,5 @@
 // What the message box offers over itself as the person types: slash
-// commands after "/", people and groups after "@".
+// commands after "/", people and groups after "@", docs after "[[".
 
 import SwiftUI
 import WorkboardKit
@@ -26,6 +26,8 @@ struct SuggestionBar: View {
     }
 
     var body: some View {
+        // "[[" lists the docs to link (DocLinkViews.swift)
+        DocLinkSuggestions(text: $text)
         let slash = SlashCommands.choices(text, commands: client.commands)
         if !slash.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {

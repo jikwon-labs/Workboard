@@ -1,7 +1,9 @@
 // The doc body editor: a text view that shows the formatting while typing
 // (big headings, bold, italics, struck-through done items, code, links,
-// faint Markdown marks) with a formatting bar above the keyboard. The text
-// stays Markdown, like the Mac (WorkboardKit/DocFormat.swift).
+// tables in a code font, faint Markdown marks) with a formatting bar above
+// the keyboard. "/" at the start of a line opens the Mac's "/" menu under
+// the cursor. The text stays Markdown, like the Mac
+// (WorkboardKit/DocFormat.swift, DocTable.swift).
 
 import SwiftUI
 import UIKit
@@ -17,6 +19,11 @@ struct DocEditor: UIViewRepresentable {
     /// workspace has no AI): what to do, on which characters (Unicode
     /// scalars; nil: the whole text) and the text they hold.
     var onAI: ((String, Range<Int>?, String) -> Void)?
+    /// A table to edit (one the cursor is in, or one just put in by the
+    /// bar's table button or "/" Table), by its lines in `text`.
+    var onTable: ((DocTable.Block) -> Void)?
+    /// "/" Sub page: a page added under this one.
+    var onSubPage: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -46,6 +53,8 @@ struct DocEditor: UIViewRepresentable {
             DispatchQueue.main.async {
                 tv.becomeFirstResponder()
                 focus = false
+                // a page opened with a "/" being typed shows its menu
+                context.coordinator.updateSlash(tv)
             }
         }
     }
@@ -118,6 +127,15 @@ struct DocEditor: UIViewRepresentable {
                 b.widthAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
                 stack.addArrangedSubview(b)
             }
+            // a table: the one the cursor is in opens to edit, else a new one goes in
+            var tcfg = UIButton.Configuration.plain()
+            tcfg.image = UIImage(systemName: "tablecells")
+            tcfg.baseForegroundColor = .label
+            let tb = UIButton(configuration: tcfg, primaryAction: UIAction { [weak self] _ in self?.table() })
+            tb.accessibilityLabel = String(localized: "Table")
+            tb.accessibilityIdentifier = "fmt-table"
+            tb.widthAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
+            stack.addArrangedSubview(tb)
             scroll.addSubview(stack)
             bar.addSubview(scroll)
             var done = UIButton.Configuration.plain()
@@ -167,6 +185,88 @@ struct DocEditor: UIViewRepresentable {
             return [UIMenu(title: range != nil ? String(localized: "On the selected text") : String(localized: "On the whole page"), options: .displayInline, children: items)]
         }
 
+        // MARK: the "/" menu
+
+        /// The "/" menu under the cursor, while it shows.
+        var slashMenu: SlashMenu?
+        /// What it offers now (empty: it is hidden) and where its "/" is.
+        var slashChoices: [DocFormat.SlashCommand] = []
+        var slashAt = 0
+
+        /// Shows, filters, moves or hides the "/" menu for where the cursor
+        /// is: a "/" typed at the start of a line opens it, the word typed
+        /// after it filters it (in English or the phone's language), and it
+        /// goes when nothing matches or the cursor leaves.
+        func updateSlash(_ tv: UITextView) {
+            let sel = tv.selectedRange
+            guard tv.isFirstResponder, sel.length == 0, let s = DocFormat.slash(in: tv.text, cursor: sel.location) else { return hideSlash() }
+            let choices = DocFormat.slashChoices(s.query) { NSLocalizedString($0.label, comment: "") }
+            guard !choices.isEmpty else { return hideSlash() }
+            slashAt = s.at
+            let menu = slashMenu ?? SlashMenu { [weak self] in self?.pick($0) }
+            if slashMenu == nil {
+                tv.addSubview(menu)
+                slashMenu = menu
+            }
+            if choices != slashChoices { menu.show(choices) }
+            slashChoices = choices
+            place(menu, in: tv)
+        }
+
+        func hideSlash() {
+            slashMenu?.removeFromSuperview()
+            slashMenu = nil
+            slashChoices = []
+        }
+
+        /// Under the cursor, or over it when the keyboard would cover it.
+        func place(_ menu: SlashMenu, in tv: UITextView) {
+            guard let end = tv.selectedTextRange?.end else { return }
+            let caret = tv.caretRect(for: end)
+            let size = menu.fittingSize
+            let x = min(max(caret.minX - 12, 8), max(8, tv.bounds.width - size.width - 8))
+            let visibleBottom = tv.contentOffset.y + tv.bounds.height - tv.adjustedContentInset.bottom
+            var y = caret.maxY + 4
+            if y + size.height > visibleBottom, caret.minY - size.height - 4 > tv.contentOffset.y {
+                y = caret.minY - size.height - 4
+            }
+            menu.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
+        }
+
+        /// A command picked from the "/" menu: the "/" and the word after it
+        /// go and the block goes in; a table opens to edit, a sub page is
+        /// added under this one.
+        func pick(_ command: DocFormat.SlashCommand) {
+            guard let tv = textView else { return }
+            if tv.markedTextRange != nil { tv.unmarkText() }
+            let cursor = tv.selectedRange.location
+            let at = slashAt
+            hideSlash()
+            let (new, sel, lines) = DocFormat.applySlash(command, to: tv.text, at: at, cursor: cursor)
+            replaceAll(tv, with: new, selection: sel)
+            if let lines, let b = DocTable.blocks(in: new).first(where: { $0.lines == lines }) {
+                parent.onTable?(b)
+            } else if command == .subPage {
+                parent.onSubPage?()
+            }
+        }
+
+        /// The bar's table button: edits the table the cursor is in, or puts
+        /// a new one (the Mac's three empty columns) on lines of their own
+        /// at the cursor and edits that.
+        func table() {
+            guard let tv = textView else { return }
+            if tv.markedTextRange != nil { tv.unmarkText() }
+            let text: String = tv.text
+            if let b = DocTable.block(in: text, atUTF16: tv.selectedRange.location) {
+                parent.onTable?(b)
+                return
+            }
+            let (new, lines) = DocTable.inserting(in: text, atUTF16: tv.selectedRange.location)
+            replaceAll(tv, with: new, selection: NSRange(location: tv.selectedRange.location, length: 0))
+            if let b = DocTable.blocks(in: new).first(where: { $0.lines == lines }) { parent.onTable?(b) }
+        }
+
         /// A bar button: rewrites the text as Markdown and moves the cursor.
         func apply(_ action: DocFormat.Action) {
             guard let tv = textView else { return }
@@ -187,6 +287,7 @@ struct DocEditor: UIViewRepresentable {
             parent.text = tv.text
             restyle(tv)
             tv.scrollRangeToVisible(selection)
+            updateSlash(tv)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) { self.textView = textView }
@@ -196,6 +297,7 @@ struct DocEditor: UIViewRepresentable {
             parent.text = tv.text
             // restyling while Korean is being composed would cut the syllable
             if tv.markedTextRange == nil { restyle(tv) } else { stale = true }
+            updateSlash(tv)
         }
 
         func textViewDidChangeSelection(_ tv: UITextView) {
@@ -203,10 +305,18 @@ struct DocEditor: UIViewRepresentable {
             // a syllable finished by moving the cursor changes no text, so
             // restyle here; otherwise only what the next letter looks like
             if stale { restyle(tv) } else { tv.typingAttributes = typingLook(tv) }
+            updateSlash(tv)
         }
+
+        func textViewDidEndEditing(_ tv: UITextView) { hideSlash() }
 
         func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText rep: String) -> Bool {
             textView = tv
+            // Return with the "/" menu open picks its first command (the Mac's Enter)
+            if rep == "\n", !applying, tv.markedTextRange == nil, let first = slashChoices.first {
+                pick(first)
+                return false
+            }
             // Return on a list item starts the next one (or ends an empty one)
             guard rep == "\n", !applying, tv.markedTextRange == nil else { return true }
             let ns = tv.text as NSString
@@ -267,6 +377,8 @@ struct DocEditor: UIViewRepresentable {
                     storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: UIColor.secondaryLabel], range: r)
                 case .code, .codeBlock:
                     storage.addAttributes([.font: mono, .backgroundColor: UIColor.secondarySystemFill], range: r)
+                case .table:
+                    storage.addAttribute(.font, value: mono, range: r)
                 case .link:
                     storage.addAttributes([.foregroundColor: UIColor.link, .underlineStyle: NSUnderlineStyle.single.rawValue], range: r)
                 case .quote:
@@ -288,5 +400,145 @@ struct DocEditor: UIViewRepresentable {
             guard let d = f.fontDescriptor.withSymbolicTraits(f.fontDescriptor.symbolicTraits.union(trait)) else { return f }
             return UIFont(descriptor: d, size: f.pointSize)
         }
+    }
+}
+
+/// The "/" menu: a small card under the cursor listing the blocks to put
+/// in, each with a tile showing its kind (its level for a heading) and its
+/// name, as the Mac's slash_row. The first is lit: Return picks it.
+final class SlashMenu: UIView {
+    let picked: (DocFormat.SlashCommand) -> Void
+    private let scroll = UIScrollView()
+    private let stack = UIStackView()
+    private static let rowHeight: CGFloat = 40
+    private static let width: CGFloat = 230
+
+    init(picked: @escaping (DocFormat.SlashCommand) -> Void) {
+        self.picked = picked
+        super.init(frame: .zero)
+        backgroundColor = .secondarySystemGroupedBackground
+        layer.cornerRadius = 12
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 0.5
+        layer.borderColor = UIColor.separator.cgColor
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.15
+        layer.shadowRadius = 12
+        layer.shadowOffset = CGSize(width: 0, height: 4)
+        accessibilityIdentifier = "slashMenu"
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.layer.cornerRadius = 12
+        scroll.layer.cornerCurve = .continuous
+        scroll.addSubview(stack)
+        addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
+    private var count = 0
+
+    /// At most five and a half rows show; the rest scroll.
+    var fittingSize: CGSize {
+        let rows = min(CGFloat(count), 5.5)
+        return CGSize(width: Self.width, height: 30 + rows * Self.rowHeight + 6)
+    }
+
+    func show(_ commands: [DocFormat.SlashCommand]) {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        count = commands.count
+        let head = UILabel()
+        head.text = String(localized: "Basic blocks")
+        head.font = .preferredFont(forTextStyle: .caption1)
+        head.textColor = .secondaryLabel
+        let headBox = UIView()
+        head.translatesAutoresizingMaskIntoConstraints = false
+        headBox.addSubview(head)
+        NSLayoutConstraint.activate([
+            head.leadingAnchor.constraint(equalTo: headBox.leadingAnchor, constant: 14),
+            head.bottomAnchor.constraint(equalTo: headBox.bottomAnchor, constant: -4),
+            headBox.heightAnchor.constraint(equalToConstant: 30),
+        ])
+        stack.addArrangedSubview(headBox)
+        for (i, c) in commands.enumerated() {
+            stack.addArrangedSubview(row(c, lit: i == 0))
+        }
+        let pad = UIView()
+        pad.heightAnchor.constraint(equalToConstant: 6).isActive = true
+        stack.addArrangedSubview(pad)
+        scroll.contentOffset = .zero
+    }
+
+    private func row(_ c: DocFormat.SlashCommand, lit: Bool) -> UIView {
+        let b = UIButton(type: .system, primaryAction: UIAction { [weak self] _ in self?.picked(c) })
+        b.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
+        b.accessibilityLabel = NSLocalizedString(c.label, comment: "")
+        b.accessibilityIdentifier = "slash-\(c.rawValue)"
+        let tile = UIView()
+        tile.isUserInteractionEnabled = false
+        tile.backgroundColor = .systemBackground
+        tile.layer.cornerRadius = 6
+        tile.layer.borderWidth = 0.5
+        tile.layer.borderColor = UIColor.separator.cgColor
+        tile.translatesAutoresizingMaskIntoConstraints = false
+        let glyph: UIView
+        switch c {
+        case .heading1, .heading2, .heading3:
+            let l = UILabel()
+            l.text = c == .heading1 ? "H1" : c == .heading2 ? "H2" : "H3"
+            l.font = .systemFont(ofSize: 12, weight: .semibold)
+            l.textColor = .secondaryLabel
+            glyph = l
+        default:
+            let icon: String
+            switch c {
+            case .bullet: icon = "list.bullet"
+            case .numbered: icon = "list.number"
+            case .checklist: icon = "checklist"
+            case .quote: icon = "text.quote"
+            case .codeBlock: icon = "chevron.left.forwardslash.chevron.right"
+            case .divider: icon = "minus"
+            case .table: icon = "tablecells"
+            default: icon = "doc.text"
+            }
+            let v = UIImageView(image: UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)))
+            v.tintColor = .secondaryLabel
+            glyph = v
+        }
+        glyph.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(glyph)
+        let name = UILabel()
+        name.text = NSLocalizedString(c.label, comment: "")
+        name.font = .preferredFont(forTextStyle: .body)
+        name.textColor = .label
+        name.isUserInteractionEnabled = false
+        name.translatesAutoresizingMaskIntoConstraints = false
+        b.addSubview(tile)
+        b.addSubview(name)
+        if lit { b.backgroundColor = .tertiarySystemFill }
+        NSLayoutConstraint.activate([
+            tile.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 12),
+            tile.centerYAnchor.constraint(equalTo: b.centerYAnchor),
+            tile.widthAnchor.constraint(equalToConstant: 26),
+            tile.heightAnchor.constraint(equalToConstant: 26),
+            glyph.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
+            glyph.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+            name.leadingAnchor.constraint(equalTo: tile.trailingAnchor, constant: 10),
+            name.trailingAnchor.constraint(lessThanOrEqualTo: b.trailingAnchor, constant: -10),
+            name.centerYAnchor.constraint(equalTo: b.centerYAnchor),
+        ])
+        return b
     }
 }

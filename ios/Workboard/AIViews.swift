@@ -51,7 +51,13 @@ extension View {
     /// screen (`before` runs first: a sheet closes); others open as usual.
     func aiLinks(_ client: SyncClient, _ nav: Nav, before: @escaping () -> Void = {}) -> some View {
         environment(\.openURL, OpenURLAction { url in
-            guard let link = AI.link(url.absoluteString) else { return .systemAction }
+            guard let link = AI.link(url.absoluteString) else {
+                // a doc, task or whiteboard link written in the text
+                guard let item = ItemLink.parse(url.absoluteString) else { return .systemAction }
+                before()
+                nav.open(item)
+                return .handled
+            }
             before()
             switch link {
             case .task(let id): nav.path.append(.task(id))

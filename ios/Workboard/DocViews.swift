@@ -160,6 +160,8 @@ struct DocDetailView: View {
     @State private var hereLens = HereLens(.doc)
     /// The AI writing for this page, while it shows.
     @State private var aiRequest: AIRequest?
+    /// A table open to edit (DocTableViews.swift).
+    @State private var tableEdit: TableEdit?
 
     var body: some View {
         if let d = client.view.docs.first(where: { $0.id == docId }) {
@@ -178,6 +180,12 @@ struct DocDetailView: View {
                         DocEditor(text: $draft, focus: $bodyFocused, title: title, onAI: client.aiOffered && client.canEdit ? { how, range, was in
                             aiRequest = AIRequest(ask: .write(how: how, text: was, title: title), title: NSLocalizedString(AI.actionLabel(how), comment: ""),
                                                   use: .editor(range: range, was: was, how: how, put: putInDraft))
+                        } : nil, onTable: { tableEdit = TableEdit(block: $0, inEditor: true) }, onSubPage: can ? {
+                            // what was written is kept, then the new page opens to write in
+                            DispatchQueue.main.async {
+                                save(d)
+                                addPage(d)
+                            }
                         } : nil)
                     }
                 } else {
@@ -191,7 +199,10 @@ struct DocDetailView: View {
                             if d.body.isEmpty {
                                 Text("This doc is empty.").foregroundStyle(.secondary).accessibilityIdentifier("docBody")
                             } else {
-                                MarkdownBody(text: d.body)
+                                // with Edit, a checkbox ticks and a table opens to edit, as on the Mac
+                                MarkdownBody(text: d.body,
+                                             onToggle: can ? { line in toggle(d, line: line) } : nil,
+                                             onTable: can ? { tableEdit = TableEdit(block: $0, inEditor: false) } : nil)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     // read as one text, like the plain body was
@@ -296,13 +307,7 @@ struct DocDetailView: View {
                             Section {
                                 // (shared with me to view or comment: none of these)
                                 if can {
-                                    Button {
-                                        let id = client.newId()
-                                        if client.edit({ data, me in Edits.addPage(&data, parent: d.id, me: me, id: id, ts: nowTs()) }) {
-                                            nav.newDoc = id
-                                            path(append: id)
-                                        }
-                                    } label: { Label("Add sub page", systemImage: "doc.badge.plus") }
+                                    Button { addPage(d) } label: { Label("Add sub page", systemImage: "doc.badge.plus") }
                                         .accessibilityIdentifier("addPageButton")
                                     Button { duplicate(d) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                                         .accessibilityIdentifier("duplicateDocButton")
@@ -348,6 +353,9 @@ struct DocDetailView: View {
             }
             .docFolderPrompt($folderPrompt)
             .sheet(item: $aiRequest) { AIResultSheet(request: $0) }
+            .sheet(item: $tableEdit) { e in
+                DocTableEditor(table: e.block.table) { putTable(e, $0) } remove: { putTable(e, nil) }
+            }
             .confirmationDialog("Delete this doc?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     if client.trashDoc(d.id) { dismiss() }
@@ -372,6 +380,41 @@ struct DocDetailView: View {
     /// Opens a page on top of this doc.
     func path(append id: UInt64) {
         nav.path.append(.doc(id))
+    }
+
+    /// A new page under this doc, opened to write in.
+    func addPage(_ d: DocView) {
+        let id = client.newId()
+        if client.edit({ data, me in Edits.addPage(&data, parent: d.id, me: me, id: id, ts: nowTs()) }) {
+            nav.newDoc = id
+            path(append: id)
+        }
+    }
+
+    /// A checkbox ticked while reading: the doc saved with that line changed.
+    func toggle(_ d: DocView, line: Int) {
+        let body = DocFormat.toggleCheck(d.body, line: line)
+        if body != d.body { _ = client.saveDoc(d.id, title: d.title, body: body) }
+    }
+
+    /// An edited table (nil: deleted) put back where it came from: in the
+    /// text being written, or saved in the doc (found again if the doc
+    /// changed meanwhile; not when that table itself changed).
+    func putTable(_ e: TableEdit, _ table: DocTable?) {
+        func put(_ text: String, _ lines: Range<Int>) -> String {
+            table.map { DocTable.replacing(lines, in: text, with: $0) } ?? DocTable.removing(lines, in: text)
+        }
+        if e.inEditor {
+            guard let lines = DocTable.find(e.block, in: draft) else { return }
+            draft = put(draft, lines)
+            return
+        }
+        guard let d = client.view.docs.first(where: { $0.id == docId }) else { return }
+        guard let lines = DocTable.find(e.block, in: d.body) else {
+            client.showNotice(String(localized: "The table changed meanwhile. Try again."))
+            return
+        }
+        _ = client.saveDoc(d.id, title: d.title, body: put(d.body, lines))
     }
 
     /// The doc's workboard:// link, which opens it here and on the Mac.
@@ -515,52 +558,78 @@ struct DocVersionDetail: View {
 }
 
 /// A doc's Markdown as the Mac shows it: headings, bullets, numbered lines,
-/// checkboxes, quotes, code blocks and inline bold, italics, code and links.
+/// checkboxes, quotes, code blocks, tables and inline bold, italics, code
+/// and links (links to docs, tasks and whiteboards, and "[task:ID]" marks,
+/// read as their names). With `onToggle`, a checkbox ticks (its line, from
+/// 0); with `onTable`, a table opens to edit.
 struct MarkdownBody: View {
     let text: String
+    var onToggle: ((Int) -> Void)?
+    var onTable: ((DocTable.Block) -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.linkTitle) private var linkTitle
+    @Environment(SyncClient.self) private var client
 
     enum Line: Hashable {
         case heading(Int, String), bullet(String), number(String, String), check(Bool, String), quote(String), code(String), rule, text(String), blank
+        case table(DocTable.Block)
     }
 
-    var lines: [Line] {
-        var out: [Line] = []
+    /// Each shown line with the text's line it starts at.
+    var lines: [(at: Int, line: Line)] {
+        var out: [(Int, Line)] = []
         var code: [String]? = nil
-        for raw in text.components(separatedBy: "\n") {
-            let t = raw.trimmingCharacters(in: .whitespaces)
+        var codeAt = 0
+        let raw = text.components(separatedBy: "\n")
+        var tables: [Int: DocTable.Block] = [:]
+        for b in DocTable.blocks(in: text) { tables[b.lines.lowerBound] = b }
+        var i = 0
+        while i < raw.count {
+            let at = i
+            let line = raw[i]
+            i += 1
+            let t = line.trimmingCharacters(in: .whitespaces)
             if t.hasPrefix("```") {
-                if let c = code { out.append(.code(c.joined(separator: "\n"))); code = nil } else { code = [] }
+                if let c = code { out.append((codeAt, .code(c.joined(separator: "\n")))); code = nil } else { code = []; codeAt = at }
                 continue
             }
-            if code != nil { code!.append(raw); continue }
-            if t.isEmpty { out.append(.blank) }
-            else if t.hasPrefix("### ") { out.append(.heading(3, String(t.dropFirst(4)))) }
-            else if t.hasPrefix("## ") { out.append(.heading(2, String(t.dropFirst(3)))) }
-            else if t.hasPrefix("# ") { out.append(.heading(1, String(t.dropFirst(2)))) }
-            else if t.hasPrefix("- [ ] ") { out.append(.check(false, String(t.dropFirst(6)))) }
-            else if t.lowercased().hasPrefix("- [x] ") { out.append(.check(true, String(t.dropFirst(6)))) }
-            else if t.hasPrefix("- ") || t.hasPrefix("* ") { out.append(.bullet(String(t.dropFirst(2)))) }
-            else if t.hasPrefix("> ") { out.append(.quote(String(t.dropFirst(2)))) }
-            else if t == "---" { out.append(.rule) }
+            if code != nil { code!.append(line); continue }
+            if let b = tables[at] {
+                out.append((at, .table(b)))
+                i = b.lines.upperBound
+                continue
+            }
+            let l: Line
+            if t.isEmpty { l = .blank }
+            else if t.hasPrefix("### ") { l = .heading(3, String(t.dropFirst(4))) }
+            else if t.hasPrefix("## ") { l = .heading(2, String(t.dropFirst(3))) }
+            else if t.hasPrefix("# ") { l = .heading(1, String(t.dropFirst(2))) }
+            // (and the "[ ] " lines of older Meeting Notes)
+            else if t.hasPrefix("- [ ] ") || line.hasPrefix("[ ] ") { l = .check(false, String(t.dropFirst(t.hasPrefix("- ") ? 6 : 4))) }
+            else if t.lowercased().hasPrefix("- [x] ") || line.lowercased().hasPrefix("[x] ") { l = .check(true, String(t.dropFirst(t.hasPrefix("- ") ? 6 : 4))) }
+            else if t.hasPrefix("- ") || t.hasPrefix("* ") { l = .bullet(String(t.dropFirst(2))) }
+            else if t.hasPrefix("> ") { l = .quote(String(t.dropFirst(2))) }
+            else if t == "---" { l = .rule }
             else if let dot = t.firstIndex(of: "."), t[..<dot].allSatisfy(\.isNumber), !t[..<dot].isEmpty, t[t.index(after: dot)...].hasPrefix(" ") {
-                out.append(.number(String(t[..<dot]), String(t[t.index(dot, offsetBy: 2)...])))
-            } else { out.append(.text(raw)) }
+                l = .number(String(t[..<dot]), String(t[t.index(dot, offsetBy: 2)...]))
+            } else { l = .text(line) }
+            out.append((at, l))
         }
-        if let c = code { out.append(.code(c.joined(separator: "\n"))) }
+        if let c = code { out.append((codeAt, .code(c.joined(separator: "\n")))) }
         return out
     }
 
     /// One line's marks in the font of `style`, italics leaning in Korean too.
     func inline(_ s: String, _ style: UIFont.TextStyle = .body, bold: Bool = false) -> Text {
         let a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
-        return Text(Slant.italics(a, style: style, bold: bold, size: typeSize))
+        let named = DocLinks.named(a, title: linkTitle, mark: { client.taskMarkTitle($0) })
+        return Text(Slant.italics(named, style: style, bold: bold, size: typeSize))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
-                switch l {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, row in
+                switch row.line {
                 case .heading(let n, let s):
                     inline(s, n == 1 ? .title2 : n == 2 ? .title3 : .headline, bold: n < 3)
                         .font(n == 1 ? .title2.bold() : n == 2 ? .title3.bold() : .headline).padding(.top, 4)
@@ -568,7 +637,15 @@ struct MarkdownBody: View {
                 case .number(let n, let s): HStack(alignment: .firstTextBaseline, spacing: 6) { Text("\(n).").monospacedDigit(); inline(s) }
                 case .check(let on, let s):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Color.green : Color.secondary)
+                        let box = Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Color.green : Color.secondary)
+                        if let onToggle {
+                            Button { onToggle(row.at) } label: { box }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(on ? Text("Done") : Text("Not done"))
+                                .accessibilityIdentifier("docCheck-\(row.at)")
+                        } else {
+                            box
+                        }
                         inline(s).strikethrough(on).foregroundStyle(on ? .secondary : .primary)
                     }
                 case .quote(let s):
@@ -577,12 +654,40 @@ struct MarkdownBody: View {
                 case .code(let s):
                     Text(s).font(.system(.footnote, design: .monospaced)).padding(8).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemBackground)))
+                case .table(let b):
+                    if let onTable {
+                        // a tap edits it (cells, rows and columns)
+                        DocTableView(block: b, inline: { inline($0, .subheadline) })
+                            .contentShape(Rectangle())
+                            .onTapGesture { onTable(b) }
+                            .contextMenu {
+                                Button { onTable(b) } label: { Label("Edit table", systemImage: "tablecells") }
+                            }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityHint(Text("Edit table"))
+                    } else {
+                        DocTableView(block: b, inline: { inline($0, .subheadline) })
+                    }
                 case .rule: Divider()
                 case .text(let s): inline(s)
                 case .blank: Color.clear.frame(height: 4)
                 }
             }
         }
+    }
+}
+
+/// A table in a doc, drawn as tables in messages are (`ChatTable`): its
+/// header row bold and shaded when it has one.
+struct DocTableView: View {
+    let block: DocTable.Block
+    let inline: (String) -> Text
+
+    var body: some View {
+        ChatTable(rows: block.table.rows, inline: inline, header: block.table.header)
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("docTable-\(block.lines.lowerBound)")
     }
 }
 

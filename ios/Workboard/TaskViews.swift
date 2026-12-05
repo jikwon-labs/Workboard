@@ -322,6 +322,9 @@ struct TaskDetailView: View {
     /// More details (tags, dates, custom fields, links, files, time) open,
     /// remembered on this phone.
     @AppStorage("task.detailsOpen") private var detailsOpen = false
+    /// The description was tapped to write in it (it read with its links
+    /// named until then).
+    @State private var editingDesc = false
 
     enum Sheet: Identifiable { case move, parent, remind; var id: Self { self } }
 
@@ -353,13 +356,32 @@ struct TaskDetailView: View {
                                 }
                                 .accessibilityIdentifier("taskName")
                         }
-                        TextField("Add a description", text: $desc, axis: .vertical)
-                            .font(.system(size: 15))
-                            .lineLimit(2...)
-                            .padding(.leading, 38)
-                            .focused($focus, equals: .desc)
-                            .disabled(!can)
-                            .accessibilityIdentifier("taskDescription")
+                        if !editingDesc && focus != .desc && DocLinks.has(desc) {
+                            // links to docs (typed with "[[") read as the doc's
+                            // name and open it; a tap elsewhere writes in it
+                            LinkedText(text: desc)
+                                .font(.system(size: 15))
+                                .frame(maxWidth: .infinity, minHeight: 40, alignment: .topLeading)
+                                .padding(.leading, 38)
+                                .contentShape(Rectangle())
+                                .onTapGesture { if can { editingDesc = true } }
+                                .accessibilityIdentifier("taskDescriptionText")
+                        } else {
+                            TextField("Add a description", text: $desc, axis: .vertical)
+                                .font(.system(size: 15))
+                                .lineLimit(2...)
+                                .padding(.leading, 38)
+                                .focused($focus, equals: .desc)
+                                .disabled(!can)
+                                .accessibilityIdentifier("taskDescription")
+                                .onAppear { if editingDesc { DispatchQueue.main.async { focus = .desc } } }
+                                .onChange(of: focus) { if focus != .desc { editingDesc = false } }
+                        }
+                        if focus == .desc {
+                            // "[[" lists the docs to link
+                            DocLinkSuggestions(text: $desc)
+                                .padding(.leading, 34)
+                        }
                         if can && client.aiOffered {
                             Menu {
                                 AIWriteRows(actions: AI.descriptionActions(desc)) { how in
@@ -798,7 +820,10 @@ struct TaskActivitySection: View {
                         if a.comment {
                             Text(v.member(a.author)?.name ?? String(localized: "Someone")).font(.caption.weight(.semibold))
                         }
-                        Text(verbatim: a.comment ? a.text : History.line(who: v.member(a.author)?.name ?? String(localized: "Someone"), text: a.text))
+                        // a comment's links read as what they point to and open it
+                        Group {
+                            if a.comment { LinkedText(text: a.text) } else { Text(verbatim: History.line(who: v.member(a.author)?.name ?? String(localized: "Someone"), text: a.text)) }
+                        }
                             .font(.subheadline)
                             .foregroundStyle(a.comment ? .primary : .secondary)
                         Text(Fmt.relative(a.ts)).font(.caption2).foregroundStyle(.tertiary)

@@ -1074,6 +1074,14 @@ struct Composer: View {
                             .accessibilityLabel(L(name))
                             .accessibilityIdentifier("format-\(name)")
                     }
+                    // link a doc: the same as typing "[[" (the Mac's Link a doc)
+                    Button {
+                        if DocLinks.word(text) == nil {
+                            text += text.isEmpty || text.last?.isWhitespace == true ? "[[" : " [["
+                        }
+                    } label: { Image(systemName: "doc.text") }
+                        .accessibilityLabel("Link a doc")
+                        .accessibilityIdentifier("format-LinkDoc")
                     Spacer()
                 }
                 .padding(.horizontal, 8)
@@ -1473,10 +1481,12 @@ struct ChatText: View {
     /// a line of body text, as tall as the reader's text size makes it
     @ScaledMetric(relativeTo: .body) private var line: CGFloat = 22
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.linkTitle) private var linkTitle
 
-    /// One line's marks, italics leaning in Korean too.
+    /// One line's marks, italics leaning in Korean too, and links to docs,
+    /// tasks and whiteboards named (DocLinks).
     func inline(_ s: String) -> Text {
-        Text(Slant.italics(ChatFormat.inline(s), style: .body, size: typeSize))
+        Text(Slant.italics(DocLinks.named(ChatFormat.inline(s), title: linkTitle), style: .body, size: typeSize))
     }
 
     var body: some View {
@@ -1567,6 +1577,8 @@ struct ChatText: View {
 struct ChatTable: View {
     let rows: [[String]]
     let inline: (String) -> Text
+    /// The first row is a header (a doc's table may have none).
+    var header = true
 
     var body: some View {
         let cols = max(rows.map(\.count).max() ?? 0, 1)
@@ -1574,11 +1586,12 @@ struct ChatTable: View {
             ForEach(0..<(rows.count * cols), id: \.self) { k in
                 let (r, c) = (k / cols, k % cols)
                 let s = c < rows[r].count ? rows[r][c] : ""
-                (r == 0 ? inline(s).bold() : inline(s))
+                let head = header && r == 0
+                (head ? inline(s).bold() : inline(s))
                     .font(.subheadline)
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(r == 0 ? Color(.secondarySystemFill) : Color.clear)
+                    .background(head ? Color(.secondarySystemFill) : Color.clear)
                     .overlay(Rectangle().strokeBorder(Color(.separator), lineWidth: 0.5))
             }
         }

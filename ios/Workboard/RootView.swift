@@ -106,6 +106,8 @@ struct MainScreen: View {
             ConnectionBanner()
             OngoingCallBar()
             NavigationStack(path: $nav.path) { HomeView().wbDestinations() }
+                // links to docs, tasks and whiteboards in text open on top (DocLinkViews.swift)
+                .itemLinks(client, nav)
         }
         .animation(.default, value: client.state.isConnected)
         .overlay(alignment: .top) { NoticeToast() }

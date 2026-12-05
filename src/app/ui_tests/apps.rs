@@ -121,3 +121,113 @@ fn apps_show_only_on_a_server_and_can_be_hidden() {
     h.settle();
     assert!(!h.has("Sidebar Add apps"));
 }
+
+/// GitHub as the server tells it: "chagok-teams" connected with two
+/// repositories (owners and admins are told them), #general subscribed.
+fn github_info(h: &Ui1, manages: bool) -> wb_net::GithubInfo {
+    wb_net::GithubInfo {
+        ready: true,
+        install_url: "https://github.com/apps/workboard/installations/new".into(),
+        accounts: vec![wb_net::GithubAccount {
+            id: 7,
+            login: "chagok-teams".into(),
+            repos: if manages {
+                vec!["chagok-teams/web".into(), "chagok-teams/app".into()]
+            } else {
+                vec![]
+            },
+        }],
+        subs: vec![wb_net::GithubSub {
+            channel: h.channel_id("general"),
+            repo: "chagok-teams/web".into(),
+            features: vec!["pulls".into()],
+        }],
+    }
+}
+
+#[test]
+fn add_apps_opens_github_with_its_accounts_and_subscriptions() {
+    let (mut h, _) = with_apps("Owner");
+    h.click_side("Sidebar Add apps", false);
+    h.click("GitHub");
+    assert!(matches!(h.app.modal, Some(Modal::Github)));
+    // the server hasn't answered yet
+    assert!(!h.painted_text("Asking the server...").is_empty());
+    h.app.github_info_now(github_info(&h, true));
+    h.settle();
+    assert!(!h.painted_text("chagok-teams").is_empty());
+    assert!(!h.painted_text("2 repositories").is_empty());
+    assert!(h.has("Connect GitHub"));
+    assert!(h.has("Disconnect GitHub chagok-teams"));
+    assert!(h.has("Unsubscribe chagok-teams/web in #general"));
+    // the server's sign-in page opens in the browser and the window waits
+    h.app
+        .github_link_now("https://github.com/login/oauth/authorize?client_id=x&state=y".into());
+    h.settle();
+    assert!(h.app.sync_rt.github_wait.is_some());
+    assert!(h.app.sync_rt.github_open.is_none(), "opened");
+    assert!(!h.painted_text("Waiting for GitHub...").is_empty());
+    // another account came: connected
+    let mut info = github_info(&h, true);
+    info.accounts.push(wb_net::GithubAccount {
+        id: 8,
+        login: "jikwon-labs".into(),
+        repos: vec!["jikwon-labs/Workboard".into()],
+    });
+    h.app.github_info_now(info);
+    h.settle();
+    assert!(h.app.sync_rt.github_wait.is_none());
+    assert!(!h.painted_text("jikwon-labs").is_empty());
+    // a page somewhere else than GitHub isn't opened
+    h.app.github_link_now("https://example.com/phish".into());
+    assert!(h.app.sync_rt.github_open.is_none());
+}
+
+#[test]
+fn members_see_github_subscriptions_but_dont_change_them() {
+    let (mut h, _) = with_apps("Member");
+    h.app.sync_rt.github = Some(github_info(&h, false));
+    h.settle();
+    // in the sidebar once something of it is set up
+    h.scroll_into_view("GitHub");
+    h.click_side("GitHub", false);
+    assert!(matches!(h.app.modal, Some(Modal::Github)));
+    assert!(!h.painted_text("chagok-teams/web").is_empty());
+    assert!(!h.has("Connect GitHub"));
+    assert!(!h.has("Unsubscribe chagok-teams/web in #general"));
+    assert!(!h
+        .painted_text("Owners and admins connect GitHub and subscribe channels.")
+        .is_empty());
+}
+
+#[test]
+fn a_server_without_github_says_so() {
+    let (mut h, _) = with_apps("Owner");
+    h.app.sync_rt.github = Some(wb_net::GithubInfo::default());
+    h.settle();
+    assert!(!h.has("GitHub"), "nothing set up: not in the sidebar");
+    h.app.open_github();
+    h.settle();
+    assert!(!h.has("Connect GitHub"));
+    assert!(!h
+        .painted_text(
+            "This server doesn't have a GitHub app set up yet. The person who runs the server sets it up."
+        )
+        .is_empty());
+}
+
+#[test]
+fn the_slash_list_says_what_github_does() {
+    let (mut h, _) = with_apps("Owner");
+    if let Some((_, commands)) = h.app.sync_rt.integrations.as_mut() {
+        commands.push(wb_net::CommandInfo {
+            name: "github".into(),
+            description: crate::app::github::GITHUB_DESCRIPTION.into(),
+            url: String::new(),
+        });
+    }
+    let choices = h.app.slash_choices("/git");
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].0, "github");
+    assert_eq!(choices[0].1, tr(crate::app::github::GITHUB_DESCRIPTION));
+}

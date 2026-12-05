@@ -314,6 +314,49 @@ pub struct McpKeyInfo {
     pub used: Option<i64>,
 }
 
+/// GitHub on a team server (server/src/github.rs), as `Msg::Github` tells
+/// it: whether the server has a GitHub App set up, the GitHub accounts
+/// (organizations or people) an owner or admin connected to the workspace,
+/// and the channels' subscriptions to repositories.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct GithubInfo {
+    /// The server has a GitHub App set up (github.json).
+    #[serde(default)]
+    pub ready: bool,
+    /// Where the GitHub App is installed on an organization.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub install_url: String,
+    #[serde(default)]
+    pub accounts: Vec<GithubAccount>,
+    /// Subscriptions of the channels the asker can see.
+    #[serde(default)]
+    pub subs: Vec<GithubSub>,
+}
+
+/// A GitHub account whose installation of the server's GitHub App is
+/// connected to the workspace.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct GithubAccount {
+    /// the installation's id
+    pub id: u64,
+    pub login: String,
+    /// "owner/repo" of the repositories that may be subscribed to (owners
+    /// and admins are told them)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repos: Vec<String>,
+}
+
+/// A channel's subscription to a repository ("/github subscribe owner/repo").
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct GithubSub {
+    pub channel: u64,
+    /// "owner/repo"
+    pub repo: String,
+    /// what is posted: "pulls"
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
 /// A chat message the server keeps until `at` (seconds) and then posts as
 /// its writer's ("Schedule message").
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -723,6 +766,10 @@ pub enum Msg {
         name: String,
         #[serde(default)]
         text: String,
+        /// The language what the server posts for it is written in ("ko",
+        /// "en"; empty: English).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        lang: String,
     },
     /// My MCP keys, please (answered with `mcp_key_list`). Servers from
     /// before them ignore it.
@@ -736,6 +783,28 @@ pub enum Msg {
     },
     /// Turn my MCP key `id` off for good.
     McpKeyRemove {
+        id: u64,
+    },
+    /// GitHub as the workspace has it, please (answered with `github`).
+    /// Servers from before it ignore it.
+    GithubGet,
+    Github {
+        info: GithubInfo,
+    },
+    /// Owner or admin: connect GitHub accounts to the workspace. Answered
+    /// with `github_link`, the GitHub page to sign in on in a browser.
+    GithubConnect,
+    GithubLink {
+        url: String,
+    },
+    /// Owner or admin: stop posting `repo` in `channel` (answered with `github`).
+    GithubUnsubscribe {
+        channel: u64,
+        repo: String,
+    },
+    /// Owner or admin: disconnect a GitHub account (its installation `id`)
+    /// and its subscriptions (answered with `github`).
+    GithubDisconnect {
         id: u64,
     },
     /// The asker's MCP keys, newest first.

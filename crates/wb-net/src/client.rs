@@ -116,6 +116,10 @@ pub enum Event {
         hooks: Vec<HookInfo>,
         commands: Vec<CommandInfo>,
     },
+    /// GitHub as the workspace has it (`Msg::Github`).
+    Github(GithubInfo),
+    /// The GitHub page to connect accounts on (`Msg::GithubLink`).
+    GithubLink(String),
     /// My MCP keys, and the secret of one just made (`Msg::McpKeyList`).
     McpKeys {
         keys: Vec<McpKeyInfo>,
@@ -973,6 +977,8 @@ fn on_server_msg(
             emit(Event::Integrations { hooks, commands })
         }
         Some(Msg::McpKeyList { keys, token }) => emit(Event::McpKeys { keys, token }),
+        Some(Msg::Github { info }) => emit(Event::Github(info)),
+        Some(Msg::GithubLink { url }) => emit(Event::GithubLink(url)),
         Some(Msg::AiReady { model }) => emit(Event::AiReady(model)),
         Some(Msg::AiOff) => emit(Event::AiOff),
         Some(Msg::AiKey { hint }) => emit(Event::AiKey(hint)),

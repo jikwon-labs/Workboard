@@ -102,6 +102,10 @@ pub struct Saved {
     /// Slash commands owners and admins added (hooks.rs).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<crate::hooks::Slash>,
+    /// GitHub accounts connected to the workspace and the channels'
+    /// subscriptions to repositories (github.rs).
+    #[serde(skip_serializing_if = "crate::github::GithubSaved::is_empty")]
+    pub github: crate::github::GithubSaved,
     /// Each person's MCP keys (mcp.rs): tokens an AI tool reaches the
     /// workspace with as them, at /mcp.
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -529,6 +529,98 @@ fn the_server_posts_for_someone_as_the_workspaces_bot() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Each workspace keeps its own GitHub: an installation connected in one
+/// posts nothing in another, even one with a subscription to the same
+/// repository written into its file; members can't connect or subscribe.
+#[test]
+fn github_events_go_only_to_the_workspaces_that_connected_them() {
+    use github::{Installation, Repo};
+    let canon = json!({"workspace": "Team",
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+        "channels": [{"id": 10, "name": "general", "kind": "Channel", "members": [], "messages": []},
+            {"id": 20, "name": "secret", "kind": "Channel", "private": true, "members": [2], "messages": []}],
+        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1, "20": 1}}}});
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let homes: Vec<PathBuf> = ["a", "b"]
+        .iter()
+        .map(|t| std::env::temp_dir().join(format!("wb-gh-{}-{:x}", t, wb_sync::random_u64())))
+        .collect();
+    for h in &homes {
+        std::fs::create_dir_all(h).unwrap();
+    }
+    let a = Arc::new(test_hub(&homes[0], Some(canon.clone()), saved.clone()));
+    let b = Arc::new(test_hub(&homes[1], Some(canon), saved));
+    let found = || {
+        vec![(
+            Installation {
+                id: 77,
+                account: "chagok-teams".into(),
+            },
+            vec![Repo {
+                id: 501,
+                name: "chagok-teams/web".into(),
+            }],
+        )]
+    };
+    assert!(a.github_link(2, found()).is_err(), "a member can't connect");
+    a.github_link(1, found()).unwrap();
+    let pulls = || vec!["pulls".to_string()];
+    assert!(a
+        .github_subscribe(2, 10, "chagok-teams/web", pulls(), "")
+        .is_err());
+    assert!(
+        a.github_subscribe(1, 10, "chagok-teams/other", pulls(), "")
+            .is_err(),
+        "not on the list"
+    );
+    assert!(
+        b.github_subscribe(1, 10, "chagok-teams/web", pulls(), "")
+            .is_err(),
+        "b connected nothing"
+    );
+    let sub = a
+        .github_subscribe(1, 10, "Chagok-Teams/WEB", pulls(), "en")
+        .unwrap();
+    assert_eq!(
+        (sub.repo.as_str(), sub.repo_id, sub.installation),
+        ("chagok-teams/web", 501, 77)
+    );
+    // a subscription written into b's file by hand, without the installation
+    b.state().saved.github.subs.push(sub.clone());
+    let event = json!({"action": "opened", "installation": {"id": 77},
+        "repository": {"id": 501, "full_name": "chagok-teams/web"}, "sender": {"login": "octocat"},
+        "pull_request": {"number": 9, "title": "Ship it", "html_url": "https://github.com/chagok-teams/web/pull/9"}});
+    github::take_event(&[a.clone(), b.clone()], "pull_request", &event);
+    let posted = |h: &Hub| -> usize {
+        let g = h.state();
+        wb_sync::json::array_at(&g.canon.as_deref().unwrap()["channels"][0], "messages")
+            .iter()
+            .filter(|m| {
+                m["bot"] == "GitHub" && m["text"].as_str().unwrap_or("").contains("Ship it")
+            })
+            .count()
+    };
+    assert_eq!(posted(&a), 1);
+    assert_eq!(posted(&b), 0);
+    // a repository taken out of the installation stops posting
+    github::take_event(
+        &[a.clone(), b.clone()],
+        "installation_repositories",
+        &json!({"action": "removed", "installation": {"id": 77}, "repositories_removed": [{"id": 501}]}),
+    );
+    assert!(a.state().saved.github.subs.is_empty());
+    assert!(a.state().saved.github.installs[0].repos.is_empty());
+    // nor a channel the owner can't see
+    a.github_link(1, found()).unwrap();
+    assert!(a
+        .github_subscribe(1, 20, "chagok-teams/web", pulls(), "")
+        .is_err());
+    for h in homes {
+        let _ = std::fs::remove_dir_all(h);
+    }
+}
+
 fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
     Hub {
         home: home.to_path_buf(),
@@ -561,6 +653,8 @@ fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         claim_wait: Duration::from_secs(CLAIM_WAIT_SECS),
         pusher: None,
         poster: Arc::new(hooks::Curl),
+        github: None,
+        github_states: Mutex::new(Default::default()),
         ai: Mutex::new(None),
         ai_service: None,
         ai_on: watch::channel(None).0,

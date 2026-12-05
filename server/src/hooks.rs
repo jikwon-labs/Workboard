@@ -27,6 +27,11 @@ use wb_net::{CommandInfo, HookInfo};
 const MAX_TEXT: usize = 40_000;
 /// At most this many webhooks and commands in one workspace.
 const MAX_HOOKS: usize = 100;
+/// The command the server answers itself when GitHub is set up (github.rs).
+pub const GITHUB_COMMAND: &str = "github";
+/// What it does, in the "/" list (the apps say it in their language).
+pub const GITHUB_DESCRIPTION: &str =
+    "Subscribe this channel to a GitHub repository: /github subscribe owner/repo";
 
 /// Sends a JSON body to a URL and gives back what it answered.
 pub trait Poster: Send + Sync + std::fmt::Debug {
@@ -115,7 +120,9 @@ pub fn command_name(name: &str) -> Option<String> {
 }
 
 impl Hub {
-    /// The webhooks (for owners and admins) and slash commands `member` gets.
+    /// The webhooks (for owners and admins) and slash commands `member`
+    /// gets: /github too when the server has GitHub set up (github.rs) and
+    /// no command of that name was added.
     pub(crate) fn integrations(&self, member: u64) -> (Vec<HookInfo>, Vec<CommandInfo>) {
         let g = self.state();
         let manages = g.saved.role_of(member).manages();
@@ -124,7 +131,7 @@ impl Hub {
         } else {
             vec![]
         };
-        let commands = g
+        let mut commands: Vec<CommandInfo> = g
             .saved
             .commands
             .iter()
@@ -137,6 +144,13 @@ impl Hub {
                 ..c.info.clone()
             })
             .collect();
+        if self.github.is_some() && !commands.iter().any(|c| c.name == GITHUB_COMMAND) {
+            commands.push(CommandInfo {
+                name: GITHUB_COMMAND.into(),
+                description: GITHUB_DESCRIPTION.into(),
+                url: String::new(),
+            });
+        }
         (hooks, commands)
     }
 
@@ -396,7 +410,8 @@ impl Hub {
         }
     }
 
-    /// "/name text" from `member` in `channel` (thread `parent`).
+    /// "/name text" from `member` in `channel` (thread `parent`), who reads
+    /// `lang` (what the server itself posts for it is in that language).
     pub(crate) fn run_command(
         self: &Arc<Self>,
         member: u64,
@@ -404,6 +419,7 @@ impl Hub {
         parent: Option<u64>,
         name: &str,
         text: &str,
+        lang: &str,
     ) -> Result<(), String> {
         let (cmd, canon) = {
             let g = self.state();
@@ -413,14 +429,28 @@ impl Hub {
                 .commands
                 .iter()
                 .find(|c| Some(c.info.name.clone()) == command_name(name))
-                .cloned()
-                .ok_or_else(|| format!("There's no /{} command.", name.trim_start_matches('/')))?;
+                .cloned();
             (cmd, canon)
         };
         let open = wb_sync::json::array_at(&canon, "channels")
             .iter()
             .find(|c| wb_sync::json::u64_field(c, "id") == Some(channel))
             .is_some_and(|c| !wb_sync::closed_to(c, member));
+        let github = cmd.is_none()
+            && self.github.is_some()
+            && command_name(name).as_deref() == Some(GITHUB_COMMAND);
+        let Some(cmd) = cmd.filter(|_| !github) else {
+            if !github {
+                return Err(format!(
+                    "There's no /{} command.",
+                    name.trim_start_matches('/')
+                ));
+            }
+            if !open {
+                return Err("That conversation isn't there for you.".into());
+            }
+            return self.github_command(member, channel, parent, text, lang);
+        };
         if !open {
             return Err("That conversation isn't there for you.".into());
         }

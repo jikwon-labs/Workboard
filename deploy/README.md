@@ -119,6 +119,16 @@ bundle id) in the data folder, both mode 600, and restart the server
 The log says `iPhone notifications on` or `off: <why>` once at start.
 Details: the top of `server/src/push.rs`; steps: `docs/macmini/README.md`.
 
+## GitHub (pull requests in channels)
+
+Channels subscribe to repositories with `/github subscribe owner/repo`
+once one GitHub App is connected to the server: put a `github.json`
+(`app_slug`, `client_id`, `client_secret`, `webhook_secret`) in the data
+folder, mode 600, and restart the server. The log says `GitHub on (app
+<slug>)` or `GitHub off: <why>` once at start. Without the file the GitHub
+addresses turn everything down and nothing else changes. Registering the
+App and its URLs: `docs/github.md`.
+
 ## AI (summaries, writing help, questions about the workspace)
 
 The apps' AI tools ask Anthropic's Claude through the server, so the API key

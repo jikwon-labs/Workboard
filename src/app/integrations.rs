@@ -91,11 +91,14 @@ impl App {
         BUILT_IN
             .iter()
             .map(|(n, d)| (n.to_string(), tr(d).to_string()))
-            .chain(
-                self.server_commands()
-                    .into_iter()
-                    .map(|c| (c.name, c.description)),
-            )
+            .chain(self.server_commands().into_iter().map(|c| {
+                // the server's own /github says what it does in the app's language
+                if c.url.is_empty() && c.description == super::github::GITHUB_DESCRIPTION {
+                    (c.name, tr(super::github::GITHUB_DESCRIPTION).to_string())
+                } else {
+                    (c.name, c.description)
+                }
+            }))
             .filter(|(n, _)| n.starts_with(&q))
             .collect()
     }
@@ -184,6 +187,7 @@ impl App {
                     parent,
                     name: lower.clone(),
                     text: rest.to_string(),
+                    lang: if crate::i18n::is_ko() { "ko" } else { "en" }.into(),
                 });
                 self.toast(trf!("Sent /{}", lower));
                 return Slash::Done;

@@ -1535,6 +1535,25 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
             on_server(a);
             Modal::AddApps
         }),
+        ("github", |a| {
+            on_server(a);
+            let general = a.data.channels.first().map(|c| c.id).unwrap_or(0);
+            a.sync_rt.github = Some(wb_net::GithubInfo {
+                ready: true,
+                install_url: "https://github.com/apps/workboard/installations/new".into(),
+                accounts: vec![wb_net::GithubAccount {
+                    id: 7,
+                    login: "chagok-teams".into(),
+                    repos: vec!["chagok-teams/web".into(), "chagok-teams/app".into()],
+                }],
+                subs: vec![wb_net::GithubSub {
+                    channel: general,
+                    repo: "chagok-teams/web".into(),
+                    features: vec!["pulls".into()],
+                }],
+            });
+            Modal::Github
+        }),
         ("new goal", |a| {
             a.open_new_goal(None);
             a.modal.take().unwrap()

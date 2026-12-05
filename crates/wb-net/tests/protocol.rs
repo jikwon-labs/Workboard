@@ -335,6 +335,7 @@ fn to_server() -> Vec<(&'static str, Msg)> {
                 parent: Some(5001),
                 name: "weather".into(),
                 text: "Seoul".into(),
+                lang: String::new(),
             },
         ),
         ("ping", Msg::Ping),

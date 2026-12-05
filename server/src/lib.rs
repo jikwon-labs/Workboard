@@ -33,6 +33,8 @@
 //                         huddle recordings for meeting notes (notes.rs);
 //                         optional
 //   recordings/           huddles being recorded or written down (notes.rs)
+//   github.json           the server's GitHub App, for /github in channels
+//                         (see github.rs, docs/github.md); optional
 // Everything is written to a temporary file first and then renamed, at most
 // a second after a change, and once more when the server stops.
 //
@@ -72,6 +74,7 @@ use wb_net::{Backup, Msg, Person, Role, SignIn, CODE_AUTH, CODE_DENIED, MIN_PASS
 
 pub mod ai;
 mod files;
+pub mod github;
 pub use files::{collect_garbage, file_name_ok, parse_range, FILES_DIR, FILE_KEEP_DAYS, MAX_FILE};
 pub mod mail;
 pub mod mcp;
@@ -623,6 +626,10 @@ struct Hub {
     pusher: Option<Arc<dyn push::Sender>>,
     /// sends outgoing webhooks and slash commands (hooks.rs)
     poster: Arc<dyn hooks::Poster>,
+    /// the server's GitHub App; None when it isn't set up (github.rs)
+    github: Option<Arc<github::GithubSetup>>,
+    /// Connect GitHub sign-ins under way: state -> (member, when)
+    github_states: Mutex<std::collections::HashMap<String, (u64, std::time::Instant)>>,
     /// asks the AI for the apps' AI tools; None while the workspace has no
     /// key (its owner sets one in Settings > AI)
     ai: Mutex<Option<ai::AiSetup>>,
@@ -755,6 +762,8 @@ impl Hub {
                 .poster
                 .clone()
                 .unwrap_or_else(|| Arc::new(hooks::Curl)),
+            github: options.github.clone(),
+            github_states: Mutex::new(Default::default()),
             ai: Mutex::new(ai.clone()),
             ai_service: options.ai.clone(),
             ai_on: watch::channel(ai.as_ref().map(|a| a.model.clone())).0,
@@ -1026,6 +1035,9 @@ pub struct Options {
     pub push: Option<Arc<dyn push::Sender>>,
     /// What sends outgoing webhooks and slash commands. None: curl.
     pub poster: Option<Arc<dyn hooks::Poster>>,
+    /// The server's GitHub App and what asks GitHub for it. None: as
+    /// github.json in the server folder says (or no GitHub without one).
+    pub github: Option<Arc<github::GithubSetup>>,
     /// What answers the apps' AI requests in a workspace whose owner set an
     /// AI key, in place of Anthropic's API (tests). None: Anthropic's API
     /// with that key. Either way a workspace without a key has no AI.
@@ -1044,6 +1056,7 @@ impl Default for Options {
             claim_wait: Duration::from_secs(CLAIM_WAIT_SECS),
             push: None,
             poster: None,
+            github: None,
             ai: None,
             read_push_quiet: notify::READ_PUSH_QUIET,
             record_alone: Duration::from_secs(notes::ALONE_SECS),
@@ -1171,7 +1184,8 @@ pub async fn serve_on(
         .route("/join", get(join_route))
         .route("/privacy", get(privacy_route))
         .with_state(hub.clone())
-        .merge(registry::routes(registry.clone()));
+        .merge(registry::routes(registry.clone()))
+        .merge(github::routes(registry.clone()));
     tokio::spawn(async move {
         shutdown.await;
         // open connections end themselves when they see this

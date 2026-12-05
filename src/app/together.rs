@@ -207,6 +207,16 @@ pub struct SyncRt {
     pub(super) open_local: Option<String>,
     /// The server's webhooks (owners and admins) and slash commands.
     pub(super) integrations: Option<(Vec<wb_net::HookInfo>, Vec<wb_net::CommandInfo>)>,
+    /// GitHub as the workspace has it (None until the server answered;
+    /// older servers don't; github.rs).
+    pub(super) github: Option<wb_net::GithubInfo>,
+    /// Connect GitHub was pressed: since when the window waits for the
+    /// browser's sign-in to come back.
+    pub(super) github_wait: Option<std::time::Instant>,
+    /// When the window last asked the server how GitHub is.
+    pub(super) github_asked: Option<std::time::Instant>,
+    /// The GitHub sign-in page the server gave, for the window to open.
+    pub(super) github_open: Option<String>,
     /// My MCP keys (None until the server answered; older servers don't).
     pub(super) mcp_keys: Option<Vec<wb_net::McpKeyInfo>>,
     /// The secret of the key just made, shown until Done (mcp_keys.rs).

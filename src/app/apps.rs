@@ -3,9 +3,10 @@
 // Add apps window behind the section's "+".
 //
 // An app here is one of what the server already runs (integrations.rs,
-// mcp_keys.rs): a channel's incoming or outgoing webhook, a slash command,
-// or one of my MCP keys. There is no app store: each kind leads to the
-// window it is made in.
+// mcp_keys.rs, github.rs): a channel's incoming or outgoing webhook, a
+// slash command, one of my MCP keys, or a service the server connects to
+// (GitHub). There is no app store: each kind leads to the window it is
+// made in.
 
 use super::icons::line_icon;
 use super::*;
@@ -17,6 +18,8 @@ pub(super) enum AppKind {
     Outgoing,
     Command,
     Mcp,
+    /// GitHub's subscriptions (github.rs)
+    Github,
 }
 
 impl AppKind {
@@ -25,6 +28,7 @@ impl AppKind {
             AppKind::Incoming | AppKind::Outgoing => Icon::Robot,
             AppKind::Command => Icon::Bolt,
             AppKind::Mcp => Icon::Link,
+            AppKind::Github => Icon::Connector,
         }
     }
 }
@@ -43,7 +47,14 @@ pub(super) struct SideApp {
 }
 
 /// The kinds Add apps offers: (name, what it does, only owners and admins).
-const ADD_APPS: [(AppKind, &str, &str, bool); 4] = [
+/// Services the server connects to itself (GitHub) come first.
+const ADD_APPS: [(AppKind, &str, &str, bool); 5] = [
+    (
+        AppKind::Github,
+        "GitHub",
+        "Pull requests from your repositories in a channel",
+        false,
+    ),
     (
         AppKind::Incoming,
         "Incoming webhook",
@@ -118,6 +129,23 @@ impl App {
             .collect();
         keys.sort_by_key(|a| a.name.to_lowercase());
         out.extend(keys);
+        // GitHub once something of it is set up in the workspace
+        if self
+            .sync_rt
+            .github
+            .as_ref()
+            .is_some_and(|g| !g.accounts.is_empty() || !g.subs.is_empty())
+        {
+            out.insert(
+                0,
+                SideApp {
+                    kind: AppKind::Github,
+                    name: "GitHub".into(),
+                    sub: None,
+                    channel: None,
+                },
+            );
+        }
         out
     }
 
@@ -158,6 +186,7 @@ impl App {
     pub(super) fn open_side_app(&mut self, app: &SideApp) {
         match app.kind {
             AppKind::Mcp => self.open_settings("MCP connections"),
+            AppKind::Github => self.open_github(),
             _ => {
                 if let Some(ch) = app.channel.or_else(|| self.default_app_channel()) {
                     self.open_integrations(ch);
@@ -270,6 +299,7 @@ impl App {
                 self.open_settings("MCP connections");
                 return true;
             }
+            Some(AppKind::Github) => self.open_github(),
             Some(_) => match self.default_app_channel() {
                 Some(ch) => self.open_integrations(ch),
                 None => self.toast(tr("Make a channel first.")),

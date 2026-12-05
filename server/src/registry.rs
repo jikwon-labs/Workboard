@@ -118,6 +118,10 @@ impl Registry {
         stop: watch::Receiver<bool>,
     ) -> std::io::Result<Registry> {
         std::fs::create_dir_all(&root)?;
+        let mut options = options;
+        if options.github.is_none() {
+            options.github = github::setup_from(&root);
+        }
         let pusher = options.push.clone().or_else(|| apns_sender(&root));
         let everyone = Arc::new(Everyone::default());
         let first = Arc::new(Hub::open(

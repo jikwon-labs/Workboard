@@ -636,6 +636,21 @@ impl Conn {
         Msg::IntegrationList { hooks, commands }.to_json()
     }
 
+    fn github(&self, hub: &Arc<Hub>, member: u64) -> String {
+        Msg::Github {
+            info: hub.github_info(member),
+        }
+        .to_json()
+    }
+
+    /// The `github` answer after a change, or why it was refused.
+    fn github_after(&self, hub: &Arc<Hub>, member: u64, r: Result<(), String>) -> String {
+        match r {
+            Ok(()) => self.github(hub, member),
+            Err(why) => denied(&why),
+        }
+    }
+
     /// The `integrations` answer after a change to them, or why it was refused.
     fn integrations_after(&self, hub: &Arc<Hub>, member: u64, r: Result<(), String>) -> String {
         match r {
@@ -725,10 +740,22 @@ impl Conn {
                 parent,
                 name,
                 text,
-            }) => match hub.run_command(member, channel, parent, &name, &text) {
+                lang,
+            }) => match hub.run_command(member, channel, parent, &name, &text, &lang) {
                 Ok(()) => None,
                 Err(why) => Some(denied(&why)),
             },
+            Some(Msg::GithubGet) => Some(self.github(hub, member)),
+            Some(Msg::GithubConnect) => Some(match hub.github_connect(member) {
+                Ok(url) => Msg::GithubLink { url }.to_json(),
+                Err(why) => denied(&why),
+            }),
+            Some(Msg::GithubUnsubscribe { channel, repo }) => {
+                Some(self.github_after(hub, member, hub.github_unsubscribe(member, channel, &repo)))
+            }
+            Some(Msg::GithubDisconnect { id }) => {
+                Some(self.github_after(hub, member, hub.github_disconnect(member, id)))
+            }
             Some(Msg::ScheduledList) => Some(
                 Msg::Scheduled {
                     items: hub.scheduled_of(member),

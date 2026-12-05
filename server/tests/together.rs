@@ -65,6 +65,10 @@ struct App {
     integrations: Option<(Vec<wb_net::HookInfo>, Vec<wb_net::CommandInfo>)>,
     /// my MCP keys and the secret of the one just made, from the last answer
     mcp: Option<(Vec<wb_net::McpKeyInfo>, Option<String>)>,
+    /// GitHub as the workspace has it, from the last `github` answer
+    github: Option<wb_net::GithubInfo>,
+    /// the GitHub sign-in page from the last `github_link`
+    github_link: Option<String>,
     /// account email from the welcome, then from `account` answers
     email: Option<String>,
     /// (member, emailed to, mail error) for each invite answer
@@ -185,6 +189,8 @@ impl App {
             scheduled: None,
             integrations: None,
             mcp: None,
+            github: None,
+            github_link: None,
             email: None,
             mailed: vec![],
             updates: vec![],
@@ -377,6 +383,8 @@ impl App {
                     self.integrations = Some((hooks, commands))
                 }
                 Event::McpKeys { keys, token } => self.mcp = Some((keys, token)),
+                Event::Github(info) => self.github = Some(info),
+                Event::GithubLink(url) => self.github_link = Some(url),
                 Event::AiReady(model) => self.ai_model = Some(model),
                 Event::AiOff => self.ai_model = None,
                 Event::AiKey(hint) => self.ai_key = Some(hint),
@@ -3847,6 +3855,7 @@ fn webhooks_and_slash_commands_post_under_their_names() {
         parent: None,
         name: "deploy".into(),
         text: "v2".into(),
+        lang: String::new(),
     });
     a.wait("the command's answer", |d| {
         message_with(d, "Deployed v2").is_some()
@@ -3862,8 +3871,402 @@ fn webhooks_and_slash_commands_post_under_their_names() {
         parent: None,
         name: "nope".into(),
         text: String::new(),
+        lang: String::new(),
     });
     b.until("turned down", |b| b.denied.len() == 2);
+}
+
+/// Stands in for GitHub: each sign-in code is a person, who sees these
+/// installations and, in each, these repositories.
+#[derive(Debug, Default)]
+struct FakeGithub {
+    people: std::sync::Mutex<
+        std::collections::HashMap<
+            String,
+            Vec<(
+                workboard_server::github::Installation,
+                Vec<workboard_server::github::Repo>,
+            )>,
+        >,
+    >,
+}
+
+impl workboard_server::github::GithubApi for FakeGithub {
+    fn user_token(
+        &self,
+        _cfg: &workboard_server::github::GithubCfg,
+        code: &str,
+    ) -> Result<String, String> {
+        self.people
+            .lock()
+            .unwrap()
+            .contains_key(code)
+            .then(|| format!("token-{}", code))
+            .ok_or_else(|| "bad_verification_code".into())
+    }
+    fn installations(
+        &self,
+        token: &str,
+    ) -> Result<Vec<workboard_server::github::Installation>, String> {
+        let code = token.trim_start_matches("token-");
+        Ok(self.people.lock().unwrap()[code]
+            .iter()
+            .map(|(i, _)| i.clone())
+            .collect())
+    }
+    fn repos(&self, token: &str, id: u64) -> Result<Vec<workboard_server::github::Repo>, String> {
+        let code = token.trim_start_matches("token-");
+        Ok(self.people.lock().unwrap()[code]
+            .iter()
+            .find(|(i, _)| i.id == id)
+            .map(|(_, r)| r.clone())
+            .unwrap_or_default())
+    }
+}
+
+const GH_SECRET: &str = "webhook-secret-for-tests";
+
+fn gh_repo(id: u64, name: &str) -> workboard_server::github::Repo {
+    workboard_server::github::Repo {
+        id,
+        name: name.into(),
+    }
+}
+
+/// A POST to `path` with these extra header lines (each ending in \r\n).
+fn http_post_with(port: u16, path: &str, headers: &str, body: &str) -> (String, String) {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.write_all(format!("POST {} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}", path, headers, body.len(), body).as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let (h, b) = out.split_once("\r\n\r\n").unwrap();
+    (h.to_string(), b.to_string())
+}
+
+/// A GitHub event as GitHub sends it: signed with `secret`.
+fn gh_event(port: u16, event: &str, body: &Value, secret: &str) -> String {
+    use hmac::{KeyInit, Mac};
+    let body = body.to_string();
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body.as_bytes());
+    let sig: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    let headers = format!(
+        "X-GitHub-Event: {}\r\nX-Hub-Signature-256: sha256={}\r\n",
+        event, sig
+    );
+    http_post_with(port, "/github/events", &headers, &body).0
+}
+
+fn gh_pr(installation: u64, repo_id: u64, repo: &str, number: u64, title: &str) -> Value {
+    json!({
+        "action": "opened",
+        "installation": {"id": installation},
+        "repository": {"id": repo_id, "full_name": repo},
+        "sender": {"login": "octocat"},
+        "pull_request": {"number": number, "title": title, "draft": false,
+            "html_url": format!("https://github.com/{}/pull/{}", repo, number)}
+    })
+}
+
+fn github_command(app: &mut App, text: &str, lang: &str) {
+    app.client.send(Msg::Command {
+        channel: 10,
+        parent: None,
+        name: "github".into(),
+        text: text.into(),
+        lang: lang.into(),
+    });
+}
+
+fn text_has(d: &Value, part: &str) -> bool {
+    d["channels"][0]["messages"].as_array().is_some_and(|ms| {
+        ms.iter()
+            .any(|m| m["text"].as_str().unwrap_or("").contains(part))
+    })
+}
+
+/// GitHub the way Slack's app works: an owner connects the workspace by
+/// signing in on GitHub, subscribes a channel with /github, and the pull
+/// requests GitHub sends (signed) are posted there. Unsigned events, members,
+/// repositories the person who connected can't see and installations
+/// nobody connected get nothing.
+#[test]
+fn github_subscriptions_post_pull_requests_from_connected_installations() {
+    let home = TempHome::new("github");
+    let fake = Arc::new(FakeGithub::default());
+    fake.people.lock().unwrap().insert(
+        "ann-code".into(),
+        vec![(
+            workboard_server::github::Installation {
+                id: 77,
+                account: "chagok-teams".into(),
+            },
+            vec![gh_repo(501, "chagok-teams/web")],
+        )],
+    );
+    fake.people
+        .lock()
+        .unwrap()
+        .insert("nobody-code".into(), vec![]);
+    let opts = workboard_server::Options {
+        github: Some(Arc::new(workboard_server::github::GithubSetup {
+            cfg: serde_json::from_value(json!({
+                "app_slug": "workboard-test",
+                "client_id": "Iv1.test",
+                "client_secret": "client-secret",
+                "webhook_secret": GH_SECRET,
+            }))
+            .unwrap(),
+            api: fake.clone(),
+        })),
+        ..Default::default()
+    };
+    let server = Server::start_with(&home, 0, opts);
+    let port = server.port;
+    let (mut a, mut b) = two_apps(port);
+
+    // GitHub's events need its signature
+    let event = gh_pr(77, 501, "chagok-teams/web", 1, "Unsigned");
+    let (head, _) = http_post_with(
+        port,
+        "/github/events",
+        "X-GitHub-Event: pull_request\r\n",
+        &event.to_string(),
+    );
+    assert!(head.starts_with("HTTP/1.1 401"), "{}", head);
+    let head = gh_event(port, "pull_request", &event, "a guess");
+    assert!(head.starts_with("HTTP/1.1 401"), "{}", head);
+    let head = gh_event(port, "ping", &json!({"zen": "hi"}), GH_SECRET);
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+
+    // /github is offered, but not before GitHub is connected
+    a.client.send(Msg::Integrations);
+    a.until("the commands", |a| {
+        a.integrations
+            .as_ref()
+            .is_some_and(|(_, c)| c.iter().any(|c| c.name == "github"))
+    });
+    github_command(&mut a, "subscribe chagok-teams/web", "");
+    a.until("not connected yet", |a| a.denied.len() == 1);
+    assert!(a.denied[0].contains("Connect GitHub"), "{:?}", a.denied);
+
+    // only an owner or admin connects
+    b.client.send(Msg::GithubConnect);
+    b.until("turned down", |b| b.denied.len() == 1);
+    a.client.send(Msg::GithubConnect);
+    a.until("the sign-in page", |a| a.github_link.is_some());
+    let link = a.github_link.clone().unwrap();
+    assert!(
+        link.starts_with("https://github.com/login/oauth/authorize?client_id=Iv1.test&state="),
+        "{}",
+        link
+    );
+    let state = link.rsplit_once("state=").unwrap().1.to_string();
+    // a made-up state, and someone with no installation
+    let (_, page) = http_get(port, "/github/callback?code=ann-code&state=made-up");
+    assert!(String::from_utf8_lossy(&page).contains("used already or is too old"));
+    let (_, page) = http_get(
+        port,
+        &format!("/github/callback?code=nobody-code&state={}", state),
+    );
+    let page = String::from_utf8_lossy(&page).to_string();
+    assert!(
+        page.contains("installed on an organization you can see"),
+        "{}",
+        page
+    );
+    assert!(page.contains("https://github.com/apps/workboard-test/installations/new?state="));
+    // the install link's state signs in once more
+    let state = page
+        .split("state=")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let (_, page) = http_get(
+        port,
+        &format!("/github/callback?code=ann-code&state={}", state),
+    );
+    let page = String::from_utf8_lossy(&page).to_string();
+    assert!(
+        page.contains("Connected to Team: chagok-teams (1)"),
+        "{}",
+        page
+    );
+    let (_, page) = http_get(
+        port,
+        &format!("/github/callback?code=ann-code&state={}", state),
+    );
+    assert!(
+        String::from_utf8_lossy(&page).contains("used already"),
+        "once only"
+    );
+
+    a.client.send(Msg::GithubGet);
+    a.until("connected", |a| {
+        a.github.as_ref().is_some_and(|g| !g.accounts.is_empty())
+    });
+    let info = a.github.clone().unwrap();
+    assert!(info.ready);
+    assert_eq!(info.accounts[0].login, "chagok-teams");
+    assert_eq!(info.accounts[0].repos, ["chagok-teams/web"]);
+    b.client.send(Msg::GithubGet);
+    b.until("B's view", |b| b.github.is_some());
+    assert!(
+        b.github.as_ref().unwrap().accounts[0].repos.is_empty(),
+        "members aren't told the repositories"
+    );
+
+    // a member can't subscribe; nor can anyone to a repository nobody here sees
+    github_command(&mut b, "subscribe chagok-teams/web", "");
+    b.until("turned down", |b| b.denied.len() == 2);
+    assert!(b.denied[1].contains("owner or admin"), "{:?}", b.denied);
+    github_command(&mut a, "subscribe chagok-teams/secret", "");
+    github_command(&mut a, "subscribe someone-else/app", "");
+    a.until("both turned down", |a| a.denied.len() == 3);
+    assert!(
+        a.denied[1].contains("isn't one GitHub lets"),
+        "{:?}",
+        a.denied
+    );
+
+    // subscribed, said in the subscriber's language
+    github_command(
+        &mut a,
+        "subscribe https://github.com/chagok-teams/web",
+        "ko",
+    );
+    b.wait("the subscription said", |d| {
+        text_has(d, "chagok-teams/web을(를) 구독했습니다")
+    });
+    let said = b.data["channels"][0]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["text"].as_str().unwrap_or("").contains("구독했습니다"))
+        .unwrap()
+        .clone();
+    assert_eq!(said["bot"], "GitHub");
+    assert_eq!(said["author"], 1);
+
+    // a pull request of the repository is posted; others aren't
+    let head = gh_event(
+        port,
+        "pull_request",
+        &gh_pr(
+            99,
+            501,
+            "chagok-teams/web",
+            2,
+            "From an installation nobody connected",
+        ),
+        GH_SECRET,
+    );
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+    gh_event(
+        port,
+        "pull_request",
+        &gh_pr(77, 502, "chagok-teams/secret", 3, "Another repository"),
+        GH_SECRET,
+    );
+    gh_event(
+        port,
+        "pull_request",
+        &gh_pr(77, 501, "chagok-teams/web", 4, "Fix login"),
+        GH_SECRET,
+    );
+    b.wait("the pull request at B", |d| text_has(d, "Fix login"));
+    assert!(text_has(&b.data, "**풀 리퀘스트 열림** · chagok-teams/web"));
+    assert!(text_has(
+        &b.data,
+        "[#4 Fix login](https://github.com/chagok-teams/web/pull/4)"
+    ));
+    assert!(!text_has(&b.data, "nobody connected"));
+    assert!(!text_has(&b.data, "Another repository"));
+
+    // anyone in the channel lists; an owner unsubscribes
+    github_command(&mut b, "subscribe list", "");
+    a.wait("the list", |d| {
+        text_has(d, "This channel is subscribed to:")
+    });
+    a.client.send(Msg::GithubUnsubscribe {
+        channel: 10,
+        repo: "chagok-teams/web".into(),
+    });
+    a.until("no subscription", |a| {
+        a.github.as_ref().is_some_and(|g| g.subs.is_empty())
+    });
+    gh_event(
+        port,
+        "pull_request",
+        &gh_pr(77, 501, "chagok-teams/web", 5, "After unsubscribing"),
+        GH_SECRET,
+    );
+    // subscribed again; then the app is uninstalled from the organization
+    github_command(&mut a, "subscribe chagok-teams/web", "");
+    a.wait("subscribed again", |d| {
+        text_has(d, "Subscribed to chagok-teams/web.")
+    });
+    gh_event(
+        port,
+        "installation",
+        &json!({"action": "deleted", "installation": {"id": 77}}),
+        GH_SECRET,
+    );
+    a.client.send(Msg::GithubGet);
+    a.until("forgotten", |a| {
+        a.github
+            .as_ref()
+            .is_some_and(|g| g.accounts.is_empty() && g.subs.is_empty())
+    });
+    gh_event(
+        port,
+        "pull_request",
+        &gh_pr(77, 501, "chagok-teams/web", 6, "After uninstalling"),
+        GH_SECRET,
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    a.wait("caught up", |_| true);
+    assert!(!text_has(&a.data, "After unsubscribing"));
+    assert!(!text_has(&a.data, "After uninstalling"));
+    // kept in server.json
+    server.stop();
+    let saved = workboard_server::load_saved(&home).unwrap();
+    assert!(saved.github.installs.is_empty());
+}
+
+/// A server without github.json: its GitHub addresses turn everything down
+/// and /github isn't there.
+#[test]
+fn without_github_set_up_its_addresses_turn_everything_down() {
+    let home = TempHome::new("no-github");
+    let server = Server::start_at(&home, 0);
+    let port = server.port;
+    let (mut a, _b) = two_apps(port);
+    let head = gh_event(port, "ping", &json!({}), "");
+    assert!(head.starts_with("HTTP/1.1 503"), "{}", head);
+    let (head, page) = http_get(port, "/github/callback?code=x&state=y");
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+    assert!(String::from_utf8_lossy(&page).contains("set up on this server"));
+    a.client.send(Msg::Integrations);
+    a.until("the commands", |a| a.integrations.is_some());
+    assert!(a.integrations.as_ref().unwrap().1.is_empty());
+    github_command(&mut a, "subscribe chagok-teams/web", "");
+    a.until("no such command", |a| a.denied.len() == 1);
+    a.client.send(Msg::GithubConnect);
+    a.until("not set up", |a| a.denied.len() == 2);
+    a.client.send(Msg::GithubGet);
+    a.until("GitHub off", |a| a.github.is_some());
+    assert!(!a.github.as_ref().unwrap().ready);
+    server.stop();
 }
 
 /// Stands in for APNs: notes what would have gone out, and answers "gone"

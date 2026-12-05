@@ -394,9 +394,19 @@ public struct DocView: Identifiable, Hashable, Sendable {
     /// written when taken out of one, is none). A folder since deleted
     /// counts as none: see WorkspaceView.folder(of:).
     public let folder: UInt64?
+    /// Its tags, the meeting note and wiki marks, and when anyone opened
+    /// it (for Popular Wikis), as the Mac keeps them (DocPage.swift).
+    public let tags: [String]
+    public let meetingNote: Bool
+    public let wiki: Bool
+    public let opens: [Int64]
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
+        tags = (j["tags"]?.array ?? []).compactMap(\.string)
+        meetingNote = j["meeting_note"]?.bool ?? false
+        wiki = j["wiki"]?.bool ?? false
+        opens = (j["views"]?.array ?? []).flatMap { ($0["at"]?.array ?? []).compactMap(\.int) }
         space = j["space"]?.uint
         owner = j["owner"]?.uint ?? 0
         isPrivate = j["private"]?.bool ?? false

@@ -5,8 +5,8 @@
 // the notes at once. The server's way of answering is kept: "Writing the
 // meeting notes..." under the workspace's bot for the person who pressed
 // Record (event writing_notes), then a doc of notes (a made-up summary and
-// transcript) and that message turned into "Meeting notes: [title](link)"
-// with the summary under it.
+// transcript) and that message turned into "[title](link)" with the
+// summary under it (the title starts "Meeting notes:").
 
 import Foundation
 import WorkboardKit
@@ -60,7 +60,7 @@ extension FakeServer {
                     "versions": [["id": .id(Self.serverId()), "by": .id(r.member), "at": .int(now), "title": .string(title), "body": .string(body)]],
                 ]])
                 Self.editMessage(&snap, channel: ch, id: msg) { m in
-                    m["text"] = .string("\(ko ? "회의록:" : "Meeting notes:") [\(title)](workboard://doc/\(doc))\n\n\(summary)")
+                    m["text"] = .string("[\(title)](workboard://doc/\(doc))\n\n\(summary)")
                     m["event"] = nil
                 }
             }

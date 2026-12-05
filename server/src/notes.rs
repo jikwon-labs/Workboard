@@ -319,12 +319,8 @@ impl Hub {
         let _ = std::fs::remove_dir_all(&job.dir);
         let text = match r {
             Ok(Some((doc, title, summary))) => {
-                let mut text = format!(
-                    "{} [{}](workboard://doc/{})",
-                    say(lang, "Meeting notes:"),
-                    title,
-                    doc
-                );
+                // the doc's title already starts "Meeting notes:" (`notes_title`)
+                let mut text = format!("[{}](workboard://doc/{})", title, doc);
                 if !summary.is_empty() {
                     text.push_str("\n\n");
                     text.push_str(&summary);
@@ -1059,7 +1055,6 @@ pub fn say(lang: &str, en: &str) -> String {
         "Started recording this huddle. The meeting notes will follow when it ends." => {
             "허들 녹음을 시작했습니다. 끝나면 회의록을 올리겠습니다."
         }
-        "Meeting notes:" => "회의록:",
         "Nothing was said in the recording, so there are no meeting notes." => {
             "녹음에 말소리가 없어 회의록을 만들지 않았습니다."
         }
@@ -1391,7 +1386,7 @@ mod tests {
         assert_eq!(after.len(), 1, "the notes are in that message: {:?}", after);
         assert_eq!(after[0]["id"], note["id"]);
         let text = after[0]["text"].as_str().unwrap();
-        assert!(text.starts_with("Meeting notes: ["), "{}", text);
+        assert!(text.starts_with("[Meeting notes: "), "{}", text);
         assert!(text.contains("](workboard://doc/"), "{}", text);
         assert!(text.contains("They said hello."), "{}", text);
         assert!(after[0].get("event").is_none(), "{}", after[0]);

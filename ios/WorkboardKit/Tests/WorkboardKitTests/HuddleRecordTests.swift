@@ -83,7 +83,7 @@ final class HuddleRecordTests: FakeServerTestCase {
         }
         let doc = try XCTUnwrap(c.view.docs.first { $0.title.hasPrefix("Meeting notes: ") })
         let last = try XCTUnwrap(c.view.channels.first { $0.id == 301 }?.messages.last)
-        XCTAssertTrue(last.text.hasPrefix("Meeting notes: [\(doc.title)](workboard://doc/\(doc.id))"), last.text)
+        XCTAssertTrue(last.text.hasPrefix("[\(doc.title)](workboard://doc/\(doc.id))"), last.text)
         XCTAssertTrue(last.workboardBot)
         XCTAssertNil(c.notice)
     }

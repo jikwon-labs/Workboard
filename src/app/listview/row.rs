@@ -300,7 +300,7 @@ impl App {
         }
         // due date
         let dr = ui.interact(cols.due, id.with("du"), Sense::click());
-        hover_bg(ui, &dr, cols.due.expand2(vec2(4.0, -6.0)), 4.0);
+        hover_bg(ui, &dr, cell_hover_rect(cols.due), 4.0);
         name_it(&dr, &format!("Due date of {}", task.name));
         match fmt_due(task) {
             Some(d) => {
@@ -343,7 +343,7 @@ impl App {
         }
         // priority
         let pr = ui.interact(cols.priority, id.with("pr"), Sense::click());
-        hover_bg(ui, &pr, cols.priority.expand2(vec2(4.0, -6.0)), 4.0);
+        hover_bg(ui, &pr, cell_hover_rect(cols.priority), 4.0);
         if !apps.priorities {
             // Priorities are turned off in Apps
         } else if task.priority > 0 {
@@ -377,7 +377,7 @@ impl App {
         }
         // status pill column
         let sr = ui.interact(cols.status, id.with("stcol"), Sense::click());
-        hover_bg(ui, &sr, cols.status.expand2(vec2(4.0, -6.0)), 4.0);
+        hover_bg(ui, &sr, cell_hover_rect(cols.status), 4.0);
         if cols.status.width() > 0.0 {
             let mut child = ui.new_child(
                 egui::UiBuilder::new()

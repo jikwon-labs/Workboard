@@ -125,6 +125,17 @@ pub(super) fn col_layout_with(
     }
 }
 
+/// The hover fill of a List cell (due date, priority, status). The cells sit
+/// edge to edge and their content starts at the left edge, so the fill runs
+/// from 4 px before the cell to 4 px before the next one: the content keeps
+/// its padding and the fill never reaches into the next cell's content.
+pub(crate) fn cell_hover_rect(cell: Rect) -> Rect {
+    Rect::from_min_max(
+        pos2(cell.left() - 4.0, cell.top() + 6.0),
+        pos2(cell.right() - 4.0, cell.bottom() - 6.0),
+    )
+}
+
 impl App {
     /// The custom fields the List can show as columns (none while the
     /// Custom Fields ClickApp is off).

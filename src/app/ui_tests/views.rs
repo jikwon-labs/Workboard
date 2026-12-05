@@ -504,6 +504,37 @@ fn personal_list_looks_like_the_original_and_my_tasks_stays_open() {
 }
 
 #[test]
+fn list_cell_hover_stays_out_of_the_next_cell() {
+    // the due date, priority and status cells sit edge to edge: the hover
+    // fill of one must not cover the start of the next (the status pill
+    // starts right at its cell's left edge)
+    use crate::app::listview::cell_hover_rect;
+    let hidden = std::collections::BTreeSet::new();
+    for w in [700.0, 960.0, 1200.0, 1600.0] {
+        let row = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, 36.0));
+        let cols = crate::app::shell::col_layout(row, &hidden, true);
+        for (name, cell, next) in [
+            ("Due date", cols.due, cols.priority),
+            ("Priority", cols.priority, cols.status),
+            ("Status", cols.status, cols.comments),
+        ] {
+            if cell.width() == 0.0 || next.width() == 0.0 {
+                continue;
+            }
+            let fill = cell_hover_rect(cell);
+            assert!(
+                fill.right() < next.left(),
+                "{name} hover ends at {} but the next cell starts at {} ({w}px)",
+                fill.right(),
+                next.left()
+            );
+            assert!(fill.left() < cell.left(), "{name} content keeps padding");
+            assert!(fill.top() > row.top() && fill.bottom() < row.bottom());
+        }
+    }
+}
+
+#[test]
 fn property_columns_never_squeeze_the_name_away() {
     let mut hidden = std::collections::BTreeSet::new();
     hidden.insert("Date created".to_string());

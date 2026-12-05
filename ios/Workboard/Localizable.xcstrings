@@ -58,6 +58,17 @@
     "%@ %@ · ": {},
     "%@ %lld": {},
     "%@ %lld%@": {},
+    "%@ (you)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (나)"
+          }
+        }
+      }
+    },
     "%@ - %@": {
       "localizations": {
         "ko": {
@@ -4739,6 +4750,17 @@
         }
       }
     },
+    "Export CSV": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CSV 내보내기"
+          }
+        }
+      }
+    },
     "Export as Markdown": {
       "localizations": {
         "ko": {
@@ -7211,6 +7233,17 @@
         }
       }
     },
+    "Open task": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 열기"
+          }
+        }
+      }
+    },
     "Optimize every customer touchpoint": {
       "extractionState": "manual",
       "localizations": {
@@ -7915,6 +7948,17 @@
         }
       }
     },
+    "Task Priority": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 우선순위"
+          }
+        }
+      }
+    },
     "Task deleted": {
       "extractionState": "manual",
       "localizations": {
@@ -8208,6 +8252,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "바로 실행 취소하거나 휴지통에서 복원할 수 있습니다."
+          }
+        }
+      }
+    },
+    "in progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "진행 중"
           }
         }
       }
@@ -9185,13 +9240,13 @@
         }
       }
     },
-    "No tasks here yet. Add one, then tap a day in its row to give it dates.": {
+    "No tasks here yet. Add one, then tap a day in its row, or hold and drag across days, to give it dates.": {
       "extractionState": "manual",
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "아직 작업이 없습니다. 작업을 추가한 뒤 그 줄의 날짜를 누르면 날짜가 정해집니다."
+            "value": "아직 작업이 없습니다. 작업을 추가한 뒤 그 줄의 날짜를 누르거나, 길게 누른 채 여러 날에 걸쳐 끌면 날짜가 정해집니다."
           }
         }
       }
@@ -11277,6 +11332,17 @@
         }
       }
     },
+    "Save the tasks in this view as a CSV file": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 보기의 작업을 CSV 파일로 저장합니다"
+          }
+        }
+      }
+    },
     "Save to Photos": {
       "localizations": {
         "ko": {
@@ -12165,6 +12231,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "일정 잡기"
+          }
+        }
+      }
+    },
+    "UNASSIGNED": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "담당자 없음"
           }
         }
       }
@@ -15172,6 +15249,17 @@
         }
       }
     },
+    "to do": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "할 일"
+          }
+        }
+      }
+    },
     "· %lld pages": {
       "localizations": {
         "ko": {
@@ -15229,6 +15317,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "예상 시간 지우기"
+          }
+        }
+      }
+    },
+    "complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "완료"
           }
         }
       }

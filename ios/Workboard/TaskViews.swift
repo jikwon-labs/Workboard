@@ -159,6 +159,14 @@ struct ListTasksView: View {
     @State private var importing = false
     /// "Imported 3 tasks into Website", or why nothing was.
     @State private var imported: String?
+    /// The list's view settings, for Show closed tasks in the Table, Gantt
+    /// and Timeline (the List view has its own in its options).
+    private let viewPrefs: ListViewPrefs
+
+    init(listId: UInt64) {
+        self.listId = listId
+        viewPrefs = ListViewPrefs(listId)
+    }
 
     var body: some View {
         let name = client.view.list(listId)?.name ?? String(localized: "List")
@@ -178,6 +186,11 @@ struct ListTasksView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         FavoriteButton(place: .list(listId))
+                        // the Mac's "Closed" chip over every view (prefs.show_closed)
+                        if [.table, .gantt, .timeline].contains(mode) {
+                            Toggle(isOn: viewPrefs.showClosed) { Label("Show closed tasks", systemImage: "checkmark.circle") }
+                                .accessibilityIdentifier("viewShowClosed")
+                        }
                         Button { exporting = CsvFile(text: Csv.text(Csv.tasks(inList: listId, view: client.view), view: client.view)) } label: {
                             Label("Export to CSV", systemImage: "square.and.arrow.up")
                         }

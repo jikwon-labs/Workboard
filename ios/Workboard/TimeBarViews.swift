@@ -29,6 +29,26 @@ struct BarsView: View {
     @State private var jump = 0
     @State private var viewWidth: CGFloat = 0
     @State private var spot = ScrollSpot()
+    /// A finger dragging across an empty Gantt row after holding it.
+    @State private var sweep: Sweep?
+    /// The CSV file being saved (Export CSV), while the Files sheet is up.
+    @State private var exporting: CsvFile?
+    /// What the task menu asks before it acts.
+    @State private var ask: TaskAsk?
+    private let viewPrefs: ListViewPrefs
+
+    init(listId: UInt64, lanes: Bool) {
+        self.listId = listId
+        self.lanes = lanes
+        viewPrefs = ListViewPrefs(listId)
+    }
+
+    /// The days held and dragged across on a row without dates.
+    struct Sweep: Equatable {
+        let task: UInt64
+        let from: String
+        var at: String
+    }
 
     static let rowHeight: CGFloat = 36
     static let head: CGFloat = 44
@@ -37,7 +57,8 @@ struct BarsView: View {
 
     var body: some View {
         let v = client.view
-        let tasks = v.tasks(inList: listId)
+        // the Mac's filtered(): closed tasks only with Show closed on
+        let tasks = viewPrefs.tasks(client, list: listId)
         let today = dayString()
         let sc = TimeBars.Scale(zoom: zoom, today: today)
         let undated = tasks.filter { TimeBars.range($0) == nil }
@@ -80,6 +101,9 @@ struct BarsView: View {
             Button("Cancel", role: .cancel) { newName = "" }
             Button("Add") { add() }
         }
+        .taskAsks($ask)
+        .fileExporter(isPresented: Binding(isPresent: $exporting), document: exporting, contentType: .commaSeparatedText,
+                      defaultFilename: Csv.fileName(today: dayString())) { _ in exporting = nil }
     }
 
     /// The unit point of the axis that puts today where the Mac does: an
@@ -115,6 +139,21 @@ struct BarsView: View {
                 .frame(maxWidth: 220)
                 .accessibilityIdentifier("barsZoom")
                 Spacer(minLength: 0)
+                if !lanes {
+                    // the Mac's "Export CSV" beside the zoom: this view's tasks
+                    Button {
+                        let v = client.view
+                        exporting = CsvFile(text: Csv.text(viewPrefs.tasks(client, list: listId), view: v))
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.body)
+                            .frame(width: 36, height: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Export CSV")
+                    .accessibilityHint("Save the tasks in this view as a CSV file")
+                    .accessibilityIdentifier("ganttExportCsv")
+                }
                 if lanes {
                     Menu {
                         Picker("Lanes", selection: $laneBy) {
@@ -175,6 +214,7 @@ struct BarsView: View {
                         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color(.separator)))
                     }
                     .buttonStyle(.plain)
+                    .contextMenu { TaskContextMenu(task: t, ask: $ask) }
                     .accessibilityIdentifier("undated-\(t.id)")
                 }
             }
@@ -236,6 +276,7 @@ struct BarsView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu { TaskContextMenu(task: r.task, ask: $ask) }
                     .accessibilityIdentifier("ganttName-\(r.task.id)")
                 }
                 .padding(.leading, CGFloat(r.depth) * 14)
@@ -254,7 +295,7 @@ struct BarsView: View {
                 .accessibilityIdentifier("ganttAddTask")
             }
             if rows.isEmpty {
-                Text("No tasks here yet. Add one, then tap a day in its row to give it dates.")
+                Text("No tasks here yet. Add one, then tap a day in its row, or hold and drag across days, to give it dates.")
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(8)
                     .frame(width: nameWidth, alignment: .leading)
@@ -272,10 +313,12 @@ struct BarsView: View {
                 .frame(width: nameWidth, height: Self.head, alignment: .leading)
                 .overlay(alignment: .bottom) { Divider() }
             ForEach(lanes) { l in
-                HStack(spacing: 6) {
-                    Circle().fill(laneColor(l)).frame(width: 9, height: 9)
-                    Text(verbatim: laneLabel(l)).font(.caption.weight(.semibold)).lineLimit(1)
-                    Text("\(l.bars.count)").font(.caption2).foregroundStyle(.tertiary)
+                // as the Mac draws a lane's name: a dot, the name in
+                // capitals, and the count in the muted colour
+                HStack(spacing: 8) {
+                    Circle().fill(laneColor(l)).frame(width: 10, height: 10)
+                    Text(verbatim: laneLabel(l)).font(.system(size: 12.5)).lineLimit(1).truncationMode(.tail)
+                    Text("\(l.bars.count)").font(.system(size: 11.5)).foregroundStyle(.tertiary).fixedSize()
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 8)
@@ -293,24 +336,15 @@ struct BarsView: View {
         .frame(width: nameWidth)
     }
 
+    /// The lane's name in capitals (groups_by): UNASSIGNED, the priorities
+    /// and the built-in statuses translated.
     func laneLabel(_ l: Lane) -> String {
-        let v = client.view
-        switch l.group {
-        case .assignee(let m): return m.flatMap { v.member($0)?.name } ?? String(localized: "Unassigned")
-        case .status(let s): return s.name.uppercased()
-        case .priority(let p): return String(localized: String.LocalizationValue(Edits.priorityLabels[min(max(p, 0), 4)]))
-        case .list(let id): return v.list(id)?.name ?? ""
-        }
+        client.view.laneLabel(l) { String(localized: String.LocalizationValue($0)) }
     }
 
+    /// The person's, status's, priority's or list's colour, or grey.
     func laneColor(_ l: Lane) -> Color {
-        let v = client.view
-        switch l.group {
-        case .assignee(let m): return m.flatMap { v.member($0) }.map { Color(rgb: $0.color) } ?? .secondary
-        case .status(let s): return Color(rgb: s.color)
-        case .priority(let p): return p == 1 ? .red : p == 2 ? .orange : p == 3 ? .blue : .secondary
-        case .list: return .secondary
-        }
+        client.view.laneColor(l).map { Color(rgb: $0) } ?? .secondary
     }
 
     // MARK: the axis and the bars
@@ -367,7 +401,7 @@ struct BarsView: View {
                 }
             }
             ForEach(placed(rows: rows, lanes: lanes)) { p in
-                BarView(task: p.task, range: p.range, scale: sc, drag: $drag, key: p.key, can: can && client.canEdit(task: p.task)) {
+                BarView(task: p.task, range: p.range, scale: sc, drag: $drag, ask: $ask, key: p.key, can: can && client.canEdit(task: p.task)) {
                     nav.path.append(.task(p.task.id))
                 }
                 .offset(y: p.y)
@@ -381,15 +415,43 @@ struct BarsView: View {
         )
     }
 
-    /// A Gantt row without dates: tap a day to make it the due date.
+    /// A Gantt row without dates: tap a day to make it the due date, or
+    /// hold and drag across days (gantt_view's drag): an outline covers
+    /// them, and letting go makes the first the start and the last the due
+    /// date. The hold first, so a plain swipe still scrolls.
     func scheduleRow(_ t: TaskView, sc: TimeBars.Scale) -> some View {
-        Color.clear
+        let held = LongPressGesture(minimumDuration: 0.3)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onChanged { value in
+                guard case .second(true, let g?) = value else { return }
+                let from = sweep?.task == t.id ? sweep!.from : sc.day(at: g.startLocation.x)
+                sweep = Sweep(task: t.id, from: from, at: sc.day(at: g.location.x))
+            }
+            .onEnded { value in
+                defer { sweep = nil }
+                guard case .second(true, let g?) = value else { return }
+                let (a0, a1) = TimeBars.ghost(from: sweep?.from ?? sc.day(at: g.startLocation.x), at: sc.day(at: g.location.x))
+                client.edit { d, me in Edits.schedule(&d, task: t.id, from: a0, to: a1, me: me, ts: nowTs()) }
+            }
+        return Color.clear
             .frame(width: sc.width, height: Self.rowHeight)
             .contentShape(Rectangle())
+            .overlay(alignment: .topLeading) {
+                if let s = sweep, s.task == t.id {
+                    let r = TimeBars.ghost(from: s.from, at: s.at)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Color.secondary, lineWidth: 1)
+                        .frame(width: sc.barWidth(r), height: Self.rowHeight - 14)
+                        .offset(x: sc.x(of: r.0) + 1, y: 7)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("scheduleGhost-\(t.id)")
+                }
+            }
             .onTapGesture(coordinateSpace: .local) { p in
                 let day = sc.day(at: p.x)
                 client.edit { d, me in Edits.schedule(&d, task: t.id, from: day, to: day, me: me, ts: nowTs()) }
             }
+            .gesture(held)
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(String(localized: "Schedule \(t.name)"))
@@ -491,6 +553,7 @@ private struct BarView: View {
     let range: (String, String)
     let scale: TimeBars.Scale
     @Binding var drag: BarDrag?
+    @Binding var ask: TaskAsk?
     let key: String
     let can: Bool
     let open: () -> Void
@@ -551,21 +614,29 @@ private struct BarView: View {
         .frame(width: scale.width, height: BarsView.rowHeight, alignment: .topLeading)
         .overlay(alignment: .topLeading) {
             // what takes the touches: the bar, then its two ends over it
+            // (placed by a gap before it rather than an offset, so the
+            // long-press menu lifts the bar where it is)
+            let left = x0 - max(0, 24 - w) / 2
             ZStack(alignment: .topLeading) {
-                Color.clear
-                    .frame(width: max(w, 24), height: BarsView.rowHeight)
-                    .contentShape(Rectangle())
-                    .offset(x: x0 - max(0, 24 - w) / 2)
-                    .onTapGesture(perform: open)
-                    .highPriorityGesture(dragging(.move))
-                    .accessibilityElement()
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(Text(verbatim: task.name))
-                    .accessibilityValue(Text(verbatim: "\(Fmt.due(range.0)) – \(Fmt.due(range.1))"))
-                    .accessibilityAction { open() }
-                    .accessibilityAction(named: "Move a day earlier") { if can { move(.move, -1) } }
-                    .accessibilityAction(named: "Move a day later") { if can { move(.move, 1) } }
-                    .accessibilityIdentifier("bar-\(task.id)")
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: max(0, left), height: 1).allowsHitTesting(false)
+                    Color.clear
+                        .frame(width: max(1, max(w, 24) + min(0, left)), height: BarsView.rowHeight)
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: open)
+                        .highPriorityGesture(dragging(.move))
+                        // the Mac's right-click task menu, on a long press
+                        .contextMenu { TaskContextMenu(task: task, ask: $ask) } preview: { BarMenuPreview(task: task) }
+                        .accessibilityElement()
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(Text(verbatim: task.name))
+                        .accessibilityValue(Text(verbatim: "\(Fmt.due(range.0)) – \(Fmt.due(range.1))"))
+                        .accessibilityAction { open() }
+                        .accessibilityAction(named: "Move a day earlier") { if can { move(.move, -1) } }
+                        .accessibilityAction(named: "Move a day later") { if can { move(.move, 1) } }
+                        .accessibilityIdentifier("bar-\(task.id)")
+                }
                 if handles {
                     end(.start).offset(x: x0 - Self.handle / 2)
                     end(.end).offset(x: x0 + w - Self.handle / 2)
@@ -610,6 +681,28 @@ private struct BarView: View {
     func move(_ part: TimeBars.Part, _ days: Int) {
         guard days != 0 else { return }
         client.edit { d, me in Edits.dragBar(&d, task: task.id, part: part, days: days, me: me, ts: nowTs()) }
+    }
+}
+
+/// What a bar's long-press menu lifts: the task's name and dates on a card.
+private struct BarMenuPreview: View {
+    @Environment(SyncClient.self) private var client
+    let task: TaskView
+
+    var body: some View {
+        HStack(spacing: 8) {
+            StatusDot(status: client.view.status(of: task), size: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: task.name).font(.subheadline.weight(.medium)).lineLimit(2)
+                if let r = TimeBars.range(task) {
+                    Text(verbatim: r.0 == r.1 ? Fmt.due(r.0) : "\(Fmt.due(r.0)) – \(Fmt.due(r.1))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minWidth: 180, alignment: .leading)
     }
 }
 

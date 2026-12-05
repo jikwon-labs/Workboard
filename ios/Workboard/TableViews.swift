@@ -6,8 +6,9 @@ import WorkboardKit
 // it (again: the other way round, a third time: back to the list's order);
 // the + at the end of the header shows or hides columns. Status, Assignee,
 // Due date, Priority and the custom fields change right in their cells; the
-// name opens the task, and a long press renames it. "Add task" at the bottom
-// adds a row.
+// name opens the task, and a long press on it (or the row's number) gives
+// the Mac's task menu. "Add task" at the bottom adds a row. Closed tasks
+// show only with Show closed tasks on (the list's "..." menu).
 
 struct TableListView: View {
     @Environment(SyncClient.self) private var client
@@ -23,19 +24,26 @@ struct TableListView: View {
     @State private var choosing = false
     @State private var adding = false
     @State private var newName = ""
-    @State private var renaming: TaskView?
-    @State private var renameText = ""
     @State private var dating: TaskView?
     @State private var dateField: (task: TaskView, field: CustomFieldView)?
     @State private var typing: (task: TaskView, field: CustomFieldView)?
     @State private var typed = ""
+    /// What the task menu asks before it acts.
+    @State private var ask: TaskAsk?
+    private let viewPrefs: ListViewPrefs
+
+    init(listId: UInt64) {
+        self.listId = listId
+        viewPrefs = ListViewPrefs(listId)
+    }
 
     var hidden: Set<String> { Set(hiddenText.split(separator: "\n").map(String.init)) }
 
     var body: some View {
         let v = client.view
         let cols = v.tableColumns(hidden: hidden)
-        let base = v.tasks(inList: listId)
+        // the Mac's filtered(): closed tasks only with Show closed on
+        let base = viewPrefs.tasks(client, list: listId)
         let tasks = sortCol.map { v.sortTable(base, by: $0, desc: sortDesc, now: nowTs()) } ?? base
         let can = client.canEdit(list: listId)
         GeometryReader { g in
@@ -68,7 +76,7 @@ struct TableListView: View {
         }
         }
         .overlay { if base.isEmpty && !can { EmptyNote(title: "No tasks yet", systemImage: "tablecells") } }
-        .sheet(isPresented: $choosing) { columnsSheet.presentationDetents([.medium, .large]) }
+        .taskAsks($ask)        .sheet(isPresented: $choosing) { columnsSheet.presentationDetents([.medium, .large]) }
         .sheet(item: $dating) { t in TableDueSheet(task: t).presentationDetents([.large]) }
         .sheet(isPresented: Binding(get: { dateField != nil }, set: { if !$0 { dateField = nil } })) {
             if let df = dateField { FieldDateSheet(task: df.task, field: df.field).presentationDetents([.medium, .large]) }
@@ -77,17 +85,6 @@ struct TableListView: View {
             TextField("Task name", text: $newName).accessibilityIdentifier("tableNewTaskField")
             Button("Cancel", role: .cancel) { newName = "" }
             Button("Add") { add() }
-        }
-        .alert("Rename task", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Task name", text: $renameText).accessibilityIdentifier("tableRenameField")
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                guard let t = renaming else { return }
-                let name = renameText.trimmed
-                if !name.isEmpty && name != t.name {
-                    client.edit { d, me in Edits.rename(&d, task: t.id, to: name, me: me, ts: nowTs()) }
-                }
-            }
         }
         .alert(typing?.field.name ?? "", isPresented: Binding(get: { typing != nil }, set: { if !$0 { typing = nil } })) {
             TextField(typing?.field.kind == "number" ? "0" : "Empty", text: $typed)
@@ -199,6 +196,9 @@ struct TableListView: View {
         switch c {
         case .num:
             Text("\(number)").font(.caption).foregroundStyle(.tertiary).monospacedDigit()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .contextMenu { TaskContextMenu(task: t, ask: $ask) }
         case .name:
             NavigationLink(value: Nav.Route.task(t.id)) {
                 HStack(spacing: 6) {
@@ -213,11 +213,8 @@ struct TableListView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu {
-                if can {
-                    Button { renameText = t.name; renaming = t } label: { Label("Rename", systemImage: "pencil") }
-                }
-            }
+            // the Mac's right-click task menu on a row
+            .contextMenu { TaskContextMenu(task: t, ask: $ask) }
             .accessibilityIdentifier("tableRow-\(t.id)")
         case .status:
             let st = v.status(of: t)
@@ -225,12 +222,13 @@ struct TableListView: View {
                 ForEach(v.statuses(forList: t.listId), id: \.name) { s in
                     Button {
                         client.edit { d, me in Edits.setStatus(&d, task: t.id, to: s.name, me: me, ts: nowTs()) }
-                    } label: { CheckedLabel(s.name.uppercased(), checked: s.name == t.status) }
+                    } label: { CheckedLabel(statusText(s.name).uppercased(), checked: s.name == t.status) }
                 }
             } label: {
                 HStack(spacing: 5) {
                     StatusDot(status: st, size: 9)
-                    Text(st.name.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Color(rgb: st.color)).lineLimit(1)
+                    // status_pill: a built-in status translated
+                    Text(statusText(st.name).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(Color(rgb: st.color)).lineLimit(1)
                 }
                 .cellPad()
             }
@@ -238,10 +236,12 @@ struct TableListView: View {
             .accessibilityIdentifier("tableStatus-\(t.id)")
         case .assignee:
             Menu {
+                // assignee_menu: with Multiple Assignees off, someone picked
+                // replaces whoever was assigned
                 ForEach(v.activeMembers) { m in
                     Button {
-                        client.edit { d, me in Edits.toggleAssignee(&d, task: t.id, member: m.id, me: me, ts: nowTs()) }
-                    } label: { CheckedLabel(m.name, checked: t.assignees.contains(m.id)) }
+                        client.edit { d, me in Edits.pickAssignee(&d, task: t.id, member: m.id, multiple: v.apps.multipleAssignees, me: me, ts: nowTs()) }
+                    } label: { CheckedLabel(m.id == client.me ? String(localized: "\(m.name) (you)") : m.name, checked: t.assignees.contains(m.id)) }
                 }
             } label: {
                 HStack(spacing: -5) {
@@ -272,11 +272,17 @@ struct TableListView: View {
             .accessibilityIdentifier("tableDue-\(t.id)")
         case .priority:
             Menu {
-                ForEach(0..<5) { p in
-                    Button {
-                        client.edit { d, me in Edits.setPriority(&d, task: t.id, to: p, me: me, ts: nowTs()) }
-                    } label: { CheckedLabel(L(Edits.priorityLabels[p]), checked: t.priority == p) }
+                // priority_menu: Urgent, High, Normal, Low, then Clear
+                Section("Task Priority") {
+                    ForEach([1, 2, 3, 4], id: \.self) { p in
+                        Button {
+                            client.edit { d, me in Edits.setPriority(&d, task: t.id, to: p, me: me, ts: nowTs()) }
+                        } label: { CheckedLabel(L(Edits.priorityLabels[p]), checked: t.priority == p) }
+                    }
                 }
+                Button {
+                    client.edit { d, me in Edits.setPriority(&d, task: t.id, to: 0, me: me, ts: nowTs()) }
+                } label: { Label("Clear", systemImage: "xmark") }
             } label: {
                 HStack(spacing: 5) {
                     if t.priority > 0 {

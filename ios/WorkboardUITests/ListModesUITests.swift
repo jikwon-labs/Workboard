@@ -175,6 +175,73 @@ final class ListModesUITests: WorkboardUITestCase {
         XCTAssertTrue(a.descendants(matching: .any)["lane-s:review"].waitForExistence(timeout: 5))
     }
 
+    func testGanttHoldAndDragAcrossAnEmptyRowSetsADateRange() {
+        let a = launchFresh(["-wbOpen", "list:100:120"])
+        XCTAssertTrue(a.buttons["viewModeMenu"].waitForExistence(timeout: 10))
+        pick("Gantt", in: a)
+        defer { pick("List", in: a) }
+        // Dark mode for settings (205) has no dates: hold, then drag three day columns
+        let row = a.descendants(matching: .any)["schedule-205"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+        from.press(forDuration: 0.6, thenDragTo: from.withOffset(CGVector(dx: 92, dy: 0)))
+        let bar = a.buttons["bar-205"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "the row became a bar")
+        XCTAssertTrue((bar.value as? String ?? "").contains("–"), "from a start to a due date: \(bar.value ?? "")")
+    }
+
+    func testGanttExportsItsTasksAsCsv() {
+        let a = openList()
+        pick("Gantt", in: a)
+        defer { pick("List", in: a) }
+        let export = a.buttons["ganttExportCsv"]
+        XCTAssertTrue(export.waitForExistence(timeout: 10))
+        export.tap()
+        // the Files sheet to save tasks-YYYY-MM-DD.csv
+        let cancel = a.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+    }
+
+    func testTheTableHidesClosedTasksUntilShowClosed() {
+        let a = launchFresh(["-wbOpen", "list:100:120"])
+        XCTAssertTrue(a.buttons["viewModeMenu"].waitForExistence(timeout: 10))
+        pick("Table", in: a)
+        defer { pick("List", in: a) }
+        XCTAssertTrue(a.buttons["tableRow-205"].waitForExistence(timeout: 10))
+        XCTAssertFalse(a.buttons["tableRow-206"].exists, "Old onboarding flow is complete")
+        a.buttons["listMenu"].tap()
+        let toggle = a.switches["viewShowClosed"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        XCTAssertTrue(a.buttons["tableRow-206"].waitForExistence(timeout: 5))
+        a.buttons["listMenu"].tap()
+        a.switches["viewShowClosed"].tap()
+        XCTAssertFalse(a.buttons["tableRow-206"].waitForExistence(timeout: 2))
+    }
+
+    func testATableRowsTaskMenuSetsPriorityAndDueDate() {
+        let a = openList()
+        pick("Table", in: a)
+        defer { pick("List", in: a) }
+        let row = a.buttons["tableRow-204"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.press(forDuration: 1.0)
+        let priority = a.buttons["Priority"]
+        XCTAssertTrue(priority.waitForExistence(timeout: 5))
+        priority.tap()
+        let low = a.buttons["Low"]
+        XCTAssertTrue(low.waitForExistence(timeout: 5))
+        low.tap()
+        waitLabel(a.buttons["tablePriority-204"], contains: "Low")
+        row.press(forDuration: 1.0)
+        a.buttons["Due date"].tap()
+        let today = a.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Today'")).firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout: 5))
+        today.tap()
+        waitLabel(a.buttons["tableDue-204"], contains: "Today")
+    }
+
     func testPlannerMovesMyTaskToADayAndBack() {
         let a = launchFresh(["-wbOpen", "app:planner"])
         let chip = a.buttons["planTask-201"]

@@ -708,6 +708,16 @@
         }
       }
     },
+    "A day on the calendar": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "캘린더의 하루"
+          }
+        }
+      }
+    },
     "A form's answers become a task in its list.": {
       "localizations": {
         "ko": {
@@ -728,12 +738,42 @@
         }
       }
     },
+    "Add field": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "필드 추가"
+          }
+        }
+      }
+    },
+    "Add your own columns to tasks, like Budget, Client or Sprint. They show on every task and in the Table view.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예산, 고객, 스프린트처럼 작업에 나만의 열을 추가하세요. 모든 작업과 표 보기에 표시됩니다."
+          }
+        }
+      }
+    },
     "Allow more than one choice": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "여러 개 고르기 허용"
+          }
+        }
+      }
+    },
+    "Amounts, counts, points": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "금액, 개수, 점수"
           }
         }
       }
@@ -1167,6 +1207,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "모든 메시지"
+          }
+        }
+      }
+    },
+    "Any words": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "자유 입력"
           }
         }
       }
@@ -2367,6 +2417,16 @@
         }
       }
     },
+    "Delete this field?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 필드를 삭제할까요?"
+          }
+        }
+      }
+    },
     "Delete this message?": {
       "localizations": {
         "ko": {
@@ -2536,6 +2596,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "완료"
+          }
+        }
+      }
+    },
+    "Done or not": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "완료 여부"
           }
         }
       }
@@ -2931,6 +3001,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "금"
+          }
+        }
+      }
+    },
+    "Field name, e.g. Budget": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "필드 이름 (예: 예산)"
           }
         }
       }
@@ -3510,6 +3590,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "초대됨"
+          }
+        }
+      }
+    },
+    "It goes from every task, with the values filled in.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 작업에서 사라지고, 입력된 값도 함께 지워집니다."
           }
         }
       }
@@ -4502,6 +4592,16 @@
         }
       }
     },
+    "New field": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 필드"
+          }
+        }
+      }
+    },
     "New folder": {
       "localizations": {
         "ko": {
@@ -4728,6 +4828,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "다음 주"
+          }
+        }
+      }
+    },
+    "No custom fields yet": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 사용자 지정 필드가 없습니다"
           }
         }
       }
@@ -5393,6 +5503,16 @@
         }
       }
     },
+    "Only the workspace's owner and admins can change them.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스 소유자와 관리자만 바꿀 수 있습니다."
+          }
+        }
+      }
+    },
     "Open": {
       "extractionState": "manual",
       "localizations": {
@@ -5450,6 +5570,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "파일을 엽니다"
+          }
+        }
+      }
+    },
+    "Options": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "옵션"
+          }
+        }
+      }
+    },
+    "Options, comma separated: Low, Medium, High": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "옵션 (쉼표로 구분): 낮음, 중간, 높음"
           }
         }
       }
@@ -5666,6 +5806,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "하나를 고르세요"
+          }
+        }
+      }
+    },
+    "Pick one of your options": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "정한 옵션 중 하나 선택"
           }
         }
       }
@@ -7842,6 +7992,16 @@
         }
       }
     },
+    "They show on every task and in the Table view.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 작업과 표 보기에 표시됩니다."
+          }
+        }
+      }
+    },
     "This account has no other workspace on this server.": {
       "localizations": {
         "ko": {
@@ -8478,6 +8638,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "꺼져 있음. iOS 설정 열기"
+          }
+        }
+      }
+    },
+    "Type": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "유형"
           }
         }
       }

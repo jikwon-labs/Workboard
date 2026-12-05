@@ -184,6 +184,15 @@ struct SettingsView: View {
                         Label("Automations", systemImage: "bolt")
                     }
                     .accessibilityIdentifier("automationsLink")
+                    // the owner's and admins' (the server keeps them to them)
+                    if client.mayManage {
+                        NavigationLink {
+                            CustomFieldsView()
+                        } label: {
+                            Label("Custom fields", systemImage: "rectangle.and.pencil.and.ellipsis")
+                        }
+                        .accessibilityIdentifier("customFieldsLink")
+                    }
                     LabeledContent("Name", value: client.view.name)
                     LabeledContent("Members", value: "\(client.view.members.count)")
                     LabeledContent("Server revision", value: "\(client.rev)")

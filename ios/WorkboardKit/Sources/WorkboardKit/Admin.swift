@@ -125,6 +125,21 @@ extension SyncClient {
     /// My role on this server (nil: no sign-in, or not said yet).
     public var myRole: Role? { settings.role.flatMap(Role.init(rawValue:)) }
 
+    /// The Mac's may_manage: whether I may change what the workspace has for
+    /// everyone (custom fields, tags, automations...): its owner and admins,
+    /// by what the server said, or before that (and on a server without
+    /// sign-in) by my role in People.
+    public var mayManage: Bool { (myRole ?? memberRole)?.manages ?? false }
+
+    /// The Mac's has_owner_rights: what only the workspace's owner does
+    /// (its name, its bot's name and icon), found as `mayManage` finds it.
+    public var hasOwnerRights: Bool { (myRole ?? memberRole) == .owner }
+
+    /// My role in People ("Owner", "Admin", "Member"; a guest has none).
+    var memberRole: Role? {
+        me.flatMap { view.member($0) }.flatMap { Role(rawValue: $0.role.lowercased()) }
+    }
+
     public var accessRules: AccessRules { AccessRules(role: myRole ?? .member, me: me) }
 
     /// Ask for everyone's access (owners and admins).

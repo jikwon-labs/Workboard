@@ -879,7 +879,7 @@ fn put_doc_link(text: &mut String, id: u64) {
 }
 
 /// The text cursor of box `id` after the last character of `text`.
-fn move_cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
+pub(super) fn move_cursor_to_end(ctx: &egui::Context, id: egui::Id, text: &str) {
     let n = text.chars().count();
     let mut st = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
     st.cursor.set_char_range(Some(egui::text::CCursorRange::one(
@@ -1552,19 +1552,33 @@ impl App {
     }
 
     /// Where `text` @mentions someone (byte ranges): "@" and a member's or
-    /// team's name, else "@" and the word after it (as `mention_text` marks).
+    /// team's name, or "@channel", "@everyone" and "@here".
     pub(super) fn mention_ranges(&self, text: &str) -> Vec<(usize, usize)> {
         mention_spans(text, &self.mention_names())
     }
 
-    /// The names an @ can stand for: everyone's names and the teams'.
+    /// The names an @ can stand for in chat: everyone's names, the teams'
+    /// and the words for the whole conversation ("channel", "here").
     pub(super) fn mention_names(&self) -> Vec<String> {
+        let groups = wb_sync::mentions::EVERYONE_WORDS
+            .iter()
+            .chain([&wb_sync::mentions::HERE_WORD])
+            .map(|w| w.to_string());
+        self.people_names()
+            .into_iter()
+            .chain(self.team_names())
+            .chain(groups)
+            .filter(|n| !n.is_empty())
+            .collect()
+    }
+
+    /// Everyone's names, as a task comment can @mention them.
+    pub(super) fn people_names(&self) -> Vec<String> {
         self.data
             .members
             .iter()
             .flat_map(|m| m.names())
             .map(str::to_string)
-            .chain(self.team_names())
             .filter(|n| !n.is_empty())
             .collect()
     }
@@ -4098,15 +4112,13 @@ impl App {
                     put_doc_link(&mut self.chat.channel.text, id);
                     move_cursor_to_end(ui.ctx(), text_id, &self.chat.channel.text);
                 }
-                // typing "@" at the start of a word offers the people to mention
+                // typing "@" at the start of a word offers the people to
+                // mention, also in front of words already written
                 let mention_popup = egui::Id::new("chat_mention_popup");
-                if r.changed() && self.chat.channel.text.ends_with('@') {
-                    let before = self.chat.channel.text[..self.chat.channel.text.len() - 1]
-                        .chars()
-                        .last();
-                    if before.map_or(true, char::is_whitespace) {
-                        ui.memory_mut(|m| m.open_popup(mention_popup));
-                    }
+                let typed_at = mention_at_cursor(ui.ctx(), text_id, &self.chat.channel.text)
+                    .map(|m| m.1.to_string());
+                if r.changed() && typed_at.as_deref() == Some("") {
+                    ui.memory_mut(|m| m.open_popup(mention_popup));
                 }
                 // Up in an empty box changes my last message here
                 if r.has_focus()
@@ -4198,10 +4210,7 @@ impl App {
                         .cloned()
                         .collect();
                     let nobody = people.is_empty();
-                    let people = mention_matches(
-                        people,
-                        trailing_mention(&self.chat.channel.text).map_or("", |m| m.1),
-                    );
+                    let people = mention_matches(people, typed_at.as_deref().unwrap_or(""));
                     let teams = self.team_names();
                     let mut picked = None;
                     popup(ui, &at, mention_popup, 210.0, |ui| {
@@ -4370,21 +4379,17 @@ impl App {
                     }
                     None => {}
                 }
-                if let Some(text) = insert {
-                    // a picked @name replaces the "@" (and what followed it) typed
-                    if text.starts_with('@') {
-                        if let Some((at, _)) = trailing_mention(&self.chat.channel.text) {
-                            self.chat.channel.text.truncate(at);
-                        }
+                match insert {
+                    // a picked @name goes in at the cursor, in place of the
+                    // "@" (and the letters after it) typed there
+                    Some(text) if text.starts_with('@') => {
+                        put_mention(ui.ctx(), text_id, &mut self.chat.channel.text, &text);
                     }
-                    self.chat.channel.text.push_str(&text);
-                    ui.memory_mut(|m| m.request_focus(text_id));
-                    let n = self.chat.channel.text.chars().count();
-                    let mut st = egui::TextEdit::load_state(ui.ctx(), text_id).unwrap_or_default();
-                    st.cursor.set_char_range(Some(egui::text::CCursorRange::one(
-                        egui::text::CCursor::new(n),
-                    )));
-                    st.store(ui.ctx(), text_id);
+                    Some(text) => {
+                        self.chat.channel.text.push_str(&text);
+                        move_cursor_to_end(ui.ctx(), text_id, &self.chat.channel.text);
+                    }
+                    None => {}
                 }
             });
         ui.ctx()
@@ -4430,7 +4435,8 @@ impl App {
                     .collect();
                 let so_far = &self.chat.composer(thread).text;
                 let nobody = people.is_empty();
-                let people = mention_matches(people, trailing_mention(so_far).map_or("", |m| m.1));
+                let typed_at = mention_at_cursor(ui.ctx(), id, so_far).map(|m| m.1.to_string());
+                let people = mention_matches(people, typed_at.as_deref().unwrap_or(""));
                 let teams = self.team_names();
                 let slash_names = self.slash_choices("/");
                 let names = self.mention_names();
@@ -4497,11 +4503,10 @@ impl App {
                 // typing "@" at the start of a word offers the people to
                 // mention, as in the channel's box
                 let mention_popup = egui::Id::new(("reply_mention_popup", thread));
-                if r.changed() && text.ends_with('@') {
-                    let before = text[..text.len() - 1].chars().last();
-                    if before.map_or(true, char::is_whitespace) {
-                        ui.memory_mut(|m| m.open_popup(mention_popup));
-                    }
+                if r.changed()
+                    && mention_at_cursor(ui.ctx(), id, text).is_some_and(|m| m.1.is_empty())
+                {
+                    ui.memory_mut(|m| m.open_popup(mention_popup));
                 }
                 let mut pick = false;
                 let mut voice = false;
@@ -4571,20 +4576,9 @@ impl App {
                     });
                 });
                 if let Some(new) = insert {
-                    // a picked @name replaces the "@" (and what followed it) typed
-                    if new.starts_with('@') {
-                        if let Some((at, _)) = trailing_mention(text) {
-                            text.truncate(at);
-                        }
-                    }
-                    text.push_str(&new);
-                    ui.memory_mut(|m| m.request_focus(id));
-                    let n = text.chars().count();
-                    let mut st = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-                    st.cursor.set_char_range(Some(egui::text::CCursorRange::one(
-                        egui::text::CCursor::new(n),
-                    )));
-                    st.store(ui.ctx(), id);
+                    // a picked @name goes in at the cursor, in place of the
+                    // "@" (and the letters after it) typed there
+                    put_mention(ui.ctx(), id, text, &new);
                 }
                 if let Some(m) = picked {
                     // the picks go with the reply (see apply_chat)
@@ -6525,6 +6519,59 @@ pub(super) fn trailing_mention(text: &str) -> Option<(usize, &str)> {
     super::mention_word(text).map(|w| (text.len() - w.len() - 1, w))
 }
 
+/// Where the cursor of text box `id` is in `text`, as a byte index (the
+/// end when the box never had it).
+pub(super) fn cursor_byte(ctx: &egui::Context, id: egui::Id, text: &str) -> usize {
+    let n = text.chars().count();
+    let c = egui::TextEdit::load_state(ctx, id)
+        .and_then(|st| st.cursor.char_range())
+        .map_or(n, |r| r.primary.index.min(n));
+    text.char_indices().nth(c).map_or(text.len(), |(b, _)| b)
+}
+
+/// The "@name" being typed just before the cursor of text box `id`, so an
+/// "@" put in front of words already written starts one too: where its "@"
+/// is in `text` and the letters between it and the cursor.
+pub(super) fn mention_at_cursor<'a>(
+    ctx: &egui::Context,
+    id: egui::Id,
+    text: &'a str,
+) -> Option<(usize, &'a str)> {
+    trailing_mention(&text[..cursor_byte(ctx, id, text)])
+}
+
+/// Puts `pick` (an "@name " from an @ list) in `text` at the cursor of box
+/// `id`, in place of the "@" and the letters typed after it there; the
+/// words after the cursor stay. The box gets the keyboard back with the
+/// cursor after the name.
+pub(super) fn put_mention(ctx: &egui::Context, id: egui::Id, text: &mut String, pick: &str) {
+    let end = cursor_byte(ctx, id, text);
+    let start = trailing_mention(&text[..end]).map_or(end, |(at, _)| at);
+    let caret = put_mention_at(text, start, end, pick);
+    let mut st = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    st.cursor.set_char_range(Some(egui::text::CCursorRange::one(
+        egui::text::CCursor::new(text[..caret].chars().count()),
+    )));
+    st.store(ctx, id);
+    ctx.memory_mut(|m| m.request_focus(id));
+}
+
+/// `pick` in place of `text[start..end]`, starting a word of its own and
+/// with one space after it; where the cursor goes after it (a byte index).
+pub(super) fn put_mention_at(text: &mut String, start: usize, end: usize, pick: &str) -> usize {
+    let mut pick = pick.trim_end().to_string();
+    if start > 0 && !text[..start].ends_with(char::is_whitespace) {
+        pick.insert(0, ' ');
+    }
+    // a space already after the cursor is not doubled
+    let spaced = text[end..].starts_with(char::is_whitespace);
+    if !spaced {
+        pick.push(' ');
+    }
+    text.replace_range(start..end, &pick);
+    start + pick.len() + if spaced { 1 } else { 0 }
+}
+
 /// `people` narrowed to the names starting with `query`, as the task
 /// comments' @ list does.
 fn mention_matches(people: Vec<Member>, query: &str) -> Vec<Member> {
@@ -6535,8 +6582,9 @@ fn mention_matches(people: Vec<Member>, query: &str) -> Vec<Member> {
         .collect()
 }
 
-/// Where the @mentions are in `text` (byte ranges, the @ included): a
-/// known name, even one with spaces, else the word after the @.
+/// Where the @mentions are in `text` (byte ranges, the @ included): "@"
+/// and one of `names`, even one with spaces. An "@" before words that name
+/// no one is no mention and is not marked.
 pub(super) fn mention_spans(text: &str, names: &[String]) -> Vec<(usize, usize)> {
     let mut out = vec![];
     let mut i = 0;
@@ -6544,11 +6592,7 @@ pub(super) fn mention_spans(text: &str, names: &[String]) -> Vec<(usize, usize)>
         let rest = &text[i..];
         if rest.starts_with('@') && (i == 0 || text[..i].ends_with(char::is_whitespace)) {
             let after = &rest[1..];
-            let len =
-                wb_sync::mentions::name_at(after, names.iter().map(String::as_str)).or_else(|| {
-                    Some(after.find(char::is_whitespace).unwrap_or(after.len())).filter(|w| *w > 0)
-                });
-            if let Some(len) = len {
+            if let Some(len) = wb_sync::mentions::name_at(after, names.iter().map(String::as_str)) {
                 out.push((i, i + 1 + len));
                 i += 1 + len;
                 continue;

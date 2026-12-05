@@ -1354,14 +1354,15 @@ fn channel_settings_open_workflows_from_a_row_and_keep_delete_apart() {
 #[test]
 fn mentions_of_names_with_spaces_are_marked_whole() {
     let h = Ui1::new();
-    let text = "hi @Alex Kim and @Sam Lee, also @someone";
+    let text = "hi @Alex Kim and @Sam Lee, also @someone and @here";
     let marked: Vec<&str> = h
         .app
         .mention_ranges(text)
         .into_iter()
         .map(|(a, b)| &text[a..b])
         .collect();
-    assert_eq!(marked, vec!["@Alex Kim", "@Sam Lee", "@someone"]);
+    // "@someone" names no one, so it is no mention
+    assert_eq!(marked, vec!["@Alex Kim", "@Sam Lee", "@here"]);
 }
 
 /// The parts of the painted text `whole` drawn in the mention tint.
@@ -4068,6 +4069,113 @@ fn a_picked_mention_replaces_what_was_typed_after_the_at() {
     // the picker's entry, right of a sidebar row of the same name
     h.click_side("Alex Kim", true);
     assert_eq!(h.app.chat.channel.text, "Hi @Alex Kim ");
+}
+
+/// The row for `name` in an open @ list (its rows are `w` points wide).
+fn at_list_row(h: &Ui1, name: &str, w: f32) -> Option<Pos2> {
+    h.tree
+        .iter()
+        .find(|(n, r)| n == name && r.width() == w)
+        .map(|(_, r)| r.center())
+}
+
+/// An "@" put in front of words already written offers the people, as one
+/// typed first does. Those words name no one, so they are not tinted; the
+/// name picked goes in at the "@" and the words stay after it.
+#[test]
+fn an_at_put_before_written_words_offers_the_people() {
+    let mut h = Ui1::new();
+    h.click("general");
+    h.click("Message composer");
+    h.type_text("ㅁㄴㅇㅁㄴㅇ");
+    h.key(egui::Key::Home);
+    h.type_text("@");
+    h.settle();
+    assert_eq!(h.app.chat.channel.text, "@ㅁㄴㅇㅁㄴㅇ");
+    assert!(
+        at_list_row(&h, "Alex Kim", 210.0).is_some()
+            && at_list_row(&h, "Jordan Park", 210.0).is_some(),
+        "the list offers everyone: the words after the cursor don't narrow it"
+    );
+    assert!(
+        tinted_parts(&h, "@ㅁㄴㅇㅁㄴㅇ").is_empty(),
+        "words that name no one are not tinted"
+    );
+    h.click_at(at_list_row(&h, "Alex Kim", 210.0).unwrap());
+    assert_eq!(h.app.chat.channel.text, "@Alex Kim ㅁㄴㅇㅁㄴㅇ");
+    assert_eq!(
+        tinted_parts(&h, "@Alex Kim ㅁㄴㅇㅁㄴㅇ"),
+        vec!["@Alex Kim"]
+    );
+    // the cursor waits after the name
+    h.type_text("hi ");
+    assert_eq!(h.app.chat.channel.text, "@Alex Kim hi ㅁㄴㅇㅁㄴㅇ");
+
+    // letters typed after an "@" in the middle narrow the list to them
+    h.key(egui::Key::Home);
+    h.type_text("ok @");
+    h.type_text("Jo");
+    h.settle();
+    assert!(
+        at_list_row(&h, "Jordan Park", 210.0).is_some(),
+        "Jordan is offered"
+    );
+    assert!(at_list_row(&h, "Alex Kim", 210.0).is_none(), "Alex is not");
+    h.click_at(at_list_row(&h, "Jordan Park", 210.0).unwrap());
+    assert_eq!(
+        h.app.chat.channel.text,
+        "ok @Jordan Park @Alex Kim hi ㅁㄴㅇㅁㄴㅇ"
+    );
+}
+
+/// The thread's box and a task's comment box do the same.
+#[test]
+fn an_at_before_written_words_in_a_reply_or_a_comment() {
+    let mut h = Ui1::new();
+    h.click("general");
+    h.click("1 reply");
+    h.click("Reply composer");
+    h.type_text("please check");
+    h.key(egui::Key::Home);
+    h.type_text("@");
+    h.settle();
+    assert!(tinted_parts(&h, "@please check").is_empty());
+    let row = at_list_row(&h, "Alex Kim", 210.0).expect("the list is open");
+    h.click_at(row);
+    assert_eq!(h.app.chat.thread.text, "@Alex Kim please check");
+
+    let mut h = Ui1::new();
+    open_design_task(&mut h);
+    h.click("Comment box");
+    h.type_text("please check");
+    h.key(egui::Key::Home);
+    h.type_text("@");
+    h.settle();
+    assert!(tinted_parts(&h, "@please check").is_empty());
+    let row = at_list_row(&h, "Alex Kim", 200.0).expect("the list is open");
+    h.click_at(row);
+    assert_eq!(h.app.comment.text, "@Alex Kim please check");
+}
+
+#[test]
+fn a_picked_mention_goes_in_at_the_cursor_as_a_word_of_its_own() {
+    use crate::app::chat::put_mention_at;
+    let put = |text: &str, start: usize, end: usize| {
+        let mut s = text.to_string();
+        let caret = put_mention_at(&mut s, start, end, "@Al ");
+        (s.clone(), s[caret..].to_string())
+    };
+    // in place of the "@" typed, the words after it kept
+    assert_eq!(put("@abc", 0, 1), ("@Al abc".into(), "abc".into()));
+    // at the end
+    assert_eq!(put("hi @", 3, 4), ("hi @Al ".into(), "".into()));
+    // a space already after the cursor is not doubled
+    assert_eq!(
+        put("hi @ there", 3, 4),
+        ("hi @Al there".into(), "there".into())
+    );
+    // from the @ button with the cursor right after a word
+    assert_eq!(put("hi", 2, 2), ("hi @Al ".into(), "".into()));
 }
 
 #[test]

@@ -1315,7 +1315,8 @@ impl App {
                             self.comment.text.push('@');
                         }
                         bui.data_mut(|d| d.insert_temp(win_id.with("mention_open"), true));
-                        bui.memory_mut(|m| m.request_focus(comment_id));
+                        // the cursor after that "@", where the name picked goes
+                        super::chat::move_cursor_to_end(bui.ctx(), comment_id, &self.comment.text);
                     }
                     assign_resp = Some(icons::icon_button(
                         bui,
@@ -1380,7 +1381,8 @@ impl App {
             || (right_ui.memory(|m| m.has_focus(comment_id))
                 && right_ui
                     .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)));
-        let names = self.mention_names();
+        // tinted as the comment will be once sent: people, not @here
+        let names = self.people_names();
         let tc = t.clone();
         let mut lay = |ui: &Ui, s: &str, w: f32| super::chat::mention_layout(ui, s, w, &names, &tc);
         let cr = right_ui.add(
@@ -1399,8 +1401,11 @@ impl App {
         );
         name_field(&cr, "Comment box");
         let mention_id = win_id.with("mention_open");
-        // typing "@" (or a name after it) brings up the people list
-        let typed_at = mention_word(&self.comment.text).map(str::to_string);
+        // typing "@" (or a name after it) brings up the people list, also
+        // in front of words already written
+        let typed_at =
+            super::chat::mention_at_cursor(right_ui.ctx(), comment_id, &self.comment.text)
+                .map(|m| m.1.to_string());
         if cr.changed() && typed_at.as_deref() == Some("") {
             right_ui.data_mut(|d| d.insert_temp(mention_id, true));
         }
@@ -1531,22 +1536,17 @@ impl App {
             }
             insert = Some(format!("{} ", super::nav::doc_link(id)));
         }
-        if let Some(text) = insert {
-            // a picked @name replaces the "@" (and part of a name) already typed
-            if text.starts_with('@') {
-                if let Some(w) = mention_word(&self.comment.text) {
-                    let keep = self.comment.text.len() - w.len() - 1;
-                    self.comment.text.truncate(keep);
-                }
+        match insert {
+            // a picked @name goes in at the cursor, in place of the "@" (and
+            // part of a name) typed there
+            Some(text) if text.starts_with('@') => {
+                super::chat::put_mention(right_ui.ctx(), comment_id, &mut self.comment.text, &text);
             }
-            self.comment.text.push_str(&text);
-            right_ui.memory_mut(|m| m.request_focus(comment_id));
-            let n = self.comment.text.chars().count();
-            let mut st = egui::TextEdit::load_state(right_ui.ctx(), comment_id).unwrap_or_default();
-            st.cursor.set_char_range(Some(egui::text::CCursorRange::one(
-                egui::text::CCursor::new(n),
-            )));
-            st.store(right_ui.ctx(), comment_id);
+            Some(text) => {
+                self.comment.text.push_str(&text);
+                super::chat::move_cursor_to_end(right_ui.ctx(), comment_id, &self.comment.text);
+            }
+            None => {}
         }
     }
 

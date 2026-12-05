@@ -11,7 +11,7 @@ final class ProfileUITests: WorkboardUITestCase {
     @discardableResult
     func member(_ id: Int, _ change: String = "") -> [String: Any] {
         let q = change.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? change
-        return admin(port: 18789, "member?member=\(id)" + (q.isEmpty ? "" : "&" + q))["member"] as? [String: Any] ?? [:]
+        return admin(port: adminPort, "member?member=\(id)" + (q.isEmpty ? "" : "&" + q))["member"] as? [String: Any] ?? [:]
     }
 
     /// The member as the server has it once `ok` holds (or after 10 seconds).

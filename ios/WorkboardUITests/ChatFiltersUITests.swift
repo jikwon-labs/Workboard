@@ -22,7 +22,7 @@ final class ChatFiltersUITests: WorkboardUITestCase {
         if let file { q += "&file=\(file)" + (picture ? "&kind=Image" : "") }
         if let reply { q += "&reply=\(reply)" }
         if let post { q += "&post=\(post.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)" }
-        admin(port: 18789, "say?" + q)
+        admin(port: adminPort, "say?" + q)
     }
 
     /// Replies keeps only messages with a thread; the banner names the

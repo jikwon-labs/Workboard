@@ -19,7 +19,7 @@ final class PollsUITests: WorkboardUITestCase {
         let tag = "\(Int.random(in: 100000...999999))"
         let pizza = "Pizza \(tag)", noodles = "Noodles \(tag)"
         let spec = "Lunch \(tag)?|\(pizza)|\(noodles)".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
-        admin(port: 18789, "say?channel=303&author=2&poll=\(spec)&votes=3:0")
+        admin(port: adminPort, "say?channel=303&author=2&poll=\(spec)&votes=3:0")
         let a = launchFresh(["-wbOpen", "channel:303"], server: adminServer)
 
         let first = a.buttons["Vote \(pizza)"]

@@ -84,7 +84,7 @@ final class SlackImportUITests: WorkboardUITestCase {
         a.buttons["slackDoneButton"].tap()
 
         // on the server: Sam's own message, Dana's under my name with hers in front
-        let found = { (t: String) in self.admin(port: 18789, "find?text=\(t.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)")["found"] as? Bool }
+        let found = { (t: String) in self.admin(port: adminPort, "find?text=\(t.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)")["found"] as? Bool }
         let up = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in found("Imported hello from Sam") == true }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [up], timeout: 10), .completed)
         XCTAssertEqual(found("Dana Cho: Imported launch plan"), true)

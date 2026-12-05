@@ -86,7 +86,8 @@ cmd_hook_create() {
 }
 
 # What to test follows what the branch changed since origin/main:
-#   ios/**            swift test in ios/WorkboardKit (UI tests too with WB_IOS_UI=1)
+#   ios/**            swift test in ios/WorkboardKit (UI tests too with WB_IOS_UI=1,
+#                     on WB_IOS_SIM, fake servers from port WB_UI_PORT)
 #   *.md, docs/**     nothing
 #   src/, tests/, examples/, build.rs, Resources/
 #                     the app only: nothing else in the workspace uses it
@@ -130,29 +131,38 @@ cmd_verify() {
       # an app left running on any simulator from an earlier run stays on
       # the fake servers' addresses and puts its old copy of the workspace
       # back on them as soon as they start: stale due dates, piles of tasks
-      say "closing Workboard on every booted simulator"
-      for dev in $(xcrun simctl list devices booted | sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/\1/p'); do
-        xcrun simctl terminate "$dev" com.seojigwon.workboard 2>/dev/null || true
-      done
+      # (with WB_UI_PORT this run has servers of its own, so only its own
+      # simulator is closed and another run on another one carries on)
+      if [ -n "${WB_UI_PORT:-}" ]; then
+        say "closing Workboard on ${WB_IOS_SIM:-iPhone 17}"
+        xcrun simctl terminate "${WB_IOS_SIM:-iPhone 17}" com.seojigwon.workboard 2>/dev/null || true
+      else
+        say "closing Workboard on every booted simulator"
+        for dev in $(xcrun simctl list devices booted | sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/\1/p'); do
+          xcrun simctl terminate "$dev" com.seojigwon.workboard 2>/dev/null || true
+        done
+      fi
       # fresh fake servers for this run: ones left running from an earlier
       # run carry what its tests made (a channel's first message no longer
       # among the newest the app shows, dozens of tasks in a list)
-      local fakes=() fake
-      if lsof -nP -iTCP:18787-18789 -sTCP:LISTEN >/dev/null 2>&1; then
-        say "fake servers already on 18787-18789: using them (what earlier runs made is still on them)"
+      local fakes=() fake port="${WB_UI_PORT:-18787}"
+      if lsof -nP -iTCP:"$port"-$((port + 2)) -sTCP:LISTEN >/dev/null 2>&1; then
+        say "fake servers already on $port-$((port + 2)): using them (what earlier runs made is still on them)"
       else
         swift build --package-path ios/WorkboardKit --product wb-fake-server >/dev/null \
           || die "wb-fake-server didn't build"
         fake="$(swift build --package-path ios/WorkboardKit --show-bin-path)/wb-fake-server"
-        "$fake" --port 18787 >/dev/null 2>&1 & fakes+=($!)
-        "$fake" --port 18788 --sign-in --admin-http --livekit-dev >/dev/null 2>&1 & fakes+=($!)
-        "$fake" --port 18789 --admin-http >/dev/null 2>&1 & fakes+=($!)
+        "$fake" --port "$port" >/dev/null 2>&1 & fakes+=($!)
+        "$fake" --port $((port + 1)) --sign-in --admin-http --livekit-dev >/dev/null 2>&1 & fakes+=($!)
+        "$fake" --port $((port + 2)) --admin-http >/dev/null 2>&1 & fakes+=($!)
         # shellcheck disable=SC2064
         trap "kill ${fakes[*]} 2>/dev/null" EXIT
         sleep 1
       fi
       say "iOS UI tests on the simulator"
-      xcodebuild -quiet -project ios/Workboard.xcodeproj -scheme Workboard \
+      # WB_UI_PORT moves the fake servers so two runs on two simulators
+      # don't share them; the tests read it through TEST_RUNNER_
+      TEST_RUNNER_WB_UI_PORT="$port" xcodebuild -quiet -project ios/Workboard.xcodeproj -scheme Workboard \
         -destination "platform=iOS Simulator,name=${WB_IOS_SIM:-iPhone 17}" test
     fi
   fi

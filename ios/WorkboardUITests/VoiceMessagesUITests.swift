@@ -13,7 +13,7 @@ final class VoiceMessagesUITests: WorkboardUITestCase {
     func testVoiceMessageCardPlaysAndPauses() {
         let tag = "\(Int.random(in: 100000...999999))"
         let name = "voice-\(tag).wav"
-        admin(port: 18789, "say?channel=303&author=2&text=&file=\(name)&kind=Audio")
+        admin(port: adminPort, "say?channel=303&author=2&text=&file=\(name)&kind=Audio")
         let a = launchFresh(["-wbOpen", "channel:303"], server: adminServer)
 
         let play = a.buttons["Play \(name)"]

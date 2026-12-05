@@ -23,10 +23,10 @@ final class Round5UITests: WorkboardUITestCase {
         }
         let n = Int(Date().timeIntervalSince1970) % 100000
         let old = "From Slack \(n)"
-        admin(port: 18789, "say?channel=301&author=2&text=\(old.replacingOccurrences(of: " ", with: "%20"))&imported=slack:C1:\(n).000100")
+        admin(port: adminPort, "say?channel=301&author=2&text=\(old.replacingOccurrences(of: " ", with: "%20"))&imported=slack:C1:\(n).000100")
         XCTAssertFalse(banner(old).waitForExistence(timeout: 4), "imported history is not news")
         let fresh = "Written now \(n)"
-        admin(port: 18789, "say?channel=301&author=2&text=\(fresh.replacingOccurrences(of: " ", with: "%20"))")
+        admin(port: adminPort, "say?channel=301&author=2&text=\(fresh.replacingOccurrences(of: " ", with: "%20"))")
         XCTAssertTrue(banner(fresh).waitForExistence(timeout: 10), "a new message still notifies")
     }
 

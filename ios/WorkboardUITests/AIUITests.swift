@@ -13,7 +13,7 @@ final class AIUITests: WorkboardUITestCase {
     /// in pieces `gap` seconds apart; off again once the test is done.
     func setAI(_ key: String, gap: Double = 0.02) {
         func call(_ key: String, _ gap: Double) {
-            var c = URLComponents(string: "http://127.0.0.1:18789/admin/ai")!
+            var c = URLComponents(string: "http://127.0.0.1:\(adminPort)/admin/ai")!
             c.queryItems = [.init(name: "key", value: key), .init(name: "gap", value: "\(gap)")]
             var req = URLRequest(url: c.url!)
             req.httpMethod = "POST"

@@ -8,8 +8,8 @@ import XCTest
 final class HereUITests: WorkboardUITestCase {
     override func tearDown() {
         // the made-up people stay on the server until they leave
-        admin(port: 18789, "here?member=2&leave=1")
-        admin(port: 18789, "here?member=3&leave=1")
+        admin(port: adminPort, "here?member=2&leave=1")
+        admin(port: adminPort, "here?member=3&leave=1")
         super.tearDown()
     }
 
@@ -20,7 +20,7 @@ final class HereUITests: WorkboardUITestCase {
         XCTAssertFalse(faces.exists, "nobody else is here yet")
 
         // Alex comes to the page and points at a line
-        admin(port: 18789, "here?member=2&kind=doc&id=401&x=300&y=200")
+        admin(port: adminPort, "here?member=2&kind=doc&id=401&x=300&y=200")
         XCTAssertTrue(faces.waitForExistence(timeout: 8))
         waitLabel(faces, contains: "Alex Kim")
         let alex = a.descendants(matching: .any)["herePointer-2"]
@@ -29,21 +29,21 @@ final class HereUITests: WorkboardUITestCase {
         XCTAssertTrue(a.buttons["hereFace-2"].exists)
 
         // Sam too, saying something by his pointer
-        admin(port: 18789, "here?member=3&kind=doc&id=401&x=500&y=320&say=Look%20here")
+        admin(port: adminPort, "here?member=3&kind=doc&id=401&x=500&y=320&say=Look%20here")
         let sam = a.descendants(matching: .any)["herePointer-3"]
         XCTAssertTrue(sam.waitForExistence(timeout: 5))
         waitLabel(sam, contains: "Sam Lee: Look here")
         waitLabel(faces, contains: "Alex Kim, Sam Lee")
 
         // Alex leaves: his face and pointer go
-        admin(port: 18789, "here?member=2&leave=1")
+        admin(port: adminPort, "here?member=2&leave=1")
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: alex)
         wait(for: [gone], timeout: 5)
         XCTAssertFalse(a.buttons["hereFace-2"].exists)
     }
 
     func testMyBubbleGoesOutAsItIsTypedAndStaysAfterSend() {
-        admin(port: 18789, "here?member=2&kind=doc&id=401&x=300&y=200")
+        admin(port: adminPort, "here?member=2&kind=doc&id=401&x=300&y=200")
         let a = launchFresh(["-wbOpen", "doc:401"], server: adminServer)
         let say = a.buttons["hereSay"]
         waitEnabled(say)
@@ -54,7 +54,7 @@ final class HereUITests: WorkboardUITestCase {
         field.typeText("On my way")
         // the others see it while it's typed
         let live = NSPredicate { _, _ in
-            let m = self.admin(port: 18789, "here-seen")["message"] as? [String: Any]
+            let m = self.admin(port: adminPort, "here-seen")["message"] as? [String: Any]
             return m?["say"] as? String == "On my way"
         }
         wait(for: [XCTNSPredicateExpectation(predicate: live, object: nil)], timeout: 5)
@@ -70,7 +70,7 @@ final class HereUITests: WorkboardUITestCase {
     }
 
     func testFollowingOpensTheirPageAndEndsWhenTheyLeave() {
-        admin(port: 18789, "here?member=3&kind=doc&id=401&x=300&y=200")
+        admin(port: adminPort, "here?member=3&kind=doc&id=401&x=300&y=200")
         let a = launchFresh(["-wbOpen", "doc:401"], server: adminServer)
         let face = a.buttons["hereFace-3"]
         waitEnabled(face)
@@ -82,13 +82,13 @@ final class HereUITests: WorkboardUITestCase {
         XCTAssertEqual(following.label, "Stop following Sam Lee")
 
         // Sam goes to the Website list's board: it opens here too
-        admin(port: 18789, "here?member=3&kind=board&id=111&x=130&y=60")
+        admin(port: adminPort, "here?member=3&kind=board&id=111&x=130&y=60")
         XCTAssertTrue(a.navigationBars["Website"].waitForExistence(timeout: 8))
         XCTAssertTrue(following.waitForExistence(timeout: 5))
         XCTAssertTrue(a.descendants(matching: .any)["herePointer-3"].waitForExistence(timeout: 5))
 
         // he leaves: following ends and says why
-        admin(port: 18789, "here?member=3&leave=1")
+        admin(port: adminPort, "here?member=3&leave=1")
         let ended = a.descendants(matching: .any)["hereFollowEnded"]
         XCTAssertTrue(ended.waitForExistence(timeout: 5))
         waitLabel(ended, contains: "they left the page")
@@ -96,7 +96,7 @@ final class HereUITests: WorkboardUITestCase {
     }
 
     func testTappingTheFollowingLabelStopsFollowing() {
-        admin(port: 18789, "here?member=2&kind=doc&id=401&x=300&y=200")
+        admin(port: adminPort, "here?member=2&kind=doc&id=401&x=300&y=200")
         let a = launchFresh(["-wbOpen", "doc:401"], server: adminServer)
         let face = a.buttons["hereFace-2"]
         waitEnabled(face)

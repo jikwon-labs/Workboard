@@ -10,7 +10,7 @@ final class SpaceSharingUITests: WorkboardUITestCase {
     /// A fresh start signed in as `member` with a computer's link code.
     func signIn(_ member: Int) -> XCUIApplication {
         let code = admin("link-code?member=\(member)")["code"] as! String
-        let a = launchApp(["-wbReset", "YES", "-wbOpenURL", "workboard://link?server=127.0.0.1:18788&code=\(code)"])
+        let a = launchApp(["-wbReset", "YES", "-wbOpenURL", "workboard://link?server=127.0.0.1:\(signInPort)&code=\(code)"])
         XCTAssertTrue(a.buttons["quickFind"].waitForExistence(timeout: 15), "signed in as member \(member)")
         return a
     }

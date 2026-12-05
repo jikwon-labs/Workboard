@@ -5,12 +5,18 @@
 import XCTest
 
 /// The fake servers from docs/ios-design.md (start them from ios/WorkboardKit).
+/// They sit on three ports in a row from 18787, or from WB_UI_PORT
+/// (`TEST_RUNNER_WB_UI_PORT=18797 xcodebuild test ...`), so two test runs
+/// on two simulators each have their own servers.
+let openPort = ProcessInfo.processInfo.environment["WB_UI_PORT"].flatMap { Int($0) } ?? 18787
 /// swift run wb-fake-server --port 18787
-let openServer = "ws://127.0.0.1:18787"
+let openServer = "ws://127.0.0.1:\(openPort)"
 /// swift run wb-fake-server --port 18788 --sign-in --admin-http --livekit-dev
-let signInServer = "ws://127.0.0.1:18788"
+let signInPort = openPort + 1
+let signInServer = "ws://127.0.0.1:\(signInPort)"
 /// swift run wb-fake-server --port 18789 --admin-http
-let adminServer = "ws://127.0.0.1:18789"
+let adminPort = openPort + 2
+let adminServer = "ws://127.0.0.1:\(adminPort)"
 
 /// Added to every launch: no saved or strong passwords offered, so iOS's
 /// "Use Strong Password" sheet never takes over the keyboard mid-typing.
@@ -50,7 +56,7 @@ func reveal(_ e: XCUIElement, in a: XCUIApplication, timeout: TimeInterval = 5) 
 extension XCTestCase {
     /// Test-only admin call on the sign-in server (blocking; UI tests run on the main thread).
     @discardableResult
-    func admin(_ path: String) -> [String: Any] { admin(port: 18788, path) }
+    func admin(_ path: String) -> [String: Any] { admin(port: signInPort, path) }
 
     /// Test-only admin call on a fake server started with --admin-http.
     @discardableResult
@@ -69,7 +75,7 @@ extension XCTestCase {
 
     /// A message from someone else (test-only HTTP on the 18789 server).
     func say(_ text: String, channel: Int, author: Int = 2) {
-        var c = URLComponents(string: "http://127.0.0.1:18789/admin/say")!
+        var c = URLComponents(string: "http://127.0.0.1:\(adminPort)/admin/say")!
         c.queryItems = [.init(name: "channel", value: "\(channel)"), .init(name: "author", value: "\(author)"), .init(name: "text", value: text)]
         var req = URLRequest(url: c.url!)
         req.httpMethod = "POST"

@@ -14,14 +14,14 @@ final class NextStepsUITests: WorkboardUITestCase {
         // the server goes away and comes back at the same address (a new
         // address would rightly make the app start from a fresh copy)
         let a = launchFresh(["-wbOpen", "channel:302"], server: adminServer)
-        addTeardownBlock { self.admin(port: 18789, "online") }
+        addTeardownBlock { self.admin(port: adminPort, "online") }
         let box = a.textFields["composer"]
         XCTAssertTrue(box.waitForExistence(timeout: 10))
         let banner = a.descendants(matching: .any)["offlineBanner"]
         let connected = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: banner)
         wait(for: [connected], timeout: 10)
 
-        admin(port: 18789, "offline?secs=90")
+        admin(port: adminPort, "offline?secs=90")
         XCTAssertTrue(banner.waitForExistence(timeout: 10), "the app notices the server is gone")
         XCTAssertTrue(box.isEnabled, "the message box works offline")
         let text = "Written on the train \(Int(Date().timeIntervalSince1970))"
@@ -30,14 +30,14 @@ final class NextStepsUITests: WorkboardUITestCase {
         a.buttons["sendButton"].tap()
         XCTAssertTrue(a.staticTexts[text].waitForExistence(timeout: 5))
         waitLabel(banner, contains: "1 change waiting")
-        XCTAssertEqual(admin(port: 18789, "find?text=\(text.replacingOccurrences(of: " ", with: "%20"))")["found"] as? Bool, false)
+        XCTAssertEqual(admin(port: adminPort, "find?text=\(text.replacingOccurrences(of: " ", with: "%20"))")["found"] as? Bool, false)
 
         // back in reach: the app reconnects on its own, the waiting edit goes
         // up and the banner goes away once the server shows it back
-        admin(port: 18789, "online")
+        admin(port: adminPort, "online")
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: banner)
         wait(for: [gone], timeout: 45)
-        XCTAssertEqual(admin(port: 18789, "find?text=\(text.replacingOccurrences(of: " ", with: "%20"))")["found"] as? Bool, true, "the edit is on the server")
+        XCTAssertEqual(admin(port: adminPort, "find?text=\(text.replacingOccurrences(of: " ", with: "%20"))")["found"] as? Bool, true, "the edit is on the server")
     }
 
     func testRevokedDeviceIsSignedOut() {

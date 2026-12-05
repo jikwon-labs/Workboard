@@ -193,7 +193,7 @@ final class AccountUITests: WorkboardUITestCase {
         toInvite.tap()
         let field = a.textFields["inviteField"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        UIPasteboard.general.string = "Jamie invited you. Open workboard://join?server=127.0.0.1:18788&code=\(code)&email=alex%40example.test on your iPhone."
+        UIPasteboard.general.string = "Jamie invited you. Open workboard://join?server=127.0.0.1:\(signInPort)&code=\(code)&email=alex%40example.test on your iPhone."
         field.tap()
         field.press(forDuration: 1.2)
         let paste = a.menuItems["Paste"].exists ? a.menuItems["Paste"] : a.buttons["Paste"]

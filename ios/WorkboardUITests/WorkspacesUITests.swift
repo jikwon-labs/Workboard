@@ -32,7 +32,7 @@ final class WorkspacesUITests: WorkboardUITestCase {
 
         openSettings(a)
         let current = a.descendants(matching: .any)["currentWorkspace"].firstMatch
-        waitLabel(current, contains: "18789")
+        waitLabel(current, contains: "\(adminPort)")
         let kept = a.buttons["savedWorkspace-\(openServer)"]
         XCTAssertTrue(kept.waitForExistence(timeout: 5), "the first workspace is listed")
 
@@ -41,7 +41,7 @@ final class WorkspacesUITests: WorkboardUITestCase {
         XCTAssertTrue(a.buttons["quickFind"].waitForExistence(timeout: 10))
         XCTAssertFalse(a.buttons["member-1"].exists)
         openSettings(a)
-        waitLabel(a.descendants(matching: .any)["currentWorkspace"].firstMatch, contains: "18787")
+        waitLabel(a.descendants(matching: .any)["currentWorkspace"].firstMatch, contains: "\(openPort)")
         XCTAssertTrue(a.buttons["savedWorkspace-\(adminServer)"].exists, "and the second one is kept in turn")
 
         // swipe to remove it from this iPhone

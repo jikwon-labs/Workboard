@@ -169,6 +169,19 @@ final class ListViewUITests: WorkboardUITestCase {
         // now under the launch post, not a row of its own
         XCTAssertFalse(a.buttons["task-202"].waitForExistence(timeout: 2))
         XCTAssertTrue(a.buttons["subtasks-201"].waitForExistence(timeout: 5))
+        // put it back for the other tests (they need it as a row of its
+        // own), from its page: quicker than another long-press menu
+        a.terminate()
+        let b = launchFresh(["-wbOpen", "task:202"])
+        let more = b.buttons["taskMoreMenu"]
+        waitEnabled(more)
+        more.tap()
+        b.buttons["makeTopLevelButton"].tap()
+        // the menu offers it no more once the change is made (and sent)
+        more.tap()
+        XCTAssertFalse(b.buttons["makeTopLevelButton"].waitForExistence(timeout: 2))
+        b.terminate()
+        XCTAssertTrue(openList().buttons["task-202"].waitForExistence(timeout: 10), "a row of its own again")
     }
 
     func testAWideListShowsTheFieldsAsColumns() throws {

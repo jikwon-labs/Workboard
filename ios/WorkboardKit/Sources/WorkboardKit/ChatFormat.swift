@@ -1,7 +1,8 @@
 // Formatting in chat messages, as the Mac app reads it (src/app/chatfmt.rs):
 // the Markdown the Docs use inside a line (**bold**, *italic*, ~~strike~~,
-// `code`, [text](url), bare web addresses), ``` code blocks, "> " quotes
-// and "- " lists. And link previews (src/linkpreview.rs): the title,
+// `code`, [text](url), bare web addresses), ``` code blocks, "> " quotes,
+// "- " lists (indented too), "- [ ] " checklists, "# " headings, "---"
+// dividers and "| a | b |" tables. And link previews (src/linkpreview.rs): the title,
 // description and site of the page a message's first web address points
 // to, fetched once by the writer's app and kept on the message.
 
@@ -14,8 +15,17 @@ public enum ChatBlock: Equatable, Sendable {
     case code(String)
     /// a "> " line's text (inline marks)
     case quote(String)
-    /// a "- " line's text (inline marks)
-    case bullet(String)
+    /// a "- " line's text (inline marks); `depth` steps for an indented one
+    case bullet(String, depth: Int = 0)
+    /// a "# " line: its level (1 to 3, "#### " and smaller count as 3) and text
+    case heading(Int, String)
+    /// a "- [ ] " or "- [x] " line's text, whether it is ticked, how far in
+    case check(String, done: Bool, depth: Int = 0)
+    /// a table's rows, the header first (the "| --- |" row under it left
+    /// out), and their cells (inline marks)
+    case table([[String]])
+    /// a "---" line
+    case rule
 }
 
 /// One value kept in an NSCache.
@@ -59,7 +69,11 @@ public enum ChatFormat {
                 out.append(.text(line))
             }
         }
-        for line in src.components(separatedBy: "\n") {
+        let lines = src.components(separatedBy: "\n")
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
+            i += 1
             let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
             if trimmed.hasPrefix("```") {
                 let after = trimmed.dropFirst(3)
@@ -77,18 +91,125 @@ public enum ChatFormat {
             }
             if code != nil {
                 code!.append(line)
+                continue
+            }
+            let rows = tableLength(lines, i - 1)
+            if rows > 0 {
+                let table = lines[(i - 1)..<(i - 1 + rows)].enumerated()
+                    .filter { $0.offset != 1 }
+                    .map { cells($0.element) ?? [] }
+                out.append(.table(table))
+                i += rows - 1
+            } else if isRule(line) {
+                out.append(.rule)
+            } else if let (level, t) = heading(line) {
+                out.append(.heading(level, t))
             } else if line.hasPrefix("> ") {
                 out.append(.quote(String(line.dropFirst(2))))
             } else if line == ">" {
                 out.append(.quote(""))
-            } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
-                out.append(.bullet(String(line.dropFirst(2))))
+            } else if let c = checkItem(line) {
+                out.append(.check(c.text, done: c.done, depth: c.depth))
             } else {
-                addText(line)
+                let (depth, bare) = indent(line)
+                if bare.hasPrefix("- ") || bare.hasPrefix("* ") {
+                    out.append(.bullet(String(bare.dropFirst(2)), depth: depth))
+                } else {
+                    addText(line)
+                }
             }
         }
         // a block never closed shows what it has
         if let lines = code { out.append(.code(lines.joined(separator: "\n"))) }
+        return out
+    }
+
+    /// How far in a list line is (two spaces or a Tab a step) and the line
+    /// without that.
+    static func indent(_ line: String) -> (Int, Substring) {
+        let bare = line.drop(while: { $0 == " " || $0 == "\t" })
+        let steps = line[..<bare.startIndex].reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+        return (steps / 2, bare)
+    }
+
+    /// A "- [ ] " (or "- [x] ") line: its text, whether it is ticked and how far in.
+    static func checkItem(_ line: String) -> (text: String, done: Bool, depth: Int)? {
+        let (depth, bare) = indent(line)
+        for (mark, done) in [("- [ ] ", false), ("- [x] ", true), ("- [X] ", true)] where bare.hasPrefix(mark) {
+            return (String(bare.dropFirst(mark.count)), done, depth)
+        }
+        return nil
+    }
+
+    /// A "# " line's level (1 to 3) and text.
+    static func heading(_ line: String) -> (Int, String)? {
+        let n = line.prefix(while: { $0 == "#" }).count
+        let rest = line.dropFirst(n)
+        guard (1...6).contains(n), rest.first == " " else { return nil }
+        let t = rest.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? nil : (min(n, 3), t)
+    }
+
+    /// A divider: "---", "***" or "___" (three or more, spaces allowed).
+    static func isRule(_ line: String) -> Bool {
+        let marks = line.filter { $0 != " " && $0 != "\t" }
+        guard let c = marks.first, "-*_".contains(c), marks.count >= 3 else { return false }
+        return marks.allSatisfy { $0 == c }
+    }
+
+    /// The cells of a "| a | b |" line (the last "|" may be left out).
+    static func cells(_ line: String) -> [String]? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("|") else { return nil }
+        var inner = t.dropFirst()
+        if inner.hasSuffix("|") { inner = inner.dropLast() }
+        return inner.split(separator: "|", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// How many lines from `lines[i]` on make a table: a header row, the
+    /// "| --- |" row under it and the "|" rows after them. 0 when none
+    /// starts there (lines that only start with "|" are text).
+    static func tableLength(_ lines: [String], _ i: Int) -> Int {
+        guard i + 1 < lines.count, cells(lines[i]) != nil,
+              let under = cells(lines[i + 1]),
+              under.allSatisfy({ c in c.contains("-") && c.allSatisfy { $0 == "-" || $0 == ":" } })
+        else { return 0 }
+        var n = 2
+        while i + n < lines.count, cells(lines[i + n]) != nil { n += 1 }
+        return n
+    }
+
+    /// A message's text without its marks (banners, a workflow's {text},
+    /// the Posts list): a table's cells in a row with " · " between them, a
+    /// checklist item after a box, as the Mac reads it (chatfmt::plain).
+    public static func plain(_ src: String) -> String {
+        func words(_ s: String) -> String { String(inline(s).characters) }
+        return blocks(src).map { b -> String in
+            switch b {
+            case .text(let s), .quote(let s), .bullet(let s, _), .heading(_, let s): return words(s)
+            case .code(let s): return s
+            case .check(let s, let done, _): return (done ? "\u{2611} " : "\u{2610} ") + words(s)
+            case .table(let rows): return rows.map { $0.map(words).joined(separator: " \u{00B7} ") }.joined(separator: "\n")
+            case .rule: return ""
+            }
+        }.joined(separator: "\n")
+    }
+
+    /// Column widths for a table whose columns would like `natural` widths
+    /// in `avail`: all of them when they fit, else the narrow columns keep
+    /// theirs and the rest share what is left evenly, never under `least`
+    /// (docs::fit_columns).
+    public static func fitColumns(_ natural: [Double], _ avail: Double, least: Double) -> [Double] {
+        if natural.reduce(0, +) <= avail { return natural }
+        var out = natural
+        var left = avail
+        let order = natural.indices.sorted { natural[$0] < natural[$1] }
+        for (k, i) in order.enumerated() {
+            let share = left / Double(natural.count - k)
+            out[i] = min(natural[i], max(share, least))
+            left -= out[i]
+        }
         return out
     }
 
@@ -145,14 +266,17 @@ public enum ChatFormat {
     /// The first web address of a message, not counting code (for its preview).
     public static func firstURL(_ src: String) -> String? {
         for b in blocks(src) {
-            let line: String
+            let lines: [String]
             switch b {
-            case .text(let t), .quote(let t), .bullet(let t): line = t
-            case .code: continue
+            case .text(let t), .quote(let t), .bullet(let t, _), .heading(_, let t), .check(let t, _, _): lines = [t]
+            case .table(let rows): lines = rows.flatMap { $0 }
+            case .code, .rule: continue
             }
-            for run in inline(line).runs {
-                if let url = run.link, let s = Optional(url.absoluteString), s.hasPrefix("http://") || s.hasPrefix("https://") {
-                    return s
+            for line in lines {
+                for run in inline(line).runs {
+                    if let url = run.link, let s = Optional(url.absoluteString), s.hasPrefix("http://") || s.hasPrefix("https://") {
+                        return s
+                    }
                 }
             }
         }

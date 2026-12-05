@@ -409,6 +409,16 @@ workboard://join?server=<host[:port]>&code=<XXXX-XXXX-XXXX>&email=<선택>
 - **가짜 서버**: `/admin/say` 에 `&kind=Audio`(4초 무음 WAV), `&poll=질문|A|B&multi=1&anonymous=1&votes=3:0;4:0,1` 를 붙여 UI 테스트용 메시지를 올린다.
 - **검증:** `swift test` 349개(그중 `VoiceTests`, `PollTests` 8개, 합치기 `testTwoPeopleVotingAtOnceBothKeepTheirVotes`·`testAnAppFromBeforePollsCannotTakeVotesAway`, 골든 지문에 투표 메시지 3004). UI 테스트 `VoiceMessagesUITests` 3개, `PollsUITests` 2개(iPhone 17 시뮬레이터). 녹음 UI 테스트는 시뮬레이터에 마이크 권한이 미리 있어야 한다: `xcrun simctl privacy <기기> grant microphone com.seojigwon.workboard`. 실기기 녹음, 블루투스 이어폰, 홈의 빠른 "새 메시지" 시트에서 `/poll` 은 확인하지 못했다.
 
+## 채팅의 마크다운과 더보기 (2026-12-05)
+
+맥(`src/app/chatfmt.rs`, `chat.rs`)과 같은 규칙이다. 마크다운으로 올린 기획서가 `#`, `|`, `|---|` 를 그대로 보였다.
+
+- **블록** (WorkboardKit `ChatFormat.blocks`): `# `~`### ` 제목(`####` 이상은 3단계, `#태그` 는 글), `| --- |` 줄이 있는 표, `---`·`***`·`___` 구분선, `- [ ] `·`- [x] ` 체크리스트, 들여쓴 목록(두 칸·탭마다 한 단계). ``` 안에서는 어느 것도 블록이 아니다. 화면은 `ChatViews.swift` `ChatText`: 제목은 `.title2`·`.title3`·`.headline` 굵게, 체크는 SF Symbol 상자, 구분선은 `Divider`.
+- **표** (`ChatTable`, `TableLayout`): 열은 가장 넓은 칸만큼, 화면이 좁으면 `ChatFormat.fitColumns`(맥의 `docs::fit_columns`)로 넓은 열부터 줄이고 그 칸의 글이 줄바꿈된다. 머리 줄은 굵고 회색 바탕.
+- **더보기**: 채널·스레드의 메시지가 본문 15줄 높이보다 길면 10줄만 보이고 아래가 흐려지며 "더보기"(`showMore`)가 나온다. 누르면 펼쳐지고 "접기"가 된다. 줄 높이는 Dynamic Type 을 따른다(`@ScaledMetric`). 전달된 메시지 카드는 접지 않는다.
+- **글만 쓰는 곳**: 게시물 목록, 알림, 명령 응답은 `ChatFormat.plain`(표 칸은 " · " 로, 체크는 ☐/☑)을 쓴다.
+- **검증:** `ChatFormatTests` 에 2개(블록 읽기, 열 나누기). UI 테스트 `ChatFormatUITests.testMarkdownPostShowsAndALongMessageFolds` 는 썼지만 이 MacBook 의 Xcode 16.4 에서는 XCUITest 실행기가 시작하지 않아 돌리지 못했다. 대신 iPhone 16e 시뮬레이터(iOS 18.6, 한국어)에 깔고 가짜 서버 `/admin/say` 로 기획서를 올려 제목·표·인용·체크리스트·구분선, 더보기/접기를 스크린샷으로 봤다.
+
 ## 설계와 달라진 점
 
 1. **merge 도 Swift 로 옮겼다(1단계 설계 6번 변경).** 프로토콜에 "push 가 반영됐다"는 확인이 없어서, 다시 얹을 변경을 언제 지울지 알 수 없었다. 이제 iOS 는 맥 앱처럼 `merge(내 것, [정본])` 을 한다. Rust 정적 라이브러리 방식은 크로스 컴파일과 FFI 부담에 비해 이득이 적어 쓰지 않았다.

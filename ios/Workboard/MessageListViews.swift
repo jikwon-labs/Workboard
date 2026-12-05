@@ -24,7 +24,8 @@ struct MessageListView: View {
                         Text("\(v.member(m.author)?.name ?? String(localized: "Someone")) in \(v.place(of: c, me: me)) · \(Fmt.time(m.ts))")
                             .font(.caption).foregroundStyle(.secondary)
                         if let t = shownPostTitle(m) { Text(verbatim: t).font(.headline) }
-                        if !m.text.isEmpty { Text(m.text).lineLimit(4) }
+                        // without its marks: a post in Markdown showed its # and |
+                        if !m.text.isEmpty { Text(ChatFormat.plain(m.text)).lineLimit(4) }
                     }
                 }
                 .accessibilityIdentifier("listed-\(m.id)")

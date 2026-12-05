@@ -276,12 +276,7 @@ public enum Notify {
 
     static func preview(_ m: JSON) -> String {
         // without its formatting marks (as the Mac's banners)
-        let t = ChatFormat.blocks(m["text"]?.string ?? "").map { b -> String in
-            switch b {
-            case .text(let s), .quote(let s), .bullet(let s): return String(ChatFormat.inline(s).characters)
-            case .code(let s): return s
-            }
-        }.joined(separator: "\n")
+        let t = ChatFormat.plain(m["text"]?.string ?? "")
         if !t.isEmpty { return String(t.prefix(140)) }
         return sentWhat(m["attachments"]?.array ?? [])
     }

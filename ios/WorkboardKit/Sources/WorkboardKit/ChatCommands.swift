@@ -257,12 +257,7 @@ extension Edits {
         let members = data["members"]?.array ?? []
         let user = members.first { $0["id"]?.uint == me }.map(Mentions.shownName) ?? ""
         let place = "#" + (c["name"]?.string ?? "")
-        let said = ChatFormat.blocks(text).map { b -> String in
-            switch b {
-            case .text(let s), .quote(let s), .bullet(let s): return String(ChatFormat.inline(s).characters)
-            case .code(let s): return s
-            }
-        }.joined(separator: "\n")
+        let said = ChatFormat.plain(text)
         func fill(_ t: String) -> String {
             t.replacingOccurrences(of: "{user}", with: user).replacingOccurrences(of: "{text}", with: said).replacingOccurrences(of: "{channel}", with: place)
         }

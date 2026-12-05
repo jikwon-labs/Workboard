@@ -755,7 +755,7 @@ struct MessageRow: View {
                 // drawn instead of the text (the question and choices written out)
                 PollCard(message: message, poll: poll, channelId: channelId)
             } else if !message.text.isEmpty || message.edited != nil {
-                ChatText(text: message.text, edited: message.edited != nil)
+                ChatText(text: message.text, edited: message.edited != nil, folds: true)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("messageText-\(message.id)")
             }
@@ -1419,10 +1419,18 @@ struct NewPostSheet: View {
 }
 
 /// A message's text with its formatting (ChatFormat, as on the Mac): inline
-/// marks hidden, ``` blocks in a code font, "> " quotes, "- " lists.
+/// marks hidden, ``` blocks in a code font, "> " quotes, lists (indented
+/// ones further in), "- [ ] " checklists, "# " headings, "---" dividers and
+/// tables. `folds`: one taller than 15 lines shows its first 10, fading
+/// out, with Show more under them (as the Mac's chat.rs FOLD_AT, FOLD_TO).
 struct ChatText: View {
     let text: String
     var edited = false
+    var folds = false
+    @State private var open = false
+    @State private var fullHeight: CGFloat = 0
+    /// a line of body text, as tall as the reader's text size makes it
+    @ScaledMetric(relativeTo: .body) private var line: CGFloat = 22
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// One line's marks, italics leaning in Korean too.
@@ -1431,6 +1439,35 @@ struct ChatText: View {
     }
 
     var body: some View {
+        if folds {
+            let tall = fullHeight > line * 15
+            let shut = tall && !open
+            VStack(alignment: .leading, spacing: 6) {
+                content
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    .frame(maxHeight: shut ? line * 10 : nil, alignment: .top)
+                    .clipped()
+                    // the last lines shown fade out
+                    .mask {
+                        LinearGradient(stops: [.init(color: .black, location: shut ? 0.7 : 1), .init(color: shut ? .clear : .black, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+                if tall {
+                    Button { open.toggle() } label: {
+                        open ? Text("Show less") : Text("Show more")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("showMore")
+                }
+            }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         let blocks = ChatFormat.blocks(text)
         let tail = edited ? Text(text.isEmpty ? "(edited)" : " (edited)").font(.caption).foregroundColor(.secondary) : Text("")
         if blocks.count <= 1, case .text(let t)? = blocks.first ?? .text("") {
@@ -1438,30 +1475,110 @@ struct ChatText: View {
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { i, b in
-                    let last = i == blocks.count - 1
+                    let end = i == blocks.count - 1 ? tail : Text("")
                     switch b {
                     case .text(let t):
-                        inline(t) + (last ? tail : Text(""))
+                        inline(t) + end
                     case .code(let c):
-                        (Text(c).font(.system(.callout, design: .monospaced)) + (last ? tail : Text("")))
+                        (Text(c).font(.system(.callout, design: .monospaced)) + end)
                             .padding(.horizontal, 8).padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 6).fill(Color(.secondarySystemFill)))
                     case .quote(let q):
                         HStack(alignment: .top, spacing: 8) {
                             RoundedRectangle(cornerRadius: 1.5).fill(Color(.separator)).frame(width: 3)
-                            inline(q).foregroundStyle(.secondary) + (last ? tail : Text(""))
+                            inline(q).foregroundStyle(.secondary) + end
                         }
                         .fixedSize(horizontal: false, vertical: true)
-                    case .bullet(let t):
+                    case .bullet(let t, let depth):
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("\u{2022}")
-                            inline(t) + (last ? tail : Text(""))
+                            Text(depth > 0 ? "\u{25E6}" : "\u{2022}")
+                            inline(t) + end
                         }
+                        .padding(.leading, CGFloat(depth) * 16)
+                    case .heading(let level, let t):
+                        (inline(t) + end)
+                            .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
+                            .padding(.top, 2)
+                    case .check(let t, let done, let depth):
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: done ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(done ? Color.accentColor : Color.secondary)
+                                .accessibilityLabel(done ? Text("Done") : Text("Not done"))
+                            inline(t) + end
+                        }
+                        .padding(.leading, CGFloat(depth) * 16)
+                    case .table(let rows):
+                        ChatTable(rows: rows, inline: inline)
+                            .padding(.vertical, 2)
+                    case .rule:
+                        Divider().padding(.vertical, 4)
                     }
                 }
             }
         }
+    }
+}
+
+/// A table in a message: each column as wide as its widest cell, the widest
+/// giving way when the screen is too narrow (their text wraps), the header
+/// row bold and shaded (as the Mac's table_piece).
+struct ChatTable: View {
+    let rows: [[String]]
+    let inline: (String) -> Text
+
+    var body: some View {
+        let cols = max(rows.map(\.count).max() ?? 0, 1)
+        TableLayout(columns: cols) {
+            ForEach(0..<(rows.count * cols), id: \.self) { k in
+                let (r, c) = (k / cols, k % cols)
+                let s = c < rows[r].count ? rows[r][c] : ""
+                (r == 0 ? inline(s).bold() : inline(s))
+                    .font(.subheadline)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(r == 0 ? Color(.secondarySystemFill) : Color.clear)
+                    .overlay(Rectangle().strokeBorder(Color(.separator), lineWidth: 0.5))
+            }
+        }
+    }
+}
+
+/// Lays out a table's cells (row by row, `columns` to a row): columns as
+/// wide as `ChatFormat.fitColumns` gives them, each row as tall as its
+/// tallest cell.
+struct TableLayout: Layout {
+    let columns: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (widths, heights) = measure(proposal.width, subviews)
+        return CGSize(width: widths.reduce(0, +), height: heights.reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (widths, heights) = measure(bounds.width, subviews)
+        var y = bounds.minY
+        for (r, h) in heights.enumerated() {
+            var x = bounds.minX
+            for (c, w) in widths.enumerated() {
+                subviews[r * columns + c].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: w, height: h))
+                x += w
+            }
+            y += h
+        }
+    }
+
+    private func measure(_ width: CGFloat?, _ subviews: Subviews) -> ([CGFloat], [CGFloat]) {
+        let rows = subviews.count / columns
+        let natural = (0..<columns).map { c in
+            (0..<rows).map { Double(subviews[$0 * columns + c].sizeThatFits(.unspecified).width) }.max() ?? 0
+        }
+        let avail = Double(width ?? .infinity)
+        let widths = ChatFormat.fitColumns(natural, avail, least: min(72, avail / Double(columns))).map { CGFloat($0) }
+        let heights = (0..<rows).map { r in
+            (0..<columns).map { subviews[r * columns + $0].sizeThatFits(ProposedViewSize(width: widths[$0], height: nil)).height }.max() ?? 0
+        }
+        return (widths, heights)
     }
 }
 

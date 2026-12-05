@@ -89,6 +89,33 @@ final class ChatFormatUITests: WorkboardUITestCase {
         XCTAssertTrue(a.staticTexts[word].waitForExistence(timeout: 5), "shown without the marks")
         XCTAssertFalse(a.staticTexts["**\(word)**"].exists)
     }
+
+    /// A post in Markdown shows its heading, table and checklist without
+    /// the # and | marks; a long message folds under Show more.
+    func testMarkdownPostShowsAndALongMessageFolds() {
+        let a = launchFresh(["-wbOpen", "channel:301"], server: adminServer)
+        waitEnabled(a.textFields["composer"])
+        let tag = Int.random(in: 1000...9999)
+        say("# Plan \(tag)\n\n| Step \(tag) | Owner |\n|---|---|\n| Ship | Sam |\n\n- [x] Done \(tag)", channel: 301)
+        XCTAssertTrue(a.staticTexts["Plan \(tag)"].waitForExistence(timeout: 5), "the heading without its #")
+        XCTAssertTrue(a.staticTexts["Step \(tag)"].exists, "a table cell")
+        XCTAssertTrue(a.staticTexts["Ship"].exists)
+        XCTAssertTrue(a.staticTexts["Done \(tag)"].exists, "a checklist item")
+        let marks = NSPredicate(format: "label CONTAINS %@ AND (label CONTAINS '|' OR label CONTAINS '#' OR label CONTAINS '[x]')", "\(tag)")
+        XCTAssertFalse(a.staticTexts.matching(marks).firstMatch.exists, "no marks left")
+
+        say((1...30).map { "Line \($0) of \(tag)" }.joined(separator: "\n"), channel: 301)
+        XCTAssertTrue(a.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Line 1 of \(tag)")).firstMatch.waitForExistence(timeout: 5))
+        // the newest message's button (an earlier run may have left long ones)
+        let folds = a.buttons.matching(identifier: "showMore")
+        XCTAssertGreaterThan(folds.count, 0, "a long message folds")
+        let more = folds.element(boundBy: folds.count - 1)
+        XCTAssertEqual(more.label, "Show more")
+        more.tap()
+        waitLabel(more, contains: "Show less")
+        more.tap()
+        waitLabel(more, contains: "Show more")
+    }
 }
 
 final class ChatSendingUITests: WorkboardUITestCase {

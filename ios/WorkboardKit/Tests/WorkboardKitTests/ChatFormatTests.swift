@@ -10,6 +10,32 @@ final class ChatFormatTests: XCTestCase {
         XCTAssertEqual(b, [.text("look:\nsecond"), .code("fn main() {}\n  x"), .quote("quoted *bit*"), .bullet("one"), .bullet("two"), .code("let y = 1")])
     }
 
+    /// Headings, tables, dividers, checklists and indented lists, as the Mac
+    /// reads them (chatfmt.rs a_message_is_cut_into_its_parts).
+    func testHeadingsTablesDividersAndChecklists() {
+        let src = "# Plan\n#### Small\n#hashtag\n| Problem | **Why** |\n|---|:---:|\n| Slow | Excel |\n| Odd | x\n---\n- [ ] todo\n  - [x] done\n- top\n  - inner\n\t- tabbed"
+        XCTAssertEqual(ChatFormat.blocks(src), [
+            .heading(1, "Plan"), .heading(3, "Small"), .text("#hashtag"),
+            .table([["Problem", "**Why**"], ["Slow", "Excel"], ["Odd", "x"]]),
+            .rule,
+            .check("todo", done: false), .check("done", done: true, depth: 1),
+            .bullet("top"), .bullet("inner", depth: 1), .bullet("tabbed", depth: 1),
+        ])
+        // without the "| --- |" row it is text as typed; in a ``` block nothing counts
+        XCTAssertEqual(ChatFormat.blocks("| a | b |\n| c | d |"), [.text("| a | b |\n| c | d |")])
+        XCTAssertEqual(ChatFormat.blocks("```\n# no\n| A |\n| - |\n---\n```"), [.code("# no\n| A |\n| - |\n---")])
+        XCTAssertEqual(ChatFormat.plain("# Plan\n| A | B |\n| - | - |\n| 1 | **2** |\n---\n- [ ] c\n- [x] d"),
+                       "Plan\nA \u{00B7} B\n1 \u{00B7} 2\n\n\u{2610} c\n\u{2611} d")
+        XCTAssertEqual(ChatFormat.firstURL("| A |\n| - |\n| see https://t.example/x |"), "https://t.example/x", "in a cell")
+    }
+
+    func testColumnsShareTheRoomLikeTheMac() {
+        XCTAssertEqual(ChatFormat.fitColumns([50, 80], 200, least: 40), [50, 80], "they fit")
+        // the narrow one keeps its width, the wide ones share the rest
+        XCTAssertEqual(ChatFormat.fitColumns([50, 300, 400], 350, least: 40), [50, 150, 150])
+        XCTAssertEqual(ChatFormat.fitColumns([300, 300], 60, least: 40), [40, 40], "never under the least")
+    }
+
     func testInlineMarksAndLinks() {
         let a = ChatFormat.inline("**Ship** it *now* ~~not~~ `cargo` https://example.com/x.")
         XCTAssertEqual(String(a.characters), "Ship it now not cargo https://example.com/x.")

@@ -621,60 +621,6 @@ fn github_events_go_only_to_the_workspaces_that_connected_them() {
     }
 }
 
-/// A Figma event is posted only in the workspace whose webhook it is, and
-/// only with that webhook's passcode.
-#[test]
-fn figma_events_go_only_to_the_workspace_with_that_webhook_and_passcode() {
-    let canon = json!({"workspace": "Team",
-        "members": [{"id": 1, "name": "Ann"}],
-        "channels": [{"id": 10, "name": "general", "kind": "Channel", "members": [], "messages": []}],
-        "extra": {"sync": {"stamps": {"1": 1, "10": 1}}}});
-    let homes: Vec<PathBuf> = ["a", "b"]
-        .iter()
-        .map(|t| std::env::temp_dir().join(format!("wb-fig-{}-{:x}", t, wb_sync::random_u64())))
-        .collect();
-    let hubs: Vec<Arc<Hub>> = homes
-        .iter()
-        .zip(["passcode-a", "passcode-b"])
-        .map(|(h, pass)| {
-            std::fs::create_dir_all(h).unwrap();
-            let hub = Arc::new(test_hub(h, Some(canon.clone()), Saved::default()));
-            hub.state().saved.figma.subs.push(figma::Sub {
-                channel: 10,
-                file_key: "HomeFile1234567890".into(),
-                file_name: "Home".into(),
-                webhook: "901".into(),
-                passcode: pass.into(),
-                owner: 1,
-                features: vec!["comments".into()],
-                creator: 1,
-                lang: String::new(),
-            });
-            hub
-        })
-        .collect();
-    let event = |pass: &str| {
-        json!({"event_type": "FILE_COMMENT", "webhook_id": 901, "passcode": pass,
-            "file_key": "HomeFile1234567890", "file_name": "Home",
-            "comment": [{"text": format!("from {}", pass)}], "mentions": [],
-            "triggered_by": {"id": "7", "handle": "ann"}})
-    };
-    assert_eq!(figma::take_event(&hubs, &event("passcode-a")), 200);
-    assert_eq!(figma::take_event(&hubs, &event("guess")), 400);
-    let said = |h: &Hub, text: &str| {
-        let g = h.state();
-        wb_sync::json::array_at(&g.canon.as_deref().unwrap()["channels"][0], "messages")
-            .iter()
-            .any(|m| m["bot"] == "Figma" && m["text"].as_str().unwrap_or("").contains(text))
-    };
-    assert!(said(&hubs[0], "from passcode-a"));
-    assert!(!said(&hubs[1], "from passcode-a"));
-    assert!(!said(&hubs[0], "from guess") && !said(&hubs[1], "from guess"));
-    for h in homes {
-        let _ = std::fs::remove_dir_all(h);
-    }
-}
-
 fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
     Hub {
         home: home.to_path_buf(),
@@ -709,8 +655,6 @@ fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         poster: Arc::new(hooks::Curl),
         github: None,
         github_states: Mutex::new(Default::default()),
-        figma: None,
-        figma_states: Mutex::new(Default::default()),
         ai: Mutex::new(None),
         ai_service: None,
         ai_on: watch::channel(None).0,

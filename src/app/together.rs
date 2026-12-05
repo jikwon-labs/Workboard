@@ -217,12 +217,6 @@ pub struct SyncRt {
     pub(super) github_asked: Option<std::time::Instant>,
     /// The GitHub sign-in page the server gave, for the window to open.
     pub(super) github_open: Option<String>,
-    /// Figma as the workspace has it, and Connect Figma's wait, as for
-    /// GitHub above (figma.rs).
-    pub(super) figma: Option<wb_net::FigmaInfo>,
-    pub(super) figma_wait: Option<std::time::Instant>,
-    pub(super) figma_asked: Option<std::time::Instant>,
-    pub(super) figma_open: Option<String>,
     /// My MCP keys (None until the server answered; older servers don't).
     pub(super) mcp_keys: Option<Vec<wb_net::McpKeyInfo>>,
     /// The secret of the key just made, shown until Done (mcp_keys.rs).

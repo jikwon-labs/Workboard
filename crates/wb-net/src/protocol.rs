@@ -359,39 +359,6 @@ pub struct GithubSub {
     pub features: Vec<String>,
 }
 
-/// Figma on a team server (server/src/figma.rs), as `Msg::Figma` tells it:
-/// whether the server has a Figma app set up, who connected their Figma
-/// account, and the channels' subscriptions to files' comments.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-pub struct FigmaInfo {
-    #[serde(default)]
-    pub ready: bool,
-    #[serde(default)]
-    pub accounts: Vec<FigmaAccount>,
-    /// Subscriptions of the channels the asker can see.
-    #[serde(default)]
-    pub subs: Vec<FigmaSub>,
-}
-
-/// A member's connected Figma account.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-pub struct FigmaAccount {
-    pub member: u64,
-    pub handle: String,
-}
-
-/// A channel's subscription to a Figma file's comments.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
-pub struct FigmaSub {
-    pub channel: u64,
-    pub file_key: String,
-    #[serde(default)]
-    pub file_name: String,
-    /// "comments" (every new one) or "mentions" (only those that mention someone)
-    #[serde(default)]
-    pub features: Vec<String>,
-}
-
 /// A chat message the server keeps until `at` (seconds) and then posts as
 /// its writer's ("Schedule message").
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -842,25 +809,6 @@ pub enum Msg {
     GithubDisconnect {
         id: u64,
     },
-    /// Figma as the workspace has it, please (answered with `figma`).
-    FigmaGet,
-    Figma {
-        info: FigmaInfo,
-    },
-    /// Owner or admin: connect my Figma account. Answered with
-    /// `figma_link`, the Figma page to sign in on in a browser.
-    FigmaConnect,
-    FigmaLink {
-        url: String,
-    },
-    /// Owner or admin: stop posting file `file_key`'s comments in `channel`
-    /// (answered with `figma`).
-    FigmaUnsubscribe {
-        channel: u64,
-        file_key: String,
-    },
-    /// Forget my Figma account (answered with `figma`).
-    FigmaDisconnect,
     /// The asker's MCP keys, newest first.
     McpKeyList {
         keys: Vec<McpKeyInfo>,

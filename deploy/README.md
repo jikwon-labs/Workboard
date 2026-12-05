@@ -129,16 +129,6 @@ folder, mode 600, and restart the server. The log says `GitHub on (app
 addresses turn everything down and nothing else changes. Registering the
 App and its URLs: `docs/github.md`.
 
-## Figma (file comments in channels)
-
-Channels subscribe to a Figma file's new comments with `/figma subscribe
-<file address>` once a private Figma OAuth app is connected: put a
-`figma.json` (`client_id`, `client_secret`, `server_url` =
-`https://wb.wlrnjs.xyz`) in the data folder, mode 600, and restart the
-server. The log says `Figma on (events at ...)` or `Figma off: <why>` once
-at start. Without the file the Figma addresses turn everything down.
-Making the app and what Figma's plans allow: `docs/figma.md`.
-
 ## AI (summaries, writing help, questions about the workspace)
 
 The apps' AI tools ask Anthropic's Claude through the server, so the API key

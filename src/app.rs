@@ -32,7 +32,6 @@ mod hubs;
 mod huddle;
 mod icons;
 use icons::Icon;
-mod figma;
 mod github;
 mod ime;
 mod integrations;

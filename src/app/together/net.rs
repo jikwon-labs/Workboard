@@ -340,7 +340,6 @@ impl App {
                         net.send(wb_net::Msg::Integrations);
                         net.send(wb_net::Msg::McpKeys);
                         net.send(wb_net::Msg::GithubGet);
-                        net.send(wb_net::Msg::FigmaGet);
                     }
                 }
                 NetEvent::Update { .. } => unreachable!("taken in above"),
@@ -419,8 +418,6 @@ impl App {
                 }
                 NetEvent::Github(info) => self.github_info_now(info),
                 NetEvent::GithubLink(url) => self.github_link_now(url),
-                NetEvent::Figma(info) => self.figma_info_now(info),
-                NetEvent::FigmaLink(url) => self.figma_link_now(url),
                 NetEvent::McpKeys { keys, token } => {
                     self.sync_rt.mcp_keys = Some(keys);
                     if token.is_some() {

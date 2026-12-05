@@ -240,6 +240,10 @@ public final class SyncClient {
     public internal(set) var mcpKeys: [McpKeyItem]?
     /// The secret of the MCP key just made, shown until dismissed.
     public var mcpSecret: String?
+    /// The workspace's AI: whether the server has one, requests and their
+    /// answers, questions of the AI page still coming, the owner's key
+    /// (see AI.swift).
+    public internal(set) var ai = AiRuntime()
     /// This phone's notification choices as the server wants them (Push.swift).
     @ObservationIgnored public internal(set) var pushPrefs: JSON?
     /// The server keeps my reading state for my other devices (it sent
@@ -554,6 +558,8 @@ public final class SyncClient {
             settings.role = nil
         }
         clearAdmin()
+        // another workspace never sees this one's AI conversation
+        aiForget()
         pendingSignIn = nil
         signInMessage = nil
         storage.save(settings)
@@ -600,6 +606,7 @@ public final class SyncClient {
         settings.accountEmail = nil
         settings.role = nil
         clearAdmin()
+        aiForget()
         storage.save(settings)
         flushSnapshot()
         // the next person to sign in here doesn't see what this one deleted
@@ -718,6 +725,7 @@ public final class SyncClient {
         socket = nil
         // answers to what was asked on that connection won't come
         asked = []
+        aiLost()
         // the next connection says again whether its server keeps my state
         mineOK = false
     }
@@ -800,6 +808,7 @@ public final class SyncClient {
     private func handle(_ m: ServerMessage, _ ws: URLSessionWebSocketTask) {
         switch m {
         case let .welcome(w):
+            aiWelcomed()
             attempt = 0
             lastError = nil
             needsSignIn = false
@@ -899,6 +908,8 @@ public final class SyncClient {
             takeMine(m)
         case let .minePart(m):
             takeMinePart(m)
+        case .aiReady, .aiOff, .aiKey, .aiText, .aiDone:
+            handleAI(m)
         case .ping:
             send(.pong, on: ws)
         case .pong:
@@ -1287,7 +1298,9 @@ public final class SyncClient {
         var meta = old
         for c in carried { Sync.carryMapEntry(&meta, c.path, c.key, c.value) }
         Sync.stamp(d, &meta, now: nowMs(), cache: prints)
-        for (id, t) in meta.stamps where old.stamps[id] != t { settings.waitingStamps[id] = t }
+        // items only I see never come back from the server: nothing to wait for
+        let personal = Sync.personalIds(d)
+        for (id, t) in meta.stamps where old.stamps[id] != t && !personal.contains(id) { settings.waitingStamps[id] = t }
         for (id, t) in meta.tombs where old.tombs[id] != t {
             settings.waitingTombs[id] = t
             settings.waitingStamps[id] = nil

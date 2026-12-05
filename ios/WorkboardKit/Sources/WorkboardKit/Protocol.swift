@@ -56,6 +56,15 @@
 //   server -> app  here         {member, page?, at?, say?}   (someone else there)
 //   both           ping / pong, every 30 seconds
 //   server -> app  error        {message, code?, channel?}   (channel: a call_join turned down)
+//   server -> app  ai_ready     {model}   (the workspace has an AI: after welcome, and to
+//                                everyone when its owner sets a key; AI.swift)
+//   server -> app  ai_off       (its owner removed the key: the AI tools go away)
+//   app -> server  ai_key_get / set_ai_key {key}   owner only ("" removes the key)
+//   server -> app  ai_key       {hint?}   ("sk-ant-…abcd"; none without a key)
+//   app -> server  ai           {id, ask: {kind, ...}, lang?}   (this app's number for it)
+//   app -> server  ai_stop      {id}      (the answer isn't wanted any more)
+//   server -> app  ai_text      {id, text}   (the next piece of the answer)
+//   server -> app  ai_done      {id, error?}
 //
 // Optional hello fields are left out when absent: the server treats a field
 // that is there as meant. It uses the first that applies: reset_code (with
@@ -169,6 +178,16 @@ public enum ClientMessage: Equatable, Sendable {
     case mcpKeys
     case mcpKeyAdd(name: String, write: Bool)
     case mcpKeyRemove(id: UInt64)
+    /// Ask the workspace's AI (AI.swift): `id` is this app's number for the
+    /// request, whose answer comes as ai_text pieces and one ai_done; `lang`
+    /// the language to answer in ("ko", "en").
+    case ai(id: UInt64, ask: AiAsk, lang: String = "")
+    /// The answer to request `id` isn't wanted any more.
+    case aiStop(id: UInt64)
+    /// Owner: the workspace's AI key as it may be seen again (answer: ai_key).
+    case aiKeyGet
+    /// Owner: use this Anthropic API key for the workspace's AI ("" removes it).
+    case setAiKey(key: String)
     case restore(name: String)
     case ping
     case pong
@@ -242,6 +261,13 @@ public enum ClientMessage: Equatable, Sendable {
         case let .mcpKeyAdd(name, write):
             return ["type": "mcp_key_add", "name": .string(name), "write": .bool(write)]
         case let .mcpKeyRemove(id): return ["type": "mcp_key_remove", "id": .id(id)]
+        case let .ai(id, ask, lang):
+            var o: [String: JSON] = ["type": "ai", "id": .id(id), "ask": ask.json]
+            if !lang.isEmpty { o["lang"] = .string(lang) }
+            return .object(o)
+        case let .aiStop(id): return ["type": "ai_stop", "id": .id(id)]
+        case .aiKeyGet: return ["type": "ai_key_get"]
+        case let .setAiKey(key): return ["type": "set_ai_key", "key": .string(key)]
         case let .restore(name):
             return ["type": "restore", "name": .string(name)]
         case .ping: return ["type": "ping"]
@@ -309,6 +335,12 @@ public enum ClientMessage: Equatable, Sendable {
         case "mcp_keys": self = .mcpKeys
         case "mcp_key_add": self = .mcpKeyAdd(name: j["name"]?.string ?? "", write: j["write"]?.bool ?? false)
         case "mcp_key_remove": self = .mcpKeyRemove(id: j["id"]?.uint ?? 0)
+        case "ai":
+            guard let id = j["id"]?.uint, let ask = j["ask"].flatMap(AiAsk.init(json:)) else { return nil }
+            self = .ai(id: id, ask: ask, lang: j["lang"]?.string ?? "")
+        case "ai_stop": self = .aiStop(id: j["id"]?.uint ?? 0)
+        case "ai_key_get": self = .aiKeyGet
+        case "set_ai_key": self = .setAiKey(key: j["key"]?.string ?? "")
         case "restore":
             guard let n = j["name"]?.string else { return nil }
             self = .restore(name: n)
@@ -402,6 +434,17 @@ public enum ServerMessage: Equatable, Sendable {
     /// My MCP keys, newest first, and the secret of one just made (the only
     /// time it is shown).
     case mcpKeyList(keys: [JSON], token: String?)
+    /// The workspace has an AI (its owner set a key), answering with `model`.
+    case aiReady(model: String)
+    /// The owner removed the workspace's AI key: no AI tools until ai_ready.
+    case aiOff
+    /// The workspace's AI key as the owner may see it again ("sk-ant-…abcd"),
+    /// nil when it has none.
+    case aiKey(hint: String?)
+    /// The next piece of the answer to AI request `id`.
+    case aiText(id: UInt64, text: String)
+    /// The answer to `id` is complete, or (`error`) it failed.
+    case aiDone(id: UInt64, error: String?)
     case ping
     case pong
     /// `channel` is set when a call_join for it was turned down; `putBack`
@@ -471,6 +514,17 @@ public enum ServerMessage: Equatable, Sendable {
         case let .mcpKeyList(keys, token):
             var o: [String: JSON] = ["type": "mcp_key_list", "keys": .array(keys)]
             if let token { o["token"] = .string(token) }
+            return .object(o)
+        case let .aiReady(model): return ["type": "ai_ready", "model": .string(model)]
+        case .aiOff: return ["type": "ai_off"]
+        case let .aiKey(hint):
+            var o: [String: JSON] = ["type": "ai_key"]
+            if let hint { o["hint"] = .string(hint) }
+            return .object(o)
+        case let .aiText(id, text): return ["type": "ai_text", "id": .id(id), "text": .string(text)]
+        case let .aiDone(id, error):
+            var o: [String: JSON] = ["type": "ai_done", "id": .id(id)]
+            if let error { o["error"] = .string(error) }
             return .object(o)
         case .ping: return ["type": "ping"]
         case .pong: return ["type": "pong"]
@@ -552,6 +606,11 @@ public enum ServerMessage: Equatable, Sendable {
             self = .integrationList(hooks: j["hooks"]?.array ?? [], commands: j["commands"]?.array ?? [])
         case "mcp_key_list":
             self = .mcpKeyList(keys: j["keys"]?.array ?? [], token: j["token"]?.string)
+        case "ai_ready": self = .aiReady(model: j["model"]?.string ?? "")
+        case "ai_off": self = .aiOff
+        case "ai_key": self = .aiKey(hint: j["hint"]?.string)
+        case "ai_text": self = .aiText(id: j["id"]?.uint ?? 0, text: j["text"]?.string ?? "")
+        case "ai_done": self = .aiDone(id: j["id"]?.uint ?? 0, error: j["error"]?.string)
         case "ping": self = .ping
         case "pong": self = .pong
         case "error": self = .error(code: j["code"]?.string, message: j["message"]?.string ?? "", channel: j["channel"]?.uint, putBack: j["put_back"]?.bool ?? false,

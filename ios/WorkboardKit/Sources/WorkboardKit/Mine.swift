@@ -8,6 +8,11 @@
 //   inbox         {"<row key>": {tab, at}}             newest change per row
 //   replies_read  {"<row key>": {on, at}}              newest change per row
 //   set           {"notify" | "muted_until": {value, at}}   newest change
+//   ai_chats      {"<chat>": {chat, at} | {gone, at}}   my AI chats I haven't
+//                 shared, each whole: newest change per chat; a deleted (or
+//                 shared) one stays as gone, so a device that still has it
+//                 doesn't bring it back. The part is there only once either
+//                 side has any.
 //
 // `extra.mine_sync` (never shared) is what this iPhone and the server last
 // agreed on, so a change made here is told from one made elsewhere. Before
@@ -25,6 +30,10 @@ public struct MineView: Equatable, Sendable {
     /// "notify" (the Mac's NotifySettings shape) and "muted_until"; one
     /// this device doesn't have is left out.
     public var settings: [String: JSON] = [:]
+    /// Chat id -> my AI chat that only I can see (`extra.ai_chats` with
+    /// `personal`), as the workspace copy has it. Nil while this device
+    /// doesn't know who I am: then it neither sends nor takes any.
+    public var aiChats: [UInt64: JSON]? = [:]
 
     public init() {}
 }
@@ -36,9 +45,25 @@ public enum Mine {
     /// Fields of notify each device keeps for itself.
     public static let notifyLocal = ["fired"]
 
-    /// What a workspace copy has.
-    public static func view(of data: JSON) -> MineView {
+    /// Whether AI chat `c` is one of `me`'s that only they can see
+    /// (wb_sync::mine::is_my_own_chat).
+    public static func isMyOwnChat(_ c: JSON, me: UInt64?) -> Bool {
+        guard let me else { return false }
+        return c["personal"]?.bool == true && c["by"]?.uint == me
+    }
+
+    /// What a workspace copy has (`me`: who I am there, for my AI chats).
+    public static func view(of data: JSON, me: UInt64? = nil) -> MineView {
         var v = MineView()
+        if let me {
+            var chats: [UInt64: JSON] = [:]
+            for c in data.at("extra.ai_chats")?.array ?? [] where isMyOwnChat(c, me: me) {
+                if let id = c["id"]?.uint { chats[id] = c }
+            }
+            v.aiChats = chats
+        } else {
+            v.aiChats = nil
+        }
         for c in data["channels"]?.array ?? [] {
             if let id = c["id"]?.uint, let r = c["last_read"]?.int, r > 0 { v.read[id] = r }
         }
@@ -63,7 +88,10 @@ public enum Mine {
     static func at(_ e: JSON?) -> Int64 { e?["at"]?.int ?? 0 }
     static func ts(_ e: JSON?) -> Int64 { e?["ts"]?.int ?? 0 }
     /// The parts this version knows; others (from a newer app) pass along.
-    static let parts: Set<String> = ["read", "replies_seen", "inbox", "replies_read", "set"]
+    static let parts: Set<String> = ["read", "replies_seen", "inbox", "replies_read", "set", "ai_chats"]
+    /// The most one `mine` message should carry (bytes of JSON; MAX_SEND):
+    /// `split` cuts a bigger one, such as one with many long AI chats.
+    public static let maxSend = 1024 * 1024
 
     static func tab(_ v: MineView, _ key: String) -> String {
         v.inboxCleared.contains(key) ? "cleared" : v.inboxLater.contains(key) ? "later" : ""
@@ -91,13 +119,55 @@ public enum Mine {
         }
         var set = known["set"]?.object ?? [:]
         for (k, v) in view.settings where set[k]?["value"] != v { set[k] = ["value": v, "at": .int(now)] }
+        // AI chats: every chat either side knows; one this device no longer
+        // has as its own went (deleted or shared)
+        let knownAi = known["ai_chats"]?.object ?? [:]
+        var aiChats = knownAi
+        if let mine = view.aiChats {
+            let keys = Set(knownAi.keys.filter { UInt64($0) != nil }).union(mine.keys.map { String($0) })
+            for k in keys {
+                let here = UInt64(k).flatMap { mine[$0] }
+                let there = knownAi[k]?["chat"]
+                guard here != there else { continue }
+                aiChats[k] = here.map { ["chat": $0, "at": .int(now)] } ?? ["gone": true, "at": .int(now)]
+            }
+        }
         var out = known.object ?? [:]
         out["read"] = .object(read)
         out["replies_seen"] = .int(seen)
         out["inbox"] = .object(inbox)
         out["replies_read"] = .object(rr)
         out["set"] = .object(set)
+        // only once there are any (the shape stays as it was)
+        if !aiChats.isEmpty { out["ai_chats"] = .object(aiChats) }
         return .object(out)
+    }
+
+    /// `part` as messages of at most about `max` bytes each (wb_sync::mine::split):
+    /// everything but the AI chats in the first, then the AI chats a few at
+    /// a time. Merging them one after another is the same as merging `part`.
+    public static func split(_ part: JSON, max: Int = maxSend) -> [JSON] {
+        func size(_ v: JSON) -> Int { v.serialized().utf8.count }
+        guard let chats = part["ai_chats"]?.object, size(part) > max else { return [part] }
+        var rest = part.object ?? [:]
+        rest["ai_chats"] = nil
+        var out: [JSON] = []
+        if !rest.isEmpty { out.append(.object(rest)) }
+        var batch: [String: JSON] = [:]
+        var batchSize = 0
+        for k in chats.keys.sorted() {
+            let e = chats[k]!
+            let n = k.utf8.count + size(e) + 4
+            if !batch.isEmpty, batchSize + n > max {
+                out.append(["ai_chats": .object(batch)])
+                batch = [:]
+                batchSize = 0
+            }
+            batchSize += n
+            batch[k] = e
+        }
+        if !batch.isEmpty { out.append(["ai_chats": .object(batch)]) }
+        return out
     }
 
     /// Put `other` into `base`; on a tie `base` keeps its own. True when it changed.
@@ -112,7 +182,9 @@ public enum Mine {
         b["read"] = .object(read)
         for (k, v) in other.object ?? [:] where !parts.contains(k) && b[k] == nil { b[k] = v }
         b["replies_seen"] = .int(max(b["replies_seen"]?.int ?? 0, other["replies_seen"]?.int ?? 0))
-        for part in ["inbox", "replies_read", "set"] {
+        for part in ["inbox", "replies_read", "set", "ai_chats"] {
+            // no AI chats on either side: none in the shape either
+            if part == "ai_chats", b[part] == nil, (other[part]?.object ?? [:]).isEmpty { continue }
             var mine = b[part]?.object ?? [:]
             for (k, v) in other[part]?.object ?? [:] where v.object != nil {
                 if mine[k] == nil || at(v) > at(mine[k]) { mine[k] = v }
@@ -141,6 +213,11 @@ public enum Mine {
         for (k, e) in mine["set"]?.object ?? [:] {
             if let val = e["value"] { v.settings[k] = val }
         }
+        var chats: [UInt64: JSON] = [:]
+        for (k, e) in mine["ai_chats"]?.object ?? [:] {
+            if let id = UInt64(k), let c = e["chat"] { chats[id] = c }
+        }
+        v.aiChats = chats
         return v
     }
 
@@ -156,7 +233,7 @@ public enum Mine {
     /// Inbox rows, replies read and the settings (notify keeps this
     /// device's own fields). True when anything changed.
     @discardableResult
-    public static func apply(_ v: MineView, to data: inout JSON) -> Bool {
+    public static func apply(_ v: MineView, to data: inout JSON, me: UInt64? = nil) -> Bool {
         let before = data
         if case .array(var chans) = data["channels"] ?? .null {
             for i in chans.indices {
@@ -176,7 +253,30 @@ public enum Mine {
             if data.at("extra.notify") != .object(n) { data.set("extra.notify", .object(n)) }
         }
         if let m = v.settings["muted_until"], data.at("extra.muted_until") != m { data.set("extra.muted_until", m) }
+        if let me, let want = v.aiChats { applyAiChats(want, me: me, to: &data) }
         return data != before
+    }
+
+    /// My AI chats as my devices agreed on them (apply_my_ai_chats on the
+    /// Mac): the view has every one this device has, so one missing from it
+    /// was deleted or shared on another device since. A chat shared
+    /// meanwhile keeps the team's copy.
+    static func applyAiChats(_ want: [UInt64: JSON], me: UInt64, to data: inout JSON) {
+        let before = data.at("extra.ai_chats")?.array ?? []
+        var chats = before.filter { c in
+            !isMyOwnChat(c, me: me) || c["id"]?.uint.map { want[$0] != nil } == true
+        }
+        for id in want.keys.sorted() {
+            let c = want[id]!
+            guard isMyOwnChat(c, me: me), c["id"]?.uint == id else { continue }
+            if let i = chats.firstIndex(where: { $0["id"]?.uint == id }) {
+                guard chats[i]["personal"]?.bool == true else { continue }
+                if chats[i] != c { chats[i] = c }
+            } else {
+                chats.append(c)
+            }
+        }
+        if chats != before { data.set("extra.ai_chats", .array(chats)) }
     }
 }
 
@@ -227,14 +327,14 @@ extension SyncClient {
         // (said by the server on this connection; a quiet push isn't one)
         if onConnection { mineOK = true }
         guard var d = data else { return }
-        let ours = Mine.collect(Mine.view(of: d), known: d.at("extra.mine_sync") ?? [:], now: nowMs())
+        let ours = Mine.collect(Mine.view(of: d, me: me), known: d.at("extra.mine_sync") ?? [:], now: nowMs())
         var merged = theirs
         Mine.merge(&merged, ours)
-        Mine.apply(Mine.resolve(merged), to: &d)
+        Mine.apply(Mine.resolve(merged), to: &d, me: me)
         d.set("extra.mine_sync", merged)
         let changed = d != data
         if changed { data = d; refresh() }
-        if merged != theirs, let ws = socket { send(.mine(data: merged), on: ws) }
+        if merged != theirs, let ws = socket { for p in Mine.split(merged) { send(.mine(data: p), on: ws) } }
         // read or cleared elsewhere: the icon's number and the choices follow
         if changed { onUpdate() }
     }
@@ -269,9 +369,9 @@ extension SyncClient {
     func sendMineIfChanged() {
         guard mineOK, let ws = socket, state.isConnected, var d = data else { return }
         let known = d.at("extra.mine_sync") ?? [:]
-        let out = Mine.collect(Mine.view(of: d), known: known, now: nowMs())
+        let out = Mine.collect(Mine.view(of: d, me: me), known: known, now: nowMs())
         guard out != known else { return }
-        send(.mine(data: out), on: ws)
+        for p in Mine.split(out) { send(.mine(data: p), on: ws) }
         d.set("extra.mine_sync", out)
         data = d
     }

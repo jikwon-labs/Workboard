@@ -236,6 +236,13 @@ extension FakeServer {
                 revokeOnQueue(member)
                 log("admin: revoked member \(member)")
                 respond(p, 200, ["ok": true])
+            case "/admin/ai":
+                // the workspace's AI key (none: off), as if its owner set it;
+                // gap=SECS between the pieces of an answer
+                let q = comps?.queryItems ?? []
+                if let g = q.first(where: { $0.name == "gap" })?.value.flatMap(Double.init) { aiFake.gap = g }
+                if let key = q.first(where: { $0.name == "key" })?.value { putAiKey(key.isEmpty ? nil : key) }
+                respond(p, 200, ["ok": true, "on": .bool(aiFake.key != nil)])
             default:
                 respond(p, 404, ["error": "not_found"])
             }

@@ -544,6 +544,20 @@ extension Sync {
         "slack_under_me", "slack_not_under_me", "slack_carried", "mine_sync",
     ]
 
+    /// The ids of items marked personal and everything inside them (my AI
+    /// chats I haven't shared and their turns): `outgoing` leaves them out,
+    /// so the server's copy never brings their stamps back and a change to
+    /// them isn't waiting for it (they go to my devices through `mine`).
+    public static func personalIds(_ data: JSON) -> Set<UInt64> {
+        var inner: [UInt64: UInt64] = [:]
+        for path in shared {
+            guard let a = data.at(path)?.array else { continue }
+            let mine = a.filter { $0["personal"]?.bool == true }
+            if !mine.isEmpty { walk(.array(mine), parent: nil, placed: false, &inner) }
+        }
+        return Set(inner.keys)
+    }
+
     public static func outgoing(_ data: JSON) -> JSON {
         var v = data
         // items marked personal stay on this device (wb_sync::shareable)

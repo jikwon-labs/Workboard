@@ -40,6 +40,9 @@
 // setRole(member:role:) says otherwise. Backups are added with
 // addBackup(name:snapshot:); a restore puts that snapshot back as is.
 //
+// The AI (FakeServer+AI.swift): setAiKey(_:) turns it on with made-up
+// answers, and the owner's set_ai_key does too.
+//
 // Listens on 127.0.0.1 only unless told otherwise.
 
 import CryptoKit
@@ -89,6 +92,8 @@ public final class FakeServer: @unchecked Sendable {
     /// Each member's MCP keys (server/src/mcp.rs; nothing answers at /mcp here).
     public var mcpKeys: [UInt64: [McpKeyItem]] = [:]
     var nextMcpKey: UInt64 = 1
+    /// The workspace's AI (FakeServer+AI.swift).
+    var aiFake = FakeAI()
     /// member -> account
     var accounts: [UInt64: Account] = [:]
     /// normalized reset code -> (email, made at)
@@ -176,7 +181,8 @@ public final class FakeServer: @unchecked Sendable {
     /// /admin/offline?secs=N, /admin/online, /admin/workspaces?list=ID:NAME,...,
     /// /admin/find?text=T,
     /// /admin/late-answer?secs=N, /admin/typing?channel=C&member=M,
-    /// /admin/here?member=M&kind=K&id=ID&x=X&y=Y&say=S, /admin/here-seen), so UI
+    /// /admin/here?member=M&kind=K&id=ID&x=X&y=Y&say=S, /admin/here-seen,
+    /// /admin/ai?key=K[&gap=SECS]), so UI
     /// tests in the simulator can drive sign-in, incoming messages and the
     /// server going away.
     public var adminHTTP = false
@@ -473,6 +479,8 @@ public final class FakeServer: @unchecked Sendable {
             send(.integrationList(hooks: [], commands: []), to: p)
         case .mcpKeys, .mcpKeyAdd, .mcpKeyRemove:
             mcpKey(m, from: p)
+        case .ai, .aiStop, .aiKeyGet, .setAiKey:
+            aiMessage(m, from: p)
         case .createInvite, .setRole, .revoke, .accessList, .backupList, .restore:
             request(m, from: p)
         case let .callJoin(ch):
@@ -589,6 +597,7 @@ public final class FakeServer: @unchecked Sendable {
         }
         send(.welcome(w), to: p)
         send(.mine(mines[p.member ?? 0] ?? [:]), to: p)
+        aiWelcome(p)
     }
 
     /// Hub::request: access and backup requests with the real server's rules.

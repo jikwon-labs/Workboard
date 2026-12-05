@@ -38,8 +38,10 @@ public enum PendingAsk: Equatable, Sendable {
     case revoke(member: UInt64)
     case backups
     case restore(name: String)
+    /// The owner asked for (or set) the workspace's AI key (AI.swift).
+    case aiKey
 
-    public var isAdmin: Bool { self != .password }
+    public var isAdmin: Bool { self != .password && self != .aiKey }
 
     /// Asks the server answers with an access list (Hub::request answers
     /// set_role and revoke with access_for).
@@ -69,6 +71,7 @@ public enum PendingAsk: Equatable, Sendable {
         case (.accessList, .access), (.setRole, .access), (.revoke, .access): return true
         case (.backups, .backups): return true
         case let (.restore(name), .restored(n)): return name == n
+        case (.aiKey, .aiKey): return true
         default: return false
         }
     }
@@ -76,7 +79,7 @@ public enum PendingAsk: Equatable, Sendable {
     /// Answers the server only ever sends to the one who asked.
     static func onlyAnswers(_ m: ServerMessage) -> Bool {
         switch m {
-        case .account, .invite, .backups, .restored: return true
+        case .account, .invite, .backups, .restored, .aiKey: return true
         default: return false
         }
     }
@@ -214,6 +217,7 @@ extension SyncClient {
         if late.contains(where: { $0.ask == .password }), accountRequest == .sending {
             accountRequest = .failed(Self.passwordUnconfirmed)
         }
+        if late.contains(where: { $0.ask == .aiKey }) { aiKeyUnanswered() }
         if late.contains(where: \.ask.isAdmin) { adminUnconfirmed = Self.unconfirmedNote }
     }
 
@@ -268,6 +272,8 @@ extension SyncClient {
             }
         } else if first.ask == .password {
             accountRequest = .failed(m)
+        } else if first.ask == .aiKey {
+            aiKeyRefused(m)
         } else {
             adminError = m
         }

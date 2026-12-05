@@ -24,6 +24,9 @@ struct DocEditor: UIViewRepresentable {
     var onTable: ((DocTable.Block) -> Void)?
     /// "/" Sub page: a page added under this one.
     var onSubPage: (() -> Void)?
+    /// The bar's Link task: asked for a task, then given what puts its
+    /// "[task:ID]" mark where the cursor was (nil: no button).
+    var onLinkTask: ((@escaping (UInt64) -> Void) -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -45,6 +48,7 @@ struct DocEditor: UIViewRepresentable {
     func updateUIView(_ tv: UITextView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.aiButton?.isHidden = onAI == nil
+        context.coordinator.taskButton?.isHidden = onLinkTask == nil
         if tv.text != text && tv.markedTextRange == nil {
             tv.text = text
             context.coordinator.restyle(tv)
@@ -63,6 +67,7 @@ struct DocEditor: UIViewRepresentable {
         var parent: DocEditor
         weak var textView: UITextView?
         weak var aiButton: UIButton?
+        weak var taskButton: UIButton?
         /// a bar action is replacing the text: not a typed Return
         var applying = false
         /// the text changed while Korean was being composed and isn't restyled yet
@@ -136,6 +141,17 @@ struct DocEditor: UIViewRepresentable {
             tb.accessibilityIdentifier = "fmt-table"
             tb.widthAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
             stack.addArrangedSubview(tb)
+            // Link task: a task's mark at the cursor, as the Mac's bar has it
+            var kcfg = UIButton.Configuration.plain()
+            kcfg.image = UIImage(systemName: "checkmark.square")
+            kcfg.baseForegroundColor = .label
+            let kb = UIButton(configuration: kcfg, primaryAction: UIAction { [weak self] _ in self?.linkTask() })
+            kb.accessibilityLabel = String(localized: "Link task")
+            kb.accessibilityIdentifier = "fmt-linkTask"
+            kb.widthAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
+            kb.isHidden = parent.onLinkTask == nil
+            stack.addArrangedSubview(kb)
+            taskButton = kb
             scroll.addSubview(stack)
             bar.addSubview(scroll)
             var done = UIButton.Configuration.plain()
@@ -265,6 +281,18 @@ struct DocEditor: UIViewRepresentable {
             let (new, lines) = DocTable.inserting(in: text, atUTF16: tv.selectedRange.location)
             replaceAll(tv, with: new, selection: NSRange(location: tv.selectedRange.location, length: 0))
             if let b = DocTable.blocks(in: new).first(where: { $0.lines == lines }) { parent.onTable?(b) }
+        }
+
+        /// Link task: asks for a task; its mark goes where the cursor is now.
+        func linkTask() {
+            guard let tv = textView, let ask = parent.onLinkTask else { return }
+            if tv.markedTextRange != nil { tv.unmarkText() }
+            let at = tv.selectedRange.location
+            ask { [weak self, weak tv] task in
+                guard let self, let tv else { return }
+                let (new, cursor) = DocFormat.insertTaskMark(tv.text, at: at, task: task)
+                self.replaceAll(tv, with: new, selection: NSRange(location: cursor, length: 0))
+            }
         }
 
         /// A bar button: rewrites the text as Markdown and moves the cursor.

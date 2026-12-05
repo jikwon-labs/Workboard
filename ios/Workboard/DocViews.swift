@@ -27,6 +27,7 @@ struct DocsView: View {
                     CalmHeader("Recent")
                 }
             }
+            DocFiltersSection()
             DocFoldersSection(prompt: $folderPrompt, deleting: $deletingFolder)
             if !docs.isEmpty {
                 Section {
@@ -49,6 +50,7 @@ struct DocsView: View {
                     CalmHeader("By space")
                 }
             }
+            PopularWikisSection()
         }
         .calmList()
         .calmBar(String(localized: "Docs"))
@@ -165,6 +167,10 @@ struct DocDetailView: View {
     @State private var aiRequest: AIRequest?
     /// A table open to edit (DocTableViews.swift).
     @State private var tableEdit: TableEdit?
+    /// The editor's Link task, while its task list shows.
+    @State private var linkTask: LinkTaskRequest?
+    /// A heading picked in "On this page", to scroll to (its line).
+    @State private var jumpTo: Int?
 
     var body: some View {
         if let d = client.view.docs.first(where: { $0.id == docId }) {
@@ -179,6 +185,20 @@ struct DocDetailView: View {
                             .padding(.horizontal, 20)
                             .padding(.top, 12)
                             .accessibilityIdentifier("docTitleField")
+                        // the Mac's format bar counts the words being written
+                        Group {
+                            if let who = client.view.member(d.owner) {
+                                Text("\(who.name) · \(Edits.docWordCount(draft)) words")
+                            } else {
+                                Text("\(Edits.docWordCount(draft)) words")
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 2)
+                        .accessibilityIdentifier("docWords")
                         // formatting shows while typing; a bar above the keyboard adds it
                         DocEditor(text: $draft, focus: $bodyFocused, title: title, onAI: client.aiOffered && client.canEdit ? { how, range, was in
                             aiRequest = AIRequest(ask: .write(how: how, text: was, title: title), title: NSLocalizedString(AI.actionLabel(how), comment: ""),
@@ -189,16 +209,15 @@ struct DocDetailView: View {
                                 save(d)
                                 addPage(d)
                             }
-                        } : nil)
+                        } : nil, onLinkTask: can ? { put in linkTask = LinkTaskRequest(put: put) } : nil)
                     }
                 } else {
+                    ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(d.title.isEmpty ? String(localized: "Untitled") : d.title).font(.title2.bold())
-                            HStack(spacing: 8) {
-                                Text("Edited \(Fmt.relative(d.updated))").font(.caption).foregroundStyle(.secondary)
-                                LevelBadge(level: level)
-                            }
+                            DocMetaLine(doc: d, level: level)
+                            DocTagsRow(doc: d, can: can)
                             if d.body.isEmpty {
                                 Text("This doc is empty.").foregroundStyle(.secondary).accessibilityIdentifier("docBody")
                             } else {
@@ -214,7 +233,8 @@ struct DocDetailView: View {
                                     .accessibilityAddTraits(.isStaticText)
                                     .accessibilityIdentifier("docBody")
                             }
-                            let pages = client.view.visibleDocs(me: client.me ?? 0).filter { $0.parent == d.id }.sorted { $0.id < $1.id }
+                            // in the order the Mac keeps them (its Move up and Move down)
+                            let pages = client.view.docs.filter { $0.parent == d.id && (!$0.isPrivate || $0.owner == client.me) }
                             if !pages.isEmpty {
                                 Divider()
                                 Text("Pages").font(.headline)
@@ -223,6 +243,7 @@ struct DocDetailView: View {
                                         Label(p.title.isEmpty ? String(localized: "Untitled") : p.title, systemImage: "doc.text")
                                     }
                                     .accessibilityIdentifier("page-\(p.id)")
+                                    .contextMenu { if can { PageMoveItems(page: p) } }
                                 }
                             }
                         }
@@ -232,11 +253,20 @@ struct DocDetailView: View {
                     .hereSurface(.doc(d.id), lens: hereLens)
                     // links an AI chat saved here has open on top of it
                     .aiLinks(client, nav)
+                    .onChange(of: jumpTo) { _, line in
+                        guard let line else { return }
+                        withAnimation { proxy.scrollTo("docLine-\(line)", anchor: .top) }
+                        jumpTo = nil
+                    }
+                    }
                 }
             }
             // writing or reading, the others see I'm on the page
             .hereEnter(.doc(d.id))
             .onAppear {
+                // an open counts for Popular Wikis, as on the Mac (with
+                // Edit only: the server would put it back otherwise)
+                if can { client.edit { data, me in Edits.countDocView(&data, doc: d.id, me: me, now: nowTs(), newId: client.newId) } }
                 // a doc just made with the New button opens for writing
                 // and an empty page too, as on the Mac (one with pages of
                 // its own still reads, to list them)
@@ -301,6 +331,7 @@ struct DocDetailView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Section {
+                                DocContentsMenu(body_: d.body) { jumpTo = $0 }
                                 StarButton(key: Favorites.docKey(d.id))
                                 Button { copyLink(d) } label: { Label("Copy link", systemImage: "link") }
                                     .accessibilityIdentifier("copyDocLinkButton")
@@ -318,6 +349,9 @@ struct DocDetailView: View {
                                         .accessibilityIdentifier("duplicateDocButton")
                                     if d.parent == nil {
                                         MoveToFolderMenu(doc: d, prompt: $folderPrompt)
+                                        DocFilingItems(doc: d)
+                                    } else {
+                                        PageMoveItems(page: d)
                                     }
                                 }
                                 Button {
@@ -358,6 +392,7 @@ struct DocDetailView: View {
             }
             .docFolderPrompt($folderPrompt)
             .sheet(item: $aiRequest) { AIResultSheet(request: $0) }
+            .sheet(item: $linkTask) { LinkTaskSheet(request: $0) }
             .sheet(item: $tableEdit) { e in
                 DocTableEditor(table: e.block.table) { putTable(e, $0) } remove: { putTable(e, nil) }
             }
@@ -638,6 +673,7 @@ struct MarkdownBody: View {
                 case .heading(let n, let s):
                     inline(s, n == 1 ? .title2 : n == 2 ? .title3 : .headline, bold: n < 3)
                         .font(n == 1 ? .title2.bold() : n == 2 ? .title3.bold() : .headline).padding(.top, 4)
+                        .id("docLine-\(row.at)")
                 case .bullet(let s): HStack(alignment: .firstTextBaseline, spacing: 8) { Text("\u{2022}"); inline(s) }
                 case .number(let n, let s): HStack(alignment: .firstTextBaseline, spacing: 6) { Text("\(n).").monospacedDigit(); inline(s) }
                 case .check(let on, let s):

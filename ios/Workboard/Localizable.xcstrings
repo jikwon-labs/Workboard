@@ -300,6 +300,17 @@
         }
       }
     },
+    "%@ · %lld words": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ · %2$lld단어"
+          }
+        }
+      }
+    },
     "%@ · deleted %@": {
       "localizations": {
         "ko": {
@@ -639,6 +650,17 @@
         }
       }
     },
+    "%lld views in the last 30 days": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 30일 조회 %lld회"
+          }
+        }
+      }
+    },
     "%lld without dates": {
       "extractionState": "manual",
       "localizations": {
@@ -646,6 +668,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "날짜 없음 %lld"
+          }
+        }
+      }
+    },
+    "%lld words": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld단어"
           }
         }
       }
@@ -696,6 +729,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "+ 선택지 추가"
+          }
+        }
+      }
+    },
+    "+ Tag": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "+ 태그"
           }
         }
       }
@@ -1384,6 +1428,17 @@
         }
       }
     },
+    "All Docs": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 문서"
+          }
+        }
+      }
+    },
     "All tasks": {
       "extractionState": "manual",
       "localizations": {
@@ -1495,6 +1550,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Anthropic API 키"
+          }
+        }
+      }
+    },
+    "Any tag": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 태그"
           }
         }
       }
@@ -1959,6 +2025,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "스페이스 보관"
+          }
+        }
+      }
+    },
+    "Archived": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보관됨"
           }
         }
       }
@@ -6128,6 +6205,17 @@
         }
       }
     },
+    "Link task": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 연결"
+          }
+        }
+      }
+    },
     "Linked": {
       "extractionState": "manual",
       "localizations": {
@@ -6426,6 +6514,17 @@
         }
       }
     },
+    "Mark as Meeting Note": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "회의록으로 표시"
+          }
+        }
+      }
+    },
     "Mark as read": {
       "extractionState": "manual",
       "localizations": {
@@ -6433,6 +6532,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "읽음으로 표시"
+          }
+        }
+      }
+    },
+    "Mark as Wiki": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위키로 표시"
           }
         }
       }
@@ -6494,6 +6604,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "회의"
+          }
+        }
+      }
+    },
+    "Meeting Notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "회의록"
           }
         }
       }
@@ -6727,6 +6848,17 @@
         }
       }
     },
+    "Move to Space": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스페이스로 이동"
+          }
+        }
+      }
+    },
     "Move up": {
       "extractionState": "manual",
       "localizations": {
@@ -6734,6 +6866,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "위로 이동"
+          }
+        }
+      }
+    },
+    "Moved back to Docs": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "문서로 되돌렸습니다"
+          }
+        }
+      }
+    },
+    "My Docs": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 문서"
           }
         }
       }
@@ -6789,6 +6943,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "다음 결과"
+          }
+        }
+      }
+    },
+    "No Docs here yet": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 문서가 없습니다"
           }
         }
       }
@@ -6877,6 +7042,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "선택할 항목이 없습니다"
+          }
+        }
+      }
+    },
+    "On this page": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 페이지의 내용"
           }
         }
       }
@@ -7009,6 +7185,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "날짜 고르기..."
+          }
+        }
+      }
+    },
+    "Popular Wikis": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "인기 위키"
           }
         }
       }
@@ -7310,6 +7497,17 @@
         }
       }
     },
+    "Shared with me": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "나와 공유됨"
+          }
+        }
+      }
+    },
     "Show": {
       "extractionState": "manual",
       "localizations": {
@@ -7563,6 +7761,17 @@
         }
       }
     },
+    "Tag: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "태그: %@"
+          }
+        }
+      }
+    },
     "Task Name": {
       "extractionState": "manual",
       "localizations": {
@@ -7728,6 +7937,28 @@
         }
       }
     },
+    "Unmark as Meeting Note": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "회의록 표시 해제"
+          }
+        }
+      }
+    },
+    "Unmark as Wiki": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위키 표시 해제"
+          }
+        }
+      }
+    },
     "Values": {
       "extractionState": "manual",
       "localizations": {
@@ -7768,6 +7999,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "굵기"
+          }
+        }
+      }
+    },
+    "Wikis": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위키"
+          }
+        }
+      }
+    },
+    "Workspace (no Space)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스 (스페이스 없음)"
           }
         }
       }

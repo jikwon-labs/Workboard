@@ -181,6 +181,7 @@ struct RouteView: View {
         case .doc(let id): DocDetailView(docId: id)
         case .docsIn(let space): DocsInSpaceView(spaceId: space)
         case .docFolder(let id): DocsInFolderView(folderId: id)
+        case .docsFilter(let f): DocsFilterView(filter: DocFilter(rawValue: f) ?? .all)
         case .statuses(let id): StatusEditorView(spaceId: id)
         case .app(let name): AppPage(name: name)
         case .goal(let id): GoalDetailView(goalId: id)

@@ -10,7 +10,7 @@
 //                        tools, search), or task:ID, doc:ID,
 //                        thread:CHANNEL:MESSAGE, space:ID, list:SPACE:LIST, app:NAME,
 //                        goal:ID, meeting:ID, whiteboard:ID, docfolder:ID,
-//                        dashboard:ID, settings
+//                        dashboard:ID, docs:FILTER (mine, wikis, archived...), settings
 //   -wbOpenURL URL       open a link at launch, as if tapped (workboard://join?...,
 //                        workboard://whiteboard/ID, workboard://doc/ID)
 //   -wbNoPasswordAutoFill YES  no saved or strong passwords offered in the
@@ -180,6 +180,8 @@ final class Nav {
         case docsIn(space: UInt64?)
         /// a Docs folder's page
         case docFolder(UInt64)
+        /// a Docs filter's page (DocFilter's raw value)
+        case docsFilter(String)
         case statuses(UInt64)
         case app(String)
         case goal(UInt64)
@@ -200,7 +202,7 @@ final class Nav {
         /// (WideViews.swift). What opens from it goes to the right column.
         var isList: Bool {
             switch self {
-            case .place, .search, .space, .list, .docsIn, .docFolder, .app: return true
+            case .place, .search, .space, .list, .docsIn, .docFolder, .docsFilter, .app: return true
             default: return false
             }
         }
@@ -265,6 +267,7 @@ final class Nav {
         case ("list", 2): path = [.space(ids[0]), .list(ids[1])]
         case ("doc", 1): path = [.place(.docs), .doc(ids[0])]
         case ("docfolder", 1): path = [.place(.docs), .docFolder(ids[0])]
+        case ("docs", _) where parts.count == 2: path = [.place(.docs), .docsFilter(parts[1])]
         case ("settings", _): showSettings = true
         case ("app", _) where parts.count == 2: path = [.place(.tools), .app(parts[1])]
         case ("goal", 1): path = [.place(.tools), .app("goals"), .goal(ids[0])]

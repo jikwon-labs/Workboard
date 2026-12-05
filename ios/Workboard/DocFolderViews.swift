@@ -166,7 +166,7 @@ struct DocFolderMenuItems: View {
 @MainActor
 func newDoc(inFolder folder: UInt64, client: SyncClient, nav: Nav) {
     let id = client.newId()
-    let space = client.view.visibleSpaces(me: client.me ?? 0).first { $0.privateOwner == nil }?.id
+    let space = client.editableSpaces.first { $0.privateOwner == nil }?.id
     guard client.edit({ d, me in Edits.addDoc(&d, inFolder: folder, space: space, me: me, id: id, ts: nowTs()) }) else { return }
     nav.newDoc = id
     nav.path.append(.doc(id))

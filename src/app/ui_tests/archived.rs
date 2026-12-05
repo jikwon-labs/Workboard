@@ -23,6 +23,18 @@ fn archived_favorite_leaves_the_sidebar_and_its_page_says_archived() {
     assert!(h.has("Website Redesign"), "back in Favorites");
 }
 
+/// A favorite whose List isn't in this workspace (deleted, or starred on
+/// another device before it arrived) shows no empty row in Favorites.
+#[test]
+fn a_favorite_that_is_not_here_shows_no_row() {
+    let mut h = Ui1::new();
+    assert!(h.has("Favorites"));
+    h.app.data.extra.starred.clear();
+    h.app.data.favorites = vec![Location::List(999_999)];
+    h.settle();
+    assert!(!h.has("Favorites"), "nothing to show under it");
+}
+
 #[test]
 fn views_with_only_archived_tasks_say_so_and_show_the_way_back() {
     let mut h = archived_workspace();

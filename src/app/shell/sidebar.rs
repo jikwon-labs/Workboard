@@ -606,13 +606,14 @@ impl App {
         // (while searching, the heading only shows with a match under it)
         let fav_tasks: Vec<(u64, String)> = self.favorite_tasks();
         // an archived Space, Folder or List leaves Favorites
-        // until it is restored
+        // until it is restored; one that isn't here (deleted, or starred
+        // on another device before it arrived) doesn't show
         let favs: Vec<Location> = self
             .data
             .favorites
             .iter()
             .copied()
-            .filter(|f| !self.data.location_archived(*f))
+            .filter(|f| !self.data.location_archived(*f) && self.data.location_exists(*f))
             .collect();
         let fav_match = favs
             .iter()

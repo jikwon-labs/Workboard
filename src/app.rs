@@ -1261,6 +1261,12 @@ impl App {
             Some("bookmark") => Some(Modal::Bookmark {
                 title: String::new(),
                 url: String::new(),
+                channel: None,
+            }),
+            Some("channel-bookmarks") => Some(Modal::Bookmark {
+                title: String::new(),
+                url: String::new(),
+                channel: data.channels.first().map(|c| c.id),
             }),
             Some("status") => Some(Modal::SetStatus {
                 text: String::new(),

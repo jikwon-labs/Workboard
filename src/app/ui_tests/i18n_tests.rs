@@ -271,6 +271,7 @@ pub(super) fn screens(h: &Ui1) -> Vec<(String, Box<dyn Fn(&mut App)>)> {
             Box::new(move || Modal::Bookmark {
                 title: String::new(),
                 url: String::new(),
+                channel: None,
             }),
         ),
         ("switch user", Box::new(move || Modal::SwitchUser)),
@@ -338,6 +339,25 @@ pub(super) fn screens(h: &Ui1) -> Vec<(String, Box<dyn Fn(&mut App)>)> {
         v.push((
             "modal channel settings".into(),
             Box::new(move |a: &mut App| a.modal = Some(Modal::ChannelSettings(c))),
+        ));
+        // with a bookmark listed over the fields
+        v.push((
+            "modal channel bookmarks".into(),
+            Box::new(move |a: &mut App| {
+                let id = a.data.new_id();
+                a.data.extra.bookmarks.push(Bookmark {
+                    id,
+                    title: "Team wiki".into(),
+                    url: "https://wiki.example".into(),
+                    personal: false,
+                    channel: Some(c),
+                });
+                a.modal = Some(Modal::Bookmark {
+                    title: String::new(),
+                    url: String::new(),
+                    channel: Some(c),
+                })
+            }),
         ));
     }
     if let Some(t) = task {

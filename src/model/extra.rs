@@ -628,6 +628,11 @@ pub struct Bookmark {
     /// out). New ones are shared.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub personal: bool,
+    /// The conversation it was added in: it shows as a shortcut over that
+    /// conversation's messages (and goes only to the people who see it,
+    /// `wb_sync::hidden_from`). None: the workspace's, on the Overview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u64>,
 }
 
 /// A conversation on the AI page. It stays on this computer (`personal`,

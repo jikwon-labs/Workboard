@@ -4936,3 +4936,153 @@ fn two_brackets_in_a_reply_list_the_docs() {
     h.click_lowest("Project brief");
     assert_eq!(h.app.chat.thread.text, format!("workboard://doc/{} ", doc));
 }
+
+/// "Add bookmarks, notes, and more" over a channel's messages adds links to
+/// that channel: its dialog lists the ones it has over the fields and stays
+/// open for another, and each shows in the row as a chip that opens its
+/// link (right-click copies or removes it). Other channels don't show them.
+#[test]
+fn a_channels_bookmarks_are_listed_in_its_dialog_and_open_from_the_row() {
+    let mut h = Ui1::new();
+    // the pointer is on the window, as it is for a person
+    h.hover(pos2(700.0, 450.0));
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    assert!(!h.has("Add bookmark to this channel"));
+    h.click("Add bookmarks, notes, and more");
+    assert!(h.has("Channel bookmarks"), "the dialog is this channel's");
+    // nothing listed yet: the words saying what bookmarks are for
+    assert!(h.has("Bookmarks make it easy to save items or any URL from around the web."));
+
+    // a link typed without https://, with a name
+    h.type_text("example.com/wiki");
+    h.click("Bookmark name");
+    h.type_text("Team wiki");
+    h.key(egui::Key::Enter);
+    h.settle();
+    let mine = |h: &Ui1| -> Vec<(String, String)> {
+        h.app
+            .data
+            .extra
+            .bookmarks
+            .iter()
+            .filter(|b| b.channel == Some(cid))
+            .map(|b| (b.title.clone(), b.url.clone()))
+            .collect()
+    };
+    assert_eq!(
+        mine(&h),
+        vec![("Team wiki".into(), "https://example.com/wiki".into())]
+    );
+    assert!(h.app.modal.is_some(), "the dialog stays open for another");
+    assert!(h.has("Remove bookmark Team wiki"), "listed over the fields");
+    assert!(!h.has("Bookmarks make it easy to save items or any URL from around the web."));
+    let row = h.rect("Remove bookmark Team wiki");
+    let link = h.rect("Bookmark link");
+    assert!(row.bottom() < link.top(), "the list is over the fields");
+    // the fields are empty again with the cursor in Link: another one
+    h.type_text("https://board.example");
+    h.key(egui::Key::Enter);
+    h.settle();
+    assert_eq!(mine(&h).len(), 2);
+    assert_eq!(mine(&h)[1].0, "https://board.example", "named by its link");
+    // its x takes one off the list
+    h.click("Remove bookmark https://board.example");
+    assert_eq!(mine(&h).len(), 1);
+    assert!(!h.has("Remove bookmark https://board.example"));
+    h.click("Close");
+    assert!(h.app.modal.is_none());
+
+    // in the row: the bookmark, then a round + instead of the long button
+    assert!(h.has("Team wiki") && h.has("Add bookmark to this channel"));
+    assert!(!h.has("Add bookmarks, notes, and more"));
+    let chip = h.rect("Team wiki");
+    let plus = h.rect("Add bookmark to this channel");
+    assert!(
+        (chip.center().y - plus.center().y).abs() < 1.0
+            && (chip.height() - plus.height()).abs() < 0.5
+            && chip.right() < plus.left(),
+        "one row of even chips: {chip:?} {plus:?}"
+    );
+    h.opened = None;
+    h.click("Team wiki");
+    assert_eq!(h.opened.as_deref(), Some("https://example.com/wiki"));
+    assert!(h.app.modal.is_none(), "it goes to the link, not a dialog");
+    // the + opens the dialog with the bookmark listed
+    h.click("Add bookmark to this channel");
+    assert!(h.has("Remove bookmark Team wiki"));
+    h.click("Close");
+
+    // right-click: copy the link, or remove it
+    h.right_click("Team wiki", 0.0);
+    h.click("Copy link");
+    assert_eq!(h.copied.as_deref(), Some("https://example.com/wiki"));
+    h.right_click("Team wiki", 0.0);
+    h.click("Remove bookmark");
+    h.settle();
+    assert!(mine(&h).is_empty());
+    assert!(h.has("Add bookmarks, notes, and more") && !h.has("Team wiki"));
+
+    // another channel shows only its own
+    let id = h.app.data.new_id();
+    h.app.data.extra.bookmarks.push(Bookmark {
+        id,
+        title: "Roadmap".into(),
+        url: "https://roadmap.example".into(),
+        personal: false,
+        channel: Some(cid),
+    });
+    let mut other = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .clone();
+    other.id = h.app.data.new_id();
+    other.name = "design".into();
+    other.messages.clear();
+    let oid = other.id;
+    h.app.data.channels.push(other);
+    h.app.chat.open = Some(oid);
+    h.settle();
+    assert!(!h.has("Roadmap") && h.has("Add bookmarks, notes, and more"));
+    h.app.chat.open = Some(cid);
+    h.settle();
+    assert!(h.has("Roadmap"));
+}
+
+/// In the narrowest window long bookmark names are cut short and the chips
+/// wrap onto the next row instead of running past the edge.
+#[test]
+fn a_channels_bookmarks_fit_a_narrow_window() {
+    let mut h = Ui1::sized(360.0, 640.0);
+    let cid = h.channel_id("general");
+    for name in [
+        "Quarterly planning notes for the whole design and engineering team",
+        "Wiki",
+        "Release checklist",
+        "Customer feedback board",
+    ] {
+        let id = h.app.data.new_id();
+        h.app.data.extra.bookmarks.push(Bookmark {
+            id,
+            title: name.into(),
+            url: "https://example.com".into(),
+            personal: false,
+            channel: Some(cid),
+        });
+    }
+    h.app.section = Section::Chat;
+    h.app.chat.open = Some(cid);
+    h.settle();
+    let past = h.past_right_edge();
+    assert!(past.is_empty(), "past the right edge: {past:?}");
+    let plus = h.rect("Add bookmark to this channel");
+    assert!(plus.right() <= 360.0);
+    let wiki = h.rect("Wiki");
+    let long = h.rect("Quarterly planning notes for the whole design and engineering team");
+    assert!(long.width() < 260.0, "cut short: {long:?}");
+    assert!((long.height() - wiki.height()).abs() < 0.5);
+}

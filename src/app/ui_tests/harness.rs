@@ -31,6 +31,8 @@ pub(super) struct Ui1 {
     pub(super) commands: Vec<egui::ViewportCommand>,
     /// the text the app last put on the clipboard
     pub(super) copied: Option<String>,
+    /// the link the app last asked the browser to open
+    pub(super) opened: Option<String>,
     /// the window's close button is pressed in the next frame
     pub(super) close_next: bool,
     /// screen pixels per point, as the system reports it (2 on a Retina Mac)
@@ -91,6 +93,7 @@ impl Ui1 {
             focused: true,
             commands: vec![],
             copied: None,
+            opened: None,
             close_next: false,
             ppp: if real { 2.0 } else { 1.0 },
             textures: real.then(Default::default),
@@ -146,8 +149,10 @@ impl Ui1 {
         }
         self.cursor = out.platform_output.cursor_icon;
         for c in &out.platform_output.commands {
-            if let egui::OutputCommand::CopyText(text) = c {
-                self.copied = Some(text.clone());
+            match c {
+                egui::OutputCommand::CopyText(text) => self.copied = Some(text.clone()),
+                egui::OutputCommand::OpenUrl(o) => self.opened = Some(o.url.clone()),
+                _ => {}
             }
         }
         if let Some(v) = out.viewport_output.get(&egui::ViewportId::ROOT) {

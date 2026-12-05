@@ -848,6 +848,7 @@ fn small_dialogs_label_fields_and_put_cancel_and_the_button_at_the_right() {
     h.app.modal = Some(Modal::Bookmark {
         title: String::new(),
         url: String::new(),
+        channel: None,
     });
     h.settle();
     assert!(h.has("Link") && h.has("Name (optional)"));

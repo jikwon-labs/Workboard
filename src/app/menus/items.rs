@@ -436,32 +436,62 @@ impl App {
         false
     }
 
-    /// The Bookmark dialog. Returns true when it should close.
+    /// The Bookmark dialog. Returns true when it should close. For a
+    /// conversation (`channel`) the bookmarks it has are listed over the
+    /// fields (a click opens one, its x removes it) and the dialog stays open
+    /// after Add, its fields empty for the next link; the Overview's (None)
+    /// closes once it has added one.
     pub(super) fn bookmark_body(
         &mut self,
         ui: &mut Ui,
         t: &Theme,
         title: &mut String,
         url: &mut String,
+        channel: Option<u64>,
     ) -> bool {
         let mut close = false;
-        ui.label(
-            RichText::new(tr(
-                "Bookmarks make it easy to save items or any URL from around the web.",
-            ))
-            .color(t.text2),
-        );
+        let listed = channel
+            .map(|c| self.channel_bookmarks(c))
+            .unwrap_or_default();
+        if listed.is_empty() {
+            ui.label(
+                RichText::new(tr(
+                    "Bookmarks make it easy to save items or any URL from around the web.",
+                ))
+                .color(t.text2),
+            );
+        } else {
+            let (mut open, mut remove) = (None, None);
+            for (id, name, link) in &listed {
+                let (row, x) = bookmark_row(ui, t, name, link);
+                if x.clicked() {
+                    remove = Some(*id);
+                } else if row.clicked() {
+                    open = Some(link.clone());
+                }
+            }
+            if let Some(id) = remove {
+                self.data.extra.bookmarks.retain(|b| b.id != id);
+                self.dirty = true;
+            }
+            if let Some(link) = open {
+                // a link to a task or a doc goes there, out from under this
+                close |= self.open_bookmark(ui.ctx(), &link);
+            }
+            ui.add_space(6.0);
+            ui.separator();
+        }
         ui.add_space(10.0);
         // the link comes first: it's the one thing a bookmark needs
         field_label(ui, t, tr("Link"));
-        let r = ui.add(
+        let link_field = ui.add(
             field(url)
                 .hint_text(tr("https://..."))
                 .desired_width(f32::INFINITY),
         );
-        name_field(&r, "Bookmark link");
-        focus_once(ui, &r);
-        let mut enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        name_field(&link_field, "Bookmark link");
+        focus_once(ui, &link_field);
+        let mut enter = link_field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(8.0);
         field_label(ui, t, tr("Name (optional)"));
         let r = ui.add(
@@ -472,7 +502,24 @@ impl App {
         name_field(&r, "Bookmark name");
         enter |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ok = !url.trim().is_empty();
-        let (add, cancel) = dialog_footer(ui, t, tr("Add bookmark"), ok);
+        let (add, cancel) = if channel.is_some() {
+            // Close, not Cancel: what was added stays
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let add = ui.add_enabled(
+                        ok,
+                        Tint(primary_btn(t, tr("Add bookmark")).min_size(vec2(90.0, CONTROL_H))),
+                    );
+                    let close = secondary_button(ui, tr("Close"));
+                    (add.clicked(), close.clicked())
+                })
+                .inner
+            })
+            .inner
+        } else {
+            dialog_footer(ui, t, tr("Add bookmark"), ok)
+        };
         close |= cancel;
         if (add || enter) && ok {
             let id = self.data.new_id();
@@ -484,11 +531,19 @@ impl App {
             self.data.extra.bookmarks.push(Bookmark {
                 id,
                 title: ttl,
-                url: url.trim().to_string(),
+                url: web_address(url),
                 personal: false,
+                channel,
             });
             self.dirty = true;
-            close = true;
+            if channel.is_some() {
+                // listed above now; the cursor back in Link for another
+                url.clear();
+                title.clear();
+                link_field.request_focus();
+            } else {
+                close = true;
+            }
         }
         close
     }
@@ -596,4 +651,50 @@ fn link_rows(ui: &mut Ui, t: &Theme, rows: &[(&str, &str)]) -> Option<usize> {
         egui::StrokeKind::Inside,
     );
     clicked
+}
+
+/// A bookmark listed in the Channel bookmarks dialog: a link icon, its name
+/// and, when it was given one, the link in grey after it, opening the link
+/// when clicked; an x at its right removes it. Returns (row, x).
+fn bookmark_row(ui: &mut Ui, t: &Theme, name: &str, link: &str) -> (Response, Response) {
+    ui.horizontal(|ui| {
+        let w = ui.available_width() - CONTROL_H - ui.spacing().item_spacing.x;
+        let (r, row) = ui.allocate_exact_size(vec2(w, CONTROL_H), Sense::click());
+        name_it(&row, name);
+        let p = ui.painter();
+        if row.hovered() {
+            p.rect_filled(r, 6.0, crate::widgets::hover_fill(ui));
+        }
+        line_icon(p, Icon::Link, pos2(r.left() + 14.0, r.center().y), t.text2);
+        let left = r.left() + 14.0 + 8.0 + crate::app::icons::ICON_GAP;
+        let room = r.right() - 8.0 - left;
+        let font = FontId::proportional(14.0);
+        let g = p.layout_no_wrap(fit_text(p, name, &font, room), font, t.text);
+        let after = left + g.size().x + 10.0;
+        p.galley(pos2(left, r.center().y - g.size().y / 2.0), g, t.text);
+        // the link too when the name is not the link itself
+        if name != link && r.right() - 8.0 - after > 40.0 {
+            let small = FontId::proportional(12.5);
+            let g = p.layout_no_wrap(
+                fit_text(p, link, &small, r.right() - 8.0 - after),
+                small,
+                t.text3,
+            );
+            p.galley(pos2(after, r.center().y - g.size().y / 2.0), g, t.text3);
+        }
+        let row = row
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(link);
+        let x = icon_button(
+            ui,
+            t,
+            Icon::Close,
+            "",
+            &format!("Remove bookmark {name}"),
+            false,
+        )
+        .on_hover_text(tr("Remove bookmark"));
+        (row, x)
+    })
+    .inner
 }

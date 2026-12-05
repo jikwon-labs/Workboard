@@ -187,9 +187,29 @@ pub fn truncate(s: &str, n: usize) -> String {
     }
 }
 
+/// A link as typed (`example.com/page`) made one a browser opens: https://
+/// before it when it has no scheme of its own. Spaces around it go.
+pub fn web_address(s: &str) -> String {
+    let s = s.trim();
+    if s.contains("://") || s.starts_with("mailto:") || s.is_empty() {
+        s.to_string()
+    } else {
+        format!("https://{s}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_typed_without_its_scheme_opens_over_https() {
+        assert_eq!(web_address(" example.com/a "), "https://example.com/a");
+        assert_eq!(web_address("http://example.com"), "http://example.com");
+        assert_eq!(web_address("workboard://task/7"), "workboard://task/7");
+        assert_eq!(web_address("mailto:a@example.com"), "mailto:a@example.com");
+        assert_eq!(web_address(""), "");
+    }
 
     #[test]
     fn truncate_keeps_to_the_length_with_its_ellipsis() {

@@ -73,6 +73,8 @@ pub const T: &[(&str, &str)] = &[
     ("Import and export", "가져오기 및 내보내기"),
     ("Channel settings", "채널 설정"),
     ("Add bookmark", "북마크 추가"),
+    ("Channel bookmarks", "채널 북마크"),
+    ("Remove bookmark", "북마크 삭제"),
     ("Name (optional)", "이름 (선택)"),
     ("Shows the link when left empty", "비워 두면 링크가 그대로 보입니다"),
     ("When", "언제"),

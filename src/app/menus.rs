@@ -125,9 +125,13 @@ pub(super) enum Modal {
     },
     /// A Slack export read and waiting for Import (slack.rs).
     SlackImport(Box<super::slack::SlackPlan>),
+    /// Add a bookmark: to the conversation `channel` (its bookmarks listed
+    /// over the fields, the dialog staying open for another), or with None
+    /// to the workspace's on the Overview.
     Bookmark {
         title: String,
         url: String,
+        channel: Option<u64>,
     },
     /// "Share with the team?" for my AI chat `id`.
     ShareAiChat {
@@ -1586,6 +1590,9 @@ impl App {
             Modal::Unavailable { title, .. } => tr(title).to_string(),
             Modal::Update => tr("Check for updates").into(),
             Modal::SlackImport(_) => tr("Import from Slack").into(),
+            Modal::Bookmark {
+                channel: Some(_), ..
+            } => tr("Channel bookmarks").into(),
             Modal::Bookmark { .. } => tr("Add bookmark").into(),
             Modal::ShareAiChat { .. } => tr("Share with the team").into(),
             Modal::AiSkill(d) if d.id.is_some() => tr("Edit skill").into(),
@@ -1836,7 +1843,11 @@ impl App {
                 }
             }
             Modal::Update => close = crate::updater::status_ui(ui, t, true),
-            Modal::Bookmark { title, url } => close = self.bookmark_body(ui, t, title, url),
+            Modal::Bookmark {
+                title,
+                url,
+                channel,
+            } => close = self.bookmark_body(ui, t, title, url, *channel),
             Modal::Ai(d) => close = self.ai_dialog_body(ui, t, d),
             Modal::ShareAiChat { id } => close = self.share_ai_chat_body(ui, t, *id),
             Modal::AiSkill(d) => close = self.skill_body(ui, t, d),

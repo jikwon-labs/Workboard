@@ -454,6 +454,24 @@ fn renaming_a_list_you_never_saw_move_keeps_the_move() {
 }
 
 #[test]
+fn bookmarks_of_a_private_channel_go_only_to_its_members() {
+    let d = json!({"workspace": "W", "members": [], "me": 1, "next_id": 1, "favorites": [], "spaces": [], "tasks": [], "docs": [],
+    "channels": [
+        {"id": 10, "name": "general", "kind": "Channel", "members": [], "messages": []},
+        {"id": 30, "name": "plans", "kind": "Channel", "private": true, "members": [1, 3], "messages": []}
+    ],
+    "extra": {"sync": {}, "bookmarks": [
+        {"id": 91, "title": "Wiki", "url": "https://wiki.example"},
+        {"id": 92, "title": "Board", "url": "https://board.example", "channel": 10},
+        {"id": 93, "title": "Launch plan", "url": "https://plan.example", "channel": 30}
+    ]}});
+    let mut hidden = hidden_from(&d, 2, false);
+    hidden.sort();
+    assert_eq!(hidden, vec![30, 93], "the channel and its bookmark");
+    assert!(hidden_from(&d, 3, false).is_empty(), "a member gets both");
+}
+
+#[test]
 fn hidden_items_leave_a_copy_without_a_tombstone() {
     let mut m = SyncMeta::default();
     let chans = json!([

@@ -168,6 +168,59 @@ fn found_job(
     job
 }
 
+/// A rounded chip over a conversation's messages, as tall as the "Add
+/// bookmarks, notes, and more" button and drawn like it, `w` wide. The
+/// caller paints what is in it.
+fn round_chip(ui: &mut Ui, w: f32, name: &str) -> (Rect, egui::Response) {
+    // as egui sizes a button with 13.5 pt text
+    let text_h = ui.fonts(|f| f.row_height(&FontId::proportional(13.5)));
+    let h = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(text_h + 2.0 * ui.spacing().button_padding.y);
+    let (r, resp) = ui.allocate_exact_size(vec2(w.max(h), h), Sense::click());
+    name_it(&resp, name);
+    let v = ui.style().interact(&resp);
+    ui.painter().rect(
+        r.expand(v.expansion),
+        14.0,
+        v.weak_bg_fill,
+        v.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    (r, resp)
+}
+
+/// One of a conversation's bookmarks in the row over its messages: a link
+/// icon and its name, cut short past about 200 points. Clicking it opens
+/// the link (the caller).
+fn bookmark_chip(ui: &mut Ui, t: &Theme, name: &str) -> egui::Response {
+    let font = FontId::proportional(13.5);
+    let pad = ui.spacing().button_padding.x;
+    let extra = pad * 2.0 + 16.0 + 4.0;
+    let room = chip_room(ui, name, 13.5, extra).min(200.0);
+    let g = ui
+        .painter()
+        .layout_no_wrap(fit_text(ui.painter(), name, &font, room), font, t.text2);
+    let (r, resp) = round_chip(ui, extra + g.size().x, name);
+    let ic = pos2(r.left() + pad + 8.0, r.center().y);
+    line_icon(ui.painter(), Icon::Link, ic, t.text3);
+    ui.painter().galley(
+        pos2(ic.x + 8.0 + 4.0, r.center().y - g.size().y / 2.0),
+        g,
+        t.text2,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The round + after a conversation's bookmarks, which adds another.
+fn add_bookmark_chip(ui: &mut Ui, t: &Theme) -> egui::Response {
+    let (r, resp) = round_chip(ui, 0.0, "Add bookmark to this channel");
+    line_icon(ui.painter(), Icon::Plus, r.center(), t.text2);
+    resp
+}
+
 /// A conversation's find bar, at the right of the row it is in as in a web
 /// browser: the box, where it is among the matches ("3/10"), the arrows to
 /// the match above and the next one, and × to close it. Enter goes to the
@@ -1795,18 +1848,21 @@ impl App {
         }
     }
 
-    /// The row over a channel's messages: bookmarks, the kind of messages
+    /// The row over conversation `cid`'s messages: its bookmarks (each
+    /// opens its link) and the button that adds one, the kind of messages
     /// shown, and the find bar at its right. `count` is (the match the find
     /// box is at, how many it found) once something is typed in it. Gives
     /// back a step from that match: -1 to the one above, 1 to the next.
     fn channel_chips(
         &mut self,
         ui: &mut Ui,
+        cid: u64,
         find_id: egui::Id,
         count: Option<(Option<usize>, usize)>,
     ) -> Option<isize> {
         let t = self.t();
         let mut step = None;
+        let marks = self.channel_bookmarks(cid);
         // the chips start under the Channel tab and clear the line above,
         // level with the box on the right
         ui.add_space(10.0);
@@ -1819,8 +1875,33 @@ impl App {
         indent.show(ui, |ui| {
             let mut below = false;
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add(
+                let (mut open, mut remove) = (None, None);
+                for (id, name, link) in &marks {
+                    let chip = bookmark_chip(ui, &t, name).on_hover_text(link.as_str());
+                    if chip.clicked() {
+                        open = Some(link.clone());
+                    }
+                    chip.context_menu(|ui| {
+                        if menu_item(ui, &t, Icon::Copy, tr("Copy link")).clicked() {
+                            ui.ctx().copy_text(link.clone());
+                            ui.close_menu();
+                        }
+                        if menu_item_danger(ui, &t, Icon::Close, tr("Remove bookmark")).clicked() {
+                            remove = Some(*id);
+                            ui.close_menu();
+                        }
+                    });
+                }
+                if let Some(link) = open {
+                    self.open_bookmark(ui.ctx(), &link);
+                }
+                if let Some(id) = remove {
+                    self.data.extra.bookmarks.retain(|b| b.id != id);
+                    self.dirty = true;
+                }
+                // with bookmarks to show, a round + after them
+                let add = if marks.is_empty() {
+                    ui.add(
                         egui::Button::new(
                             RichText::new(tr("Add bookmarks, notes, and more"))
                                 .size(13.5)
@@ -1828,11 +1909,14 @@ impl App {
                         )
                         .corner_radius(14),
                     )
-                    .clicked()
-                {
+                } else {
+                    add_bookmark_chip(ui, &t).on_hover_text(tr("Add bookmark"))
+                };
+                if add.clicked() {
                     self.modal = Some(Modal::Bookmark {
                         title: String::new(),
                         url: String::new(),
+                        channel: Some(cid),
                     });
                 }
                 self.panel_chip(ui);
@@ -2003,6 +2087,28 @@ impl App {
         {
             self.channel_panel = ChannelPanel::All;
         }
+    }
+
+    /// The bookmarks added in conversation `cid`, in the order they were
+    /// added: (id, name, link).
+    pub(super) fn channel_bookmarks(&self, cid: u64) -> Vec<(u64, String, String)> {
+        self.data
+            .extra
+            .bookmarks
+            .iter()
+            .filter(|b| b.channel == Some(cid))
+            .map(|b| (b.id, b.title.clone(), b.url.clone()))
+            .collect()
+    }
+
+    /// Opens a bookmark's link: a workboard:// one in the app (true when it
+    /// went somewhere), any other in the browser.
+    pub(super) fn open_bookmark(&mut self, ctx: &egui::Context, link: &str) -> bool {
+        if link.starts_with("workboard://") {
+            return self.open_link(link);
+        }
+        ctx.open_url(egui::OpenUrl::new_tab(web_address(link)));
+        false
     }
 
     /// Chat with no conversation yet: what channels and direct messages
@@ -2734,7 +2840,7 @@ impl App {
             // browser starts from where the page is)
             let before = self.chat.find_at.as_ref().filter(|(c, _, _)| *c == cid).map(|(_, f, h)| (f.clone(), *h));
             let mut cur = before.as_ref().filter(|(f, _)| *f == find_text).and_then(|(_, h)| hits.iter().position(|x| x == h)).or(hits.len().checked_sub(1));
-            let step = self.channel_chips(ui, find_id, finding.then_some((cur, hits.len())));
+            let step = self.channel_chips(ui, cid, find_id, finding.then_some((cur, hits.len())));
             if panel == ChannelPanel::All {
                 self.announcement_banner(ui, cid);
             }

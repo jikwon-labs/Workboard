@@ -908,6 +908,7 @@ fn bookmarks_from_before_sharing_stay_personal_and_new_ones_are_shared() {
         title: "Team wiki".into(),
         url: "https://wiki.example".into(),
         personal: false,
+        channel: None,
     });
     let shared = crate::sync::shareable(&serde_json::to_value(&d).unwrap());
     let titles: Vec<&str> = shared["extra"]["bookmarks"]

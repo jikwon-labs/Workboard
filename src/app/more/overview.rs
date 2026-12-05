@@ -121,7 +121,7 @@ impl App {
                 // Bookmarks
                 if card_on(self, "Bookmarks") {
                 self.ov_card(ui, cw, "Bookmarks", |s, ui| {
-                    let bms = s.data.extra.bookmarks.clone();
+                    let bms: Vec<Bookmark> = s.data.extra.bookmarks.iter().filter(|b| b.channel.is_none()).cloned().collect();
                     if bms.is_empty() {
                         ui.label(RichText::new(tr("Bookmarks make it easy to save items or any URL from around the web.")).color(s.t().text2));
                     }
@@ -142,7 +142,7 @@ impl App {
                     }
                     ui.add_space(6.0);
                     if primary_button(ui, &s.t(), tr("Add bookmark")).clicked() {
-                        s.modal = Some(Modal::Bookmark { title: String::new(), url: String::new() });
+                        s.modal = Some(Modal::Bookmark { title: String::new(), url: String::new(), channel: None });
                     }
                 });
                 }

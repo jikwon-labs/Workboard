@@ -190,7 +190,8 @@ pub fn own_fields(item: &Value) -> Map<String, Value> {
 }
 
 /// The top-level items of a team's copy that `member` doesn't get (and
-/// can't change): DMs and private channels they aren't in, spaces closed to
+/// can't change): DMs and private channels they aren't in (and the
+/// bookmarks added in them), spaces closed to
 /// them (other people's Personal spaces, spaces shared with chosen people
 /// that leave them out; see `space_level`, `manages` for owners and admins)
 /// with the tasks, docs, dashboards and forms in them, and other people's
@@ -207,6 +208,18 @@ pub fn hidden_from(data: &Value, member: u64, manages: bool) -> Vec<u64> {
         .filter(|c| closed_to(c, member))
         .filter_map(id_of)
         .collect();
+    // the bookmarks added in those conversations
+    let closed = out.clone();
+    out.extend(
+        arr("extra.bookmarks")
+            .iter()
+            .filter(|b| {
+                b.get("channel")
+                    .and_then(|c| c.as_u64())
+                    .is_some_and(|c| closed.contains(&c))
+            })
+            .filter_map(id_of),
+    );
     let mut spaces = vec![];
     let mut lists = std::collections::HashSet::new();
     for s in arr("spaces") {

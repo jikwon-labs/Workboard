@@ -865,6 +865,7 @@ fn inviting_while_the_server_is_down_says_the_codes_wait_and_the_dialog_stays_na
     let bookmark = || Modal::Bookmark {
         title: String::new(),
         url: String::new(),
+        channel: None,
     };
     // a small dialog's width when nothing wide was open before
     let mut fresh = Ui1::new();

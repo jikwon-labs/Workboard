@@ -842,7 +842,10 @@ fn a_recorded_huddle_becomes_meeting_notes() {
         .find(|m| m["id"] == note["id"])
         .unwrap();
     assert!(
-        linked["text"].as_str().unwrap().starts_with("회의록: ["),
+        linked["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("[회의록: #general, "),
         "{}",
         linked
     );

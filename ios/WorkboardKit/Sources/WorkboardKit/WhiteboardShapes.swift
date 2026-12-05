@@ -28,8 +28,8 @@ public struct BoardShape: Identifiable, Hashable, Sendable {
 
     public let id: UInt64
     public let kind: Kind
-    public private(set) var pos: [Double]
-    public let size: [Double]
+    public internal(set) var pos: [Double]
+    public internal(set) var size: [Double]
     public let text: String
     public let color: [Int]
     public let filled: Bool
@@ -110,9 +110,15 @@ public struct TableColumn: Equatable, Sendable {
     public var name = ""
     /// Everything after the name but the key words.
     public var rest = ""
+    /// The SQL type: the rest up to a reference.
+    public var kind = ""
     public var pk = false
     public var fk = false
     public var unique = false
+    public var notNull = false
+    /// "teams" and "id" from "-> teams.id" (or "\u{2192} teams.id").
+    public var refersTable: String?
+    public var refersColumn: String?
 }
 
 public enum WhiteboardShapes {
@@ -162,17 +168,32 @@ public enum WhiteboardShapes {
         let words = line.replacingOccurrences(of: "->", with: " \u{2192} ").split(whereSeparator: \.isWhitespace).map(String.init)
         var c = TableColumn(name: words.first ?? "")
         var rest: [String] = []
+        var kind: [String] = []
+        var afterArrow = false
         for w in words.dropFirst() {
             let bare = w.trimmingCharacters(in: CharacterSet(charactersIn: "(),"))
             switch bare.uppercased() {
             case "PK": c.pk = true
             case "FK": c.fk = true
             case "UK", "UQ", "UNIQUE": c.unique = true
-            case "NN": break
-            default: rest.append(w)
+            case "NN": c.notNull = true
+            default:
+                rest.append(w)
+                if w == "\u{2192}" {
+                    afterArrow = true
+                } else if afterArrow {
+                    if c.refersTable == nil {
+                        let parts = bare.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                        c.refersTable = parts[0]
+                        c.refersColumn = parts.count > 1 ? parts[1] : "id"
+                    }
+                } else {
+                    kind.append(w)
+                }
             }
         }
         c.rest = rest.joined(separator: " ")
+        c.kind = kind.joined(separator: " ")
         return c
     }
 
@@ -323,22 +344,28 @@ extension Edits {
         }
     }
 
-    /// The Line tool's drag (wb_link_drag, styled_line): an arrow from the
-    /// shape it starts on (or `a`) to the shape it ends on (or `b`); between
-    /// two table rows, a "many to one" line with no arrow.
+    /// The Line tool's drag (wb_link_drag, styled_line): a line in `style`
+    /// from the shape it starts on (or `a`) to the shape it ends on (or
+    /// `b`); between two table rows, a "many to one" line with no arrow.
     @discardableResult
-    public static func addLine(_ data: inout JSON, board: UInt64, id: UInt64, from: (shape: UInt64, row: Int), to: (shape: UInt64, row: Int), a: [Double], b: [Double], color: [Int]) -> Bool {
+    public static func addLine(_ data: inout JSON, board: UInt64, id: UInt64, from: (shape: UInt64, row: Int), to: (shape: UInt64, row: Int), a: [Double], b: [Double], color: [Int], style: BoardLineStyle = BoardLineStyle()) -> Bool {
         var l: JSON = ["id": .id(id), "a": .array(a.map(JSON.double)), "b": .array(b.map(JSON.double)), "color": .array(color.map { .int(Int64($0)) })]
         if from.shape != 0 { l["from"] = .id(from.shape) }
         if to.shape != 0 { l["to"] = .id(to.shape) }
         if from.row > 0 { l["from_row"] = .int(Int64(from.row)) }
         if to.row > 0 { l["to_row"] = .int(Int64(to.row)) }
-        if from.row > 0, to.row > 0 {
+        // styled_line: from one table's column to another's with no ends
+        // picked yet says "many to one"
+        if from.row > 0, to.row > 0, style.start.isEmpty, style.end.isEmpty {
             l["start"] = "many"
             l["end"] = "one"
         } else {
-            l["arrow"] = .bool(true)
+            if style.arrow { l["arrow"] = .bool(true) }
+            if !style.start.isEmpty { l["start"] = .string(style.start) }
+            if !style.end.isEmpty { l["end"] = .string(style.end) }
         }
+        if style.elbow { l["elbow"] = .bool(true) }
+        if style.dashed { l["dashed"] = .bool(true) }
         return changeBoardItems(&data, board) { b in
             b.append(at: "lines", l)
             return true

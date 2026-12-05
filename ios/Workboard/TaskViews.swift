@@ -359,6 +359,10 @@ struct TaskDetailView: View {
                                 Label("Write with AI", systemImage: "sparkles")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(AIColors.violet)
+                                    // the whole row opens it: since iOS 27 a
+                                    // menu in a list row answers only on its label
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             .accessibilityHint("Improve, shorten, translate or continue the writing with AI")
                             .accessibilityIdentifier("descriptionAI")

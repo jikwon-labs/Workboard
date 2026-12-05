@@ -845,6 +845,9 @@ struct MessageRow: View {
             } else if !message.text.isEmpty || message.edited != nil {
                 ChatText(text: message.text, edited: message.edited != nil, folds: true)
                     .textSelection(.enabled)
+                    // a container, so Show more keeps its own name: iOS 27
+                    // otherwise gives every element inside this one
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("messageText-\(message.id)")
             }
             if let f = message.forwarded {

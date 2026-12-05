@@ -311,8 +311,13 @@ struct AIView: View {
                     if state == .going && text.isEmpty {
                         AIThinking()
                     } else if !text.isEmpty {
+                        // not selectable: on iOS 27 a tap on a cited doc,
+                        // task or message in selectable text here selects
+                        // instead of opening it. Copy (below) takes it all.
                         ChatText(text: client.aiShown(text))
-                            .textSelection(.enabled)
+                            // one element holding the answer's lines and
+                            // links: iOS 27 otherwise gives each line this name
+                            .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("aiAnswer-\(n)")
                     }
                     switch state {

@@ -59,17 +59,18 @@ struct MessageFilterMenu: View {
 
     var body: some View {
         Menu {
+            // a Divider, not a Section: iOS 27 drops the identifiers of the
+            // buttons in a menu's Section, and UI tests find them by those
+            if let find {
+                Button(action: find) { Label("Find in conversation", systemImage: "magnifyingglass") }
+                    .accessibilityIdentifier("findInConversationButton")
+            }
+            if let bookmark {
+                Button(action: bookmark) { Label("Add bookmark", systemImage: "bookmark") }
+                    .accessibilityIdentifier("addBookmarkButton")
+            }
             if find != nil || bookmark != nil {
-                Section {
-                    if let find {
-                        Button(action: find) { Label("Find in conversation", systemImage: "magnifyingglass") }
-                            .accessibilityIdentifier("findInConversationButton")
-                    }
-                    if let bookmark {
-                        Button(action: bookmark) { Label("Add bookmark", systemImage: "bookmark") }
-                            .accessibilityIdentifier("addBookmarkButton")
-                    }
-                }
+                Divider()
             }
             Picker("Filter messages", selection: $filter) {
                 ForEach(MessageFilter.allCases, id: \.self) { f in

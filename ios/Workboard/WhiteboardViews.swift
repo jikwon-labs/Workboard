@@ -600,27 +600,27 @@ struct WhiteboardCanvas: View {
     func boardMenu(_ board: WhiteboardView?) -> some View {
         let sql = board.map { WhiteboardShapes.boardSQL(shapes: $0.shapes, lines: $0.lines) } ?? ""
         return Menu {
-            Section {
-                Button { selectAll(board) } label: { Label("Select all", systemImage: "checkmark.circle") }
-                    .disabled(board.map { $0.shapes.isEmpty && $0.lines.isEmpty } ?? true)
-                Button { paste(board) } label: { Label("Paste", systemImage: "doc.on.clipboard") }
-                    .disabled(!client.canEdit || !UIPasteboard.general.hasStrings)
-                    .accessibilityIdentifier("boardPaste")
-                Button { showTemplates = true } label: { Label("Add a template", systemImage: "square.grid.2x2") }
-                    .disabled(!client.canEdit)
-                    .accessibilityIdentifier("boardTemplates")
-                if !sql.isEmpty {
-                    Button {
-                        UIPasteboard.general.string = sql
-                        say("Copied the tables as SQL")
-                    } label: { Label("Copy tables as SQL", systemImage: "tablecells") }
-                }
+            // Dividers, not Sections: iOS 27 drops the identifiers of the
+            // buttons in a menu's Section, and UI tests find them by those
+            Button { selectAll(board) } label: { Label("Select all", systemImage: "checkmark.circle") }
+                .disabled(board.map { $0.shapes.isEmpty && $0.lines.isEmpty } ?? true)
+            Button { paste(board) } label: { Label("Paste", systemImage: "doc.on.clipboard") }
+                .disabled(!client.canEdit || !UIPasteboard.general.hasStrings)
+                .accessibilityIdentifier("boardPaste")
+            Button { showTemplates = true } label: { Label("Add a template", systemImage: "square.grid.2x2") }
+                .disabled(!client.canEdit)
+                .accessibilityIdentifier("boardTemplates")
+            if !sql.isEmpty {
+                Button {
+                    UIPasteboard.general.string = sql
+                    say("Copied the tables as SQL")
+                } label: { Label("Copy tables as SQL", systemImage: "tablecells") }
             }
-            Section {
-                Button { resetView() } label: { Label("Reset view", systemImage: "arrow.up.left.and.arrow.down.right") }
-                Button { copyLink() } label: { Label("Copy link", systemImage: "link") }
-                    .accessibilityIdentifier("boardCopyLink")
-            }
+            Divider()
+            Button { resetView() } label: { Label("Reset view", systemImage: "arrow.up.left.and.arrow.down.right") }
+            Button { copyLink() } label: { Label("Copy link", systemImage: "link") }
+                .accessibilityIdentifier("boardCopyLink")
+            Divider()
             Button(role: .destructive) { confirmClear = true } label: { Label("Clear board", systemImage: "trash") }
                 .disabled(!client.canEdit)
         } label: {

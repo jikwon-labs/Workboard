@@ -95,6 +95,9 @@ struct SpaceSharingView: View {
                                 }
                             } label: {
                                 Label("Add person", systemImage: "person.badge.plus")
+                                    // the whole row opens it (iOS 27 answers only on the label)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             .accessibilityIdentifier("addPersonMenu")
                         }

@@ -2100,6 +2100,8 @@ impl App {
     /// Before egui sees the input (eframe's raw_input_hook): the input
     /// method fixes, then a paste of files or a picture.
     pub(super) fn fix_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // an iPad's hardware keyboard: shortcuts, arrows, Escape, Return
+        crate::os::take_keys(raw);
         if let Some(wait) = self.touch.fix(raw) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
         }

@@ -45,11 +45,16 @@ pub fn quiet_command(program: &str) -> std::process::Command {
     c
 }
 
-/// A shortcut as this system writes it: the Mac's symbols on macOS
-/// ("\u{2318}J"), words elsewhere ("Ctrl+J"). egui's command key is Ctrl
-/// there, so the same keys work.
+/// Whether shortcuts are the Mac's: Cmd is the command key, and they are
+/// written with the Mac's symbols. An iPad's keyboards are laid out as the
+/// Mac's (src/os.rs `hid_*` makes Cmd the command key there).
+pub const APPLE_KEYS: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+
+/// A shortcut as this system writes it: the Mac's symbols on macOS and
+/// iPad ("\u{2318}J"), words elsewhere ("Ctrl+J"). egui's command key is
+/// Ctrl there, so the same keys work.
 pub fn keys(s: &str) -> String {
-    keys_for(s, cfg!(target_os = "macos"))
+    keys_for(s, APPLE_KEYS)
 }
 
 fn keys_for(s: &str, mac: bool) -> String {
@@ -69,7 +74,7 @@ fn keys_for(s: &str, mac: bool) -> String {
 /// The Redo shortcut as this system shows it: \u{2318}\u{21E7}Z on the
 /// Mac, Ctrl+Y elsewhere (where Ctrl+Shift+Z works too).
 pub fn redo_keys() -> String {
-    if cfg!(target_os = "macos") {
+    if APPLE_KEYS {
         keys("\u{2318}\u{21E7}Z")
     } else {
         "Ctrl+Y".to_string()
@@ -80,7 +85,7 @@ pub fn redo_keys() -> String {
 /// elsewhere, where Ctrl (egui's command key) with 1–9 opens the left bar's
 /// items.
 pub fn workspace_mods() -> egui::Modifiers {
-    if cfg!(target_os = "macos") {
+    if APPLE_KEYS {
         egui::Modifiers::COMMAND
     } else {
         egui::Modifiers::ALT
@@ -90,7 +95,7 @@ pub fn workspace_mods() -> egui::Modifiers {
 /// That key as the Mac writes it, for `keys` ("\u{2318}"; "\u{2325}",
 /// which `keys` writes "Alt+", elsewhere).
 pub fn workspace_mod_symbol() -> &'static str {
-    if cfg!(target_os = "macos") {
+    if APPLE_KEYS {
         "\u{2318}"
     } else {
         "\u{2325}"
@@ -103,7 +108,199 @@ pub fn take_redo(i: &mut egui::InputState) -> bool {
     i.consume_key(
         egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
         egui::Key::Z,
-    ) || (!cfg!(target_os = "macos") && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y))
+    ) || (!APPLE_KEYS && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y))
+}
+
+/// An iPad hardware keyboard's key (UIKey.keyCode, its USB HID usage) as
+/// egui's key. winit gives egui only typed text on iPad: no shortcuts,
+/// arrows, Escape or Return, so the app reads the keys itself (`ios`).
+pub fn hid_key(code: i64) -> Option<egui::Key> {
+    use egui::Key::*;
+    const LETTERS: [egui::Key; 26] = [
+        A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+    ];
+    const DIGITS: [egui::Key; 10] = [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0];
+    const FS: [egui::Key; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    Some(match code {
+        0x04..=0x1D => LETTERS[(code - 0x04) as usize],
+        0x1E..=0x27 => DIGITS[(code - 0x1E) as usize],
+        0x28 | 0x58 => Enter,
+        0x29 => Escape,
+        0x2A => Backspace,
+        0x2B => Tab,
+        0x2C => Space,
+        0x2D => Minus,
+        0x2E => Equals,
+        0x2F => OpenBracket,
+        0x30 => CloseBracket,
+        0x31 => Backslash,
+        0x33 => Semicolon,
+        0x34 => Quote,
+        0x35 => Backtick,
+        0x36 => Comma,
+        0x37 => Period,
+        0x38 => Slash,
+        0x3A..=0x45 => FS[(code - 0x3A) as usize],
+        0x4A => Home,
+        0x4B => PageUp,
+        0x4C => Delete,
+        0x4D => End,
+        0x4E => PageDown,
+        0x4F => ArrowRight,
+        0x50 => ArrowLeft,
+        0x51 => ArrowDown,
+        0x52 => ArrowUp,
+        _ => return None,
+    })
+}
+
+/// The modifier keys an iPad reports (UIKeyModifierFlags) as egui's: Cmd
+/// is the command key, as on the Mac.
+pub fn hid_modifiers(flags: i64) -> egui::Modifiers {
+    let cmd = flags & (1 << 20) != 0;
+    egui::Modifiers {
+        alt: flags & (1 << 19) != 0,
+        ctrl: flags & (1 << 18) != 0,
+        shift: flags & (1 << 17) != 0,
+        mac_cmd: cmd,
+        command: cmd,
+    }
+}
+
+/// Whether the app takes this key itself rather than letting it type: a
+/// shortcut (Cmd or Ctrl held) or a key that types nothing (arrows,
+/// Escape, Return, Tab, Home...). Letters, digits, space and Backspace
+/// otherwise go on to iOS, which types them (Korean too).
+pub fn hid_takes(key: egui::Key, m: egui::Modifiers) -> bool {
+    use egui::Key::*;
+    if m.command || m.ctrl {
+        return true;
+    }
+    matches!(
+        key,
+        Enter
+            | Escape
+            | Tab
+            | Home
+            | End
+            | PageUp
+            | PageDown
+            | Delete
+            | ArrowLeft
+            | ArrowRight
+            | ArrowUp
+            | ArrowDown
+            | F1
+            | F2
+            | F3
+            | F4
+            | F5
+            | F6
+            | F7
+            | F8
+            | F9
+            | F10
+            | F11
+            | F12
+    )
+}
+
+/// The egui events for a key the app takes (`hid_takes`). Cmd+C, X and V
+/// are Copy, Cut and Paste, as egui-winit makes them on the Mac; `paste`
+/// reads the clipboard for V.
+pub fn hid_events(
+    key: egui::Key,
+    m: egui::Modifiers,
+    pressed: bool,
+    paste: impl FnOnce() -> Option<String>,
+) -> Vec<egui::Event> {
+    let only_cmd = m.command && !m.ctrl && !m.alt && !m.shift;
+    if pressed && only_cmd {
+        match key {
+            egui::Key::C => return vec![egui::Event::Copy],
+            egui::Key::X => return vec![egui::Event::Cut],
+            egui::Key::V => {
+                let mut out: Vec<egui::Event> = paste()
+                    .map(|t| t.replace("\r\n", "\n"))
+                    .filter(|t| !t.is_empty())
+                    .map(egui::Event::Paste)
+                    .into_iter()
+                    .collect();
+                // the key too, for a picture or files on the clipboard
+                // (App::catch_paste looks for V)
+                out.push(key_event(key, m, true));
+                return out;
+            }
+            _ => {}
+        }
+    }
+    vec![key_event(key, m, pressed)]
+}
+
+fn key_event(key: egui::Key, modifiers: egui::Modifiers, pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed,
+        repeat: false,
+        modifiers,
+    }
+}
+
+/// Before egui sees a frame: the keys an iPad's hardware keyboard sent
+/// since the last one (`hid_*`), and the modifier keys held now. Return or
+/// Tab on the on-screen keyboard come here too. Nothing elsewhere (tests
+/// send keys with `fake_presses`).
+pub fn take_keys(raw: &mut egui::RawInput) {
+    #[cfg(target_os = "ios")]
+    ios::take_keys(raw);
+    #[cfg(test)]
+    FAKE_PRESSES.with(|f| {
+        let (events, mods) = f.take();
+        if let Some(m) = mods {
+            raw.modifiers = m;
+        }
+        raw.events.extend(events);
+    });
+    #[cfg(not(any(target_os = "ios", test)))]
+    let _ = raw;
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAKE_PRESSES: std::cell::Cell<(Vec<egui::Event>, Option<egui::Modifiers>)> =
+        std::cell::Cell::new((Vec::new(), None));
+}
+
+/// Tests: an iPad hardware keyboard pressing (and letting go of) `code`
+/// with `flags` held, as the next frame's input.
+#[cfg(test)]
+pub fn fake_presses(code: i64, flags: i64, paste: Option<&str>) {
+    let key = hid_key(code).expect("a key");
+    let m = hid_modifiers(flags);
+    assert!(hid_takes(key, m), "iOS would type this key");
+    let mut events = hid_events(key, m, true, || paste.map(str::to_string));
+    events.extend(hid_events(key, m, false, || None));
+    FAKE_PRESSES.with(|f| {
+        let (mut all, _) = f.take();
+        all.extend(events);
+        f.set((all, Some(m)));
+    });
+}
+
+/// iPad: text the app copies goes on the system clipboard. egui-winit
+/// keeps it inside the app there (it has no iOS clipboard), so nothing
+/// copied ("Copy link", "Copy text") reached other apps. Nothing elsewhere,
+/// where egui-winit does it.
+pub fn copy_to_system(out: &egui::PlatformOutput) {
+    #[cfg(target_os = "ios")]
+    for c in &out.commands {
+        if let egui::OutputCommand::CopyText(t) = c {
+            ios::set_pasteboard_text(t);
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = out;
 }
 
 /// The text for this kind of computer: `mac` on macOS (and elsewhere),
@@ -1006,8 +1203,10 @@ mod ios {
         };
         // SAFETY: the handle's view is winit's UIView, inside its UIWindow,
         // both alive for as long as the app runs
-        let window: *mut Object = unsafe { msg_send![h.ui_view.as_ptr() as *mut Object, window] };
+        let view = h.ui_view.as_ptr() as *mut Object;
+        let window: *mut Object = unsafe { msg_send![view, window] };
         WINDOW.store(window, Ordering::SeqCst);
+        catch_keys(view);
         put_in_scene();
     }
 
@@ -1027,6 +1226,207 @@ mod ios {
             }
             let _: () = msg_send![window, setWindowScene: scene];
             let _: () = msg_send![window, makeKeyAndVisible];
+        }
+    }
+
+    /// Keys for the next frame (`take_keys`), the modifier keys held now
+    /// (UIKeyModifierFlags) and the keys taken while down, whose release
+    /// is the app's too.
+    static KEYS: std::sync::Mutex<Vec<egui::Event>> = std::sync::Mutex::new(Vec::new());
+    static MODS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    static TAKEN: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
+    /// winit's insertText:, called for what the app doesn't take.
+    static INSERT_TEXT: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(null_mut());
+
+    pub fn take_keys(raw: &mut egui::RawInput) {
+        raw.modifiers = super::hid_modifiers(MODS.load(Ordering::Relaxed));
+        raw.events.extend(KEYS.lock().unwrap().drain(..));
+    }
+
+    fn queue(events: Vec<egui::Event>) {
+        KEYS.lock().unwrap().extend(events);
+        if let Some(ctx) = CTX.get() {
+            ctx.request_repaint();
+        }
+    }
+
+    #[link(name = "objc")]
+    extern "C" {
+        fn object_getClass(obj: *mut Object) -> *mut objc::runtime::Class;
+        fn class_addMethod(
+            cls: *mut objc::runtime::Class,
+            name: Sel,
+            imp: *const std::ffi::c_void,
+            types: *const std::os::raw::c_char,
+        ) -> bool;
+        fn class_getInstanceMethod(cls: *mut objc::runtime::Class, name: Sel) -> *mut Object;
+        fn method_setImplementation(
+            m: *mut Object,
+            imp: *const std::ffi::c_void,
+        ) -> *const std::ffi::c_void;
+    }
+
+    /// winit's view takes the iPad's keys only as typed text. Its class
+    /// gets pressesBegan / Ended / Cancelled (UIResponder's otherwise),
+    /// which take shortcuts and keys that type nothing, and an insertText:
+    /// that turns the on-screen keyboard's Return and Tab into keys
+    /// (egui-winit drops "\n" and "\t" as text).
+    pub fn catch_keys(view: *mut Object) {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: the view is winit's live WinitUIView; the methods
+            // match the selectors' signatures ("v@:@@": void, self, _cmd,
+            // two objects; "v@:@": one)
+            unsafe {
+                let cls = object_getClass(view);
+                let types = c"v@:@@".as_ptr();
+                class_addMethod(
+                    cls,
+                    sel!(pressesBegan:withEvent:),
+                    presses_began as *const _,
+                    types,
+                );
+                class_addMethod(
+                    cls,
+                    sel!(pressesEnded:withEvent:),
+                    presses_ended as *const _,
+                    types,
+                );
+                class_addMethod(
+                    cls,
+                    sel!(pressesCancelled:withEvent:),
+                    presses_ended as *const _,
+                    types,
+                );
+                let m = class_getInstanceMethod(cls, sel!(insertText:));
+                if !m.is_null() {
+                    let old = method_setImplementation(m, insert_text as *const _);
+                    INSERT_TEXT.store(old as *mut _, Ordering::SeqCst);
+                }
+            }
+        });
+    }
+
+    extern "C" fn presses_began(this: &mut Object, _: Sel, presses: *mut Object, ev: *mut Object) {
+        on_presses(this, presses, ev, true);
+    }
+
+    extern "C" fn presses_ended(this: &mut Object, _: Sel, presses: *mut Object, ev: *mut Object) {
+        on_presses(this, presses, ev, false);
+    }
+
+    fn on_presses(this: &mut Object, set: *mut Object, ev: *mut Object, down: bool) {
+        // SAFETY: UIKit calls this on the main thread with an NSSet of
+        // UIPress; UIPress.key (iOS 13.4) is nil for non-keyboard presses
+        unsafe {
+            let all: *mut Object = msg_send![set, allObjects];
+            let n: usize = msg_send![all, count];
+            let rest: *mut Object = msg_send![class!(NSMutableSet), set];
+            for i in 0..n {
+                let press: *mut Object = msg_send![all, objectAtIndex: i];
+                let key: *mut Object = msg_send![press, key];
+                if key.is_null() {
+                    let _: () = msg_send![rest, addObject: press];
+                    continue;
+                }
+                let code: isize = msg_send![key, keyCode];
+                let flags: isize = msg_send![key, modifierFlags];
+                let code = code as i64;
+                MODS.store(flags as i64, Ordering::Relaxed);
+                let m = super::hid_modifiers(flags as i64);
+                let mut taken = TAKEN.lock().unwrap();
+                let take = match super::hid_key(code) {
+                    Some(k) if down && super::hid_takes(k, m) => {
+                        taken.push(code);
+                        queue(super::hid_events(k, m, true, pasteboard_text));
+                        true
+                    }
+                    Some(k) if !down && taken.contains(&code) => {
+                        taken.retain(|c| *c != code);
+                        queue(super::hid_events(k, m, false, || None));
+                        true
+                    }
+                    _ => false,
+                };
+                if !take {
+                    let _: () = msg_send![rest, addObject: press];
+                }
+            }
+            if let Some(ctx) = CTX.get() {
+                // a modifier key alone changes what the next click does
+                ctx.request_repaint();
+            }
+            let left: usize = msg_send![rest, count];
+            if left > 0 {
+                let sup = class!(UIView);
+                if down {
+                    let _: () = msg_send![super(this, sup), pressesBegan: rest withEvent: ev];
+                } else {
+                    let _: () = msg_send![super(this, sup), pressesEnded: rest withEvent: ev];
+                }
+            }
+        }
+    }
+
+    extern "C" fn insert_text(this: &mut Object, sel: Sel, text: *mut Object) {
+        // SAFETY: text is an NSString; the old implementation is winit's
+        // insertText:, of the same signature
+        unsafe {
+            let s = ns_string(text).unwrap_or_default();
+            let key = match s.as_str() {
+                "\n" | "\r" => Some(egui::Key::Enter),
+                "\t" => Some(egui::Key::Tab),
+                _ => None,
+            };
+            if let Some(k) = key {
+                let m = super::hid_modifiers(MODS.load(Ordering::Relaxed));
+                let mut ev = super::hid_events(k, m, true, || None);
+                ev.extend(super::hid_events(k, m, false, || None));
+                queue(ev);
+                return;
+            }
+            let old = INSERT_TEXT.load(Ordering::SeqCst);
+            if !old.is_null() {
+                let f: extern "C" fn(&mut Object, Sel, *mut Object) = std::mem::transmute(old);
+                f(this, sel, text);
+            }
+        }
+    }
+
+    unsafe fn ns_string(s: *mut Object) -> Option<String> {
+        if s.is_null() {
+            return None;
+        }
+        let utf8: *const std::os::raw::c_char = msg_send![s, UTF8String];
+        (!utf8.is_null()).then(|| {
+            std::ffi::CStr::from_ptr(utf8)
+                .to_string_lossy()
+                .into_owned()
+        })
+    }
+
+    /// An NSString of any text (a NUL inside too, unlike `objc_string`).
+    unsafe fn ns_string_of(s: &str) -> *mut Object {
+        let alloc: *mut Object = msg_send![class!(NSString), alloc];
+        // NSUTF8StringEncoding
+        let made: *mut Object = msg_send![alloc, initWithBytes: s.as_ptr() as *const std::ffi::c_void length: s.len() encoding: 4usize];
+        msg_send![made, autorelease]
+    }
+
+    pub fn pasteboard_text() -> Option<String> {
+        // SAFETY: UIPasteboard on the main thread
+        unsafe {
+            let pb: *mut Object = msg_send![class!(UIPasteboard), generalPasteboard];
+            let s: *mut Object = msg_send![pb, string];
+            ns_string(s)
+        }
+    }
+
+    pub fn set_pasteboard_text(text: &str) {
+        // SAFETY: UIPasteboard on the main thread
+        unsafe {
+            let pb: *mut Object = msg_send![class!(UIPasteboard), generalPasteboard];
+            let _: () = msg_send![pb, setString: ns_string_of(text)];
         }
     }
 
@@ -1172,6 +1572,41 @@ mod tests {
             keys_for("pinch or \u{2318}+scroll to zoom", false),
             "pinch or Ctrl+scroll to zoom"
         );
+    }
+
+    #[test]
+    fn an_ipad_keyboards_keys_are_eguis() {
+        assert_eq!(hid_key(0x04), Some(egui::Key::A));
+        assert_eq!(hid_key(0x1D), Some(egui::Key::Z));
+        assert_eq!(hid_key(0x1E), Some(egui::Key::Num1));
+        assert_eq!(hid_key(0x27), Some(egui::Key::Num0));
+        assert_eq!(hid_key(0x52), Some(egui::Key::ArrowUp));
+        assert_eq!(hid_key(0x45), Some(egui::Key::F12));
+        assert_eq!(hid_key(0xE3), None, "Cmd alone is a modifier");
+        let cmd = hid_modifiers(1 << 20);
+        assert!(cmd.command && cmd.mac_cmd && !cmd.ctrl);
+        let ctrl = hid_modifiers(1 << 18);
+        assert!(ctrl.ctrl && !ctrl.command, "Ctrl stays Ctrl, as on the Mac");
+        // letters type (Korean too), shortcuts and keys that type nothing don't
+        assert!(!hid_takes(egui::Key::A, egui::Modifiers::NONE));
+        assert!(!hid_takes(egui::Key::Backspace, egui::Modifiers::NONE));
+        assert!(hid_takes(egui::Key::A, cmd));
+        assert!(hid_takes(egui::Key::Num1, ctrl));
+        assert!(hid_takes(egui::Key::Escape, egui::Modifiers::NONE));
+        assert!(hid_takes(egui::Key::Enter, egui::Modifiers::SHIFT));
+        assert_eq!(
+            hid_events(egui::Key::C, cmd, true, || None),
+            vec![egui::Event::Copy]
+        );
+        let paste = hid_events(egui::Key::V, cmd, true, || Some("a\r\nb".into()));
+        assert_eq!(paste[0], egui::Event::Paste("a\nb".into()));
+        assert!(matches!(
+            paste[1],
+            egui::Event::Key {
+                key: egui::Key::V,
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -96,3 +96,43 @@ fn a_long_press_opens_a_channels_menu() {
     assert!(!h.has("Move up"), "the menu closed");
     assert!(design(&h).top() < row.top() - 10.0, "design moved up");
 }
+
+/// An iPad's hardware keyboard (src/os.rs `hid_*`): Cmd is the command
+/// key as on the Mac, Return sends, Escape closes, Cmd+V pastes what the
+/// iPad's clipboard holds.
+#[test]
+fn an_ipad_keyboard_works_as_the_macs() {
+    const CMD: i64 = 1 << 20;
+    const K: i64 = 0x0E;
+    const V: i64 = 0x19;
+    const RETURN: i64 = 0x28;
+    const ESCAPE: i64 = 0x29;
+    let mut h = ipad();
+    h.click("general");
+    crate::os::fake_presses(K, CMD, None);
+    h.settle();
+    assert!(h.app.palette.is_some(), "Cmd+K opened quick find");
+    crate::os::fake_presses(ESCAPE, 0, None);
+    h.settle();
+    assert!(h.app.palette.is_none(), "Escape closed it");
+    h.click("Message composer");
+    h.type_text("typed, ");
+    crate::os::fake_presses(V, CMD, Some("then pasted"));
+    h.settle();
+    crate::os::fake_presses(RETURN, 0, None);
+    h.settle();
+    let cid = h.app.chat.open.unwrap();
+    let last = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .text
+        .clone();
+    assert_eq!(last, "typed, then pasted", "Return sent the message");
+}

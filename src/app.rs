@@ -5814,6 +5814,8 @@ impl App {
         self.ui_frame_inner(ctx);
         self.kept.end_pass();
         crate::widgets::pointer_over_clickables(ctx);
+        // what this frame copied, on the iPad's clipboard
+        ctx.output(crate::os::copy_to_system);
     }
 
     fn ui_frame_inner(&mut self, ctx: &egui::Context) {

@@ -309,7 +309,7 @@ impl App {
         } else {
             tr("Open sidebar")
         };
-        let keys = if cfg!(target_os = "macos") {
+        let keys = if crate::os::APPLE_KEYS {
             "\u{2303}\u{2318}S".to_string()
         } else {
             crate::os::keys("\u{2318}\\")

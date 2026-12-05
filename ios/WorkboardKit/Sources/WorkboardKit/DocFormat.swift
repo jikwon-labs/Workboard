@@ -131,6 +131,8 @@ public enum DocFormat {
     /// How a run of the text is drawn while editing.
     public enum Style: Equatable, Sendable {
         case heading(Int), bold, italic, strike, code, link, quote, done, codeBlock
+        /// a table's line, in a code font as the Mac's edit view draws it
+        case table
         /// Markdown punctuation, drawn faint
         case marker
     }
@@ -172,7 +174,10 @@ public enum DocFormat {
             else if line.hasPrefix("## ") { out.append(Run(.heading(2), whole)); pre = 3 }
             else if line.hasPrefix("# ") { out.append(Run(.heading(1), whole)); pre = 2 }
             else if line.hasPrefix("> ") { out.append(Run(.quote, whole)); pre = 2 }
-            else {
+            else if t.hasPrefix("|") {
+                out.append(Run(.table, whole))
+                continue
+            } else {
                 let ind = line.prefix { $0 == " " }.count
                 let rest = line.dropFirst(ind)
                 if rest.hasPrefix("- [ ] ") { pre = ind + 6 }
@@ -228,5 +233,116 @@ public enum DocFormat {
             }
             if !matched { i += 1 }
         }
+    }
+}
+
+// MARK: ticking in the reader
+
+extension DocFormat {
+    /// Ticks or unticks the checklist item on line `line` (counted from 0):
+    /// "- [ ] " and "- [x] " (spaces before allowed), and the "[ ] " lines
+    /// of older Meeting Notes (src/app/docs.rs toggle_check_at,
+    /// render_markdown). Any other line stays as it is.
+    public static func toggleCheck(_ text: String, line: Int) -> String {
+        var lines = text.components(separatedBy: "\n")
+        guard lines.indices.contains(line) else { return text }
+        let l = lines[line]
+        let pad = String(l.prefix { $0 == " " })
+        let rest = l.dropFirst(pad.count)
+        if rest.hasPrefix("- [ ] ") {
+            lines[line] = pad + "- [x] " + rest.dropFirst(6)
+        } else if rest.hasPrefix("- [x] ") || rest.hasPrefix("- [X] ") {
+            lines[line] = pad + "- [ ] " + rest.dropFirst(6)
+        } else if l.hasPrefix("[ ] ") {
+            lines[line] = "[x] " + l.dropFirst(4)
+        } else if l.hasPrefix("[x] ") || l.hasPrefix("[X] ") {
+            lines[line] = "[ ] " + l.dropFirst(4)
+        } else {
+            return text
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: the "/" menu
+
+extension DocFormat {
+    /// What the "/" menu offers, in the Mac's order (src/app/docs.rs SLASH).
+    public enum SlashCommand: String, CaseIterable, Sendable {
+        case heading1, heading2, heading3, bullet, numbered, checklist, quote, codeBlock, divider, table, subPage
+
+        /// The Mac's name for it (English; the app shows it translated).
+        public var label: String {
+            switch self {
+            case .heading1: return "Heading 1"
+            case .heading2: return "Heading 2"
+            case .heading3: return "Heading 3"
+            case .bullet: return "Bulleted list"
+            case .numbered: return "Numbered list"
+            case .checklist: return "Checklist"
+            case .quote: return "Quote"
+            case .codeBlock: return "Code block"
+            case .divider: return "Divider"
+            case .table: return "Table"
+            case .subPage: return "Sub page"
+            }
+        }
+
+        /// The formatting it puts on the line (none: a table or a sub page).
+        public var action: Action? {
+            switch self {
+            case .heading1: return .heading1
+            case .heading2: return .heading2
+            case .heading3: return .heading3
+            case .bullet: return .bullet
+            case .numbered: return .numbered
+            case .checklist: return .checklist
+            case .quote: return .quote
+            case .codeBlock: return .codeBlock
+            case .divider: return .divider
+            case .table, .subPage: return nil
+            }
+        }
+    }
+
+    /// The "/" command being typed with the cursor at UTF-16 offset
+    /// `cursor`: a "/" at the start of the cursor's line and what was typed
+    /// after it (at most 24 characters, as the Mac keeps the menu open).
+    /// Returns where the "/" is and the filter word.
+    public static func slash(in text: String, cursor: Int) -> (at: Int, query: String)? {
+        let s = text as NSString
+        let c = min(max(cursor, 0), s.length)
+        let ls = lineStart(s, c)
+        guard c > ls, s.character(at: ls) == 0x2F else { return nil }
+        let typed = s.substring(with: NSRange(location: ls + 1, length: c - ls - 1))
+        guard typed.count <= 24 else { return nil }
+        return (ls, typed)
+    }
+
+    /// The commands whose name has the filter word in it (any case), in
+    /// the Mac's English or as `name` shows it.
+    public static func slashChoices(_ query: String, name: (SlashCommand) -> String = { $0.label }) -> [SlashCommand] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if q.isEmpty { return SlashCommand.allCases }
+        return SlashCommand.allCases.filter { $0.label.lowercased().contains(q) || name($0).lowercased().contains(q) }
+    }
+
+    /// Picks `command` for the "/" at `at` typed up to `cursor`: the "/"
+    /// and the filter word go, then the block goes on the line (a table on
+    /// lines of its own; a sub page adds nothing to the text). Returns the
+    /// new text, the selection, and a table's lines.
+    public static func applySlash(_ command: SlashCommand, to text: String, at: Int, cursor: Int) -> (text: String, selection: NSRange, table: Range<Int>?) {
+        let s = NSMutableString(string: text)
+        let a = min(max(at, 0), s.length)
+        let c = min(max(cursor, a), s.length)
+        s.replaceCharacters(in: NSRange(location: a, length: c - a), with: "")
+        let t = s as String
+        if command == .table {
+            let (new, lines) = DocTable.inserting(in: t, atUTF16: a)
+            return (new, NSRange(location: a, length: 0), lines)
+        }
+        guard let action = command.action else { return (t, NSRange(location: a, length: 0), nil) }
+        let (new, sel) = apply(action, to: t, selection: NSRange(location: a, length: 0))
+        return (new, sel, nil)
     }
 }

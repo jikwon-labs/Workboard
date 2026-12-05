@@ -5520,6 +5520,50 @@
         }
       }
     },
+    "Make subtask of": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 작업으로 만들기"
+          }
+        }
+      }
+    },
+    "Next task": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다음 작업"
+          }
+        }
+      }
+    },
+    "Previous task": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이전 작업"
+          }
+        }
+      }
+    },
+    "Saved as a template": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "템플릿으로 저장했습니다"
+          }
+        }
+      }
+    },
     "https://...": {
       "extractionState": "manual",
       "localizations": {

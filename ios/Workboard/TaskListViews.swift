@@ -41,8 +41,15 @@ struct ListRow: Identifiable, Hashable {
 
 struct TaskListBody: View {
     @Environment(SyncClient.self) private var client
+    @Environment(Nav.self) private var nav
+    @Environment(\.navColumn) private var column
     let listId: UInt64
     @State private var prefs = ListPrefs()
+    /// The row the arrow keys highlight (the Mac's row focus).
+    @State private var keyRow: String?
+    /// "Make subtask of..." and "Remind me" from a task's menu.
+    @State private var parentPicking: TaskView?
+    @State private var reminding: TaskView?
     @State private var loaded = false
     @State private var search = ""
     @State private var meMode = false
@@ -93,7 +100,9 @@ struct TaskListBody: View {
             p.showClosed = true
             return TaskList.shown(v, list: listId, prefs: p, look: look, me: me, at: m).count - tasks.count
         }()
-        return List(selection: $selection) {
+        // the rows as shown, for the arrow keys
+        let keyOrder = groups.filter { !collapsed.contains($0.key) }.flatMap { rows(of: $0, byId: byId, v: v) }.map(\.id)
+        return ScrollViewReader { proxy in List(selection: $selection) {
             CalmTitle(verbatim: v.list(listId)?.name ?? "",
                       detail: space.map { $0.privateOwner != nil ? String(localized: "Personal") : $0.name },
                       level: level,
@@ -147,6 +156,12 @@ struct TaskListBody: View {
                                     }
                                 }
                                 .contextMenu { if !editing { taskMenu(t, row: r, groups: groups, v: v, can: can) } }
+                                .overlay {
+                                    if keyRow == r.id && !editing {
+                                        RoundedRectangle(cornerRadius: 8).stroke(Color.wbAccent, lineWidth: 1.5).padding(-6)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
                                 .modifier(RowDrag(task: t.id, enabled: can) { payload, after in
                                     drop(payload, onto: r.task, in: g, after: after)
                                 })
@@ -205,6 +220,8 @@ struct TaskListBody: View {
             }
         }
         .calmList()
+        .background { arrowKeys(keyOrder, proxy: proxy) }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.editMode, $editMode)
         .searchable(text: $search, prompt: Text("Search tasks..."))
@@ -270,6 +287,12 @@ struct TaskListBody: View {
                     }
             }
         }
+        .sheet(item: $parentPicking) { t in
+            TaskPickerSheet(title: String(localized: "Make subtask of"), tasks: client.view.parentCandidates(for: t.id)) { p in
+                client.edit { d, me in Edits.setParent(&d, task: t.id, to: p, me: me, ts: nowTs()) }
+            }
+        }
+        .sheet(item: $reminding) { t in NewReminderView(task: t) }
         .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Task name", text: $renameText).accessibilityIdentifier("renameTaskField")
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -380,6 +403,7 @@ struct TaskListBody: View {
                         client.edit { d, me in Edits.setParent(&d, task: t.id, to: nil, me: me, ts: nowTs()) }
                     } label: { Label("Make top-level task", systemImage: "arrow.turn.left.up") }
                 }
+                Button { parentPicking = t } label: { Label("Make subtask of...", systemImage: "arrow.turn.down.right") }
                 let mine = t.timers.contains { $0.member == client.me }
                 Button {
                     client.edit { d, me in
@@ -397,6 +421,41 @@ struct TaskListBody: View {
                 }
             }
             Section { BulkMenuItems(ids: [t.id], state: $bulk, sheet: $sheet) }
+        }
+        Section {
+            Button { reminding = t } label: { Label("Remind me", systemImage: "alarm") }
+            if client.canEdit && client.mayManage {
+                Button {
+                    let id = client.newId()
+                    if client.edit({ d, _ in Edits.saveTaskAsTemplate(&d, task: t.id, id: id) }) {
+                        note = String(localized: "Saved as a template")
+                    }
+                } label: { Label("Save as template", systemImage: "square.on.square") }
+            }
+        }
+    }
+
+    /// The Mac List's keys (list_keys) with a hardware keyboard while no
+    /// text box has it: Up / Down move a highlight over the rows shown,
+    /// Return opens the highlighted task.
+    @ViewBuilder func arrowKeys(_ order: [String], proxy: ScrollViewProxy) -> some View {
+        if !KeyFocus.shared.typing && !editing && !order.isEmpty {
+            ZStack {
+                ForEach([true, false], id: \.self) { down in
+                    Button(down ? "Next task" : "Previous task") {
+                        keyRow = Edits.stepRow(order, from: keyRow, down: down)
+                        if let k = keyRow { withAnimation { proxy.scrollTo(k) } }
+                    }
+                    .keyboardShortcut(down ? .downArrow : .upArrow, modifiers: [])
+                }
+                if let k = keyRow, order.contains(k), let id = ListRow.taskId(k) {
+                    Button("Open") { nav.push(.task(id), from: column) }
+                        .keyboardShortcut(.return, modifiers: [])
+                }
+            }
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
         }
     }
 

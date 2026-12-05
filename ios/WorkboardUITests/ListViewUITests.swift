@@ -137,6 +137,36 @@ final class ListViewUITests: WorkboardUITestCase {
         waitLabel(a.buttons["task-201"], contains: "Launch post")
     }
 
+    func testArrowKeysPickARowAndReturnOpensIt() {
+        let a = openList()
+        XCTAssertTrue(a.buttons["task-202"].waitForExistence(timeout: 5))
+        // a hardware keyboard: Down from nothing highlights the first row shown
+        a.typeKey(.downArrow, modifierFlags: [])
+        a.typeKey(.downArrow, modifierFlags: [])
+        a.typeKey(.upArrow, modifierFlags: [])
+        a.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(a.buttons["timerButton"].waitForExistence(timeout: 5), "the task opened")
+    }
+
+    func testATasksMenuMakesItASubtaskAndSavesATemplate() {
+        let a = openList()
+        let row = a.buttons["task-202"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1.0)
+        a.buttons["Save as template"].tap()
+        XCTAssertTrue(a.staticTexts["Saved as a template"].waitForExistence(timeout: 3))
+        a.buttons["task-202"].press(forDuration: 1.0)
+        a.buttons["Remind me"].tap()
+        XCTAssertTrue(a.textFields["reminderText"].waitForExistence(timeout: 5))
+        a.buttons["Cancel"].tap()
+        a.buttons["task-202"].press(forDuration: 1.0)
+        a.buttons["Make subtask of..."].tap()
+        a.buttons["Write the launch post"].firstMatch.tap()
+        // now under the launch post, not a row of its own
+        XCTAssertFalse(a.buttons["task-202"].waitForExistence(timeout: 2))
+        XCTAssertTrue(a.buttons["subtasks-201"].waitForExistence(timeout: 5))
+    }
+
     func testAWideListShowsTheFieldsAsColumns() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "columns need the width of an iPad")
         XCUIDevice.shared.orientation = .landscapeLeft

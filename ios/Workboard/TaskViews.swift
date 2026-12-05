@@ -514,7 +514,7 @@ struct TaskDetailView: View {
                                     client.edit { d, me in Edits.moveTasks(&d, ids: [t.id], to: list, me: me, ts: nowTs()) }
                                 }
                             case .parent:
-                                TaskPickerSheet(title: "Make subtask of", tasks: v.parentCandidates(for: t.id)) { p in
+                                TaskPickerSheet(title: String(localized: "Make subtask of"), tasks: v.parentCandidates(for: t.id)) { p in
                                     client.edit { d, me in Edits.setParent(&d, task: t.id, to: p, me: me, ts: nowTs()) }
                                 }
                             case .remind:

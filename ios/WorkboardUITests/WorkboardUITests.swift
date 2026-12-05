@@ -69,7 +69,10 @@ final class WorkboardUITests: WorkboardUITestCase {
         // add a task in the same list
         goHome(app)
         app.buttons["space-100"].tap()
-        app.buttons["list-112"].tap()
+        // the space's lists come after its overview (recent, docs, bookmarks)
+        let list = app.buttons["list-112"]
+        scrollTo(list, in: app)
+        list.tap()
         app.buttons["addTaskButton"].tap()
         let field = app.textFields["newTaskField"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))

@@ -19,6 +19,22 @@ final class ListModesUITests: WorkboardUITestCase {
         item.tap()
     }
 
+    /// Drags the Table sideways until `e` is on screen (XCUITest doesn't
+    /// scroll a two-way ScrollView to a cell by itself).
+    func scrollSideways(to e: XCUIElement, in a: XCUIApplication) {
+        XCTAssertTrue(e.waitForExistence(timeout: 5))
+        func shown() -> Bool { e.frame.minX >= 0 && e.frame.maxX <= a.frame.maxX }
+        for _ in 0..<6 where !shown() {
+            // past the right edge: bring it left; past the left: back right
+            let (from, to): (CGFloat, CGFloat) = e.frame.maxX > a.frame.maxX ? (0.8, 0.4) : (0.2, 0.6)
+            a.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: a.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)))
+        }
+        // let the scroll come to rest, or the tap lands where the cell was
+        usleep(500_000)
+        XCTAssertTrue(shown(), "\(e) on screen")
+    }
+
     func day(_ offset: Int) -> String {
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)
@@ -106,8 +122,8 @@ final class ListModesUITests: WorkboardUITestCase {
         a.buttons["tableSelect-204"].tap()
         waitLabel(a.staticTexts["tableSelectedCount"], contains: "2")
         a.buttons["tableBulkActions"].tap()
-        a.buttons["Priority"].tap()
-        a.buttons["Urgent"].tap()
+        longMenuRow(a, "Priority").tap()
+        longMenuRow(a, "Urgent").tap()
         waitLabel(a.buttons["tablePriority-203"], contains: "Urgent")
         waitLabel(a.buttons["tablePriority-204"], contains: "Urgent")
         a.buttons["tableSelectDone"].tap()
@@ -121,14 +137,16 @@ final class ListModesUITests: WorkboardUITestCase {
         let status = a.buttons["tableStatus-204"]
         XCTAssertTrue(status.waitForExistence(timeout: 10))
         status.tap()
-        let review = a.buttons["REVIEW"]
-        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        // the menu's row, not 203's cell that says REVIEW too
+        let review = longMenuRow(a, "REVIEW")
+        XCTAssertTrue(review.exists)
         review.tap()
         waitLabel(status, contains: "REVIEW")
-        // priority right in its cell
+        // priority right in its cell, further right
+        scrollSideways(to: a.buttons["tablePriority-204"], in: a)
         a.buttons["tablePriority-204"].tap()
-        let urgent = a.buttons["Urgent"]
-        XCTAssertTrue(urgent.waitForExistence(timeout: 5))
+        let urgent = longMenuRow(a, "Urgent")
+        XCTAssertTrue(urgent.exists)
         urgent.tap()
         waitLabel(a.buttons["tablePriority-204"], contains: "Urgent")
         // sorting by priority puts Urgent first
@@ -137,14 +155,15 @@ final class ListModesUITests: WorkboardUITestCase {
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(rows.element(boundBy: 0).identifier, "tableRow-204")
         // the + hides a column
+        scrollSideways(to: a.buttons["tableColumns"], in: a)
         a.buttons["tableColumns"].tap()
         let tags = a.switches["tableColumn-table:Tags"]
         XCTAssertTrue(tags.waitForExistence(timeout: 5))
-        tags.tap()
+        flip(tags)
         a.navigationBars.buttons["Done"].tap()
         XCTAssertFalse(a.buttons["tableSort-table:Tags"].waitForExistence(timeout: 2))
         a.buttons["tableColumns"].tap()
-        a.switches["tableColumn-table:Tags"].tap()
+        flip(a.switches["tableColumn-table:Tags"])
         a.navigationBars.buttons["Done"].tap()
     }
 
@@ -154,11 +173,15 @@ final class ListModesUITests: WorkboardUITestCase {
         defer { pick("List", in: a) }
         let due = a.buttons["tableDue-204"]
         XCTAssertTrue(due.waitForExistence(timeout: 10))
+        // the Due column is past the right edge of a phone
+        scrollSideways(to: due, in: a)
         due.tap()
         let set = a.buttons["tableDueSet"]
         XCTAssertTrue(set.waitForExistence(timeout: 5))
         set.tap()
         let tag = "\(Int.random(in: 100000...999999))"
+        // back to the left edge, where the row to add one is
+        scrollSideways(to: a.buttons["tableAddTask"], in: a)
         a.buttons["tableAddTask"].tap()
         let field = a.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -231,12 +254,13 @@ final class ListModesUITests: WorkboardUITestCase {
         XCTAssertTrue(a.buttons["tableRow-205"].waitForExistence(timeout: 10))
         XCTAssertFalse(a.buttons["tableRow-206"].exists, "Old onboarding flow is complete")
         a.buttons["listMenu"].tap()
-        let toggle = a.switches["viewShowClosed"]
+        // a Toggle in a menu is a row with a check, a button to iOS 27
+        let toggle = a.buttons["viewShowClosed"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.tap()
         XCTAssertTrue(a.buttons["tableRow-206"].waitForExistence(timeout: 5))
         a.buttons["listMenu"].tap()
-        a.switches["viewShowClosed"].tap()
+        a.buttons["viewShowClosed"].tap()
         XCTAssertFalse(a.buttons["tableRow-206"].waitForExistence(timeout: 2))
     }
 
@@ -247,15 +271,15 @@ final class ListModesUITests: WorkboardUITestCase {
         let row = a.buttons["tableRow-204"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.press(forDuration: 1.0)
-        let priority = a.buttons["Priority"]
-        XCTAssertTrue(priority.waitForExistence(timeout: 5))
+        let priority = longMenuRow(a, "Priority")
+        XCTAssertTrue(priority.exists)
         priority.tap()
-        let low = a.buttons["Low"]
-        XCTAssertTrue(low.waitForExistence(timeout: 5))
+        let low = longMenuRow(a, "Low")
+        XCTAssertTrue(low.exists)
         low.tap()
         waitLabel(a.buttons["tablePriority-204"], contains: "Low")
         row.press(forDuration: 1.0)
-        a.buttons["Due date"].tap()
+        longMenuRow(a, "Due date").tap()
         let today = a.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Today'")).firstMatch
         XCTAssertTrue(today.waitForExistence(timeout: 5))
         today.tap()

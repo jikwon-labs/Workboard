@@ -68,6 +68,33 @@ func alertField(_ a: XCUIApplication, _ id: String) -> XCUIElement {
     a.alerts.textFields.matching(NSPredicate(format: "identifier == %@ OR identifier == ''", id)).firstMatch
 }
 
+/// A row of the menu that is open, by its label, scrolled to: iOS 27's
+/// menus have taller rows, so the last rows of a long one (a task's menu)
+/// are below the screen and not made until the menu scrolls. Only the
+/// menu's rows count, not a button of the same name behind it (a Table cell
+/// saying "REVIEW"). For a row with an identifier, use menuRow.
+func longMenuRow(_ a: XCUIApplication, _ label: String, timeout: TimeInterval = 5) -> XCUIElement {
+    let row = a.collectionViews.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+    if row.waitForExistence(timeout: timeout) && row.isHittable { return row }
+    // the open menu's rows are the last collection view on screen
+    let menu = a.collectionViews.element(boundBy: max(a.collectionViews.count - 1, 0))
+    for _ in 0..<6 where !(row.exists && row.isHittable) {
+        menu.swipeUp()
+    }
+    return row
+}
+
+/// Turns a Toggle over. On iOS 27 a tap in the middle of a form row's
+/// switch lands on its label, which does nothing: tap the switch itself.
+func flip(_ s: XCUIElement) {
+    let inner = s.switches.firstMatch
+    if inner.exists {
+        inner.tap()
+    } else {
+        s.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    }
+}
+
 extension XCTestCase {
     /// Test-only admin call on the sign-in server (blocking; UI tests run on the main thread).
     @discardableResult

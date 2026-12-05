@@ -75,13 +75,13 @@ final class ListViewUITests: WorkboardUITestCase {
         option(a, "fieldsButton")
         let tags = a.switches["field-Date created"]
         XCTAssertTrue(tags.waitForExistence(timeout: 5))
-        tags.tap()
+        flip(tags)
         a.buttons["fieldsDone"].tap()
         let row = a.buttons["task-201"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         waitLabel(row, contains: "Date created")
         option(a, "fieldsButton")
-        a.switches["field-Date created"].tap()
+        flip(a.switches["field-Date created"])
         a.buttons["fieldsDone"].tap()
     }
 
@@ -106,7 +106,10 @@ final class ListViewUITests: WorkboardUITestCase {
         let row = a.buttons["task-202"], header = a.buttons["group-s:in progress"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         XCTAssertTrue(header.exists)
-        row.press(forDuration: 1.0, thenDragTo: header)
+        // on iOS 27 a one-second hold opens the row's menu instead of
+        // lifting it: start moving at half a second, slowly, and rest on
+        // the header before letting go
+        row.press(forDuration: 0.5, thenDragTo: header, withVelocity: .slow, thenHoldForDuration: 0.6)
         // it now heads the In progress group, above the launch post
         option(a, "groupMenu", "None")
         option(a, "groupMenu", "Status")
@@ -115,7 +118,7 @@ final class ListViewUITests: WorkboardUITestCase {
         XCTAssertLessThan(moved.frame.minY, launch.frame.minY)
         XCTAssertGreaterThan(moved.frame.minY, a.buttons["group-s:in progress"].frame.minY, "under the In progress header")
         // put it back
-        a.buttons["task-202"].press(forDuration: 1.0, thenDragTo: a.buttons["group-s:to do"])
+        a.buttons["task-202"].press(forDuration: 0.5, thenDragTo: a.buttons["group-s:to do"], withVelocity: .slow, thenHoldForDuration: 0.6)
     }
 
     func testATasksMenuRenamesItAndAddsASubtask() {
@@ -130,7 +133,7 @@ final class ListViewUITests: WorkboardUITestCase {
         XCTAssertTrue(a.buttons.matching(NSPredicate(format: "label CONTAINS 'Proofread'")).firstMatch.waitForExistence(timeout: 5))
         a.buttons["task-201"].press(forDuration: 1.0)
         a.buttons["Rename"].tap()
-        let name = a.textFields["renameTaskField"]
+        let name = alertField(a, "renameTaskField")
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "Launch post")
         a.alerts.buttons["Save"].tap()
@@ -153,14 +156,14 @@ final class ListViewUITests: WorkboardUITestCase {
         let row = a.buttons["task-202"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.press(forDuration: 1.0)
-        a.buttons["Save as template"].tap()
+        longMenuRow(a, "Save as template").tap()
         XCTAssertTrue(a.staticTexts["Saved as a template"].waitForExistence(timeout: 3))
         a.buttons["task-202"].press(forDuration: 1.0)
-        a.buttons["Remind me"].tap()
+        longMenuRow(a, "Remind me").tap()
         XCTAssertTrue(a.textFields["reminderText"].waitForExistence(timeout: 5))
         a.buttons["Cancel"].tap()
         a.buttons["task-202"].press(forDuration: 1.0)
-        a.buttons["Make subtask of..."].tap()
+        longMenuRow(a, "Make subtask of...").tap()
         a.buttons["Write the launch post"].firstMatch.tap()
         // now under the launch post, not a row of its own
         XCTAssertFalse(a.buttons["task-202"].waitForExistence(timeout: 2))
@@ -188,7 +191,8 @@ final class ListViewUITests: WorkboardUITestCase {
         a.buttons["task-202"].tap()
         a.buttons["bulkActions"].tap()
         a.buttons["Delete"].tap()
-        a.buttons["confirmBulkDelete"].tap()
+        // iOS 27 shows the dialog's button inside a button of the same name
+        a.buttons["confirmBulkDelete"].firstMatch.tap()
         XCTAssertFalse(a.buttons["task-202"].waitForExistence(timeout: 2))
         let undo = a.buttons["undoDelete"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5))

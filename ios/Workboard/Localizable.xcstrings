@@ -1092,6 +1092,17 @@
         }
       }
     },
+    "Add new": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새로 추가"
+          }
+        }
+      }
+    },
     "Add person": {
       "localizations": {
         "ko": {
@@ -7812,6 +7823,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "프로세스와 워크플로를 정리하고 공유합니다"
+          }
+        }
+      }
+    },
+    "Subpage": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 페이지"
           }
         }
       }

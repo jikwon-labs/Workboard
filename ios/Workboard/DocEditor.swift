@@ -57,6 +57,14 @@ struct DocEditor: UIViewRepresentable {
             hint.topAnchor.constraint(equalTo: tv.contentLayoutGuide.topAnchor, constant: tv.textContainerInset.top),
         ])
         context.coordinator.hint = hint
+        // and under it, as under the Mac's empty page: a table or a sub page to add
+        let offer = context.coordinator.makeOffer()
+        tv.addSubview(offer)
+        NSLayoutConstraint.activate([
+            offer.leadingAnchor.constraint(equalTo: hint.leadingAnchor),
+            offer.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 18),
+            offer.trailingAnchor.constraint(lessThanOrEqualTo: hint.trailingAnchor),
+        ])
         tv.text = text
         context.coordinator.restyle(tv)
         return tv
@@ -66,6 +74,7 @@ struct DocEditor: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.aiButton?.isHidden = onAI == nil
         context.coordinator.taskButton?.isHidden = onLinkTask == nil
+        context.coordinator.subPageButton?.isHidden = onSubPage == nil
         if tv.text != text && tv.markedTextRange == nil {
             tv.text = text
             context.coordinator.restyle(tv)
@@ -86,6 +95,8 @@ struct DocEditor: UIViewRepresentable {
         weak var aiButton: UIButton?
         weak var taskButton: UIButton?
         weak var hint: UILabel?
+        weak var offer: UIView?
+        weak var subPageButton: UIButton?
         /// a bar action is replacing the text: not a typed Return
         var applying = false
         /// the text changed while Korean was being composed and isn't restyled yet
@@ -301,6 +312,49 @@ struct DocEditor: UIViewRepresentable {
             if let b = DocTable.blocks(in: new).first(where: { $0.lines == lines }) { parent.onTable?(b) }
         }
 
+        /// Under an empty page, as on the Mac (doc_start_offer): "Add new"
+        /// over a Table and a Subpage button.
+        func makeOffer() -> UIView {
+            let head = UILabel()
+            head.text = String(localized: "Add new")
+            head.font = .preferredFont(forTextStyle: .footnote)
+            head.adjustsFontForContentSizeCategory = true
+            head.textColor = .tertiaryLabel
+            func button(_ title: String, _ icon: String, _ id: String, _ act: @escaping () -> Void) -> UIButton {
+                var cfg = UIButton.Configuration.gray()
+                cfg.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(textStyle: .subheadline))
+                cfg.imagePadding = 6
+                cfg.title = title
+                cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+                    var a = a
+                    a.font = UIFont.preferredFont(forTextStyle: .subheadline)
+                    return a
+                }
+                cfg.baseForegroundColor = .label
+                cfg.cornerStyle = .medium
+                cfg.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12)
+                let b = UIButton(configuration: cfg, primaryAction: UIAction { _ in act() })
+                b.accessibilityIdentifier = id
+                b.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+                b.setContentCompressionResistancePriority(.required, for: .horizontal)
+                return b
+            }
+            let table = button(String(localized: "Table"), "tablecells", "docAddNew-table") { [weak self] in self?.table() }
+            let sub = button(String(localized: "Subpage"), "doc.text", "docAddNew-subpage") { [weak self] in self?.parent.onSubPage?() }
+            sub.isHidden = parent.onSubPage == nil
+            subPageButton = sub
+            let row = UIStackView(arrangedSubviews: [table, sub])
+            row.spacing = 8
+            row.alignment = .center
+            let col = UIStackView(arrangedSubviews: [head, row])
+            col.axis = .vertical
+            col.alignment = .leading
+            col.spacing = 8
+            col.translatesAutoresizingMaskIntoConstraints = false
+            offer = col
+            return col
+        }
+
         /// Link task: asks for a task; its mark goes where the cursor is now.
         func linkTask() {
             guard let tv = textView, let ask = parent.onLinkTask else { return }
@@ -342,6 +396,7 @@ struct DocEditor: UIViewRepresentable {
             textView = tv
             parent.text = tv.text
             hint?.isHidden = !tv.text.isEmpty
+            offer?.isHidden = !tv.text.isEmpty
             // restyling while Korean is being composed would cut the syllable
             if tv.markedTextRange == nil { restyle(tv) } else { stale = true }
             updateSlash(tv)
@@ -383,6 +438,7 @@ struct DocEditor: UIViewRepresentable {
             tv.textStorage.endEditing()
             tv.typingAttributes = typingLook(tv)
             hint?.isHidden = !tv.text.isEmpty
+            offer?.isHidden = !tv.text.isEmpty
         }
 
         /// What a letter typed at the cursor looks like: bold between the

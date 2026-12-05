@@ -1,6 +1,6 @@
 // UI tests for the rest of a doc's page: tags, the wiki mark and the Docs
-// filters, Link task in the editor, and Unarchive. Needs the open fake
-// server: swift run wb-fake-server --port 18787
+// filters, Link task in the editor, Unarchive, and the empty page's Add
+// new. Needs the open fake server: swift run wb-fake-server --port 18787
 
 import XCTest
 
@@ -61,5 +61,37 @@ final class DocPageUITests: WorkboardUITestCase {
         menu.tap()
         b.buttons["unarchiveDoc-402"].tap()
         XCTAssertTrue(menu.waitForNonExistence(timeout: 5), "and leaves Archived")
+    }
+
+    func testAnEmptyPageOffersATable() {
+        let a = launchFresh(["-wbOpen", "docs"])
+        let newDoc = a.buttons["newDocButton"]
+        waitEnabled(newDoc)
+        newDoc.tap()
+        // under an empty page, as on the Mac: Add new > Table or Subpage
+        let table = a.buttons["docAddNew-table"]
+        XCTAssertTrue(table.waitForExistence(timeout: 5))
+        XCTAssertTrue(a.buttons["docAddNew-subpage"].exists)
+        table.tap()
+        let done = a.buttons["tableDone"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "the new table opens to edit")
+        done.tap()
+        let text = a.textViews["docEditor"].value as? String ?? ""
+        XCTAssertTrue(text.contains("| Column 1 | Column 2 | Column 3 |"), text)
+        XCTAssertFalse(table.exists, "the offer goes once the page has text")
+    }
+
+    func testAnEmptyPageOffersASubpage() {
+        let a = launchFresh(["-wbOpen", "docs"])
+        let newDoc = a.buttons["newDocButton"]
+        waitEnabled(newDoc)
+        newDoc.tap()
+        let sub = a.buttons["docAddNew-subpage"]
+        XCTAssertTrue(sub.waitForExistence(timeout: 5))
+        sub.tap()
+        // the new page opens to write in, titled as the Mac titles it
+        let title = a.textFields["docTitleField"]
+        let named = expectation(for: NSPredicate(format: "value BEGINSWITH 'Page '"), evaluatedWith: title)
+        wait(for: [named], timeout: 5)
     }
 }

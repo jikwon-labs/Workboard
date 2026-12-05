@@ -357,6 +357,8 @@ fn in_huddle(h: &mut Ui1) {
     let general = h.channel_id("general");
     h.app.huddle.channel = Some(general);
     h.app.huddle.joined = true;
+    // on for over an hour: the timer at its widest ("1:02:03")
+    h.app.huddle.since = Some(std::time::Instant::now() - std::time::Duration::from_secs(3723));
     let person = |id: u64, dev: &str, me: bool| wb_voice::Person {
         identity: format!("{}-{}", id, dev),
         name: String::new(),
@@ -442,7 +444,30 @@ fn huddle_bar_and_screen_chooser_fit_the_window() {
                 .map(|n| (*n, h.rect(n)))
                 .collect();
                 let cut = h.cut_texts(window);
+                let clock = h
+                    .tree
+                    .iter()
+                    .find(|(n, _)| n.starts_with("Huddle time 1:02:0"))
+                    .map(|(_, r)| *r)
+                    .unwrap_or_else(|| panic!("{}: the timer", what));
+                let status = h.painted_text(&h.app.huddle_status())[0].0;
                 set_lang(Lang::En);
+                // the timer in the title row, clear of who is there and the
+                // small window's button
+                assert!(bar.contains_rect(clock), "{}: timer {:?}", what, clock);
+                for (n, r) in [
+                    ("status", status),
+                    ("button", h.rect("Huddle in a small window")),
+                ] {
+                    assert!(
+                        !clock.intersects(r),
+                        "{}: timer {:?} over the {} {:?}",
+                        what,
+                        clock,
+                        n,
+                        r
+                    );
+                }
                 assert!(window.contains_rect(bar), "{}: bar {:?}", what, bar);
                 // every button inside the card (more rows when narrow)
                 for (n, r) in &buttons {
@@ -809,4 +834,78 @@ fn huddle_recording_reads_in_korean() {
     assert!(h.app.huddle_status().starts_with("녹음 중 \u{00B7} "));
     assert!(!h.painted_text(&h.app.huddle_status()).is_empty());
     crate::i18n::set_lang(crate::i18n::Lang::En);
+}
+
+/// The huddle's timer: how long it has gone on, counted from when its room
+/// began on the server (so everyone in it sees the same), at the right of
+/// the title row and in the small window; none while connecting.
+#[test]
+fn huddle_shows_how_long_it_has_gone_on() {
+    use crate::app::huddle::{began_at, call_clock};
+    use std::time::{Duration, Instant};
+    assert_eq!(call_clock(5), "00:05");
+    assert_eq!(call_clock(754), "12:34");
+    assert_eq!(call_clock(3723), "1:02:03");
+    // from the room's start on the server's clock; from now when the server
+    // doesn't say, or when its clock is ahead of this computer's
+    let now = Instant::now();
+    let now_ms = 1_800_000_000_000;
+    let ago = |t: Instant| now.duration_since(t).as_secs();
+    assert_eq!(ago(began_at(Some(now_ms - 90_000), now_ms, now)), 90);
+    assert_eq!(ago(began_at(None, now_ms, now)), 0);
+    assert_eq!(ago(began_at(Some(now_ms + 5_000), now_ms, now)), 0);
+
+    let mut h = Ui1::new();
+    in_huddle(&mut h);
+    let timer = |h: &Ui1| {
+        h.tree
+            .iter()
+            .find(|(n, _)| n.starts_with("Huddle time"))
+            .map(|(n, r)| (n.clone(), *r))
+    };
+    // connecting: no timer yet
+    h.app.huddle.joined = false;
+    h.app.huddle.since = None;
+    h.settle();
+    assert!(timer(&h).is_none());
+    // in it, 65 seconds after the huddle began (a slow test runner may
+    // see a few seconds more)
+    h.app.huddle.joined = true;
+    h.app.huddle.since = Some(Instant::now() - Duration::from_secs(65));
+    h.settle();
+    let (name, clock) = timer(&h).expect("the timer");
+    assert!(name.starts_with("Huddle time 01:0"), "{}", name);
+    let shown = name.trim_start_matches("Huddle time ");
+    assert!(!h.painted_text(shown).is_empty());
+    let pop = h.rect("Huddle in a small window");
+    assert!(
+        clock.right() <= pop.left() && (clock.center().y - pop.center().y).abs() < 3.0,
+        "at the right of the title row, before the button: {:?} {:?}",
+        clock,
+        pop
+    );
+    // it moves on by itself: a frame is asked for by the next second (seen
+    // on a window of its own: in the app a blinking caret asks for more)
+    let asks = |app: &App| {
+        let ctx = egui::Context::default();
+        // (egui asks for a second frame after the first)
+        let _ = ctx.run(Default::default(), |_| {});
+        let out = ctx.run(Default::default(), |ctx| app.huddle_clock_repaint(ctx));
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+    assert!(asks(&h.app) <= Duration::from_secs(1), "{:?}", asks(&h.app));
+    h.app.huddle.joined = false;
+    assert_eq!(
+        asks(&h.app),
+        Duration::MAX,
+        "nothing to move while connecting"
+    );
+    h.app.huddle.joined = true;
+
+    // in the small window too, inside it
+    h.click("Huddle in a small window");
+    assert!(h.app.mini_has_huddle());
+    let (name, clock) = timer(&h).expect("the timer in the small window");
+    assert!(name.starts_with("Huddle time 01:0"), "{}", name);
+    assert!(h.rect("mini_window").contains_rect(clock));
 }

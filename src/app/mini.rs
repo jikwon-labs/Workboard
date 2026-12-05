@@ -393,11 +393,18 @@ impl App {
             let w = ui.available_width();
             ui.set_width(w);
             ui.spacing_mut().item_spacing.y = 6.0;
-            ui.label(
-                RichText::new(self.huddle_status())
-                    .small()
-                    .color(Color32::from_rgb(0xab, 0xad, 0xb0)),
-            );
+            let gray = Color32::from_rgb(0xab, 0xad, 0xb0);
+            // who is in it, and how long it has gone on at the right
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.huddle_status()).small().color(gray));
+                if let Some(c) = self.huddle_clock() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(&c).small().color(gray))
+                            .widget_info(|| super::huddle::clock_info(&c));
+                    });
+                }
+            });
+            self.huddle_clock_repaint(ui.ctx());
             self.huddle_stage(ui, w, room, s);
             self.huddle_toolbar(ui, w, s, false, press);
         });

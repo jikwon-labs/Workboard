@@ -86,7 +86,12 @@ impl Person {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Joined,
+    /// In the call. `started_ms`: when its room began (ms since 1970 on the
+    /// server's clock), the same for everyone in it; None when the server
+    /// doesn't say.
+    Joined {
+        started_ms: Option<i64>,
+    },
     People(Vec<Person>),
     /// The call ended for this computer; holds why when it wasn't asked for.
     Left(Option<String>),
@@ -666,7 +671,9 @@ async fn run(
             return Some(format!("Couldn't send your audio: {}", e));
         }
     };
-    emit(Event::Joined);
+    emit(Event::Joined {
+        started_ms: Some(room.creation_time()).filter(|t| *t > 0),
+    });
     emit(devices(platform.as_ref()));
     // raised hands (yours, and the others' from their messages)
     let mut my_hand = false;

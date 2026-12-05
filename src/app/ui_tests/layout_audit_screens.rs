@@ -136,6 +136,8 @@ fn huddle(a: &mut App) {
         .unwrap_or(2);
     a.huddle.channel = Some(general(a));
     a.huddle.joined = true;
+    // on for over an hour: the timer at its widest
+    a.huddle.since = Some(std::time::Instant::now() - std::time::Duration::from_secs(3723));
     a.huddle.people = vec![
         wb_voice::Person {
             identity: format!("{}-dev1", me),
@@ -620,6 +622,15 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
             huddle(a);
             a.section = Section::Chat;
             a.chat.open = Some(general(a));
+        }),
+    );
+    x(
+        "huddle small window",
+        app(|a| {
+            huddle(a);
+            a.section = Section::Chat;
+            a.chat.open = Some(general(a));
+            a.open_mini(general(a));
         }),
     );
     x(

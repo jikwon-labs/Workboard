@@ -107,6 +107,8 @@ struct Talker {
     call: Call,
     people: Vec<Person>,
     joined: bool,
+    /// When the room began, as the call said on joining.
+    started: Option<i64>,
     left: Option<Option<String>>,
     pictures: std::collections::HashMap<String, std::sync::Arc<Picture>>,
     /// Reactions that came: (whose, emoji).
@@ -130,6 +132,7 @@ impl Talker {
             ),
             people: vec![],
             joined: false,
+            started: None,
             left: None,
             pictures: Default::default(),
             reactions: vec![],
@@ -148,7 +151,10 @@ impl Talker {
         while Instant::now() < until {
             for e in self.call.events() {
                 match e {
-                    VoiceEvent::Joined => self.joined = true,
+                    VoiceEvent::Joined { started_ms } => {
+                        self.joined = true;
+                        self.started = started_ms;
+                    }
                     VoiceEvent::People(p) => self.people = p,
                     VoiceEvent::Left(why) => self.left = Some(why),
                     VoiceEvent::Trouble(why) => panic!("trouble: {}", why),
@@ -282,6 +288,9 @@ fn two_people_hear_each_other_in_a_huddle() {
     let mut b = Talker::with_video(bo.call_token(10), 660.0, [30, 40, 220]);
     a.until("Ann joined", |t| t.joined);
     b.until("Bo joined", |t| t.joined);
+    // both are told when the huddle began (its timer), the same time
+    assert!(a.started.is_some(), "the server says when the room began");
+    assert_eq!(a.started, b.started);
     a.until("Ann hears Bo", |t| {
         t.other()
             .is_some_and(|p| p.name == "Bo" && p.member() == Some(2) && p.heard > 0.02)

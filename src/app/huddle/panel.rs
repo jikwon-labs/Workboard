@@ -145,8 +145,26 @@ impl App {
             FontId::proportional(12.0),
             status_color,
         );
+        // how long the huddle has gone on, at the right before the button;
+        // it starts where "00:00" would, so it doesn't shift each second
+        let clock = self.huddle_clock().map(|c| {
+            let font = FontId::proportional(12.0);
+            let g = p.layout_no_wrap(c.clone(), font.clone(), TEXT2);
+            let w = p
+                .layout_no_wrap(clock_template(&c), font, TEXT2)
+                .size()
+                .x
+                .max(g.size().x);
+            let r = Rect::from_min_size(
+                pos2(row.right() - 34.0 - w, row.center().y - g.size().y / 2.0),
+                vec2(w, g.size().y),
+            );
+            p.galley(r.min, g, TEXT2);
+            (c, r)
+        });
+        let clock_w = clock.as_ref().map_or(0.0, |(_, r)| r.width() + 12.0);
         // the button's room on the right; a long name is cut
-        let room = (row.right() - 34.0 - x - status.size().x - 10.0).max(40.0);
+        let room = (row.right() - 34.0 - clock_w - x - status.size().x - 10.0).max(40.0);
         let title_w = title.size().x.min(room);
         let title_rect = Rect::from_min_size(
             pos2(x, row.center().y - title.size().y / 2.0),
@@ -163,6 +181,10 @@ impl App {
         label.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Label, true, self.huddle_status())
         });
+        if let Some((c, r)) = clock {
+            ui.interact(r, ui.id().with("huddle_clock"), Sense::hover())
+                .widget_info(|| clock_info(&c));
+        }
         let b = Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), vec2(28.0, 26.0));
         let r = ui.interact(b, ui.id().with("huddle_pop_out"), Sense::click());
         if r.hovered() {
@@ -1011,6 +1033,23 @@ impl App {
             press.menu.get_or_insert(None);
         }
     }
+}
+
+/// The clock with every digit as 0: as wide as the timer gets at its length.
+fn clock_template(clock: &str) -> String {
+    clock
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect()
+}
+
+/// The huddle timer's name for screen readers (and the click tests).
+pub(in crate::app) fn clock_info(clock: &str) -> egui::WidgetInfo {
+    egui::WidgetInfo::labeled(
+        egui::WidgetType::Label,
+        true,
+        format!("Huddle time {}", clock),
+    )
 }
 
 /// How many columns and how large the tiles are so `n` of them fit in

@@ -13,7 +13,7 @@ use super::*;
 use std::collections::HashMap;
 
 mod panel;
-pub(super) use panel::{panel_frame, Sizes, PANEL_BG, REACTION_SECS};
+pub(super) use panel::{clock_info, panel_frame, Sizes, PANEL_BG, REACTION_SECS};
 use wb_voice::{
     screen_key, screen_owner, Audio, Call, Event as VoiceEvent, Join, Person, Picture,
     ScreenTrouble, Share, Source, SourceKind, Video, ME,
@@ -95,6 +95,9 @@ pub struct HuddleRt {
     pub(super) token: Option<Join>,
     pub(super) call: Option<Call>,
     pub(super) joined: bool,
+    /// When the huddle began, on this computer's clock (set on joining):
+    /// its timer counts from here.
+    pub(super) since: Option<std::time::Instant>,
     pub(super) muted: bool,
     pub(super) people: Vec<Person>,
     /// Microphone and speakers; tests send a tone instead.
@@ -182,6 +185,7 @@ impl Default for HuddleRt {
             token: None,
             call: None,
             joined: false,
+            since: None,
             muted: false,
             people: vec![],
             audio: if cfg!(test) {
@@ -235,6 +239,29 @@ impl HuddleRt {
     pub(super) fn drop_picture(&mut self, id: &str) {
         self.pictures.remove(id);
         self.textures.remove(id);
+    }
+}
+
+/// When the huddle began, on this computer's clock: `started_ms` ago (the
+/// room's start on the server's clock, ms since 1970) from `now`, or `now`
+/// when the server doesn't say or its clock is ahead of this one's.
+pub(super) fn began_at(
+    started_ms: Option<i64>,
+    now_ms: i64,
+    now: std::time::Instant,
+) -> std::time::Instant {
+    let ago = started_ms.map_or(0, |t| (now_ms - t).max(0)) as u64;
+    now.checked_sub(std::time::Duration::from_millis(ago))
+        .unwrap_or(now)
+}
+
+/// A call's length as call windows show it: "00:05", "12:34", "1:02:03".
+pub(super) fn call_clock(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 {
+        format!("{}:{:02}:{:02}", h, m, s)
+    } else {
+        format!("{:02}:{:02}", m, s)
     }
 }
 
@@ -554,7 +581,12 @@ impl App {
             .unwrap_or_default();
         for e in events {
             match e {
-                VoiceEvent::Joined => self.huddle.joined = true,
+                VoiceEvent::Joined { started_ms } => {
+                    self.huddle.joined = true;
+                    let now_ms = chrono::Utc::now().timestamp_millis();
+                    self.huddle.since =
+                        Some(began_at(started_ms, now_ms, std::time::Instant::now()));
+                }
                 VoiceEvent::People(p) => self.huddle_people(p),
                 VoiceEvent::Trouble(why) => {
                     // so far only the camera says this: turn it back off
@@ -612,6 +644,10 @@ impl App {
                 }
                 None => self.huddle.drop_picture(&id),
             }
+        }
+        // the timer moves on each second, even when nothing else happens
+        if let Some(c) = ctx {
+            self.huddle_clock_repaint(c);
         }
         // reactions move until they are gone
         if !self.huddle.reactions.is_empty() {
@@ -982,6 +1018,23 @@ impl App {
             format!("{} \u{00B7} {}", tr("Writing meeting notes\u{2026}"), who)
         } else {
             who
+        }
+    }
+
+    /// How long the huddle has gone on ("05:12", "1:02:03"), once in it.
+    pub(super) fn huddle_clock(&self) -> Option<String> {
+        self.huddle
+            .since
+            .filter(|_| self.huddle.joined)
+            .map(|t| call_clock(t.elapsed().as_secs()))
+    }
+
+    /// Asks for a frame when the timer's next second comes (a window draws
+    /// only when something changes).
+    pub(super) fn huddle_clock_repaint(&self, ctx: &egui::Context) {
+        if let Some(t) = self.huddle.since.filter(|_| self.huddle.joined) {
+            let into = t.elapsed().subsec_millis() as u64;
+            ctx.request_repaint_after(std::time::Duration::from_millis(1000 - into));
         }
     }
 

@@ -162,3 +162,33 @@ fn a_held_finger_wakes_the_app_on_its_own() {
     );
     h.frame(finger(End, pos2(600.0, 400.0)));
 }
+
+/// An iPad picker answers after it closes, not when it opens: what was
+/// chosen goes where the picker was opened for, on the frame it arrives.
+#[test]
+fn files_chosen_on_ipad_arrive_where_they_were_asked_for() {
+    let mut h = ipad();
+    h.settle();
+    let f = std::env::temp_dir().join(format!("wb-ipad-pick-{}.txt", std::process::id()));
+    std::fs::write(&f, "notes").unwrap();
+    // the + button was pressed: the picker is open
+    h.app.picking = Some(crate::app::picking::Then::Chat { thread: false });
+    h.frame(vec![]);
+    assert!(h.app.picking.is_some(), "still waiting while it's open");
+    assert!(h.app.chat.composer_mut(false).files.is_empty());
+    crate::os::fake_picked(vec![f.clone()]);
+    h.frame(vec![]);
+    assert!(h.app.picking.is_none());
+    assert_eq!(
+        h.app.chat.composer_mut(false).files.len(),
+        1,
+        "in the message box"
+    );
+    // cancelled: nothing more, and the next pick starts afresh
+    h.app.picking = Some(crate::app::picking::Then::Chat { thread: false });
+    crate::os::fake_picked(vec![]);
+    h.frame(vec![]);
+    assert!(h.app.picking.is_none());
+    assert_eq!(h.app.chat.composer_mut(false).files.len(), 1);
+    let _ = std::fs::remove_file(&f);
+}

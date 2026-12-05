@@ -150,9 +150,7 @@ impl App {
     /// Upload icon: choose a picture and start getting it ready as the
     /// bot's icon (cut square and shrunk like a profile photo).
     fn pick_bot_icon(&mut self) {
-        if let Some(p) = crate::media::pick_picture(tr("Choose an icon for the bot")) {
-            self.use_bot_icon(&p);
-        }
+        self.pick(crate::app::picking::Then::BotIcon);
     }
 
     /// Start getting the picture at `path` ready as the bot's icon.

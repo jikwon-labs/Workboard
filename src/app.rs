@@ -55,6 +55,7 @@ mod notify_tests;
 mod pages;
 mod parity;
 mod photo;
+mod picking;
 mod polls;
 mod popout;
 mod profile;
@@ -746,6 +747,8 @@ pub struct App {
     ime: ime::ImeFix,
     /// iPad: a finger scrolls, taps and drags like an iPad app (touch.rs)
     touch: touch::TouchScroll,
+    /// iPad: what the open picker's choice is for (picking.rs)
+    picking: Option<picking::Then>,
     /// A redraw the input hook wants (files.rs `fix_input`), asked for in
     /// the frame: eframe drops one asked for before the frame starts, as
     /// stale, so a held finger never turned into a drag or a menu on its own.
@@ -1420,6 +1423,7 @@ impl App {
             ime: Default::default(),
             touch: touch::TouchScroll::new(),
             wake_in: None,
+            picking: None,
             new_channel: None,
             selected: HashSet::new(),
             menu_was_open: false,

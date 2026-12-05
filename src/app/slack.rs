@@ -597,7 +597,7 @@ thread_local! {
     pub(super) static READ_GATE: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(None) };
 }
 
-fn pick_export() -> Option<PathBuf> {
+pub(super) fn pick_export() -> Option<PathBuf> {
     #[cfg(test)]
     {
         PICKED.with(|p| p.borrow_mut().take())
@@ -751,10 +751,7 @@ impl Imported {
 impl App {
     /// "Import from Slack": pick the export and show what it holds.
     pub(super) fn start_slack_import(&mut self) {
-        let Some(zip) = pick_export() else {
-            return;
-        };
-        self.open_slack_export(&zip);
+        self.pick(super::picking::Then::SlackExport);
     }
 
     pub(super) fn open_slack_export(&mut self, zip: &Path) {

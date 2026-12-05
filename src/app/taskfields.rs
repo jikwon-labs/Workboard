@@ -6,7 +6,6 @@
 use super::docs::{line_kinds, toggle_check_at, LineKind};
 use super::files::Transfer;
 use super::*;
-use crate::media;
 
 /// What the task picker dialog sets on the task it was opened for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1196,9 +1195,7 @@ impl App {
             });
         });
         if attach {
-            for f in media::pick_files() {
-                self.add_task_file(tid, f);
-            }
+            self.pick(super::picking::Then::Task(tid));
         }
         let mut remove = None;
         let mut open = None;

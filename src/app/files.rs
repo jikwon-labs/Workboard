@@ -1735,6 +1735,7 @@ impl App {
     /// Once a frame: background work, prepared attachments, a paste.
     pub(super) fn files_tick(&mut self, ctx: Option<&egui::Context>) {
         let remote = self.media_remote();
+        self.finish_pick();
         // before the tick, which takes the files asked for
         self.save_fetched_files();
         self.want_profile_photos();
@@ -2070,9 +2071,7 @@ impl App {
 
     /// The file picker for the + button.
     pub(super) fn pick_media(&mut self, thread: bool) {
-        for f in media::pick_files() {
-            self.add_media(thread, Some(f), None);
-        }
+        self.pick(super::picking::Then::Chat { thread });
     }
 
     /// Files dropped on the chat: into the thread box when dropped over the

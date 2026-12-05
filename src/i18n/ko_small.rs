@@ -22,6 +22,7 @@ pub const T: &[(&str, &str)] = &[
     ("  {} of {}", "  {}/{}"),
     ("Save to Downloads", "다운로드 폴더에 저장"),
     ("Save to Files", "파일 앱에 저장"),
+    ("Photos", "사진"),
     ("Fit to window", "화면에 맞추기"),
     ("Show in Finder", "Finder에서 보기"),
     ("Show in File Explorer", "파일 탐색기에서 보기"),

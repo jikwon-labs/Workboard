@@ -388,9 +388,7 @@ impl App {
 
     /// Upload photo: choose a picture and start getting it ready.
     pub(super) fn pick_profile_photo(&mut self) {
-        if let Some(p) = media::pick_picture(tr("Choose a profile photo")) {
-            self.use_profile_photo(&p);
-        }
+        self.pick(super::picking::Then::ProfilePhoto);
     }
 
     /// Start getting the picture at `path` ready as my new photo: cropped

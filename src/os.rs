@@ -1054,6 +1054,55 @@ pub fn follow_background() {
     ios::follow_background();
 }
 
+/// What a picker is asked for (`App::pick`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PickKind {
+    /// files to send, any kind, several (on iPad: from Photos or Files)
+    Files,
+    /// one picture (a profile photo, the bot's icon)
+    Picture,
+    /// one .zip (a Slack export)
+    Zip,
+}
+
+/// iPad: open the system's picker, whose choice comes later from
+/// `take_picked` (iOS pickers don't block). False elsewhere, where the
+/// pickers in media.rs block and answer at once.
+pub fn start_pick(kind: PickKind) -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        ios::start_pick(kind);
+        true
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = kind;
+        false
+    }
+}
+
+/// iPad: what the picker `start_pick` opened gave, once it has closed
+/// (empty when cancelled). None while it's open, and always elsewhere.
+pub fn take_picked() -> Option<Vec<PathBuf>> {
+    #[cfg(test)]
+    return FAKE_PICKED.with(|p| p.borrow_mut().take());
+    #[cfg(all(target_os = "ios", not(test)))]
+    return ios::take_picked();
+    #[cfg(not(any(target_os = "ios", test)))]
+    None
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAKE_PICKED: std::cell::RefCell<Option<Vec<PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: an iPad picker closing with these files.
+#[cfg(test)]
+pub fn fake_picked(paths: Vec<PathBuf>) {
+    FAKE_PICKED.with(|p| *p.borrow_mut() = Some(paths));
+}
+
 /// Whether a huddle is on (huddle.rs sets it every frame). On iPad the
 /// app then stays connected in the background, as a call does on the Mac
 /// when its window is hidden: iOS keeps it running for the call's sound
@@ -1631,6 +1680,249 @@ mod ios {
 
     #[link(name = "QuickLook", kind = "framework")]
     extern "C" {}
+    #[link(name = "PhotosUI", kind = "framework")]
+    extern "C" {}
+    #[link(name = "UniformTypeIdentifiers", kind = "framework")]
+    extern "C" {}
+
+    /// What the last picker gave, waiting for the app's next frame.
+    static PICKED: std::sync::Mutex<Option<Vec<std::path::PathBuf>>> = std::sync::Mutex::new(None);
+
+    pub fn take_picked() -> Option<Vec<std::path::PathBuf>> {
+        PICKED.lock().unwrap().take()
+    }
+
+    fn picked(paths: Vec<std::path::PathBuf>) {
+        *PICKED.lock().unwrap() = Some(paths);
+        if let Some(ctx) = CTX.get() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The one object both pickers tell what was chosen.
+    unsafe fn pick_delegate() -> *mut Object {
+        static DELEGATE: AtomicPtr<Object> = AtomicPtr::new(null_mut());
+        let d = DELEGATE.load(Ordering::SeqCst);
+        if !d.is_null() {
+            return d;
+        }
+        let Some(mut decl) = ClassDecl::new("WBPickDelegate", class!(NSObject)) else {
+            return null_mut();
+        };
+        extern "C" fn documents(_: &Object, _: Sel, _picker: *mut Object, urls: *mut Object) {
+            // SAFETY: an NSArray of file NSURLs, on the main thread; with
+            // asCopy the files are the app's own copies
+            let paths = unsafe {
+                let n: usize = msg_send![urls, count];
+                (0..n)
+                    .filter_map(|i| {
+                        let u: *mut Object = msg_send![urls, objectAtIndex: i];
+                        let p: *mut Object = msg_send![u, path];
+                        ns_string(p).map(std::path::PathBuf::from)
+                    })
+                    .collect()
+            };
+            picked(paths);
+        }
+        extern "C" fn cancelled(_: &Object, _: Sel, _picker: *mut Object) {
+            picked(vec![]);
+        }
+        extern "C" fn photos(_: &Object, _: Sel, picker: *mut Object, results: *mut Object) {
+            // SAFETY: PHPickerViewController and its PHPickerResults, on
+            // the main thread
+            unsafe {
+                let _: () = msg_send![picker, dismissViewControllerAnimated: true completion: null_mut::<Object>()];
+                load_photos(results);
+            }
+        }
+        decl.add_method(
+            sel!(documentPicker:didPickDocumentsAtURLs:),
+            documents as extern "C" fn(&Object, Sel, *mut Object, *mut Object),
+        );
+        decl.add_method(
+            sel!(documentPickerWasCancelled:),
+            cancelled as extern "C" fn(&Object, Sel, *mut Object),
+        );
+        decl.add_method(
+            sel!(picker:didFinishPicking:),
+            photos as extern "C" fn(&Object, Sel, *mut Object, *mut Object),
+        );
+        for name in ["UIDocumentPickerDelegate", "PHPickerViewControllerDelegate"] {
+            if let Some(p) = Protocol::get(name) {
+                decl.add_protocol(p);
+            }
+        }
+        let cls = decl.register();
+        let obj: *mut Object = msg_send![cls, new];
+        DELEGATE.store(obj, Ordering::SeqCst);
+        obj
+    }
+
+    /// The chosen photos and videos as files of the app's own: iOS hands
+    /// each over only for the moment its handler runs, on another thread.
+    unsafe fn load_photos(results: *mut Object) {
+        let n: usize = msg_send![results, count];
+        let providers = (0..n)
+            .map(|i| {
+                let result: *mut Object = msg_send![results, objectAtIndex: i];
+                msg_send![result, itemProvider]
+            })
+            .collect();
+        load_providers(providers);
+    }
+
+    unsafe fn load_providers(providers: Vec<*mut Object>) {
+        let n = providers.len();
+        if n == 0 {
+            picked(vec![]);
+            return;
+        }
+        let dir = std::env::temp_dir().join("picked");
+        let _ = std::fs::create_dir_all(&dir);
+        let left = std::sync::Arc::new(std::sync::Mutex::new((n, vec![None; n])));
+        for (i, provider) in providers.into_iter().enumerate() {
+            let movie = ns_string_of("public.movie");
+            let is_movie: bool = msg_send![provider, hasItemConformingToTypeIdentifier: movie];
+            let kind = if is_movie {
+                "public.movie"
+            } else {
+                "public.image"
+            };
+            let (left, dir) = (left.clone(), dir.clone());
+            // the photo's own name (IMG_0005), as iOS's copy is named
+            // after its id
+            let suggested: *mut Object = msg_send![provider, suggestedName];
+            let suggested = ns_string(suggested).filter(|n| !n.is_empty());
+            let block = ConcreteBlock::new(move |url: *mut Object, _err: *mut Object| {
+                // SAFETY: the NSURL iOS gives, read before this returns
+                let copy = unsafe {
+                    let (from, name, ext): (*mut Object, *mut Object, *mut Object) =
+                        if url.is_null() {
+                            (null_mut(), null_mut(), null_mut())
+                        } else {
+                            (
+                                msg_send![url, path],
+                                msg_send![url, lastPathComponent],
+                                msg_send![url, pathExtension],
+                            )
+                        };
+                    let name = match (&suggested, ns_string(ext).filter(|e| !e.is_empty())) {
+                        (Some(s), Some(e)) => Some(format!("{s}.{e}")),
+                        _ => ns_string(name),
+                    };
+                    ns_string(from).zip(name).and_then(|(from, name)| {
+                        // a folder each, so the name stays as it is
+                        let to = dir.join(format!("{}-{}", now_ns(), i));
+                        std::fs::create_dir_all(&to).ok()?;
+                        let to = to.join(name);
+                        std::fs::copy(&from, &to).ok().map(|_| to)
+                    })
+                };
+                let mut l = left.lock().unwrap();
+                l.1[i] = copy;
+                l.0 -= 1;
+                if l.0 == 0 {
+                    // in the order they were chosen
+                    picked(l.1.iter().flatten().cloned().collect());
+                }
+            })
+            .copy();
+            let _: *mut Object = msg_send![provider, loadFileRepresentationForTypeIdentifier: ns_string_of(kind) completionHandler: &*block];
+        }
+    }
+
+    fn now_ns() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    }
+
+    /// Photos and videos from the photo library (`limit` 0: any number).
+    unsafe fn present_photos(top: *mut Object, limit: isize, videos: bool) {
+        let config: *mut Object = msg_send![class!(PHPickerConfiguration), new];
+        let _: () = msg_send![config, setSelectionLimit: limit];
+        // JPEG and H.264 rather than HEIC and HEVC, which only the Mac's
+        // code reads (and other apps may not)
+        let _: () = msg_send![config, setPreferredAssetRepresentationMode: 2isize];
+        let images: *mut Object = msg_send![class!(PHPickerFilter), imagesFilter];
+        let filter: *mut Object = if videos {
+            let movies: *mut Object = msg_send![class!(PHPickerFilter), videosFilter];
+            let both: *mut Object = msg_send![class!(NSArray), arrayWithObjects: [images, movies].as_ptr() count: 2usize];
+            msg_send![class!(PHPickerFilter), anyFilterMatchingSubfilters: both]
+        } else {
+            images
+        };
+        let _: () = msg_send![config, setFilter: filter];
+        let alloc: *mut Object = msg_send![class!(PHPickerViewController), alloc];
+        let vc: *mut Object = msg_send![alloc, initWithConfiguration: config];
+        let _: () = msg_send![config, release];
+        let _: () = msg_send![vc, setDelegate: pick_delegate()];
+        let _: () = msg_send![top, presentViewController: vc animated: true completion: null_mut::<Object>()];
+        let _: () = msg_send![vc, release];
+    }
+
+    /// The Files picker for files of the given types (as copies of the
+    /// app's own, so they can be read whatever app keeps them).
+    unsafe fn present_files(top: *mut Object, types: &[&str], several: bool) {
+        let types: Vec<*mut Object> = types
+            .iter()
+            .map(|t| msg_send![class!(UTType), typeWithIdentifier: ns_string_of(t)])
+            .filter(|t: &*mut Object| !t.is_null())
+            .collect();
+        let array: *mut Object =
+            msg_send![class!(NSArray), arrayWithObjects: types.as_ptr() count: types.len()];
+        let alloc: *mut Object = msg_send![class!(UIDocumentPickerViewController), alloc];
+        let vc: *mut Object = msg_send![alloc, initForOpeningContentTypes: array asCopy: true];
+        let _: () = msg_send![vc, setAllowsMultipleSelection: several];
+        let _: () = msg_send![vc, setDelegate: pick_delegate()];
+        let _: () = msg_send![top, presentViewController: vc animated: true completion: null_mut::<Object>()];
+        let _: () = msg_send![vc, release];
+    }
+
+    pub fn start_pick(kind: super::PickKind) {
+        use super::PickKind;
+        use crate::i18n::tr;
+        // SAFETY: UIKit on the main thread (from the app's frame)
+        unsafe {
+            let top = top_controller();
+            if top.is_null() {
+                picked(vec![]);
+                return;
+            }
+            match kind {
+                PickKind::Picture => present_photos(top, 1, false),
+                PickKind::Zip => present_files(top, &["public.zip-archive"], false),
+                PickKind::Files => {
+                    // photos live in Photos, other files in Files: ask which
+                    let sheet: *mut Object = msg_send![class!(UIAlertController), alertControllerWithTitle: ns_string_of(tr("Choose files to send")) message: null_mut::<Object>() preferredStyle: 0isize];
+                    for (title, style, which) in [
+                        (tr("Photos"), 0isize, 0u8),
+                        (tr("Files"), 0, 1),
+                        (tr("Cancel"), 1, 2),
+                    ] {
+                        let block = ConcreteBlock::new(move |_action: *mut Object| {
+                            // SAFETY: UIKit, on the main thread (alert handler)
+                            unsafe {
+                                let top = top_controller();
+                                match which {
+                                    _ if top.is_null() => picked(vec![]),
+                                    0 => present_photos(top, 0, true),
+                                    1 => present_files(top, &["public.item"], true),
+                                    _ => picked(vec![]),
+                                }
+                            }
+                        })
+                        .copy();
+                        let action: *mut Object = msg_send![class!(UIAlertAction), actionWithTitle: ns_string_of(title) style: style handler: &*block];
+                        let _: () = msg_send![sheet, addAction: action];
+                    }
+                    anchor(sheet, top);
+                    let _: () = msg_send![top, presentViewController: sheet animated: true completion: null_mut::<Object>()];
+                }
+            }
+        }
+    }
 
     /// The file a preview shows (QLPreviewController asks its data source).
     static PREVIEW_URL: AtomicPtr<Object> = AtomicPtr::new(null_mut());

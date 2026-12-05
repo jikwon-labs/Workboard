@@ -554,6 +554,8 @@ struct ListTaskRow: View {
         let v = client.view
         let st = v.status(of: task)
         let closed = st.isClosed
+        // Labs > Compact list rows (Mac row height 30 instead of 36)
+        let compact = Lab.isOn(client.data, .compact)
         HStack(spacing: 10) {
             if subtask { Color.clear.frame(width: 14) }
             if !editing { TaskCheck(task: task) }
@@ -561,10 +563,10 @@ struct ListTaskRow: View {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(task.name)
-                            .font(.system(size: subtask ? 15 : 17))
+                            .font(.system(size: subtask || compact ? 15 : 17))
                             .strikethrough(closed)
                             .foregroundStyle(closed ? .secondary : .primary)
-                            .lineLimit(2)
+                            .lineLimit(compact ? 1 : 2)
                         if let meta = meta(v, st) {
                             Text(meta).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -602,11 +604,12 @@ struct ListTaskRow: View {
                         .accessibilityIdentifier("subtasks-\(task.id)")
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, compact ? 0 : 4)
             }
             .accessibilityIdentifier("task-\(task.id)")
         }
         .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + (subtask ? 64 : 40) }
+        .listRowInsets(compact ? EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16) : nil)
     }
 
     /// The other fields turned on, in a line under the name: the status

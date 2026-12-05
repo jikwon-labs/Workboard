@@ -124,6 +124,8 @@ pub struct Device {
 
 enum Cmd {
     Mute(bool),
+    /// Stop (true) or start again hearing the others.
+    Deafen(bool),
     Camera(bool),
     Screen(Option<Share>),
     Views(HashMap<String, f32>),
@@ -311,6 +313,13 @@ impl Call {
         let _ = self.tx.send(Cmd::Mute(muted));
     }
 
+    /// Stop hearing everyone else (or hear them again): their sound isn't
+    /// played here and the server stops sending it. Who is speaking still
+    /// shows. Your own microphone is separate (`set_muted`).
+    pub fn set_deafened(&self, deafened: bool) {
+        let _ = self.tx.send(Cmd::Deafen(deafened));
+    }
+
     /// Raise or lower your hand.
     pub fn raise_hand(&self, up: bool) {
         let _ = self.tx.send(Cmd::Hand(up));
@@ -385,11 +394,16 @@ async fn play_tone(source: NativeAudioSource, hz: f32) {
     }
 }
 
-/// Measure how loud a remote track arrives (root mean square, 0..1).
+/// How loud each remote participant arrives, by identity.
+type Levels = Arc<Mutex<HashMap<String, f32>>>;
+
+/// Measure how loud a remote track arrives (root mean square, 0..1), until
+/// the stream ends or `alive` is cleared.
 async fn measure(
     track: RemoteAudioTrack,
     identity: String,
-    levels: Arc<Mutex<HashMap<String, f32>>>,
+    levels: Levels,
+    alive: Arc<AtomicBool>,
 ) {
     let mut stream = NativeAudioStream::new(track.rtc_track(), RATE as i32, 1);
     while let Some(frame) = stream.next().await {
@@ -402,9 +416,25 @@ async fn measure(
             / n)
             .sqrt();
         let mut l = levels.lock().unwrap();
+        if !alive.load(Ordering::SeqCst) {
+            return;
+        }
         let e = l.entry(identity.clone()).or_insert(0.0);
         *e = *e * 0.8 + rms * 0.2;
     }
+}
+
+/// Stop measuring someone's audio (unsubscribed, or gone): nothing of theirs
+/// arrives any more. An unsubscribed stream just stops sending frames, so its
+/// last level would stay. The flag is cleared under the levels lock, as in
+/// `unwatch`.
+fn unmeasure(meters: &mut Watchers, levels: &Levels, id: &str) {
+    let mut l = levels.lock().unwrap();
+    if let Some((alive, task)) = meters.remove(id) {
+        alive.store(false, Ordering::SeqCst);
+        task.abort();
+    }
+    l.remove(id);
 }
 
 fn put_picture(pictures: &Pictures, id: &str, p: Picture) {
@@ -487,6 +517,21 @@ fn ask_layers(
             if asked.get(&key) != Some(&want) {
                 publication.set_video_quality(want);
                 asked.insert(key, want);
+            }
+        }
+    }
+}
+
+/// Receive everyone else's audio, or not: unsubscribed, the server sends
+/// none of it here (it still says who is speaking). Tracks that come later
+/// are unsubscribed as they come (TrackPublished, TrackSubscribed). Only
+/// disabling the track (`set_enabled`) wasn't enough: right after someone
+/// joined, the server kept sending theirs.
+fn hear_others(room: &Room, on: bool) {
+    for p in room.remote_participants().into_values() {
+        for publication in p.track_publications().into_values() {
+            if publication.kind() == TrackKind::Audio {
+                publication.set_subscribed(on);
             }
         }
     }
@@ -678,9 +723,13 @@ async fn run(
     // raised hands (yours, and the others' from their messages)
     let mut my_hand = false;
     let mut hands: HashMap<String, bool> = HashMap::new();
+    // not hearing the others (set_deafened)
+    let mut deaf = false;
     // the camera picked (None: the first)
     let mut camera_name: Option<String> = None;
-    let levels: Arc<Mutex<HashMap<String, f32>>> = Default::default();
+    let levels: Levels = Default::default();
+    // what measures each one's audio (only with Audio::Tone)
+    let mut meters: Watchers = HashMap::new();
     let mut speaking: Vec<String> = vec![];
     // the camera while it's on: what's published and what feeds it
     let mut camera: Option<(LocalTrackPublication, video::Feed, NativeVideoSource)> = None;
@@ -702,10 +751,20 @@ async fn run(
                 Some(RoomEvent::ActiveSpeakersChanged { speakers }) => {
                     speaking = speakers.iter().map(|p| p.identity().to_string()).collect();
                 }
-                Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(t), participant, .. }) => {
-                    if platform.is_none() {
-                        tokio::spawn(measure(t, participant.identity().to_string(), levels.clone()));
+                Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(t), publication, participant }) => {
+                    // someone who joins while you don't hear the others stays unheard
+                    if deaf {
+                        publication.set_subscribed(false);
+                    } else if platform.is_none() {
+                        let id = participant.identity().to_string();
+                        unmeasure(&mut meters, &levels, &id);
+                        let alive = Arc::new(AtomicBool::new(true));
+                        let task = tokio::spawn(measure(t, id.clone(), levels.clone(), alive.clone()));
+                        meters.insert(id, (alive, task));
                     }
+                }
+                Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Audio(_), participant, .. }) => {
+                    unmeasure(&mut meters, &levels, &participant.identity().to_string());
                 }
                 Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Video(t), publication, participant }) => {
                     let source = publication.source();
@@ -738,6 +797,9 @@ async fn run(
                         None => {}
                     }
                 }
+                Some(RoomEvent::TrackPublished { publication, .. }) if deaf && publication.kind() == TrackKind::Audio => {
+                    publication.set_subscribed(false);
+                }
                 // someone new hears from you that your hand is up
                 Some(RoomEvent::ParticipantConnected(p)) => {
                     if my_hand {
@@ -747,6 +809,7 @@ async fn run(
                 Some(RoomEvent::ParticipantDisconnected(p)) => {
                     let id = p.identity().to_string();
                     hands.remove(&id);
+                    unmeasure(&mut meters, &levels, &id);
                     unwatch(&mut watchers, &pictures, &id);
                     unwatch(&mut watchers, &pictures, &screen_key(&id));
                 }
@@ -761,6 +824,10 @@ async fn run(
             cmd = crx.recv() => match cmd {
                 Some(Cmd::Mute(true)) => publication.mute(),
                 Some(Cmd::Mute(false)) => publication.unmute(),
+                Some(Cmd::Deafen(d)) => {
+                    deaf = d;
+                    hear_others(&room, !d);
+                }
                 Some(Cmd::Camera(true)) if camera.is_none() => {
                     let source = NativeVideoSource::new(VideoResolution { width: quality::CAMERA_WIDTH, height: quality::CAMERA_WIDTH * 9 / 16 }, false);
                     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));

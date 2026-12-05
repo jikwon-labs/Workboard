@@ -190,6 +190,15 @@ impl Talker {
     fn other(&self) -> Option<&Person> {
         self.people.iter().find(|p| !p.me)
     }
+
+    /// Keep taking in news for `secs`, failing as soon as `cond` doesn't hold.
+    fn throughout(&mut self, what: &str, secs: u64, cond: impl Fn(&Talker) -> bool) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        self.until(what, |t| {
+            assert!(cond(t), "stopped holding: {} (people {:?})", what, t.people);
+            Instant::now() >= end
+        });
+    }
 }
 
 // Ports for livekit-server come from below the range the system hands out
@@ -310,6 +319,17 @@ fn two_people_hear_each_other_in_a_huddle() {
         t.other().is_some_and(|p| !p.muted && p.heard > 0.02)
     });
 
+    // Ann turns the others' sound off: Bo's sound stops reaching her (the
+    // server stops sending it) while Bo still hears Ann. It stays off below,
+    // for a Bo who comes back.
+    a.call.set_deafened(true);
+    a.until("Ann no longer hears Bo", |t| {
+        t.other().is_some_and(|p| !p.muted && p.heard < 0.005)
+    });
+    b.until("Bo still hears Ann", |t| {
+        t.other().is_some_and(|p| p.heard > 0.02)
+    });
+
     // the call lists the microphones and speakers (made-up ones with a tone)
     a.until("Ann's devices listed", |t| t.devices.is_some());
     assert_eq!(a.devices.as_ref().unwrap().0[0].name, "Test microphone");
@@ -327,6 +347,12 @@ fn two_people_hear_each_other_in_a_huddle() {
     b.until("Bo, back, sees Ann's hand still up", |t| {
         t.other().is_some_and(|p| p.name == "Ann" && p.hand)
     });
+    // Ann's sound is still off: the Bo who came back isn't heard either
+    // until she turns it on
+    a.throughout("Ann doesn't hear Bo, back", 3, |t| {
+        t.other().is_none_or(|p| p.heard < 0.005)
+    });
+    a.call.set_deafened(false);
     a.until("Ann hears Bo again", |t| {
         t.other().is_some_and(|p| p.heard > 0.02)
     });

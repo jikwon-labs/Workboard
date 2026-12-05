@@ -103,6 +103,10 @@ pub struct HuddleRt {
     /// its timer counts from here.
     pub(super) since: Option<std::time::Instant>,
     pub(super) muted: bool,
+    /// The others' sound is off (Turn off sound); the microphone goes off
+    /// with it and back to `muted_before_deafen` when it comes back on.
+    pub(super) deafened: bool,
+    pub(super) muted_before_deafen: bool,
     pub(super) people: Vec<Person>,
     /// Microphone and speakers; tests send a tone instead.
     pub(super) audio: Audio,
@@ -191,6 +195,8 @@ impl Default for HuddleRt {
             joined: false,
             since: None,
             muted: false,
+            deafened: false,
+            muted_before_deafen: false,
             people: vec![],
             audio: if cfg!(test) {
                 Audio::Tone(440.0)
@@ -539,6 +545,31 @@ impl App {
         if let Some(c) = &self.huddle.call {
             c.set_muted(muted);
         }
+        // talking to the others means hearing them: the sound comes back on
+        if !muted && self.huddle.deafened {
+            self.huddle.deafened = false;
+            if let Some(c) = &self.huddle.call {
+                c.set_deafened(false);
+            }
+        }
+    }
+
+    /// Turn the others' sound off, or back on. Off mutes the microphone too
+    /// (no one's answer would be heard); back on puts it back as it was.
+    pub(super) fn set_huddle_deafened(&mut self, deafened: bool) {
+        if self.huddle.deafened == deafened {
+            return;
+        }
+        self.huddle.deafened = deafened;
+        if let Some(c) = &self.huddle.call {
+            c.set_deafened(deafened);
+        }
+        if deafened {
+            self.huddle.muted_before_deafen = self.huddle.muted;
+            self.set_huddle_muted(true);
+        } else {
+            self.set_huddle_muted(self.huddle.muted_before_deafen);
+        }
     }
 
     /// The server answered with a token.
@@ -614,6 +645,9 @@ impl App {
             let call = Call::start(join, self.huddle.audio, self.huddle.video, wake);
             if self.huddle.muted {
                 call.set_muted(true);
+            }
+            if self.huddle.deafened {
+                call.set_deafened(true);
             }
             if self.huddle.camera {
                 call.set_camera(true);
@@ -1147,6 +1181,9 @@ impl App {
         if let Some(m) = press.mute {
             self.set_huddle_muted(m);
         }
+        if let Some(d) = press.deafen {
+            self.set_huddle_deafened(d);
+        }
         if let Some(c) = press.camera {
             self.set_huddle_camera(c);
         }
@@ -1343,6 +1380,8 @@ fn keep_inside(p: egui::Pos2, size: egui::Vec2, screen: Rect, above: f32) -> egu
 #[derive(Default)]
 pub(super) struct HuddlePress {
     mute: Option<bool>,
+    /// Turn off sound (true) or Turn on sound (false) was pressed.
+    deafen: Option<bool>,
     camera: Option<bool>,
     share: bool,
     leave: bool,

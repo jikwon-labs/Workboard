@@ -671,7 +671,7 @@ impl App {
     }
 
     /// The buttons under the stage: microphone and camera (each with an
-    /// arrow that picks the device), screen, hand, reactions, the
+    /// arrow that picks the device), the others' sound, screen, hand, reactions, the
     /// conversation (`chat`: not in the small window, which shows it) and
     /// Leave, in the middle of `width`, on more rows when they don't fit.
     /// What was pressed goes in `press`.
@@ -750,6 +750,35 @@ impl App {
                 }
                 if arrow {
                     press.menu = toggle(HuddleMenu::Devices);
+                }
+            }
+            Item::Sound => {
+                let off = self.huddle.deafened;
+                // (the speaker's waves make it lean left: drawn a little right)
+                let nudge = vec2(1.5, 0.0);
+                if tool_button(
+                    ui,
+                    r,
+                    !off,
+                    |p, c, col, bg| {
+                        if off {
+                            paint_slashed(p, Icon::Volume, c + nudge, col, bg, 1.15)
+                        } else {
+                            line_icon_scaled(p, Icon::Volume, c + nudge, col, 1.15)
+                        }
+                    },
+                    if off {
+                        "Turn on sound"
+                    } else {
+                        "Turn off sound"
+                    },
+                    if off {
+                        tr("Turn on sound")
+                    } else {
+                        tr("Turn off sound (your microphone goes off too)")
+                    },
+                ) {
+                    press.deafen = Some(!off);
                 }
             }
             Item::Camera => {
@@ -1098,6 +1127,8 @@ fn initial(name: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Item {
     Mic,
+    /// Hearing the others (Turn off sound).
+    Sound,
     Camera,
     Screen,
     Hand,
@@ -1112,6 +1143,7 @@ enum Item {
 fn items(chat: bool, record: bool) -> Vec<Item> {
     let mut v = vec![
         Item::Mic,
+        Item::Sound,
         Item::Camera,
         Item::Screen,
         Item::Hand,

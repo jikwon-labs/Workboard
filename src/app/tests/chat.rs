@@ -401,6 +401,24 @@ fn a_huddle_on_the_server_connects_two_computers() {
         |a, b| !b.huddle.pictures.contains_key(&a_screen) && !a.huddle.pictures.contains_key(&mine),
     );
 
+    // B turns the sound off: A's sound stops reaching B and B's microphone
+    // goes off too; back on, B hears A and talks again
+    b.set_huddle_deafened(true);
+    huddle_until(
+        &mut a,
+        &mut b,
+        "B doesn't hear A, A sees B muted",
+        |a, b| {
+            b.huddle.people.iter().any(|p| !p.me && p.heard < 0.005)
+                && a.huddle.people.iter().any(|p| !p.me && p.muted)
+        },
+    );
+    b.set_huddle_deafened(false);
+    huddle_until(&mut a, &mut b, "B hears A again, unmuted", |a, b| {
+        b.huddle.people.iter().any(|p| !p.me && p.heard > 0.02)
+            && a.huddle.people.iter().any(|p| !p.me && !p.muted)
+    });
+
     // B mutes, then leaves
     b.set_huddle_muted(true);
     huddle_until(&mut a, &mut b, "A sees B muted", |a, _| {

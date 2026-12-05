@@ -431,6 +431,7 @@ fn huddle_bar_and_screen_chooser_fit_the_window() {
                 let buttons: Vec<(&str, Rect)> = [
                     "Mute",
                     "Microphone and speaker",
+                    "Turn off sound",
                     "Video",
                     "Choose a camera",
                     "Share screen",
@@ -592,6 +593,51 @@ fn huddle_bar_moves_where_it_is_dragged() {
     h.settle();
     in_huddle(&mut h);
     assert!((bar(&h).min - back.min).length() < 1.5);
+}
+
+/// Turn off sound, beside the microphone: the others' sound goes off and the
+/// microphone with it (no one's answer would be heard); turning it back on
+/// puts the microphone back as it was, and unmuting while the sound is off
+/// turns the sound back on.
+#[test]
+fn huddle_turns_off_the_others_sound_and_the_microphone_with_it() {
+    let mut h = Ui1::new();
+    in_huddle(&mut h);
+    // the pointer is on the window, as it is for a person
+    h.hover(pos2(900.0, 450.0));
+    let mic = h.rect("Mute");
+    let sound = h.rect("Turn off sound");
+    assert!(
+        (sound.center().y - mic.center().y).abs() < 1.0 && sound.left() > mic.right(),
+        "right of the microphone: {:?} {:?}",
+        mic,
+        sound
+    );
+
+    // the microphone was on: off with the sound, back on with it
+    h.click("Turn off sound");
+    assert!(h.app.huddle.deafened && h.app.huddle.muted);
+    assert!(h.has("Turn on sound") && h.has("Unmute"));
+    h.click("Turn on sound");
+    assert!(!h.app.huddle.deafened && !h.app.huddle.muted);
+    assert!(h.has("Turn off sound") && h.has("Mute"));
+
+    // muted before: still muted when the sound comes back
+    h.click("Mute");
+    h.click("Turn off sound");
+    h.click("Turn on sound");
+    assert!(!h.app.huddle.deafened && h.app.huddle.muted);
+
+    // unmuting with the sound off: talking means hearing, the sound comes back
+    h.click("Turn off sound");
+    h.click("Unmute");
+    assert!(!h.app.huddle.deafened && !h.app.huddle.muted);
+    assert!(h.has("Turn off sound"));
+
+    // a new huddle starts with the sound on
+    h.click("Turn off sound");
+    h.app.leave_huddle();
+    assert!(!h.app.huddle.deafened && !h.app.huddle.muted);
 }
 
 /// Raise hand, reactions and the microphone, speaker and camera menus: the

@@ -635,6 +635,18 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
         }),
     );
     x(
+        "huddle sound off",
+        app(|a| {
+            huddle(a);
+            a.section = Section::Chat;
+            a.chat.open = Some(general(a));
+            // the others' sound off, and the microphone with it
+            a.huddle.deafened = true;
+            a.huddle.muted = true;
+            a.huddle.people[0].muted = true;
+        }),
+    );
+    x(
         "huddle share chooser",
         app(|a| {
             huddle(a);

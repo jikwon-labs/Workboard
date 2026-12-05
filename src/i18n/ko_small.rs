@@ -86,6 +86,8 @@ pub const T: &[(&str, &str)] = &[
     ("listening", "듣는 중"),
     ("Unmute", "음소거 해제"),
     ("Mute", "음소거"),
+    ("Turn off sound (your microphone goes off too)", "소리 끄기 (마이크도 함께 꺼짐)"),
+    ("Turn on sound", "소리 켜기"),
     ("Stop video", "비디오 끄기"),
     ("Video", "비디오"),
     ("Share screen", "화면 공유"),

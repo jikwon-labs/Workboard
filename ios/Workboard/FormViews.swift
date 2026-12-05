@@ -27,7 +27,7 @@ struct FormsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 AddButton("New form", id: "newFormButton") {
                     let id = client.newId()
-                    let list = client.view.visibleSpaces(me: client.me ?? 0).flatMap(\.allListIds).first ?? 0
+                    let list = client.editableSpaces.flatMap(\.allListIds).first ?? 0
                     client.edit { d, me in Edits.addForm(&d, list: list, me: me, id: id) }
                 }
             }

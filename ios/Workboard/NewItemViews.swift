@@ -96,7 +96,7 @@ struct NewItemSheet: View {
         .onAppear {
             if dueToday { due = dayString() }
             list = defaultList
-            docSpace = client.view.visibleSpaces(me: client.me ?? 0).first { $0.privateOwner == nil }?.id
+            docSpace = client.editableSpaces.first { $0.privateOwner == nil }?.id
             focused = true
         }
     }
@@ -110,8 +110,10 @@ struct NewItemSheet: View {
         }
     }
 
+    /// The lists a task may go in (not those in spaces shared with me to
+    /// view or comment only).
     var allLists: [(space: SpaceView, list: ListView)] {
-        client.view.visibleSpaces(me: client.me ?? 0).flatMap { s in
+        client.editableSpaces.flatMap { s in
             (s.lists + s.folders.flatMap(\.lists)).map { (s, $0) }
         }
     }
@@ -177,7 +179,7 @@ struct NewItemSheet: View {
             }
             .accessibilityIdentifier("newItemTo")
         case .doc:
-            let spaces = v.visibleSpaces(me: me)
+            let spaces = client.editableSpaces
             Menu {
                 ForEach(spaces) { s in
                     Button { docSpace = s.id } label: {

@@ -798,6 +798,16 @@
         }
       }
     },
+    "Add person": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사람 추가"
+          }
+        }
+      }
+    },
     "Add tags from a task.": {
       "localizations": {
         "ko": {
@@ -1639,6 +1649,16 @@
         }
       }
     },
+    "Can comment": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "댓글 가능"
+          }
+        }
+      }
+    },
     "Can't reach the server. Retrying…": {
       "localizations": {
         "ko": {
@@ -1665,6 +1685,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "변경"
+          }
+        }
+      }
+    },
+    "Change lists, tasks and docs": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "목록, 작업, 문서를 바꿉니다"
           }
         }
       }
@@ -2892,6 +2922,16 @@
         }
       }
     },
+    "Edit, and change the space and who it's shared with": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "편집하고, 스페이스 설정과 공유 대상도 바꿉니다"
+          }
+        }
+      }
+    },
     "Edited %@": {
       "localizations": {
         "ko": {
@@ -3031,6 +3071,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 대화에서 지금 접속한 사람"
+          }
+        }
+      }
+    },
+    "Everyone in the workspace": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "워크스페이스의 모든 사람"
           }
         }
       }
@@ -3355,6 +3405,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "금"
+          }
+        }
+      }
+    },
+    "Full": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전체"
           }
         }
       }
@@ -5693,6 +5753,26 @@
         }
       }
     },
+    "Only people with Full access can change the space itself.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스페이스 자체는 전체 권한이 있는 사람만 바꿀 수 있습니다."
+          }
+        }
+      }
+    },
+    "Only people with Full access, owners and admins can change who this space is shared with.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유 대상은 전체 권한이 있는 사람, 소유자, 관리자만 바꿀 수 있습니다."
+          }
+        }
+      }
+    },
     "Only the owner can see and restore backups.": {
       "localizations": {
         "ko": {
@@ -5729,6 +5809,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 워크스페이스의 소유자나 관리자만 Slack에서 가져올 수 있습니다."
+          }
+        }
+      }
+    },
+    "Only the people chosen below": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아래에서 고른 사람만"
           }
         }
       }
@@ -5915,6 +6005,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "소유자"
+          }
+        }
+      }
+    },
+    "Owners and admins always have full access.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "소유자와 관리자는 언제나 전체 권한이 있습니다."
           }
         }
       }
@@ -6440,12 +6540,32 @@
         }
       }
     },
+    "Read only": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽기만 합니다"
+          }
+        }
+      }
+    },
     "Read up to here": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "여기까지 읽음"
+          }
+        }
+      }
+    },
+    "Read, and comment on tasks": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽고 작업에 댓글을 답니다"
           }
         }
       }
@@ -7377,6 +7497,16 @@
         }
       }
     },
+    "Share & permissions": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유 및 권한"
+          }
+        }
+      }
+    },
     "Share an announcement...": {
       "localizations": {
         "ko": {
@@ -7403,6 +7533,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "모두에게 공유"
+          }
+        }
+      }
+    },
+    "Sharing is enforced on a team server with sign-in only. On this server, everyone with the workspace can see and change every space.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유 권한은 로그인하는 팀 서버에서만 지켜집니다. 이 서버에서는 워크스페이스가 있는 누구나 모든 스페이스를 보고 바꿀 수 있습니다."
           }
         }
       }
@@ -7637,6 +7777,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "모두 보기"
+          }
+        }
+      }
+    },
+    "Some changes were put back because that space is shared with you at a level that doesn't allow them.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유받은 권한으로는 그 스페이스에서 할 수 없는 변경이라 되돌렸습니다."
           }
         }
       }
@@ -8622,6 +8772,26 @@
         }
       }
     },
+    "This space is shared with you to read and comment on tasks.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽고 작업에 댓글을 달 수 있게 공유받은 스페이스입니다."
+          }
+        }
+      }
+    },
+    "This space is shared with you to read. Ask someone with Full access for more.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽기용으로 공유받은 스페이스입니다. 더 필요하면 전체 권한이 있는 사람에게 요청하세요."
+          }
+        }
+      }
+    },
     "This task is gone": {
       "localizations": {
         "ko": {
@@ -9284,6 +9454,16 @@
         }
       }
     },
+    "View only": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보기 전용"
+          }
+        }
+      }
+    },
     "Viewing now: %@": {
       "localizations": {
         "ko": {
@@ -9759,6 +9939,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "나"
+          }
+        }
+      }
+    },
+    "You can edit in this space. Only people with Full access change the space itself.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 스페이스에서 편집할 수 있습니다. 스페이스 자체는 전체 권한이 있는 사람만 바꿉니다."
+          }
+        }
+      }
+    },
+    "You can only view and comment in this space.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 스페이스에서는 보기와 댓글만 할 수 있습니다."
+          }
+        }
+      }
+    },
+    "You can only view this space.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 스페이스는 보기만 할 수 있습니다."
           }
         }
       }

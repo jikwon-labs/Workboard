@@ -356,7 +356,7 @@ struct NoticeToast: View {
 
     var body: some View {
         if let n = client.notice {
-            Text(n)
+            Text(verbatim: Self.shown(n))
                 .font(.footnote)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

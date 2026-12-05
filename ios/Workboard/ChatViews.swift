@@ -854,7 +854,7 @@ struct MessageRow: View {
         if client.canEdit && !isReply && message.task == nil && !message.text.isEmpty {
             Button {
                 let id = client.newId()
-                let list = client.view.visibleSpaces(me: client.me ?? 0).flatMap(\.allListIds).first ?? 0
+                let list = client.editableSpaces.flatMap(\.allListIds).first ?? 0
                 client.edit { d, me in Edits.messageToTask(&d, channel: channelId, message: message.id, list: list, me: me, id: id, ts: nowTs()) }
             } label: { Label("Create task", systemImage: "checklist") }
         }

@@ -634,7 +634,8 @@ struct ListPickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(client.view.visibleSpaces(me: client.me ?? 0)) { s in
+                // (not into a space shared with me to view or comment only)
+                ForEach(client.editableSpaces) { s in
                     Section(s.privateOwner != nil ? "Personal" : s.name) {
                         ForEach(s.lists + s.folders.flatMap(\.lists)) { l in
                             Button {

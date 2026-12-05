@@ -107,25 +107,31 @@ struct CalmTitle<Icon: View>: View {
     let title: Text
     let icon: Icon
     var detail: Text?
+    /// What I may do here, where a space is shared with me to view or
+    /// comment only ("View only" under the title).
+    var level: SpaceLevel = .full
 
     var body: some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
-                    icon
-                    title
-                        .font(.system(size: 30, weight: .bold))
-                        .lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        icon
+                        title
+                            .font(.system(size: 30, weight: .bold))
+                            .lineLimit(2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    if let detail {
+                        detail.font(.subheadline).foregroundStyle(.secondary)
+                    }
                 }
-                if let detail {
-                    detail.font(.subheadline).foregroundStyle(.secondary)
-                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("screenTitle")
+                if level < .edit { LevelBadge(level: level) }
             }
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("screenTitle")
         }
     }
 }
@@ -140,10 +146,11 @@ extension CalmTitle where Icon == AnyView {
         self.init(L(place.title), icon: place.icon, color: place.color)
     }
 
-    init(verbatim name: String, detail: String? = nil, icon: some View) {
+    init(verbatim name: String, detail: String? = nil, level: SpaceLevel = .full, icon: some View) {
         title = Text(verbatim: name)
         self.icon = AnyView(icon)
         self.detail = detail.map { Text(verbatim: $0) }
+        self.level = level
     }
 }
 
@@ -230,7 +237,7 @@ struct TaskCheck: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .disabled(!client.canEdit)
+        .disabled(!client.canEdit(task: task))
         .accessibilityLabel(closed ? "Reopen" : "Mark complete")
         .accessibilityIdentifier("check-\(task.id)")
     }
@@ -398,9 +405,15 @@ struct FloatingAddButton: View {
     let label: LocalizedStringKey
     let id: String
     var needsEdit = true
+    /// False where I may only view or comment: no button at all.
+    var allowed = true
     let action: () -> Void
 
     var body: some View {
+        if allowed { button }
+    }
+
+    var button: some View {
         Button(action: action) {
             Image(systemName: "plus")
                 .font(.system(size: 22, weight: .semibold))
@@ -420,10 +433,10 @@ struct FloatingAddButton: View {
 extension View {
     /// The floating "+" over the bottom right, with room left under the
     /// list so it never covers the last row.
-    func floatingAdd(_ label: LocalizedStringKey, id: String, needsEdit: Bool = true, action: @escaping () -> Void) -> some View {
+    func floatingAdd(_ label: LocalizedStringKey, id: String, needsEdit: Bool = true, allowed: Bool = true, action: @escaping () -> Void) -> some View {
         contentMargins(.bottom, 84, for: .scrollContent)
             .overlay(alignment: .bottomTrailing) {
-                FloatingAddButton(label: label, id: id, needsEdit: needsEdit, action: action)
+                FloatingAddButton(label: label, id: id, needsEdit: needsEdit, allowed: allowed, action: action)
                     .padding(.trailing, 20)
                     .padding(.bottom, 12)
             }

@@ -63,18 +63,21 @@ struct BoardColumn: View {
                 Text(status.name.uppercased()).font(.caption.weight(.bold))
                 Text("\(tasks.count)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                AddButton("Add task to \(status.name)", id: "boardAdd-\(status.name)") { adding = true }
+                if client.level(ofList: listId) >= .edit {
+                    AddButton("Add task to \(status.name)", id: "boardAdd-\(status.name)") { adding = true }
+                }
             }
             .padding(.horizontal, 4)
             ScrollView {
                 LazyVStack(spacing: 8) {
+                    let can = client.canEdit(list: listId)
                     ForEach(tasks) { t in
                         NavigationLink(value: Nav.Route.task(t.id)) { BoardCard(task: t) }
                             .buttonStyle(.plain)
-                            .draggable(String(t.id))
+                            .draggableIf(can, String(t.id))
                             .accessibilityIdentifier("card-\(t.id)")
                             .overlay(alignment: .topTrailing) {
-                                if client.canEdit { statusMenu(t) }
+                                if can { statusMenu(t) }
                             }
                     }
                     if tasks.isEmpty {
@@ -88,7 +91,7 @@ struct BoardColumn: View {
         .frame(width: 280)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(rgb: status.color).opacity(targeted ? 0.22 : 0.08)))
         .dropDestination(for: String.self) { items, _ in
-            guard let id = items.first.flatMap(UInt64.init) else { return false }
+            guard let id = items.first.flatMap(UInt64.init), client.canEdit(list: listId) else { return false }
             return client.edit { d, me in Edits.setStatus(&d, task: id, to: status.name, me: me, ts: nowTs()) }
         } isTargeted: { targeted = $0 }
         .alert("New task in \(status.name.uppercased())", isPresented: $adding) {
@@ -222,7 +225,7 @@ struct CalendarListView: View {
                     NavigationLink(value: Nav.Route.task(t.id)) { TaskRow(task: t) }
                         .accessibilityIdentifier("task-\(t.id)")
                 }
-                if client.canEdit {
+                if client.canEdit(list: listId) {
                     TextField("Add task on this day", text: $newName)
                         .focused($adding)
                         .submitLabel(.done)
@@ -238,7 +241,7 @@ struct CalendarListView: View {
                     ForEach(undated) { t in
                         NavigationLink(value: Nav.Route.task(t.id)) { TaskRow(task: t) }
                             .swipeActions(edge: .leading) {
-                                if client.canEdit {
+                                if client.canEdit(list: listId) {
                                     Button("Due \(Fmt.due(selected))") {
                                         client.edit { d, me in Edits.setDue(&d, task: t.id, to: selected, me: me, ts: nowTs()) }
                                     }
@@ -433,13 +436,21 @@ struct BarsView: View {
         .frame(height: 26, alignment: .leading)
         .highPriorityGesture(
             DragGesture(minimumDistance: 12)
-                .onChanged { g in if client.canEdit { drag = (t.id, g.translation.width) } }
+                .onChanged { g in if client.canEdit(task: t) { drag = (t.id, g.translation.width) } }
                 .onEnded { g in
                     let days = Int((g.translation.width / dayWidth).rounded())
                     drag = nil
-                    if days != 0 { client.edit { d, me in Edits.shiftDates(&d, task: t.id, days: days, me: me, ts: nowTs()) } }
+                    if days != 0 && client.canEdit(task: t) { client.edit { d, me in Edits.shiftDates(&d, task: t.id, days: days, me: me, ts: nowTs()) } }
                 }
         )
         .accessibilityIdentifier("bar-\(t.id)")
+    }
+}
+
+
+extension View {
+    /// Dragged to another place only where it may be changed.
+    @ViewBuilder func draggableIf(_ on: Bool, _ payload: String) -> some View {
+        if on { draggable(payload) } else { self }
     }
 }

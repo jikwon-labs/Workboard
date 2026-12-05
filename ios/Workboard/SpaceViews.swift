@@ -137,7 +137,7 @@ struct StatusEditorView: View {
                 } label: {
                     Label("Add status", systemImage: "plus")
                 }
-                .disabled(!client.canEdit)
+                .disabled(!client.canChange(space: spaceId))
                 .accessibilityIdentifier("addStatusButton")
             } footer: {
                 Text("Renamed statuses are renamed on their tasks too; tasks of a deleted status move to a status of the same kind.")
@@ -192,8 +192,8 @@ private struct StatusRow: View {
             }
             .accessibilityIdentifier("statusKind-\(index)")
         }
-        .disabled(!client.canEdit)
-        .deleteSwipe(canDelete && client.canEdit) {
+        .disabled(!client.canChange(space: spaceId))
+        .deleteSwipe(canDelete && client.canChange(space: spaceId)) {
             client.edit { d, me in Edits.deleteStatus(&d, space: spaceId, index: index, me: me, ts: nowTs()) }
         }
         .onAppear { name = status.name }

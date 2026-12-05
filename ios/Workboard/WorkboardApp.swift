@@ -8,7 +8,7 @@
 //   -wbMe 1              who I am (servers without sign-in)
 //   -wbOpen channel:301  a place (inbox, today, upcoming, chats, docs,
 //                        tools, search), or task:ID, doc:ID,
-//                        thread:CHANNEL:MESSAGE, list:SPACE:LIST, app:NAME,
+//                        thread:CHANNEL:MESSAGE, space:ID, list:SPACE:LIST, app:NAME,
 //                        goal:ID, meeting:ID, whiteboard:ID, docfolder:ID,
 //                        dashboard:ID, settings
 //   -wbOpenURL URL       open a link at launch, as if tapped (workboard://join?...,
@@ -205,6 +205,7 @@ final class Nav {
         case ("channel", 1): path = [.place(.chats), .channel(ids[0])]
         case ("thread", 2): path = [.place(.chats), .channel(ids[0]), .thread(channel: ids[0], message: ids[1])]
         case ("task", 1): path = [.task(ids[0])]
+        case ("space", 1): path = [.space(ids[0])]
         case ("list", 2): path = [.space(ids[0]), .list(ids[1])]
         case ("doc", 1): path = [.place(.docs), .doc(ids[0])]
         case ("docfolder", 1): path = [.place(.docs), .docFolder(ids[0])]

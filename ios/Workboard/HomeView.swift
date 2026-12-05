@@ -13,6 +13,8 @@ struct HomeView: View {
     @AppStorage(Place.tools.shownKey) private var showTools = true
     @State private var creating = false
     @State private var prompt: NamePrompt?
+    /// The space whose Share & permissions is open.
+    @State private var sharing: UInt64?
 
     var body: some View {
         let me = client.me ?? 0
@@ -65,6 +67,9 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .bottom) { bottomBar }
         .sheet(isPresented: $creating) { NewItemSheet() }
+        .sheet(isPresented: Binding(isPresent: $sharing)) {
+            if let id = sharing { SpaceSharingView(spaceId: id) }
+        }
         .namePrompt($prompt)
     }
 
@@ -142,11 +147,17 @@ struct HomeView: View {
             .accessibilityIdentifier("space-\(s.id)")
             .contextMenu {
                 if client.canEdit && s.privateOwner == nil {
-                    Button { prompt = .renameSpace(s.id) } label: { Label("Rename", systemImage: "pencil") }
-                    ColorMenu(title: "Color") { c in client.edit { d, _ in Edits.setSpaceColor(&d, space: s.id, to: c) } }
-                    Button(role: .destructive) {
-                        client.edit { d, _ in Edits.setSpaceArchived(&d, space: s.id, true) }
-                    } label: { Label("Archive", systemImage: "archivebox") }
+                    let full = client.level(ofSpace: s.id) >= .full
+                    if full {
+                        Button { prompt = .renameSpace(s.id) } label: { Label("Rename", systemImage: "pencil") }
+                        ColorMenu(title: "Color") { c in client.edit { d, _ in Edits.setSpaceColor(&d, space: s.id, to: c) } }
+                    }
+                    Button { sharing = s.id } label: { Label("Share & permissions", systemImage: "person.2") }
+                    if full {
+                        Button(role: .destructive) {
+                            client.edit { d, _ in Edits.setSpaceArchived(&d, space: s.id, true) }
+                        } label: { Label("Archive", systemImage: "archivebox") }
+                    }
                 }
             }
         }

@@ -48,7 +48,7 @@ private struct UseTemplateSheet: View {
 
     var body: some View {
         let v = client.view
-        let spaces = v.visibleSpaces(me: client.me ?? 0)
+        let spaces = client.editableSpaces
         NavigationStack {
             Form {
                 Section {
@@ -99,7 +99,7 @@ private struct UseTemplateSheet: View {
             if let lid, let s = client.view.space(ofList: lid) { nav.path.append(contentsOf: [.space(s.id), .list(lid)]) }
         case "doc":
             let id = client.newId()
-            let space = client.view.visibleSpaces(me: client.me ?? 0).first { $0.privateOwner == nil }?.id
+            let space = client.editableSpaces.first { $0.privateOwner == nil }?.id
             client.edit { d, me in Edits.useDocTemplate(&d, template, title: n, space: space, me: me, id: id, ts: nowTs()) }
             dismiss()
             nav.path.append(.doc(id))

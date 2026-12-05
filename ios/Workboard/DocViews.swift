@@ -69,7 +69,7 @@ struct DocsView: View {
 
     func newDoc() {
         let id = client.newId()
-        let space = client.view.visibleSpaces(me: client.me ?? 0).first { $0.privateOwner == nil }?.id
+        let space = client.editableSpaces.first { $0.privateOwner == nil }?.id
         guard client.edit({ d, me in Edits.addDoc(&d, title: "Untitled", space: space, me: me, id: id, ts: nowTs()) }) else { return }
         nav.newDoc = id
         nav.path.append(.doc(id))
@@ -161,6 +161,9 @@ struct DocDetailView: View {
 
     var body: some View {
         if let d = client.view.docs.first(where: { $0.id == docId }) {
+            // shared with me to view or comment: read it, and delete it when I made it
+            let level = client.level(ofDoc: d.id)
+            let can = client.canEdit && level >= .edit
             Group {
                 if editing {
                     VStack(spacing: 0) {
@@ -176,7 +179,10 @@ struct DocDetailView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(d.title.isEmpty ? String(localized: "Untitled") : d.title).font(.title2.bold())
-                            Text("Edited \(Fmt.relative(d.updated))").font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 8) {
+                                Text("Edited \(Fmt.relative(d.updated))").font(.caption).foregroundStyle(.secondary)
+                                LevelBadge(level: level)
+                            }
                             if d.body.isEmpty {
                                 Text("This doc is empty.").foregroundStyle(.secondary).accessibilityIdentifier("docBody")
                             } else {
@@ -213,7 +219,7 @@ struct DocDetailView: View {
                 // a doc just made with the New button opens for writing
                 // and an empty page too, as on the Mac (one with pages of
                 // its own still reads, to list them)
-                let empty = d.body.isEmpty && client.canEdit && !client.view.docs.contains { $0.parent == d.id }
+                let empty = d.body.isEmpty && can && !client.view.docs.contains { $0.parent == d.id }
                 if nav.newDoc == d.id || (empty && !editing) {
                     if nav.newDoc == d.id { nav.newDoc = nil }
                     title = d.title
@@ -226,7 +232,7 @@ struct DocDetailView: View {
                 // taken off screen while writing (a notification opened a
                 // chat or a task in its place): what was written is kept,
                 // as the task and meeting screens keep theirs
-                if editing && client.canEdit { save(d) }
+                if editing && can { save(d) }
             }
             .navigationTitle(editing ? "Editing" : "")
             .navigationBarTitleDisplayMode(.inline)
@@ -236,19 +242,21 @@ struct DocDetailView: View {
                     CancelButton { editing = false }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { save(d) }
-                            .disabled(!client.canEdit)
+                            .disabled(!can)
                             .accessibilityIdentifier("docDone")
                     }
                 } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Edit") {
-                            title = d.title
-                            draft = d.body
-                            editing = true
-                            bodyFocused = true
+                    if level >= .edit {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Edit") {
+                                title = d.title
+                                draft = d.body
+                                editing = true
+                                bodyFocused = true
+                            }
+                            .disabled(!can)
+                            .accessibilityIdentifier("docEdit")
                         }
-                        .disabled(!client.canEdit)
-                        .accessibilityIdentifier("docEdit")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
@@ -261,24 +269,27 @@ struct DocDetailView: View {
                                     .accessibilityIdentifier("docVersionsButton")
                             }
                             Section {
-                                Button {
-                                    let id = client.newId()
-                                    if client.edit({ data, me in Edits.addPage(&data, parent: d.id, me: me, id: id, ts: nowTs()) }) {
-                                        nav.newDoc = id
-                                        path(append: id)
+                                // (shared with me to view or comment: none of these)
+                                if can {
+                                    Button {
+                                        let id = client.newId()
+                                        if client.edit({ data, me in Edits.addPage(&data, parent: d.id, me: me, id: id, ts: nowTs()) }) {
+                                            nav.newDoc = id
+                                            path(append: id)
+                                        }
+                                    } label: { Label("Add sub page", systemImage: "doc.badge.plus") }
+                                        .accessibilityIdentifier("addPageButton")
+                                    Button { duplicate(d) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                                        .accessibilityIdentifier("duplicateDocButton")
+                                    if d.parent == nil {
+                                        MoveToFolderMenu(doc: d, prompt: $folderPrompt)
                                     }
-                                } label: { Label("Add sub page", systemImage: "doc.badge.plus") }
-                                    .accessibilityIdentifier("addPageButton")
-                                Button { duplicate(d) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
-                                    .accessibilityIdentifier("duplicateDocButton")
-                                if d.parent == nil {
-                                    MoveToFolderMenu(doc: d, prompt: $folderPrompt)
                                 }
                                 Button {
                                     let id = client.newId()
                                     client.edit { data, _ in Edits.saveDocAsTemplate(&data, doc: d.id, id: id) }
                                 } label: { Label("Save as template", systemImage: "square.on.square") }
-                                if d.owner == client.me {
+                                if can && d.owner == client.me {
                                     Button {
                                         client.edit { data, _ in Edits.setDocPrivate(&data, doc: d.id, !d.isPrivate, ts: nowTs()) }
                                     } label: { Label(d.isPrivate ? "Share with everyone" : "Make private", systemImage: d.isPrivate ? "lock.open" : "lock") }
@@ -286,12 +297,17 @@ struct DocDetailView: View {
                                 }
                             }
                             Section {
-                                Button {
-                                    if client.edit({ data, _ in Edits.setDocArchived(&data, doc: d.id, true, ts: nowTs()) }) { dismiss() }
-                                } label: { Label("Archive", systemImage: "archivebox") }
-                                    .accessibilityIdentifier("archiveDocButton")
-                                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete doc", systemImage: "trash") }
-                                    .accessibilityIdentifier("deleteDocButton")
+                                if can {
+                                    Button {
+                                        if client.edit({ data, _ in Edits.setDocArchived(&data, doc: d.id, true, ts: nowTs()) }) { dismiss() }
+                                    } label: { Label("Archive", systemImage: "archivebox") }
+                                        .accessibilityIdentifier("archiveDocButton")
+                                }
+                                // (one I made I may delete wherever I see it)
+                                if client.canDelete(doc: d.id) {
+                                    Button(role: .destructive) { confirmDelete = true } label: { Label("Delete doc", systemImage: "trash") }
+                                        .accessibilityIdentifier("deleteDocButton")
+                                }
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
@@ -453,7 +469,7 @@ struct DocVersionDetail: View {
                         Button("Restore this version") {
                             if client.restoreDocVersion(docId, version: v.id) { dismiss() }
                         }
-                        .disabled(!client.canEdit)
+                        .disabled(!client.canEdit(doc: docId))
                         .accessibilityIdentifier("restoreVersion")
                     }
                 }

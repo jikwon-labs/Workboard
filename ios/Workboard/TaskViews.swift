@@ -1,17 +1,29 @@
 import SwiftUI
 import WorkboardKit
 
-/// A space's lists and folders, and its menu (statuses, rename, colour, archive).
+/// A space's lists and folders, and its menu (statuses, rename, colour,
+/// archive, Share & permissions). Where the space is shared with me at less
+/// than Full the menu holds what I may still do (limited_space_menu).
 struct SpaceDetailView: View {
     @Environment(SyncClient.self) private var client
     @Environment(\.dismiss) private var dismiss
     let spaceId: UInt64
     @State private var prompt: NamePrompt?
+    @State private var sharing = false
 
     var body: some View {
         let v = client.view
         if let s = v.spaces.first(where: { $0.id == spaceId }) {
+            let level = client.level(ofSpace: s.id)
+            let canEdit = client.canEdit && level >= .edit
             List {
+                if level < .edit {
+                    Section {
+                        LevelBadge(level: level)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                }
                 if !s.lists.isEmpty {
                     Section {
                         ForEach(s.lists) { l in listLink(l) }
@@ -27,7 +39,7 @@ struct SpaceDetailView: View {
                             Label { CalmHeader(verbatim: f.name) } icon: { Image(systemName: "folder") }
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            if client.canEdit {
+                            if canEdit {
                                 Menu {
                                     Button { prompt = .newList(space: s.id, folder: f.id) } label: { Label("New list", systemImage: "plus") }
                                     Button { prompt = .renameFolder(f.id) } label: { Label("Rename", systemImage: "pencil") }
@@ -46,6 +58,12 @@ struct SpaceDetailView: View {
                 if s.lists.isEmpty && s.folders.allSatisfy({ $0.lists.isEmpty }) {
                     EmptyNote(title: "No lists in this space", systemImage: "list.bullet").listRowBackground(Color.clear)
                 }
+                if level == .edit {
+                    Section {
+                    } footer: {
+                        Text(LevelBadge.editNote).accessibilityIdentifier("spaceLevelNote")
+                    }
+                }
             }
             .calmList()
             .navigationTitle(s.privateOwner != nil ? String(localized: "Personal") : s.name)
@@ -53,18 +71,28 @@ struct SpaceDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button { prompt = .newList(space: s.id, folder: nil) } label: { Label("New list", systemImage: "list.bullet") }
-                            .accessibilityIdentifier("newListButton")
-                        Button { prompt = .newFolder(s.id) } label: { Label("New folder", systemImage: "folder.badge.plus") }
-                            .accessibilityIdentifier("newFolderButton")
-                        NavigationLink(value: Nav.Route.statuses(s.id)) { Label("Edit statuses", systemImage: "circle.dashed") }
-                            .accessibilityIdentifier("editStatusesButton")
+                        if level >= .edit {
+                            Button { prompt = .newList(space: s.id, folder: nil) } label: { Label("New list", systemImage: "list.bullet") }
+                                .accessibilityIdentifier("newListButton")
+                            Button { prompt = .newFolder(s.id) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+                                .accessibilityIdentifier("newFolderButton")
+                        }
+                        if level >= .full {
+                            NavigationLink(value: Nav.Route.statuses(s.id)) { Label("Edit statuses", systemImage: "circle.dashed") }
+                                .accessibilityIdentifier("editStatusesButton")
+                        }
                         if s.privateOwner == nil {
-                            Button { prompt = .renameSpace(s.id) } label: { Label("Rename space", systemImage: "pencil") }
-                            ColorMenu(title: "Color") { c in client.edit { d, _ in Edits.setSpaceColor(&d, space: s.id, to: c) } }
-                            Button(role: .destructive) {
-                                if client.edit({ d, _ in Edits.setSpaceArchived(&d, space: s.id, true) }) { dismiss() }
-                            } label: { Label("Archive space", systemImage: "archivebox") }
+                            if level >= .full {
+                                Button { prompt = .renameSpace(s.id) } label: { Label("Rename space", systemImage: "pencil") }
+                                ColorMenu(title: "Color") { c in client.edit { d, _ in Edits.setSpaceColor(&d, space: s.id, to: c) } }
+                            }
+                            Button { sharing = true } label: { Label("Share & permissions", systemImage: "person.2") }
+                                .accessibilityIdentifier("shareSpaceButton")
+                            if level >= .full {
+                                Button(role: .destructive) {
+                                    if client.edit({ d, _ in Edits.setSpaceArchived(&d, space: s.id, true) }) { dismiss() }
+                                } label: { Label("Archive space", systemImage: "archivebox") }
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -75,6 +103,7 @@ struct SpaceDetailView: View {
                 }
             }
             .namePrompt($prompt)
+            .sheet(isPresented: $sharing) { SpaceSharingView(spaceId: s.id) }
         } else {
             EmptyNote(title: "This space is gone", systemImage: "square.grid.2x2")
         }
@@ -94,7 +123,7 @@ struct SpaceDetailView: View {
         }
         .accessibilityIdentifier("list-\(l.id)")
         .contextMenu {
-            if client.canEdit {
+            if client.canEdit(list: l.id) {
                 Button { prompt = .renameList(l.id) } label: { Label("Rename", systemImage: "pencil") }
                 Button {
                     let id = client.newId()
@@ -147,7 +176,19 @@ struct ListTasksView: View {
         if mode == .list {
             listBody.calmBar(name)
         } else {
+            let level = client.level(ofList: listId)
             content.navigationTitle(name).navigationBarTitleDisplayMode(.inline).toolbarRole(.editor)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if level < .edit {
+                        HStack {
+                            LevelBadge(level: level)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .background(.bar)
+                    }
+                }
         }
     }
 
@@ -169,9 +210,12 @@ struct ListTasksView: View {
         let top = tasks.filter { $0.parent == nil }
         let closedCount = tasks.filter { v.status(of: $0).isClosed }.count
         let space = v.space(ofList: listId)
+        let level = client.level(ofList: listId)
+        let canEdit = client.canEdit && level >= .edit
         return List {
             CalmTitle(verbatim: v.list(listId)?.name ?? "",
                       detail: space.map { $0.privateOwner != nil ? String(localized: "Personal") : $0.name },
+                      level: level,
                       icon: ProgressRing(done: top.isEmpty ? 0 : Double(top.filter { v.status(of: $0).isClosed }.count) / Double(top.count), color: .wbAccent, size: 24))
             if adding {
                 Section {
@@ -189,7 +233,7 @@ struct ListTasksView: View {
                         ForEach(group) { t in
                             CalmTaskRow(task: t, showList: false, showPeople: true)
                                 .swipeActions(edge: .leading) {
-                                    if client.canEdit {
+                                    if canEdit {
                                         Button(st.isClosed ? "Reopen" : "Complete") {
                                             client.edit { d, me in Edits.setDone(&d, task: t.id, done: !st.isClosed, me: me, ts: nowTs()) }
                                         }
@@ -222,7 +266,7 @@ struct ListTasksView: View {
             }
         }
         .calmList()
-        .floatingAdd("New task", id: "addTaskButton") {
+        .floatingAdd("New task", id: "addTaskButton", allowed: level >= .edit) {
             if adding { add() } else {
                 adding = true
                 newFocused = true
@@ -280,7 +324,8 @@ struct TaskDetailView: View {
     var body: some View {
         let v = client.view
         if let t = v.tasks.first(where: { $0.id == taskId }) {
-            let can = client.canEdit
+            let level = client.level(ofList: t.listId)
+            let can = client.canEdit && level >= .edit
             ScrollViewReader { proxy in
                 Form {
                     // the name and its notes
@@ -309,6 +354,8 @@ struct TaskDetailView: View {
                             .focused($focus, equals: .desc)
                             .disabled(!can)
                             .accessibilityIdentifier("taskDescription")
+                    } header: {
+                        if level < .edit { LevelBadge(level: level).textCase(nil) }
                     }
                     // when, where, who, how urgent
                     TaskPropertiesSection(task: t, can: can)
@@ -395,10 +442,13 @@ struct TaskDetailView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Composer(placeholder: "Comment") { text, picked in
-                    let ok = client.edit { d, me in Edits.addComment(&d, task: t.id, text: text, picked: picked, me: me, ts: nowTs()) }
-                    if ok { commented += 1 }
-                    return ok
+                // (shared with me to view only: no comments either)
+                if level >= .comment {
+                    Composer(placeholder: "Comment") { text, picked in
+                        let ok = client.edit { d, me in Edits.addComment(&d, task: t.id, text: text, picked: picked, me: me, ts: nowTs()) }
+                        if ok { commented += 1 }
+                        return ok
+                    }
                 }
             }
             .calmBar(String(localized: "Task"))
@@ -410,29 +460,36 @@ struct TaskDetailView: View {
                 } else {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button {
-                                client.edit { d, me in Edits.duplicateTask(&d, task: t.id, me: me, ts: nowTs()) { client.newId() } }
-                            } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
-                                .accessibilityIdentifier("duplicateTaskButton")
+                            if can {
+                                Button {
+                                    client.edit { d, me in Edits.duplicateTask(&d, task: t.id, me: me, ts: nowTs()) { client.newId() } }
+                                } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                                    .accessibilityIdentifier("duplicateTaskButton")
+                            }
                             Button { sheet = .remind } label: { Label("Remind me", systemImage: "alarm") }
                                 .accessibilityIdentifier("remindTaskButton")
-                            Button { sheet = .move } label: { Label("Move to...", systemImage: "arrow.right.square") }
-                                .accessibilityIdentifier("moveTaskButton")
-                            Button { sheet = .parent } label: { Label("Make subtask of...", systemImage: "arrow.turn.down.right") }
-                                .accessibilityIdentifier("makeSubtaskButton")
-                            if t.parent != nil {
+                            if can {
+                                Button { sheet = .move } label: { Label("Move to...", systemImage: "arrow.right.square") }
+                                    .accessibilityIdentifier("moveTaskButton")
+                                Button { sheet = .parent } label: { Label("Make subtask of...", systemImage: "arrow.turn.down.right") }
+                                    .accessibilityIdentifier("makeSubtaskButton")
+                                if t.parent != nil {
+                                    Button {
+                                        client.edit { d, me in Edits.setParent(&d, task: t.id, to: nil, me: me, ts: nowTs()) }
+                                    } label: { Label("Make top-level task", systemImage: "arrow.turn.left.up") }
+                                        .accessibilityIdentifier("makeTopLevelButton")
+                                }
                                 Button {
-                                    client.edit { d, me in Edits.setParent(&d, task: t.id, to: nil, me: me, ts: nowTs()) }
-                                } label: { Label("Make top-level task", systemImage: "arrow.turn.left.up") }
-                                    .accessibilityIdentifier("makeTopLevelButton")
+                                    loaded = false
+                                    if client.edit({ d, me in Edits.setArchived(&d, task: t.id, true, me: me, ts: nowTs()) }) { dismiss() }
+                                } label: { Label("Archive", systemImage: "archivebox") }
+                                    .accessibilityIdentifier("archiveTaskButton")
                             }
-                            Button {
-                                loaded = false
-                                if client.edit({ d, me in Edits.setArchived(&d, task: t.id, true, me: me, ts: nowTs()) }) { dismiss() }
-                            } label: { Label("Archive", systemImage: "archivebox") }
-                                .accessibilityIdentifier("archiveTaskButton")
-                            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete task", systemImage: "trash") }
-                                .accessibilityIdentifier("deleteTaskButton")
+                            // (one I made I may delete wherever I see it)
+                            if client.canDelete(task: t) {
+                                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete task", systemImage: "trash") }
+                                    .accessibilityIdentifier("deleteTaskButton")
+                            }
                         } label: {
                             Image(systemName: "ellipsis")
                         }

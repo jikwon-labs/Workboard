@@ -1397,7 +1397,9 @@ struct TypingLine: View {
 
 /// Channel Settings, as on the Mac: name and topic, and who is in it. A
 /// private channel with chosen people is how a group conversation is made.
-/// Only the workspace's owner renames a channel (the server keeps it too).
+/// Only the workspace's owner renames a channel (the server keeps it too),
+/// found as the Mac's has_owner_rights finds it: by what the server said, or
+/// on a server without sign-in by my role in People.
 /// Whoever made the channel, an owner or an admin may change who else is in
 /// it; anyone may join or leave.
 struct ChannelSettingsView: View {
@@ -1408,7 +1410,7 @@ struct ChannelSettingsView: View {
     @State private var name = ""
     @State private var topic = ""
 
-    private var renames: Bool { client.canEdit && client.myRole == .owner }
+    private var renames: Bool { client.canEdit && client.hasOwnerRights }
 
     var body: some View {
         let v = client.view

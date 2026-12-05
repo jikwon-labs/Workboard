@@ -76,10 +76,37 @@ iPhone 앱(`ios/`, SwiftUI)과는 별개다. 맥 앱(Rust + egui) 코드를 iOS 
 - `ios/ipad-egui/Info.plist` 의 `UIRequiresFullScreen` 을 false 로 바꿔, iPad 화면 분할·Stage Manager 에서 다른 앱 옆에 둘 수 있다. TestFlight 판에는 다음 iPad 배포부터 들어간다.
 - 2026-11-29 iPad mini 시뮬레이터에서 확인: 문서를 오른쪽에 띄운 채 왼쪽에서 #general 을 열었다. 다른 앱 옆에 두고 창 크기를 바꾸는 것은 시뮬레이터에서 시험하지 못했다.
 
-## 아직 안 되는 것
+## Mac 과 같게 맞추기 (2026-12-05 전수조사)
 
-- **단축키:** iPad 하드웨어 키보드의 Cmd 는 egui 명령 키로 잡히지 않고 Ctrl 이 그 역할을 한다(egui-winit 이 macOS 에서만 Cmd 를 쓴다). 표기도 "Ctrl+J".
-- **마우스 올리기 전용 UI:** 올려야 보이는 버튼은 손가락으로 열 수 없다. 트랙패드에서는 된다. 버튼이 손가락에 작다.
-- **맥 전용 기능:** 사진 고르기·붙여 넣기, 카메라, 화면 공유(`crates/wb-voice/src/screen.rs` 에서 iOS 는 "아직 안 됨"), 업데이트 확인, 파일 열기.
-- **실기기:** 설치·실행까지만 확인했다. 손으로 쓰는 느낌, 음성 통화(LiveKit 빌드는 된다)는 아직 확인하지 않았다.
-- **접근성:** egui 의 AccessKit 이 iOS 를 지원하지 않아 VoiceOver 와 UI 테스트 요소가 없다.
+목표는 iPad 의 Desk 앱이 Mac 앱과 기능이 같은 것이다. 2026-12-05 에 코드 전체를 훑어 빠진 것을 모았다. 끝난 것은 `[x]`, 남은 것은 `[ ]`.
+
+손가락과 키보드
+- [x] 길게 누르기(0.5초) = 오른쪽 클릭. 채널·문서·달력·표 줄의 메뉴가 열린다. 누른 채 움직이면 예전처럼 끌기(`src/app/touch.rs`).
+- [x] 탭한 뒤 포인터가 그 자리에 남아, 마우스를 올려야 보이던 버튼(메시지의 반응·답글·더 보기, 목록 줄의 메뉴 버튼)이 다음 탭을 기다린다.
+- [x] 작은 버튼 옆을 눌러도 눌린다(`interact_radius` 10).
+- [x] 하드웨어 키보드: Cmd 가 명령 키, 방향키·Esc·Return·Tab, Cmd+C/X/V 가 iPad 클립보드(`src/os.rs` `hid_*`, winit 뷰에 `pressesBegan` 을 붙인다). 화면 키보드의 Return·Tab 도 키로 들어온다. 표기는 Mac 기호(⌘).
+- [x] 앱이 복사한 글이 iPad 클립보드로 간다.
+- [x] 손가락을 대고 가만히 있어도 제때 끌기·메뉴로 바뀐다. 입력 훅에서 다음 프레임을 부탁하면 eframe 이 낡은 요청으로 버려서, 프레임 안에서 부탁한다(`App::wake_in`).
+- [ ] 하드웨어 키보드 키는 이 Mac 시뮬레이터에서 자동으로 누르지 못해 Mac 테스트(`os::fake_presses`)로만 확인했다. 실기기에서 Cmd+K, 방향키, Return 을 눌러 볼 것.
+- [ ] 두 손가락 확대 중 첫 손가락이 스크롤도 함께 한다(화이트보드·사진 확대). 트랙패드 확대·hover 는 winit 이 넘기지 않는다.
+- [ ] 다른 앱에서 파일 끌어 넣기(winit 에 UIDropInteraction 이 없다).
+- [ ] 접근성(VoiceOver): AccessKit 이 iOS 를 지원하지 않는다.
+
+시스템 연결
+- [x] 서버 보안 연결: 실기기에는 rustls-native-certs 가 읽을 인증서 파일이 없어 https 서버에 붙지 못했다. 공개 루트(webpki-roots)를 앱에 넣었다(wb-net, LiveKit). 시뮬레이터도 시스템 파일을 안 읽게 해서 실기기와 같게 시험한다. 2026-12-05 시뮬레이터에서 example.com 연결 성공, 자체 서명 인증서는 거절 확인.
+- [x] workboard:// 초대 링크가 앱을 열고 서버·코드를 채운다(Info.plist `CFBundleURLTypes`, 장면 delegate). iPhone 앱도 같은 scheme 이라 둘 다 깔려 있으면 iOS 가 하나를 고른다.
+- [x] 파일·링크 열기: 링크는 iOS 가(Safari, 메일), 파일은 시스템 미리 보기(QuickLook)로. "Finder 에서 보기" 자리는 "공유"(파일에 저장, AirDrop, 다른 앱).
+- [x] 컬러 이모지(Mac 과 같은 CoreText 코드).
+- [x] "이 Mac" 문구를 "이 iPad" 로(로그인, 동영상 안내). 업데이트 확인은 TestFlight 안내. 동작 줄이기 설정을 따른다.
+- [x] 서버 토큰은 키체인 대신 앱 파일에 둔다(일부러). iOS 는 그 파일을 다른 앱에서 못 읽고, 옮기면 iPad 사용자가 모두 로그아웃된다.
+- [ ] 사진·동영상·파일·zip 고르기(PHPicker, 문서 선택기). 지금은 버튼이 아무것도 안 한다.
+- [ ] 사진·파일 붙여 넣기(UIPasteboard 의 그림).
+- [ ] HEIC 사진, 동영상 크기·길이·첫 장면, 앱 안 동영상·음성 재생, 음성 메시지 녹음(`src/media.rs` 의 mac 모듈을 iOS 로 넓히기).
+- [ ] 카메라(통화, 사진 찍기): nokhwa 의 AVFoundation 을 iOS 에도 켜기.
+- [ ] 화면 공유(RPScreenRecorder 로 앱 화면, 다음으로 방송 확장).
+- [ ] 통화 중 다른 앱으로 가면 끊긴다(`UIBackgroundModes` audio, AVAudioSession).
+- [ ] 다운로드 폴더에 저장·CSV 내보내기: iPad 에는 쓸 수 없는 곳이다. Documents 에 저장하고 파일 앱에 보이게(`UIFileSharingEnabled`), 내보내기는 공유 시트로.
+- [ ] 링크 미리 보기(Mac 은 curl 을 띄운다).
+- [ ] 앱 안 알림 소리.
+
+iPhone 앱(SwiftUI)을 iPad 에서 쓸 때와 Mac 과의 차이는 `docs/ios-design.md` "아직 안 된 것".

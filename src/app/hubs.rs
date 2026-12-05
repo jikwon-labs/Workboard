@@ -899,7 +899,6 @@ impl App {
         let id = self.data.docs[idx].id;
         let key = format!("doc:{}", id);
         let starred = self.data.extra.starred.contains(&key);
-        let mut delete = false;
         egui::Frame::new()
             .inner_margin(egui::Margin {
                 left: 16,
@@ -908,8 +907,7 @@ impl App {
                 bottom: 8,
             })
             .show(ui, |ui| {
-                // a compact window: its top bar's Back is the way to All Docs,
-                // and Delete and Archive are in the ⋯ menu
+                // a compact window: its top bar's Back is the way to All Docs
                 let compact = self.tier == super::shell::Tier::Compact;
                 ui.horizontal(|ui| {
                     // in its own window: no list of docs to go back to
@@ -941,25 +939,18 @@ impl App {
                             .size()
                             .x
                     };
-                    let ghost_w = |s: &str| text_w(s, &font) + pad + sp;
                     let shared_label = if self.data.docs[idx].private {
                         "Private"
                     } else {
                         "Shared"
                     };
-                    let archived = self.data.docs[idx].archived;
                     let mut right = icon_button_width(ui, "")
                         + sp
-                        + ghost_w(tr("Export"))
                         + text_w("\u{2606}", &FontId::proportional(16.0))
                         + pad
                         + sp;
                     if !self.in_popout() {
                         right += icon_button_width(ui, "") + sp;
-                    }
-                    if !compact {
-                        right += ghost_w(tr("Delete"))
-                            + ghost_w(tr(if archived { "Unarchive" } else { "Archive" }));
                     }
                     if self.data.docs[idx].is_wiki() {
                         right += 44.0 + sp;
@@ -1034,75 +1025,24 @@ impl App {
                             .on_hover_text(tr("More"));
                         click_menu(&mr, |ui| self.doc_menu(ui, id, false));
                         self.pop_out_button(ui, super::popout::Pop::Doc(id));
-                        if !compact
-                            && self.may_delete_doc(id)
-                            && ui
-                                .add(ghost(egui::Button::new(
-                                    RichText::new(tr("Delete")).color(t.danger),
-                                )))
-                                .clicked()
-                        {
-                            delete = true;
-                        }
-                        let arch = if self.data.docs[idx].archived {
-                            "Unarchive"
-                        } else {
-                            "Archive"
-                        };
-                        if !compact
-                            && can_edit
-                            && ui
-                                .add(ghost(egui::Button::new(tr(arch))))
-                                .on_hover_text(tr("Move to Archived and save a Markdown copy"))
-                                .clicked()
-                        {
-                            self.toggle_archive(id);
-                        }
-                        if ui
-                            .add(ghost(egui::Button::new(tr("Export"))))
-                            .on_hover_text(tr("Save as a Markdown file"))
-                            .clicked()
-                        {
-                            let msg = match self.export_doc(id) {
-                                Some(p) => trf!("Saved {}", p.display()),
-                                None => tr("Couldn't save the file").into(),
-                            };
-                            self.toast(msg);
-                        }
-                        // what's left of the row after the path on the left: a
-                        // narrow window drops Duplicate, Copy link (both in the
-                        // ⋯ menu too) and Last updated instead of drawing them
-                        // over the path
-                        // `after`: what still goes further left (Shared, the star)
-                        let room = |ui: &Ui, text: &str, after: f32| {
+                        // Copy link, Duplicate, Export, Archive and Delete
+                        // are in the ⋯ menu: a row of words beside the star
+                        // and Shared looked cluttered
+                        // what's left of the row after the path on the left:
+                        // a narrow window drops Last updated instead of
+                        // drawing it over the path
+                        let room = |ui: &Ui, text: &str| {
                             let w = ui
                                 .painter()
                                 .layout_no_wrap(
                                     text.to_string(),
-                                    egui::TextStyle::Button.resolve(ui.style()),
+                                    egui::TextStyle::Small.resolve(ui.style()),
                                     t.text,
                                 )
                                 .size()
                                 .x;
-                            ui.available_width() >= w + 16.0 + after
+                            ui.available_width() >= w + 16.0
                         };
-                        if can_edit
-                            && room(ui, tr("Duplicate"), 110.0)
-                            && ui
-                                .add(ghost(egui::Button::new(tr("Duplicate"))))
-                                .on_hover_text(tr("Copy this doc and its pages"))
-                                .clicked()
-                        {
-                            if let Some(n) = self.duplicate_doc(id) {
-                                self.doc_open = Some(n);
-                                self.toast(tr("Doc duplicated"));
-                            }
-                        }
-                        if room(ui, tr("Copy link"), 110.0)
-                            && ui.add(ghost(egui::Button::new(tr("Copy link")))).clicked()
-                        {
-                            self.copy_link(ui, nav::doc_link(id));
-                        }
                         let Some(idx) = self.data.docs.iter().position(|d| d.id == id) else {
                             return;
                         };
@@ -1151,7 +1091,7 @@ impl App {
                             .find(|d| d.id == id)
                             .map(|d| trf!("Last updated {}", fmt_ago(d.updated)));
                         if let Some(d) = updated
-                            .filter(|u| room(ui, u, 0.0))
+                            .filter(|u| room(ui, u))
                             .and(self.data.docs.iter().find(|d| d.id == id))
                         {
                             ui.label(
@@ -1166,12 +1106,7 @@ impl App {
         let r = ui.available_rect_before_wrap();
         ui.painter()
             .hline(r.x_range(), r.top(), Stroke::new(1.0_f32, t.border));
-        if delete {
-            // the page and its sub pages go to Trash together
-            self.trash_doc(id);
-            return;
-        }
-        // the header may have opened a copy or deleted this doc
+        // the header's ⋯ menu may have opened a copy or deleted this doc
         let Some(idx) = self
             .doc_open
             .and_then(|o| self.data.docs.iter().position(|d| d.id == o))

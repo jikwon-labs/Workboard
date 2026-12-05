@@ -392,6 +392,7 @@ fn docs_delete_keeps_sub_pages_and_restore_brings_them_back() {
     let aa = h.app.add_page(a);
     h.app.doc_open = Some(root);
     h.settle();
+    h.click("Doc options");
     h.click("Delete");
     assert!(
         !h.app
@@ -496,12 +497,20 @@ fn docs_header_copy_link_duplicate_move_and_meeting_note() {
             .unwrap()
             .meeting_note
     );
+    // the rest is in the ⋯ menu: the header has no row of words for it
+    for gone in ["Copy link", "Duplicate", "Archive", "Delete"] {
+        assert!(!h.has(gone), "{} is in the ⋯ menu, not the header", gone);
+    }
+    h.click("Doc options");
+    assert!(h.has("Export as Markdown"));
+    assert!(!h.has("Open"), "the doc is open already");
     h.click("Copy link");
     assert_eq!(
         h.app.toast.as_ref().map(|t| t.0.as_str()),
         Some("Link copied")
     );
     let n = h.app.data.docs.len();
+    h.click("Doc options");
     h.click("Duplicate");
     assert_eq!(
         h.app.data.docs.len(),
@@ -1202,7 +1211,7 @@ fn docs_table_narrow_columns_keep_their_width() {
 }
 
 /// A doc's header in narrow windows: the path ("/ Space ▾") ends before the
-/// star, Shared, Export and the other buttons on the right. It was cut to a
+/// star, Shared and the other buttons on the right. It was cut to a
 /// fixed width while those were drawn wherever they fell, the star over
 /// the path's ▾ in a compact window.
 #[test]
@@ -1221,11 +1230,6 @@ fn a_narrow_doc_header_keeps_its_buttons_off_the_path() {
         "\u{2605}",
         "Shared",
         "Private",
-        "Export",
-        "Duplicate",
-        "Copy link",
-        "Archive",
-        "Delete",
         "Open in new window",
         "Doc options",
     ];

@@ -1333,12 +1333,11 @@ fn a_view_only_space_still_lets_me_delete_what_i_made() {
     h.app.doc_open = Some(my_doc);
     h.settle();
     h.click("Doc options");
-    assert_eq!(h.count_named("Delete"), 2, "the header and the menu");
+    assert_eq!(h.count_named("Delete"), 1, "in the menu");
     assert!(
         !h.has("Archive"),
         "mine, but still only viewable: Delete only"
     );
-    h.key(egui::Key::Escape);
     h.click("Delete");
     assert!(h.app.data.docs.iter().all(|d| d.id != my_doc));
     assert!(h.app.data.extra.trash.iter().any(|t| t.kind == "Doc"));

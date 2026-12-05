@@ -133,7 +133,6 @@ pub const T: &[(&str, &str)] = &[
     // docs
     ("Doc name", "문서 이름"),
     ("Doc duplicated", "문서를 복제했습니다"),
-    ("Copy this doc and its pages", "이 문서와 하위 페이지 복사"),
     ("Move to Space", "스페이스로 이동"),
     ("Move to another Space", "다른 스페이스로 이동"),
     ("Workspace (no Space)", "워크스페이스 (스페이스 없음)"),

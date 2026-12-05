@@ -2108,7 +2108,9 @@ impl App {
             }
             ui.separator();
         }
-        if menu_item(ui, &t, Icon::PopOut, tr("Open")).clicked() {
+        // the open doc's header ⋯: it is open already
+        let open_here = self.section == Section::Docs && self.doc_open == Some(id);
+        if !open_here && menu_item(ui, &t, Icon::PopOut, tr("Open")).clicked() {
             self.doc_open = Some(id);
             self.section = Section::Docs;
             close_any(ui);
@@ -2137,6 +2139,16 @@ impl App {
         name_it(&vr, "Version history");
         if vr.clicked() {
             self.open_doc_versions(id);
+            close_any(ui);
+        }
+        let er = menu_item(ui, &t, Icon::Download, tr("Export as Markdown"));
+        name_it(&er, "Export as Markdown");
+        if er.on_hover_text(tr("Save as a Markdown file")).clicked() {
+            let msg = match self.export_doc(id) {
+                Some(p) => trf!("Saved {}", p.display()),
+                None => tr("Couldn't save the file").into(),
+            };
+            self.toast(msg);
             close_any(ui);
         }
         if can_edit {

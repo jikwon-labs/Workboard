@@ -140,6 +140,11 @@ extension FakeServer {
                 broadcast(.typing(channel: ch, member: who, thread: thread))
                 log("admin: \(who) typing in \(ch)")
                 respond(p, 200, ["ok": true])
+            case "/admin/here":
+                // someone else on a page, their pointer and bubble (FakeServer+Here.swift)
+                respond(p, 200, adminHere { n in comps?.queryItems?.first { $0.name == n }?.value })
+            case "/admin/here-seen":
+                respond(p, 200, adminHereSeen())
             case "/admin/member":
                 // someone's profile as if their app had changed it: &photo=1
                 // a small picture (kept here so apps can fetch it), &photo=SHA

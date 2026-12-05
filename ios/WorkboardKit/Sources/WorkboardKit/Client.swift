@@ -198,7 +198,10 @@ public struct IncomingMessage: Equatable, Sendable {
 @MainActor
 @Observable
 public final class SyncClient {
-    public private(set) var state: ConnectionState = .idle
+    public private(set) var state: ConnectionState = .idle {
+        // who is on the pages starts over with each connection (Here.swift)
+        didSet { if state.isConnected != oldValue.isConnected { here.pump() } }
+    }
     /// This device's copy of the workspace, nil until the first snapshot.
     public internal(set) var data: JSON? {
         didSet { dataRevision &+= 1 }
@@ -287,6 +290,8 @@ public final class SyncClient {
     /// The conversation (and thread) this iPhone last told the server it's
     /// typing in, and when.
     @ObservationIgnored var typedAt: (channel: UInt64, thread: UInt64?, at: Date)?
+    /// Who else is on the page this phone shows, and following them (Here.swift).
+    @ObservationIgnored public private(set) lazy var here = HereLive(client: self)
 
     public var me: UInt64? { settings.me }
     /// Changes made here that the server has not shown back yet.
@@ -874,6 +879,8 @@ public final class SyncClient {
             accountRequest = .done
         case let .typing(channel, member, thread):
             heardTyping(channel: channel, member: member, thread: thread)
+        case let .here(member, page, at, say):
+            here.heard(member: member, page: page, at: at, say: say)
         case let .callToken(channel, url, token, _):
             finishCall(channel, .success(CallGrant(url: url, token: token, room: CallAPI.room(channel: channel, workspace: ServerAddress.workspaceID(settings.server)))))
         case .invite, .access, .backups, .restored:

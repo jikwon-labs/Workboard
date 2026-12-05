@@ -100,6 +100,11 @@ public final class FakeServer: @unchecked Sendable {
     var roles: [UInt64: Role] = [1: .owner]
     /// newest first
     var backupFiles: [(name: String, snapshot: JSON)] = []
+    /// Others on pages as /admin/here says (FakeServer+Here.swift), by member.
+    var ghosts: [UInt64: HereGhost] = [:]
+    var ghostsTicking = false
+    /// The last `here` each app sent, by device (tests ask /admin/here-seen).
+    var heresSeen: [String: (at: Date, member: UInt64?, message: ClientMessage)] = [:]
 
     struct Account {
         var email: String
@@ -170,7 +175,8 @@ public final class FakeServer: @unchecked Sendable {
     /// /admin/reset-code?email=E, /admin/drop-account?member=N,
     /// /admin/offline?secs=N, /admin/online, /admin/workspaces?list=ID:NAME,...,
     /// /admin/find?text=T,
-    /// /admin/late-answer?secs=N, /admin/typing?channel=C&member=M), so UI
+    /// /admin/late-answer?secs=N, /admin/typing?channel=C&member=M,
+    /// /admin/here?member=M&kind=K&id=ID&x=X&y=Y&say=S, /admin/here-seen), so UI
     /// tests in the simulator can drive sign-in, incoming messages and the
     /// server going away.
     public var adminHTTP = false
@@ -209,6 +215,9 @@ public final class FakeServer: @unchecked Sendable {
         var mineParts = false
         /// Messages held back while a late answer is being "worked out".
         var held: [ServerMessage]?
+        /// The page this app said it's on (`here`), told to the others as
+        /// left when the connection goes.
+        var herePage: HerePage?
         init(_ c: NWConnection) { conn = c }
     }
 
@@ -370,7 +379,9 @@ public final class FakeServer: @unchecked Sendable {
         peers[ObjectIdentifier(c)] = p
         c.stateUpdateHandler = { [weak self] st in
             switch st {
-            case .failed, .cancelled: self?.peers[ObjectIdentifier(c)] = nil
+            case .failed, .cancelled:
+                if let p = self?.peers[ObjectIdentifier(c)] { self?.hereGone(p) }
+                self?.peers[ObjectIdentifier(c)] = nil
             default: break
             }
         }
@@ -379,6 +390,7 @@ public final class FakeServer: @unchecked Sendable {
     }
 
     func drop(_ p: Peer) {
+        hereGone(p)
         p.conn.cancel()
         peers[ObjectIdentifier(p.conn)] = nil
     }
@@ -471,6 +483,8 @@ public final class FakeServer: @unchecked Sendable {
             send(.error(code: ServerErrorCode.denied.rawValue, message: "This server can't write down recordings yet (whisper isn't set up on it)."), to: p)
         case let .typing(ch, thread):
             typing(ch, thread: thread, from: p)
+        case let .here(page, at, say):
+            here(page, at: at, say: say, from: p)
         case let .mine(data):
             // Hub::take_mine: merged, and to all of this person's connections
             let who = p.member ?? 0
@@ -697,6 +711,7 @@ public final class FakeServer: @unchecked Sendable {
     /// error {code: "auth"} and close, like the real server.
     func refuse(_ p: Peer, _ why: String) {
         log("refused \(p.device?.prefix(8) ?? "?"): \(why)")
+        hereGone(p)
         p.welcomed = false
         p.member = nil
         p.token = nil

@@ -85,6 +85,8 @@ final class ProtocolGoldenTests: XCTestCase {
             "call_join": .callJoin(channel: 301),
             "call_record": .callRecord(channel: 301, on: true, lang: "ko"),
             "typing": .typing(channel: 301, thread: 5001),
+            "here": .here(page: .doc(401), at: HerePoint(120.5, 48.25), say: "Look here"),
+            "here_left": .here(page: nil),
             "create_invite": .createInvite(member: 2, role: .admin),
             "set_role": .setRole(member: 2, role: .owner),
             "revoke": .revoke(member: 2),
@@ -164,6 +166,8 @@ final class ProtocolGoldenTests: XCTestCase {
         XCTAssertEqual(msg("backups"), .backups([Backup(name: "hourly-20261115-03.json", bytes: 123456)]))
         XCTAssertEqual(msg("invite_mail_failed"), .invite(member: 2, code: "ABCD-EFGH-JKLM", mailError: "no mail server"))
         XCTAssertEqual(msg("typing"), .typing(channel: 301, member: 3))
+        XCTAssertEqual(msg("here"), .here(member: 3, page: .whiteboard(9001), at: HerePoint(-40, 310.75), say: "여기 보세요"))
+        XCTAssertEqual(msg("here_left"), .here(member: 3, page: nil))
     }
 
     /// The fixed workspace of crates/wb-sync/tests/golden through the read

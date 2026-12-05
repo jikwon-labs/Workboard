@@ -51,6 +51,9 @@
 //   server -> app  call_token   {channel, url, token, record?}   (a LiveKit address and join token;
 //                                record: the server can record the huddle into meeting notes)
 //   app -> server  call_record  {channel, on, lang?}   (start or stop recording the huddle)
+//   app -> server  here         {page?, at?, say?}   (where I am on a page people look at
+//                                together, Here.swift; page left out: I left it)
+//   server -> app  here         {member, page?, at?, say?}   (someone else there)
 //   both           ping / pong, every 30 seconds
 //   server -> app  error        {message, code?, channel?}   (channel: a call_join turned down)
 //
@@ -138,6 +141,10 @@ public enum ClientMessage: Equatable, Sendable {
     /// without `member`; see Typing.swift), in the thread of message
     /// `thread` when there is one.
     case typing(channel: UInt64, thread: UInt64? = nil)
+    /// Where this person is on a page people look at together
+    /// (wb_net::Msg::Here, sent without `member`; see Here.swift): `page`
+    /// nil says they left it.
+    case here(page: HerePage?, at: HerePoint? = nil, say: String? = nil)
     case resync
     case createInvite(member: UInt64, role: Role)
     case setRole(member: UInt64, role: Role)
@@ -207,6 +214,8 @@ public enum ClientMessage: Equatable, Sendable {
             var o: [String: JSON] = ["type": "typing", "channel": .id(channel)]
             if let thread { o["thread"] = .id(thread) }
             return .object(o)
+        case let .here(page, at, say):
+            return HerePage.message(member: nil, page: page, at: at, say: say)
         case .resync: return ["type": "resync"]
         case let .createInvite(member, role):
             return ["type": "create_invite", "member": .id(member), "role": .string(role.rawValue)]
@@ -273,6 +282,8 @@ public enum ClientMessage: Equatable, Sendable {
         case "typing":
             guard let ch = j["channel"]?.uint else { return nil }
             self = .typing(channel: ch, thread: j["thread"]?.uint)
+        case "here":
+            self = .here(page: HerePage(json: j["page"]), at: HerePoint(json: j["at"]), say: j["say"]?.string)
         case "resync": self = .resync
         case "create_invite":
             guard let m = j["member"]?.uint else { return nil }
@@ -364,6 +375,9 @@ public enum ServerMessage: Equatable, Sendable {
     /// `member` is typing in `channel`, in the thread of message `thread`
     /// when there is one (see Typing.swift).
     case typing(channel: UInt64, member: UInt64, thread: UInt64? = nil)
+    /// `member` is on `page` (nil: left it, or their app closed), pointing
+    /// at `at`, with `say` in a bubble (see Here.swift).
+    case here(member: UInt64, page: HerePage?, at: HerePoint? = nil, say: String? = nil)
     /// A new invite code (answer to create_invite); `emailed` is the address
     /// the server mailed it to, `mailError` why mailing failed.
     case invite(member: UInt64, code: String, emailed: String? = nil, mailError: String? = nil)
@@ -429,6 +443,8 @@ public enum ServerMessage: Equatable, Sendable {
             var o: [String: JSON] = ["type": "typing", "channel": .id(channel), "member": .id(member)]
             if let thread { o["thread"] = .id(thread) }
             return .object(o)
+        case let .here(member, page, at, say):
+            return HerePage.message(member: member, page: page, at: at, say: say)
         case let .invite(member, code, emailed, mailError):
             var o: [String: JSON] = ["type": "invite", "member": .id(member), "code": .string(code)]
             if let emailed { o["emailed"] = .string(emailed) }
@@ -508,6 +524,12 @@ public enum ServerMessage: Equatable, Sendable {
                 self = .typing(channel: ch, member: m, thread: j["thread"]?.uint)
             } else {
                 self = .unknown("typing without member")
+            }
+        case "here":
+            if let m = j["member"]?.uint {
+                self = .here(member: m, page: HerePage(json: j["page"]), at: HerePoint(json: j["at"]), say: j["say"]?.string)
+            } else {
+                self = .unknown("here without member")
             }
         case "invite":
             self = .invite(member: j["member"]?.uint ?? 0, code: j["code"]?.string ?? "", emailed: j["emailed"]?.string, mailError: j["mail_error"]?.string)

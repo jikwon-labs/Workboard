@@ -1,0 +1,13 @@
+{
+  "type": "here",
+  "member": 3,
+  "page": {
+    "kind": "whiteboard",
+    "id": 9001
+  },
+  "at": [
+    -40.0,
+    310.75
+  ],
+  "say": "여기 보세요"
+}

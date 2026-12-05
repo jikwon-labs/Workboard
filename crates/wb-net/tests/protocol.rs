@@ -12,7 +12,8 @@
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use wb_net::{
-    Backup, ChannelMode, CommandInfo, Have, HookInfo, Msg, Person, PushPrefs, Role, ScheduledMsg,
+    Backup, ChannelMode, CommandInfo, Have, HerePage, HookInfo, Msg, Person, PushPrefs, Role,
+    ScheduledMsg,
 };
 
 fn dir() -> PathBuf {
@@ -260,6 +261,27 @@ fn to_server() -> Vec<(&'static str, Msg)> {
             },
         ),
         (
+            "here",
+            Msg::Here {
+                member: None,
+                page: Some(HerePage {
+                    kind: wb_net::HERE_DOC.into(),
+                    id: 401,
+                }),
+                at: Some([120.5, 48.25]),
+                say: Some("Look here".into()),
+            },
+        ),
+        (
+            "here_left",
+            Msg::Here {
+                member: None,
+                page: None,
+                at: None,
+                say: None,
+            },
+        ),
+        (
             "create_invite",
             Msg::CreateInvite {
                 member: 2,
@@ -412,6 +434,27 @@ fn to_app() -> Vec<(&'static str, Msg)> {
                 channel: 301,
                 member: Some(3),
                 thread: None,
+            },
+        ),
+        (
+            "here",
+            Msg::Here {
+                member: Some(3),
+                page: Some(HerePage {
+                    kind: wb_net::HERE_WHITEBOARD.into(),
+                    id: 9001,
+                }),
+                at: Some([-40.0, 310.75]),
+                say: Some("여기 보세요".into()),
+            },
+        ),
+        (
+            "here_left",
+            Msg::Here {
+                member: Some(3),
+                page: None,
+                at: None,
+                say: None,
             },
         ),
         (

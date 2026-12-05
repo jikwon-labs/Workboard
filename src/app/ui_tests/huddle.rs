@@ -746,6 +746,41 @@ fn huddle_records_for_meeting_notes() {
     assert!(!h.app.huddle.recording && h.app.huddle.record_want.is_none());
     assert!(h.has(&format!("{} people", tiles_before)));
     assert!(!h.has("Stop recording") && !h.has("Record"));
+
+    // the server says it is writing the notes: the title and the message
+    // say so, the message turning
+    fn general_of(h: &mut Ui1) -> &mut crate::model::Channel {
+        let id = h.channel_id("general");
+        h.app.data.channels.iter_mut().find(|c| c.id == id).unwrap()
+    }
+    let me = h.app.data.me;
+    let said = "Recording ended. Writing the meeting notes; this takes a few minutes.";
+    let writing: crate::model::Message = serde_json::from_value(serde_json::json!({
+        "id": 9_001, "author": me, "text": said,
+        "ts": crate::model::now_ts(), "event": "writing_notes",
+    }))
+    .unwrap();
+    general_of(&mut h).messages.push(writing);
+    h.settle();
+    let status = format!(
+        "Writing meeting notes\u{2026} \u{00B7} {} people",
+        tiles_before
+    );
+    assert!(h.has(&status), "the title says the notes are coming");
+    assert!(h.has("Writing meeting notes"), "the message turns");
+    assert!(!h.painted_text(said).is_empty());
+
+    // the notes are done: that message links them, nothing turns
+    let m = general_of(&mut h)
+        .messages
+        .iter_mut()
+        .find(|m| m.id == 9_001)
+        .unwrap();
+    m.text = "Meeting notes: [Meeting notes: #general](workboard://doc/1)".into();
+    m.event = None;
+    h.settle();
+    assert!(h.has(&format!("{} people", tiles_before)));
+    assert!(!h.has(&status) && !h.has("Writing meeting notes"));
 }
 
 /// The same in Korean: the title and the button's tip read in Korean.

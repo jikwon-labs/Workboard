@@ -154,6 +154,9 @@ impl Registry {
                 }
             }
         }
+        for hub in std::iter::once(&first).chain(others.values()) {
+            hub.finish_unwritten_notes();
+        }
         let gone = deleted(&root)
             .into_iter()
             .map(|(id, _, _)| id)

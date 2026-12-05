@@ -943,8 +943,26 @@ impl App {
             .unwrap_or_else(|| tr("a conversation").into())
     }
 
+    /// Whether the server is writing meeting notes from a recording of
+    /// `ch`'s huddle (its "Writing the meeting notes" message is there).
+    pub(super) fn notes_being_written(&self, ch: u64) -> bool {
+        self.data
+            .channels
+            .iter()
+            .find(|c| c.id == ch)
+            .is_some_and(|c| {
+                // it is among the last few: a busy huddle chat writes on
+                c.messages
+                    .iter()
+                    .rev()
+                    .take(50)
+                    .any(super::chat::writing_notes)
+            })
+    }
+
     /// Who is in the huddle so far, or that it is still connecting; that
-    /// it is being recorded first, while it is.
+    /// it is being recorded first, while it is, or that its meeting notes
+    /// are being written after.
     pub(super) fn huddle_status(&self) -> String {
         let who = if self.huddle.joined {
             match self.huddle.people.len() {
@@ -956,6 +974,12 @@ impl App {
         };
         if self.huddle.recording {
             format!("{} \u{00B7} {}", tr("Recording"), who)
+        } else if self
+            .huddle
+            .channel
+            .is_some_and(|ch| self.notes_being_written(ch))
+        {
+            format!("{} \u{00B7} {}", tr("Writing meeting notes\u{2026}"), who)
         } else {
             who
         }

@@ -77,6 +77,7 @@ pub const T: &[(&str, &str)] = &[
     ("a conversation", "대화"),
     ("Huddle in {}", "{} 허들"),
     ("Only you so far", "아직 나만 있음"),
+    ("Writing meeting notes\u{2026}", "회의록 만드는 중\u{2026}"),
     ("{} people", "{}명"),
     ("Connecting\u{2026}", "연결 중\u{2026}"),
     ("{} (you), {}", "{} (나), {}"),

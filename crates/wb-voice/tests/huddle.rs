@@ -451,6 +451,8 @@ fn fake_whisper(dir: &std::path::Path) -> std::path::PathBuf {
     std::fs::write(
         &script,
         r#"#!/bin/sh
+# held while the test looks at what shows meanwhile
+while [ -e "$(dirname "$0")/whisper-hold" ]; do sleep 0.1; done
 while [ $# -gt 0 ]; do
   case "$1" in
     -f) in="$2"; shift ;;
@@ -512,15 +514,19 @@ fn meeting_docs(team: &Value) -> Vec<Value> {
 }
 
 fn messages_in(team: &Value, channel: u64) -> Vec<String> {
+    messages_of(team, channel)
+        .iter()
+        .map(|x| x["text"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+/// The messages of conversation `channel`, as the team's copy has them.
+fn messages_of(team: &Value, channel: u64) -> Vec<Value> {
     Some(team)
         .and_then(|d| d["channels"].as_array())
         .and_then(|cs| cs.iter().find(|c| c["id"] == channel))
         .and_then(|c| c["messages"].as_array())
-        .map(|m| {
-            m.iter()
-                .map(|x| x["text"].as_str().unwrap_or("").to_string())
-                .collect()
-        })
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -625,6 +631,9 @@ fn a_recorded_huddle_becomes_meeting_notes() {
         lang: "ko".into(),
     });
     std::thread::sleep(Duration::from_secs(3));
+    // whisper waits until the test has seen what shows meanwhile
+    let hold = home.join("whisper-hold");
+    std::fs::write(&hold, b"").unwrap();
     // anyone in the conversation may stop it
     bo.client.send(Msg::CallRecord {
         channel: 10,
@@ -632,6 +641,19 @@ fn a_recorded_huddle_becomes_meeting_notes() {
         lang: String::new(),
     });
     a.until("the recorder left", |t| !recorder(t));
+    // while it is written down the conversation says so, as Ann (who
+    // pressed Record), marked for the apps to show it turning
+    let writing = |m: &Value| m["event"] == workboard_server::notes::WRITING_EVENT;
+    let team = until_saved(&home, "the notes are said to be on the way", |t| {
+        messages_of(t, 10).iter().any(writing)
+    });
+    let note = messages_of(&team, 10).into_iter().find(writing).unwrap();
+    assert_eq!(
+        note["text"],
+        "녹음을 마쳤습니다. 회의록을 만드는 중입니다. 몇 분 걸립니다."
+    );
+    assert_eq!(note["author"], 1);
+    std::fs::remove_file(&hold).unwrap();
 
     let team = until_saved(&home, "the meeting notes doc", |t| {
         !meeting_docs(t).is_empty()
@@ -656,12 +678,24 @@ fn a_recorded_huddle_becomes_meeting_notes() {
     assert_eq!(doc["private"], false, "a public channel's notes are open");
     assert_eq!(doc["ai"], "notes", "listed on the Artifacts page");
     let id = doc["id"].as_u64().unwrap();
-    until_saved(&home, "the notes are linked in the conversation", |t| {
+    let team = until_saved(&home, "the notes are linked in the conversation", |t| {
         messages_in(t, 10).iter().any(|m| {
             m.contains(&format!("](workboard://doc/{})", id))
                 && m.contains("회의를 시작하고 인사했다.")
         })
     });
+    // in the message that said they were on the way, which no longer turns
+    let linked = messages_of(&team, 10)
+        .into_iter()
+        .find(|m| m["id"] == note["id"])
+        .unwrap();
+    assert!(
+        linked["text"].as_str().unwrap().starts_with("회의록: ["),
+        "{}",
+        linked
+    );
+    assert!(linked.get("event").is_none(), "{}", linked);
+    assert!(!messages_of(&team, 10).iter().any(writing));
     // the AI read the transcript; whisper was asked for Korean
     let asked = ai.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 1);
@@ -783,5 +817,60 @@ fn a_huddle_records_only_with_whisper_and_the_ai() {
     assert!(ann.record, "voice, the AI and whisper are all there");
 
     record(&mut ann, 11, "not in that conversation");
+    drop(server);
+}
+
+// A server stopped while writing meeting notes loses the recording: when it
+// starts again, the "Writing the meeting notes" messages it left say so (in
+// the language they were written in) and no longer turn. Other messages
+// stay as they were. No livekit-server needed.
+#[test]
+fn notes_lost_in_a_restart_say_so() {
+    use workboard_server::notes::{say, LOST_TEXT, WRITING_EVENT, WRITING_TEXT};
+    let home = workboard_server::testing::TempHome::new("lostnotes");
+    std::fs::create_dir_all(&*home).unwrap();
+    let msg = |id: u64, author: u64, text: &str, event: Option<&str>| {
+        let mut m = json!({
+            "id": id, "author": author, "text": text, "ts": 1_700_000_000, "reactions": [],
+            "replies": [], "saved": false, "task": null, "post_title": null, "post_type": "",
+            "pinned": false, "call": null,
+        });
+        if let Some(e) = event {
+            m["event"] = json!(e);
+        }
+        m
+    };
+    let workspace = json!({
+        "workspace": "Team", "spaces": [], "tasks": [], "docs": [], "me": 1, "next_id": 1, "favorites": [],
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+        "channels": [{"id": 10, "name": "general", "kind": "Channel", "messages": [
+            msg(100, 1, &say("ko", WRITING_TEXT), Some(WRITING_EVENT)),
+            msg(101, 2, WRITING_TEXT, Some(WRITING_EVENT)),
+            msg(102, 2, "Joined the workspace.", Some("joined")),
+        ]}],
+        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1, "100": 1, "101": 1, "102": 1}}}
+    });
+    std::fs::write(
+        home.join(workboard_server::WORKSPACE_FILE),
+        workspace.to_string(),
+    )
+    .unwrap();
+    let server = TestServer::start_with(&home, 0, Default::default());
+    let team = until_saved(&home, "the lost notes are said to be lost", |t| {
+        !messages_of(t, 10)
+            .iter()
+            .any(|m| m["event"] == WRITING_EVENT)
+    });
+    let by_id = |id: u64| {
+        messages_of(&team, 10)
+            .into_iter()
+            .find(|m| m["id"] == id)
+            .unwrap()
+    };
+    assert_eq!(by_id(100)["text"], say("ko", LOST_TEXT));
+    assert_eq!(by_id(100)["author"], 1);
+    assert_eq!(by_id(101)["text"], LOST_TEXT);
+    assert_eq!(by_id(102)["event"], "joined");
+    assert_eq!(by_id(102)["text"], "Joined the workspace.");
     drop(server);
 }

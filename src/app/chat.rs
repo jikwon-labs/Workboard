@@ -4406,7 +4406,26 @@ impl App {
                     let found = found
                         .as_ref()
                         .map(|(q, at)| (q.as_str(), at.and_then(|k| k.checked_sub(in_title))));
-                    if let Some(link) = self.message_text_found(ui, &text, 14.0, found) {
+                    let link = if writing_notes(m) {
+                        // turning until the server puts the notes in it
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(1.0);
+                            ui.add(egui::Spinner::new().size(14.0).color(t.text3))
+                                .widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::ProgressIndicator,
+                                        true,
+                                        "Writing meeting notes",
+                                    )
+                                });
+                            ui.vertical(|ui| self.message_text_found(ui, &text, 14.0, found))
+                                .inner
+                        })
+                        .inner
+                    } else {
+                        self.message_text_found(ui, &text, 14.0, found)
+                    };
+                    if let Some(link) = link {
                         self.link_pending = Some(link);
                     }
                     if compact && m.edited.is_some() {
@@ -5854,6 +5873,16 @@ pub(super) fn shown_post_title(m: &Message) -> Option<String> {
         "" | DEFAULT_POST_TITLE => tr(DEFAULT_POST_TITLE).to_string(),
         _ => t.to_string(),
     })
+}
+
+/// The `event` of the message the server posts while it writes meeting
+/// notes from a huddle's recording (server/src/notes.rs `WRITING_EVENT`);
+/// it goes when that message becomes the notes.
+pub(super) const WRITING_NOTES: &str = "writing_notes";
+
+/// The server's "Writing the meeting notes" message (shown turning).
+pub(super) fn writing_notes(m: &Message) -> bool {
+    m.event.as_deref() == Some(WRITING_NOTES)
 }
 
 pub(super) fn shown_text(m: &Message) -> String {

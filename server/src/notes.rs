@@ -30,6 +30,15 @@
 // conversation links the doc and carries the notes' summary. When the AI
 // fails the doc still gets the transcript.
 //
+// While it is written down and summed up (minutes): as soon as a recording
+// with someone in it ends, the server posts "Recording ended. Writing the
+// meeting notes..." as the person who pressed Record, marked with the event
+// WRITING_EVENT (apps show it turning, and the huddle says so). When the
+// notes are done that same message becomes the one linking them (or saying
+// why there are none), without the event. A server stopped meanwhile loses
+// the recording: when it starts again it says so in those messages
+// (`Hub::finish_unwritten_notes`).
+//
 // The recording's files are removed as soon as the notes are written (or
 // couldn't be), and any left over are removed when the server starts. The
 // doc keeps the transcript; the audio itself isn't kept.
@@ -61,6 +70,15 @@ const MAX_TRANSCRIPT: usize = 400_000;
 const MAX_DOC: usize = 400_000;
 /// The longest summary the conversation's message carries (characters).
 const MAX_SUMMARY: usize = 1_500;
+/// The `event` of the message saying the notes are being written; it goes
+/// when they are (the app's `chat::WRITING_NOTES`).
+pub const WRITING_EVENT: &str = "writing_notes";
+/// That message's text (`say` gives it in the asker's language).
+pub const WRITING_TEXT: &str =
+    "Recording ended. Writing the meeting notes; this takes a few minutes.";
+/// What it becomes when the server stopped before they were written.
+pub const LOST_TEXT: &str =
+    "The meeting notes couldn't be written: the server restarted while writing them.";
 
 // Why a recording can't start (the app shows them in its language).
 pub const REC_NO_VOICE: &str = "Voice huddles aren't set up on this server yet.";
@@ -269,11 +287,24 @@ impl Hub {
 
     /// Post `text` in `channel` as `member` (as mcp.rs's send_message does).
     fn post_as(self: &Arc<Self>, member: u64, channel: u64, text: String) -> bool {
+        self.post(member, channel, text, None).is_some()
+    }
+
+    /// Post `text` in `channel` as `member`, with `event` on it when given;
+    /// the message's id once it is in.
+    fn post(
+        self: &Arc<Self>,
+        member: u64,
+        channel: u64,
+        text: String,
+        event: Option<&str>,
+    ) -> Option<u64> {
         let now = now_ms() / 1000;
+        let id = wb_sync::random_u64() >> 12;
         let w = schedule::Waiting {
             member,
             item: wb_net::ScheduledMsg {
-                id: wb_sync::random_u64() >> 12,
+                id,
                 channel,
                 parent: None,
                 text,
@@ -281,25 +312,56 @@ impl Hub {
                 mentions: vec![],
             },
         };
-        let part = {
+        let mut part = {
             let g = self.state();
             g.canon
                 .as_deref()
-                .and_then(|c| schedule::with_message(c, &w, now))
+                .and_then(|c| schedule::with_message(c, &w, now))?
         };
-        match part {
-            Some(p) => !self.push(member, "notes", p),
-            None => false,
+        if let Some(e) = event {
+            // with_message's shape: the conversation with only this message
+            part["channels"][0]["messages"][0]["event"] = json!(e);
         }
+        (!self.push(member, "notes", part)).then_some(id)
     }
 
-    /// After a recording: write it down, sum it up, make the doc and post
-    /// it. Runs on its own thread; always removes the recording's files.
+    /// Make `member`'s message `id` in `channel` say `text`, without an
+    /// event. False when it isn't there any more (deleted).
+    fn rewrite_message(self: &Arc<Self>, member: u64, channel: u64, id: u64, text: &str) -> bool {
+        let text = text.to_string();
+        self.mcp_edit(member, move |w| {
+            let m = wb_sync::json::array_at_mut(w, "channels")
+                .and_then(|cs| cs.iter_mut().find(|c| id_of(c) == Some(channel)))
+                .and_then(|c| wb_sync::json::array_at_mut(c, "messages"))
+                .and_then(|ms| ms.iter_mut().find(|m| id_of(m) == Some(id)))
+                .and_then(|m| m.as_object_mut())
+                .ok_or("The message isn't there any more.")?;
+            m.insert("text".into(), json!(text));
+            m.remove("event");
+            Ok(())
+        })
+        .is_ok()
+    }
+
+    /// After a recording: say the notes are coming, write it down, sum it
+    /// up, make the doc and put it in that message. Runs on its own thread;
+    /// always removes the recording's files.
     fn write_notes(self: &Arc<Self>, job: Job, recorded: Result<Recorded, String>) {
+        let lang = job.lang.as_str();
+        // only when there is something to write down: otherwise the answer
+        // comes at once
+        let writing = match &recorded {
+            Ok(r) if !r.tracks.is_empty() => self.post(
+                job.member,
+                job.channel,
+                say(lang, WRITING_TEXT),
+                Some(WRITING_EVENT),
+            ),
+            _ => None,
+        };
         let r = self.notes_from(&job, recorded);
         let _ = std::fs::remove_dir_all(&job.dir);
-        let lang = job.lang.as_str();
-        match r {
+        let text = match r {
             Ok(Some((doc, title, summary))) => {
                 let mut text = format!(
                     "{} [{}](workboard://doc/{})",
@@ -311,27 +373,61 @@ impl Hub {
                     text.push_str("\n\n");
                     text.push_str(&summary);
                 }
-                self.post_as(job.member, job.channel, text);
+                text
             }
-            Ok(None) => {
-                self.post_as(
-                    job.member,
-                    job.channel,
-                    say(
-                        lang,
-                        "Nothing was said in the recording, so there are no meeting notes.",
-                    ),
-                );
-            }
+            Ok(None) => say(
+                lang,
+                "Nothing was said in the recording, so there are no meeting notes.",
+            ),
             Err(why) => {
                 eprintln!("meeting notes for {}: {}", job.channel, why);
-                self.post_as(
-                    job.member,
-                    job.channel,
-                    say(
-                        lang,
-                        "The meeting notes couldn't be written from the recording.",
-                    ),
+                say(
+                    lang,
+                    "The meeting notes couldn't be written from the recording.",
+                )
+            }
+        };
+        let rewritten =
+            writing.is_some_and(|id| self.rewrite_message(job.member, job.channel, id, &text));
+        if !rewritten {
+            self.post_as(job.member, job.channel, text);
+        }
+    }
+
+    /// When the server starts: the notes it was writing when it stopped
+    /// are lost with their recordings (`clear_leftovers`), so their
+    /// "Writing the meeting notes" messages say so instead.
+    pub(crate) fn finish_unwritten_notes(self: &Arc<Self>) {
+        let unwritten: Vec<(u64, u64, u64, String)> = {
+            let g = self.state();
+            array_at(g.canon.as_deref().unwrap_or(&Value::Null), "channels")
+                .iter()
+                .flat_map(|c| {
+                    array_at(c, "messages")
+                        .iter()
+                        .filter(|m| m.get("event").and_then(|e| e.as_str()) == Some(WRITING_EVENT))
+                        .filter_map(move |m| {
+                            Some((
+                                m.get("author")?.as_u64()?,
+                                id_of(c)?,
+                                id_of(m)?,
+                                m.get("text")?.as_str()?.to_string(),
+                            ))
+                        })
+                })
+                .collect()
+        };
+        for (member, channel, id, text) in unwritten {
+            // in the language it was written in
+            let lang = if text == say("ko", WRITING_TEXT) {
+                "ko"
+            } else {
+                "en"
+            };
+            if self.rewrite_message(member, channel, id, &say(lang, LOST_TEXT)) {
+                println!(
+                    "meeting notes: the notes for {} were lost in a restart",
+                    channel
                 );
             }
         }
@@ -464,7 +560,7 @@ impl Hub {
     }
 }
 
-use wb_sync::json::array_at;
+use wb_sync::json::{array_at, id_of};
 
 /// "#general", or the people's names for a DM.
 fn channel_label(ch: &Value, names: &HashMap<u64, String>) -> String {
@@ -1011,6 +1107,8 @@ pub fn say(lang: &str, en: &str) -> String {
         "The meeting notes couldn't be written from the recording." => {
             "녹음으로 회의록을 만들지 못했습니다."
         }
+        WRITING_TEXT => "녹음을 마쳤습니다. 회의록을 만드는 중입니다. 몇 분 걸립니다.",
+        LOST_TEXT => "서버가 회의록을 만드는 중에 다시 시작되어 회의록을 만들지 못했습니다.",
         _ => en,
     }
     .to_string()
@@ -1207,5 +1305,119 @@ mod tests {
         assert_eq!(c.command, "whisper-cli");
         assert_eq!(c.vad_model, None);
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    // When a recording with someone in it ends, the conversation says the
+    // notes are on the way, as the person who pressed Record and marked for
+    // the apps to show it turning; when they are written that same message
+    // links them and is no longer marked. No livekit-server: the recording
+    // is a file made here.
+    #[test]
+    fn the_notes_are_said_to_be_on_the_way_until_they_are_in() {
+        let home = crate::testing::TempHome::new("ontheway");
+        std::fs::create_dir_all(&*home).unwrap();
+        let workspace = json!({
+            "workspace": "Team", "spaces": [], "tasks": [], "docs": [], "me": 1, "next_id": 1,
+            "favorites": [], "members": [{"id": 1, "name": "Ann"}],
+            "channels": [{"id": 10, "name": "general", "kind": "Channel", "messages": []}],
+            "extra": {"sync": {"stamps": {"1": 1, "10": 1}}}
+        });
+        std::fs::write(home.join(WORKSPACE_FILE), workspace.to_string()).unwrap();
+        crate::testing::give_ai_key(&home);
+        let ai = crate::testing::FakeClaude::new("## Summary\nThey said hello.");
+        let options = Options {
+            ai: Some(crate::testing::ai_setup(ai, 100)),
+            ..Default::default()
+        };
+        let (_stop, stop) = watch::channel(false);
+        let hub = Arc::new(
+            Hub::open(
+                home.to_path_buf(),
+                home.to_path_buf(),
+                None,
+                &options,
+                None,
+                stop,
+                Arc::new(crate::ws::Everyone::default()),
+            )
+            .unwrap(),
+        );
+        // whisper hears "hello", once `hold` is gone
+        let hold = home.join("hold");
+        std::fs::write(&hold, b"").unwrap();
+        let script = home.join("whisper-cli");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nwhile [ -e '{}' ]; do sleep 0.05; done\n\
+                 while [ $# -gt 0 ]; do [ \"$1\" = -of ] && out=\"$2\"; shift; done\n\
+                 echo '{{\"transcription\": [{{\"offsets\": {{\"from\": 0, \"to\": 1500}}, \"text\": \" hello\"}}]}}' > \"$out.json\"\n",
+                hold.display()
+            ),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let model = home.join("model.bin");
+        std::fs::write(&model, b"model").unwrap();
+        let cfg = json!({"command": script, "model": model});
+        std::fs::write(home.join(WHISPER_FILE), cfg.to_string()).unwrap();
+        // Ann talked for two seconds
+        let dir = home.join(RECORDINGS_DIR).join("10-1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ann = dir.join("ann.pcm");
+        let pcm: Vec<u8> = (0..2 * RATE)
+            .flat_map(|i| (((i as f32 * 0.05).sin() * 8000.0) as i16).to_le_bytes())
+            .collect();
+        std::fs::write(&ann, pcm).unwrap();
+        let job = Job {
+            member: 1,
+            channel: 10,
+            lang: "en".into(),
+            started: 1_700_000_000,
+            dir: dir.clone(),
+        };
+        let recorded = Recorded {
+            tracks: vec![Track {
+                identity: "1-dev1".into(),
+                name: "Ann".into(),
+                path: ann,
+            }],
+            secs: 2,
+        };
+        let messages = |hub: &Hub| -> Vec<Value> {
+            let g = hub.state();
+            array_at(
+                &array_at(g.canon.as_deref().unwrap(), "channels")[0],
+                "messages",
+            )
+            .to_vec()
+        };
+        let h = hub.clone();
+        let writing = std::thread::spawn(move || h.write_notes(job, Ok(recorded)));
+        let marked = |m: &Value| m["event"] == WRITING_EVENT;
+        let began = Instant::now();
+        while !messages(&hub).iter().any(marked) {
+            assert!(began.elapsed() < Duration::from_secs(10), "no message");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let note = messages(&hub).into_iter().find(marked).unwrap();
+        assert_eq!(note["text"], WRITING_TEXT);
+        assert_eq!(note["author"], 1);
+        assert_eq!(messages(&hub).len(), 1);
+
+        std::fs::remove_file(&hold).unwrap();
+        writing.join().unwrap();
+        let after = messages(&hub);
+        assert_eq!(after.len(), 1, "the notes are in that message: {:?}", after);
+        assert_eq!(after[0]["id"], note["id"]);
+        let text = after[0]["text"].as_str().unwrap();
+        assert!(text.starts_with("Meeting notes: ["), "{}", text);
+        assert!(text.contains("](workboard://doc/"), "{}", text);
+        assert!(text.contains("They said hello."), "{}", text);
+        assert!(after[0].get("event").is_none(), "{}", after[0]);
+        assert!(!dir.exists(), "the recording is gone");
     }
 }

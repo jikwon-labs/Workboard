@@ -750,9 +750,14 @@ impl Conn {
                 Ok(url) => Msg::GithubLink { url }.to_json(),
                 Err(why) => denied(&why),
             }),
-            Some(Msg::GithubUnsubscribe { channel, repo }) => {
-                Some(self.github_after(hub, member, hub.github_unsubscribe(member, channel, &repo)))
-            }
+            Some(Msg::GithubUnsubscribe { channel, repo }) => Some(
+                self.github_after(
+                    hub,
+                    member,
+                    hub.github_unsubscribe(member, channel, &repo, &[])
+                        .map(|_| ()),
+                ),
+            ),
             Some(Msg::GithubDisconnect { id }) => {
                 Some(self.github_after(hub, member, hub.github_disconnect(member, id)))
             }

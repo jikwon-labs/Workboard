@@ -84,7 +84,7 @@ impl App {
         }
         ui.label(
             RichText::new(tr(
-                "Post a repository's pull requests in a channel when they are opened, reopened or ready for review.",
+                "Post a repository's pull requests and issues in a channel: opened, reopened, ready for review, merged or closed. Reviews too when you turn them on.",
             ))
             .color(t.text2),
         );
@@ -190,7 +190,7 @@ impl App {
         ui.add_space(6.0);
         ui.label(
             RichText::new(tr(
-                "In a channel, type /github subscribe owner/repo. /github unsubscribe owner/repo stops it and /github subscribe list shows what the channel gets.",
+                "In a channel, type /github subscribe owner/repo. Add reviews at the end for reviews too. /github unsubscribe owner/repo stops it (add issues or reviews to stop only those) and /github subscribe list shows what the channel gets.",
             ))
             .small()
             .color(t.text2),

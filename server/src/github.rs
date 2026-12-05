@@ -34,10 +34,13 @@
 // (in channels they can see); anyone who sees a channel can list its
 // subscriptions. Each workspace keeps its own in its server.json.
 //
-// What is posted: pull requests opened, reopened and marked ready for
-// review (`pulls`); drafts wait until they are ready. Other kinds (merged
-// and closed pull requests, reviews, deployment statuses) would be another
-// feature name in `FEATURES` and another arm in `note_of`.
+// What is posted, by feature: `pulls`, pull requests opened, reopened,
+// marked ready for review, merged and closed without merging (drafts wait
+// until they are ready); `issues`, issues opened, closed and reopened;
+// `reviews`, reviews submitted (approved, changes requested, or a comment
+// with words). A subscription gets `DEFAULTS` unless it names features;
+// `reviews` is turned on by naming it. Another kind (deployment statuses)
+// would be another feature name in `FEATURES` and another arm in `note_of`.
 
 use super::*;
 use axum::extract::Query;
@@ -45,8 +48,16 @@ use std::collections::HashMap;
 
 /// The server's GitHub App setup, in the server folder.
 pub const GITHUB_FILE: &str = "github.json";
-/// What subscriptions can post, the first one by default.
-pub const FEATURES: [&str; 1] = ["pulls"];
+/// What subscriptions can post.
+pub const FEATURES: [&str; 3] = ["pulls", "issues", "reviews"];
+/// What a subscription that names no feature gets.
+pub const DEFAULTS: [&str; 2] = ["pulls", "issues"];
+/// Which `DEFAULTS` a workspace's subscriptions were made with: 1 when
+/// they were `pulls` alone (before issues), 2 since.
+const DEFAULTS_VERSION: u32 = 2;
+/// What a feature that isn't one is told.
+const NOT_A_FEATURE: &str =
+    "GitHub can post pulls, issues and reviews: /github subscribe owner/repo reviews.";
 /// The name GitHub's messages go under.
 pub const BOT: &str = "GitHub";
 /// A Connect GitHub sign-in must come back within this long.
@@ -303,11 +314,37 @@ pub struct Sub {
 pub struct GithubSaved {
     pub installs: Vec<Install>,
     pub subs: Vec<Sub>,
+    /// the `DEFAULTS_VERSION` its subscriptions are up to (0 in a file
+    /// written before there was one)
+    #[serde(skip_serializing_if = "is_zero")]
+    pub defaults: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl GithubSaved {
     pub fn is_empty(&self) -> bool {
         self.installs.is_empty() && self.subs.is_empty()
+    }
+
+    /// Bring subscriptions made with older `DEFAULTS` up to the current
+    /// ones, once, as read from server.json: a subscription of `pulls`
+    /// alone from before issues were posted gets `issues` too (`pulls` was
+    /// all there was then, named or not). True when one changed.
+    pub fn upgrade(&mut self) -> bool {
+        let mut changed = false;
+        if self.defaults < DEFAULTS_VERSION {
+            for s in &mut self.subs {
+                if s.features == ["pulls"] {
+                    s.features.push("issues".into());
+                    changed = true;
+                }
+            }
+        }
+        self.defaults = DEFAULTS_VERSION;
+        changed
     }
 }
 
@@ -373,10 +410,21 @@ pub fn say(lang: &str, en: &str) -> String {
         "Pull request opened" => "풀 리퀘스트 열림",
         "Pull request reopened" => "풀 리퀘스트 다시 열림",
         "Pull request ready for review" => "풀 리퀘스트 리뷰 준비됨",
+        "Pull request merged" => "풀 리퀘스트 머지됨",
+        "Pull request closed without merging" => "풀 리퀘스트 머지 없이 닫힘",
+        "Issue opened" => "이슈 열림",
+        "Issue closed" => "이슈 닫힘",
+        "Issue reopened" => "이슈 다시 열림",
+        "Pull request approved" => "풀 리퀘스트 승인됨",
+        "Changes requested" => "풀 리퀘스트 변경 요청됨",
+        "Pull request reviewed" => "풀 리퀘스트 리뷰 댓글",
         "by {}" => "{}님",
-        "pull requests opened, reopened and ready for review" => {
-            "풀 리퀘스트 열림, 다시 열림, 리뷰 준비됨"
+        "pull requests opened, reopened, ready for review, merged and closed" => {
+            "풀 리퀘스트 열림, 다시 열림, 리뷰 준비됨, 머지됨, 닫힘"
         }
+        "issues opened, closed and reopened" => "이슈 열림, 닫힘, 다시 열림",
+        "pull request reviews" => "풀 리퀘스트 리뷰",
+        "Unsubscribed from {} for {}." => "{}의 {} 알림을 껐습니다.",
         "Subscribed to {}. This channel will get {}." => {
             "{}을(를) 구독했습니다. 이 채널에 {} 알림이 옵니다."
         }
@@ -403,7 +451,12 @@ fn features_text(lang: &str, features: &[String]) -> String {
     features
         .iter()
         .map(|f| match f.as_str() {
-            "pulls" => say(lang, "pull requests opened, reopened and ready for review"),
+            "pulls" => say(
+                lang,
+                "pull requests opened, reopened, ready for review, merged and closed",
+            ),
+            "issues" => say(lang, "issues opened, closed and reopened"),
+            "reviews" => say(lang, "pull request reviews"),
             other => other.to_string(),
         })
         .collect::<Vec<_>>()
@@ -462,38 +515,76 @@ pub fn note_of(event: &str, body: &Value) -> Option<Note> {
         .and_then(|l| l.as_str())
         .unwrap_or("")
         .to_string();
-    match event {
+    let action = body.get("action")?.as_str()?;
+    // what is posted of: the pull request or issue
+    let (feature, head, item, url) = match event {
         "pull_request" => {
             let pr = body.get("pull_request")?;
             let draft = pr.get("draft").and_then(|d| d.as_bool()) == Some(true);
-            let head = match body.get("action")?.as_str()? {
+            let merged = pr.get("merged").and_then(|m| m.as_bool()) == Some(true);
+            let head = match action {
                 "opened" if !draft => "Pull request opened",
                 "reopened" if !draft => "Pull request reopened",
                 "ready_for_review" => "Pull request ready for review",
+                "closed" if merged => "Pull request merged",
+                // a draft's opening wasn't posted, so neither is its closing
+                "closed" if !draft => "Pull request closed without merging",
                 _ => return None,
             };
-            let url = pr.get("html_url")?.as_str()?;
-            if !url.starts_with("https://") {
-                return None;
-            }
-            Some(Note {
-                installation,
-                repo_id,
-                feature: "pulls",
-                head,
-                repo: repo_name,
-                number: pr.get("number")?.as_u64()?,
-                title: pr
-                    .get("title")
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                url: url.to_string(),
-                by,
-            })
+            ("pulls", head, pr, pr.get("html_url")?)
         }
-        _ => None,
+        "issues" => {
+            let issue = body.get("issue")?;
+            let head = match action {
+                "opened" => "Issue opened",
+                "closed" => "Issue closed",
+                "reopened" => "Issue reopened",
+                _ => return None,
+            };
+            ("issues", head, issue, issue.get("html_url")?)
+        }
+        "pull_request_review" if action == "submitted" => {
+            let review = body.get("review")?;
+            let words = review
+                .get("body")
+                .and_then(|b| b.as_str())
+                .is_some_and(|b| !b.trim().is_empty());
+            let state = review.get("state")?.as_str()?.to_ascii_lowercase();
+            let head = match state.as_str() {
+                "approved" => "Pull request approved",
+                "changes_requested" => "Changes requested",
+                // a reply to a line comment is a review without words too
+                "commented" if words => "Pull request reviewed",
+                _ => return None,
+            };
+            (
+                "reviews",
+                head,
+                body.get("pull_request")?,
+                review.get("html_url")?,
+            )
+        }
+        _ => return None,
+    };
+    let url = url.as_str()?;
+    if !url.starts_with("https://") {
+        return None;
     }
+    Some(Note {
+        installation,
+        repo_id,
+        feature,
+        head,
+        repo: repo_name,
+        number: item.get("number")?.as_u64()?,
+        title: item
+            .get("title")
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_string(),
+        url: url.to_string(),
+        by,
+    })
 }
 
 impl Hub {
@@ -624,28 +715,37 @@ impl Hub {
         Ok(())
     }
 
-    /// Owner or admin: stop posting `repo` in `channel`.
+    /// Owner or admin: stop posting `features` of `repo` in `channel`, or
+    /// all of it when `features` is empty. True when the subscription is
+    /// still there with other features.
     pub(crate) fn github_unsubscribe(
         &self,
         member: u64,
         channel: u64,
         repo: &str,
-    ) -> Result<(), String> {
+        features: &[String],
+    ) -> Result<bool, String> {
         self.github_manager(member)?;
         let mut g = self.state();
         if !sees_channel(g.canon.as_deref(), channel, member) {
             return Err("That conversation isn't there for you.".into());
         }
-        let before = g.saved.github.subs.len();
-        g.saved
-            .github
-            .subs
-            .retain(|s| !(s.channel == channel && s.repo.eq_ignore_ascii_case(repo)));
-        if g.saved.github.subs.len() == before {
+        let subs = &mut g.saved.github.subs;
+        let Some(i) = subs
+            .iter()
+            .position(|s| s.channel == channel && s.repo.eq_ignore_ascii_case(repo))
+        else {
             return Err("This channel isn't subscribed to that repository.".into());
+        };
+        subs[i]
+            .features
+            .retain(|f| !features.is_empty() && !features.contains(f));
+        let left = !subs[i].features.is_empty();
+        if !left {
+            subs.remove(i);
         }
         g.dirty = true;
-        Ok(())
+        Ok(left)
     }
 
     /// GitHub took installation `id` away (uninstalled), or only the
@@ -754,14 +854,14 @@ impl Hub {
                 for w in &words[2..] {
                     let f = w.to_lowercase();
                     if !FEATURES.contains(&f.as_str()) {
-                        return Err("For now GitHub posts pull requests only: /github subscribe owner/repo pulls.".into());
+                        return Err(NOT_A_FEATURE.into());
                     }
                     if !features.contains(&f) {
                         features.push(f);
                     }
                 }
                 if features.is_empty() {
-                    features.push(FEATURES[0].to_string());
+                    features = DEFAULTS.iter().map(|f| f.to_string()).collect();
                 }
                 let sub = self.github_subscribe(member, channel, &repo, features, lang)?;
                 say_here(&fill(
@@ -772,8 +872,26 @@ impl Hub {
             }
             ("unsubscribe", Some(_)) => {
                 let repo = repo_name(&words[1]).ok_or(usage)?;
-                self.github_unsubscribe(member, channel, &repo)?;
-                say_here(&fill(&say(lang, "Unsubscribed from {}."), &[&repo]));
+                let mut features: Vec<String> = vec![];
+                for w in &words[2..] {
+                    let f = w.to_lowercase();
+                    if !FEATURES.contains(&f.as_str()) {
+                        return Err(NOT_A_FEATURE.into());
+                    }
+                    if !features.contains(&f) {
+                        features.push(f);
+                    }
+                }
+                let left = self.github_unsubscribe(member, channel, &repo, &features)?;
+                let t = if left {
+                    fill(
+                        &say(lang, "Unsubscribed from {} for {}."),
+                        &[&repo, &features_text(lang, &features)],
+                    )
+                } else {
+                    fill(&say(lang, "Unsubscribed from {}."), &[&repo])
+                };
+                say_here(&t);
                 Ok(())
             }
             _ => Err(usage.into()),
@@ -1092,12 +1210,19 @@ mod tests {
             "repository": {"id": 501, "full_name": "chagok-teams/web"},
             "sender": {"login": "octocat"},
             "pull_request": {"number": 12, "title": "Fix [login]", "draft": draft,
+                "merged": false,
                 "html_url": "https://github.com/chagok-teams/web/pull/12"}
         })
     }
 
+    fn head(event: &str, v: &Value, lang: &str) -> Option<String> {
+        let n = note_of(event, v)?;
+        let t = n.text(lang);
+        Some(t.strip_prefix("**")?.split("**").next()?.to_string())
+    }
+
     #[test]
-    fn pull_requests_opened_reopened_and_ready_are_posted() {
+    fn pull_requests_opened_reopened_ready_merged_and_closed_are_posted() {
         let n = note_of("pull_request", &pr("opened", false)).unwrap();
         assert_eq!((n.installation, n.repo_id, n.feature), (77, 501, "pulls"));
         assert_eq!(
@@ -1110,14 +1235,130 @@ mod tests {
         assert!(n.text("ko").ends_with("\noctocat님"));
         assert!(note_of("pull_request", &pr("reopened", false)).is_some());
         assert!(note_of("pull_request", &pr("ready_for_review", false)).is_some());
-        // drafts wait until they're ready; the rest isn't posted yet
+        // merged and closed without merging read apart
+        let mut merged = pr("closed", false);
+        merged["pull_request"]["merged"] = json!(true);
+        assert_eq!(
+            head("pull_request", &merged, "en").as_deref(),
+            Some("Pull request merged")
+        );
+        assert_eq!(
+            head("pull_request", &merged, "ko").as_deref(),
+            Some("풀 리퀘스트 머지됨")
+        );
+        assert_eq!(
+            head("pull_request", &pr("closed", false), "en").as_deref(),
+            Some("Pull request closed without merging")
+        );
+        assert_eq!(
+            head("pull_request", &pr("closed", false), "ko").as_deref(),
+            Some("풀 리퀘스트 머지 없이 닫힘")
+        );
+        // drafts wait until they're ready, and a closed one never was
         assert!(note_of("pull_request", &pr("opened", true)).is_none());
-        for action in ["closed", "edited", "synchronize", "labeled"] {
+        assert!(note_of("pull_request", &pr("closed", true)).is_none());
+        for action in ["edited", "synchronize", "labeled", "assigned"] {
             assert!(
                 note_of("pull_request", &pr(action, false)).is_none(),
                 "{action}"
             );
         }
         assert!(note_of("issues", &pr("opened", false)).is_none());
+    }
+
+    fn issue(action: &str) -> Value {
+        json!({
+            "action": action,
+            "installation": {"id": 77},
+            "repository": {"id": 501, "full_name": "chagok-teams/web"},
+            "sender": {"login": "hubot"},
+            "issue": {"number": 30, "title": "Login fails", "state_reason": "completed",
+                "html_url": "https://github.com/chagok-teams/web/issues/30"}
+        })
+    }
+
+    #[test]
+    fn issues_opened_closed_and_reopened_are_posted() {
+        let n = note_of("issues", &issue("opened")).unwrap();
+        assert_eq!(n.feature, "issues");
+        assert_eq!(
+            n.text("en"),
+            "**Issue opened** · chagok-teams/web\n[#30 Login fails](https://github.com/chagok-teams/web/issues/30)\nby hubot"
+        );
+        for (action, en, ko) in [
+            ("closed", "Issue closed", "이슈 닫힘"),
+            ("reopened", "Issue reopened", "이슈 다시 열림"),
+        ] {
+            assert_eq!(head("issues", &issue(action), "en").as_deref(), Some(en));
+            assert_eq!(head("issues", &issue(action), "ko").as_deref(), Some(ko));
+        }
+        for action in ["edited", "labeled", "assigned", "deleted"] {
+            assert!(note_of("issues", &issue(action)).is_none(), "{action}");
+        }
+    }
+
+    fn review(state: &str, words: &str) -> Value {
+        let mut v = pr("submitted", false);
+        v["review"] = json!({"state": state, "body": words,
+            "html_url": "https://github.com/chagok-teams/web/pull/12#pullrequestreview-9"});
+        v
+    }
+
+    #[test]
+    fn reviews_are_posted_under_their_own_feature() {
+        let n = note_of("pull_request_review", &review("approved", "")).unwrap();
+        assert_eq!(n.feature, "reviews");
+        assert_eq!(
+            n.text("en"),
+            "**Pull request approved** · chagok-teams/web\n[#12 Fix (login)](https://github.com/chagok-teams/web/pull/12#pullrequestreview-9)\nby octocat"
+        );
+        assert_eq!(
+            head(
+                "pull_request_review",
+                &review("changes_requested", "No"),
+                "en"
+            )
+            .as_deref(),
+            Some("Changes requested")
+        );
+        assert_eq!(
+            head(
+                "pull_request_review",
+                &review("commented", "Looks fine"),
+                "en"
+            )
+            .as_deref(),
+            Some("Pull request reviewed")
+        );
+        // a reply to a line comment, a dismissed review, an edit
+        assert!(note_of("pull_request_review", &review("commented", " ")).is_none());
+        assert!(note_of("pull_request_review", &review("dismissed", "")).is_none());
+        let mut edited = review("approved", "");
+        edited["action"] = json!("edited");
+        assert!(note_of("pull_request_review", &edited).is_none());
+    }
+
+    #[test]
+    fn subscriptions_from_before_issues_get_them_once() {
+        let sub = |features: &[&str]| Sub {
+            features: features.iter().map(|f| f.to_string()).collect(),
+            ..Default::default()
+        };
+        // a file written before: no `defaults`
+        let mut old: GithubSaved = serde_json::from_value(json!({"subs": [
+            {"channel": 1, "installation": 7, "repo_id": 5, "repo": "a/b",
+                "features": ["pulls"], "creator": 1}]}))
+        .unwrap();
+        assert_eq!(old.defaults, 0);
+        assert!(old.upgrade());
+        assert_eq!(old.subs[0].features, ["pulls", "issues"]);
+        assert_eq!(old.defaults, DEFAULTS_VERSION);
+        // written back and read again, it isn't changed twice; nor is a
+        // subscription made since to pull requests alone
+        old.subs.push(sub(&["pulls"]));
+        let mut again: GithubSaved =
+            serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert!(!again.upgrade());
+        assert_eq!(again.subs[1].features, ["pulls"]);
     }
 }

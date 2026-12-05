@@ -354,7 +354,7 @@ pub struct GithubSub {
     pub channel: u64,
     /// "owner/repo"
     pub repo: String,
-    /// what is posted: "pulls"
+    /// what is posted: "pulls", "issues", "reviews"
     #[serde(default)]
     pub features: Vec<String>,
 }

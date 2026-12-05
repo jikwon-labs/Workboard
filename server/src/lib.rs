@@ -714,10 +714,12 @@ impl Hub {
         std::fs::create_dir_all(&home)?;
         notes::clear_leftovers(&home);
         let canon = read_json(&home.join(WORKSPACE_FILE))?;
-        let saved = load_saved(&home)?;
+        let mut saved = load_saved(&home)?;
         // reading state read from an older server's server.json (or merged
         // from both files) goes to mine.json, and out of server.json, now
         let moved = !saved.mine.is_empty();
+        // GitHub subscriptions made before the current defaults get them
+        let upgraded = saved.github.upgrade();
         let rev = saved.rev;
         let ai = ai::read_key(&home).map(|key| match &options.ai {
             Some(s) => s.clone(),
@@ -731,7 +733,7 @@ impl Hub {
             inner: Mutex::new(Inner {
                 canon: canon.map(Arc::new),
                 saved,
-                dirty: moved,
+                dirty: moved || upgraded,
                 mine_dirty: moved,
                 canon_due: None,
                 resets: Default::default(),

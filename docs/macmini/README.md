@@ -17,8 +17,8 @@
   - 시스템 설정 > 일반 > Time Machine > 백업 디스크 추가 → 그 디스크 선택 → **백업 암호화** 켜기(이 Mac mini 는 FileVault 를 켜 두므로 백업도 암호화한다). 디스크를 지워도 된다고 물으면 그 디스크가 비어 있는지 먼저 확인한다.
   - 옵션에서 `~/Library` 가 제외 목록에 없는지 본다(기본값은 포함). 서버 데이터 `~/Library/Application Support/WorkboardServer/` 가 여기 있다.
   - 확인: `tmutil destinationinfo` 에 디스크가 보이고, `tmutil startbackup --block` 뒤 `tmutil latestbackup` 이 오늘 날짜 경로를 찍으면 끝. 그 뒤로는 매시간 저절로 돈다.
-- [ ] **GitHub 연동 켜기** (2026-12-05 추가, 서버 코드는 자동 업데이트로 들어간다): 채널의 `/github subscribe owner/repo` 로 PR 알림을 받는다. 순서와 값은 `docs/github.md` "주인이 할 설정".
-  - [ ] GitHub 에서 chagok-teams 소유 GitHub App 을 만들고(Callback `https://wb.wlrnjs.xyz/github/callback`, Webhook `https://wb.wlrnjs.xyz/github/events`, Pull requests 읽기, Pull request 이벤트) 조직에 설치한다.
+- [ ] **GitHub 연동 켜기** (2026-12-05 추가, 서버 코드는 자동 업데이트로 들어간다): 채널의 `/github subscribe owner/repo` 로 PR·이슈 알림을 받는다(리뷰는 끝에 `reviews`). 순서와 값은 `docs/github.md` "주인이 할 설정".
+  - [ ] GitHub 에서 chagok-teams 소유 GitHub App 을 만들고(Callback `https://wb.wlrnjs.xyz/github/callback`, Webhook `https://wb.wlrnjs.xyz/github/events`, Pull requests·Issues 읽기, Pull request·Pull request review·Issues 이벤트) 조직에 설치한다. 이미 Pull requests 만으로 만들었으면 `docs/github.md` "이미 App 을 만들었다면 더 켤 것" 대로 Issues 권한과 이벤트 두 개를 더하고 조직에서 승인한다.
   - [ ] 데이터 폴더에 `github.json`(app_slug, client_id, client_secret, webhook_secret)을 권한 600 으로 두고 서버를 kickstart 한다. 로그에 `GitHub on (app ...)` 이 나오는지, App 의 Recent Deliveries 에서 ping 재전송이 200 인지 본다.
   - [ ] 새 앱에서 앱 추가 > GitHub > GitHub 연결, 채널에서 `/github subscribe chagok-teams/<저장소>`, PR 을 열어 채널에 올라오는지 본다(앱 새 버전 배포가 먼저다).
 - [ ] **AI 켜기** (2026-11-21 추가, 2026-11-29 워크스페이스 키로 바뀜, 서버 코드는 자동 업데이트로 들어간다): 앱의 AI 도구(대화·스레드 요약, 문서·설명 글쓰기, 하위 작업 제안, AI 페이지 질문)는 서버가 Claude 에게 물어서 답한다. 이제 서버 파일(`ai.json`)이 아니라 워크스페이스 오너가 앱의 설정 > AI 에서 키를 넣는다. Mac mini 에서 할 일은 없고, 아래는 확인용이다.

@@ -52,7 +52,7 @@ const ADD_APPS: [(AppKind, &str, &str, bool); 5] = [
     (
         AppKind::Github,
         "GitHub",
-        "Pull requests from your repositories in a channel",
+        "Pull requests and issues from your repositories in a channel",
         false,
     ),
     (

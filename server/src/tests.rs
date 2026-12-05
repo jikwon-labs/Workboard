@@ -621,6 +621,104 @@ fn github_events_go_only_to_the_workspaces_that_connected_them() {
     }
 }
 
+/// "/github subscribe owner/repo" gets pull requests and issues, reviews
+/// only when named; "/github unsubscribe owner/repo issues" turns one off
+/// and keeps the rest.
+#[test]
+fn github_subscriptions_get_the_defaults_and_turn_features_on_and_off() {
+    use github::{GithubCfg, GithubCurl, GithubSetup, Installation, Repo};
+    let canon = json!({"workspace": "Team",
+        "members": [{"id": 1, "name": "Ann"}],
+        "channels": [{"id": 10, "name": "general", "kind": "Channel", "members": [], "messages": []}],
+        "extra": {"sync": {"stamps": {"1": 1, "10": 1}}}});
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let home = std::env::temp_dir().join(format!("wb-gh-f-{:x}", wb_sync::random_u64()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut hub = test_hub(&home, Some(canon), saved);
+    hub.github = Some(Arc::new(GithubSetup {
+        cfg: GithubCfg::default(),
+        api: Arc::new(GithubCurl),
+    }));
+    let a = Arc::new(hub);
+    a.github_link(
+        1,
+        vec![(
+            Installation {
+                id: 77,
+                account: "chagok-teams".into(),
+            },
+            vec![Repo {
+                id: 501,
+                name: "chagok-teams/web".into(),
+            }],
+        )],
+    )
+    .unwrap();
+    let features = |h: &Hub| -> Vec<String> {
+        h.state()
+            .saved
+            .github
+            .subs
+            .first()
+            .map(|s| s.features.clone())
+            .unwrap_or_default()
+    };
+    a.github_command(1, 10, None, "subscribe chagok-teams/web", "en")
+        .unwrap();
+    assert_eq!(features(&a), ["pulls", "issues"]);
+    let ev = |event: &str, extra: Value| {
+        let mut v = json!({"installation": {"id": 77},
+            "repository": {"id": 501, "full_name": "chagok-teams/web"}, "sender": {"login": "octocat"},
+            "pull_request": {"number": 9, "title": "Ship it", "merged": true,
+                "html_url": "https://github.com/chagok-teams/web/pull/9"}});
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        github::take_event(&[a.clone()], event, &v);
+    };
+    let heads = |h: &Hub| -> Vec<String> {
+        let g = h.state();
+        wb_sync::json::array_at(&g.canon.as_deref().unwrap()["channels"][0], "messages")
+            .iter()
+            .filter(|m| m["bot"] == "GitHub")
+            .filter_map(|m| m["text"].as_str())
+            .filter(|t| t.starts_with("**"))
+            .map(|t| t.split("**").nth(1).unwrap_or("").to_string())
+            .collect()
+    };
+    let review = json!({"action": "submitted", "review": {"state": "approved",
+        "html_url": "https://github.com/chagok-teams/web/pull/9#pullrequestreview-1"}});
+    ev("pull_request", json!({"action": "closed"}));
+    ev("pull_request_review", review.clone());
+    ev(
+        "issues",
+        json!({"action": "opened", "issue": {"number": 3, "title": "Bug",
+            "html_url": "https://github.com/chagok-teams/web/issues/3"}}),
+    );
+    assert_eq!(heads(&a), ["Pull request merged", "Issue opened"]);
+    // reviews when named, added to what was there
+    a.github_command(1, 10, None, "subscribe chagok-teams/web reviews", "en")
+        .unwrap();
+    assert_eq!(features(&a), ["pulls", "issues", "reviews"]);
+    ev("pull_request_review", review);
+    assert_eq!(
+        heads(&a).last().map(|h| h.as_str()),
+        Some("Pull request approved")
+    );
+    assert!(a
+        .github_command(1, 10, None, "subscribe chagok-teams/web commits", "en")
+        .is_err());
+    // one off, then the rest
+    a.github_command(1, 10, None, "unsubscribe chagok-teams/web issues", "en")
+        .unwrap();
+    assert_eq!(features(&a), ["pulls", "reviews"]);
+    a.github_command(1, 10, None, "unsubscribe chagok-teams/web", "en")
+        .unwrap();
+    assert!(a.state().saved.github.subs.is_empty());
+    let _ = std::fs::remove_dir_all(home);
+}
+
 fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
     Hub {
         home: home.to_path_buf(),

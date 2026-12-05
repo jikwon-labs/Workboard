@@ -119,7 +119,7 @@ bundle id) in the data folder, both mode 600, and restart the server
 The log says `iPhone notifications on` or `off: <why>` once at start.
 Details: the top of `server/src/push.rs`; steps: `docs/macmini/README.md`.
 
-## GitHub (pull requests in channels)
+## GitHub (pull requests and issues in channels)
 
 Channels subscribe to repositories with `/github subscribe owner/repo`
 once one GitHub App is connected to the server: put a `github.json`

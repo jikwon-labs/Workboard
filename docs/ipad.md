@@ -34,7 +34,7 @@ iPhone 앱(`ios/`, SwiftUI)과는 별개다. 맥 앱(Rust + egui) 코드를 iOS 
 
 ## 손으로 누르는 시험
 
-`ios/WorkboardUITests/DeskUITests.swift` 가 XCUITest 로 이 앱을 띄워 좌표로 누르고, 걸음마다 스크린샷을 남긴다. egui 가 iOS 에서 접근성 요소를 내놓지 않아 좌표로 누른다. 평소 iOS 테스트에서는 건너뛴다.
+`ios/WorkboardUITests/DeskUITests.swift` 가 XCUITest 로 이 앱을 띄워 좌표로 누르고, 걸음마다 스크린샷을 남긴다. 처음에는 egui 가 iOS 에서 접근성 요소를 내놓지 않아 좌표로 눌렀다. 2026-12-05 부터 앱이 VoiceOver 용 요소를 내놓으므로(아래 "접근성") 이름으로 찾을 수도 있다(Xcode 16.4 인 이 Mac 에서는 iPhone 앱이 빌드되지 않아 아직 시험하지 못했다). 평소 iOS 테스트에서는 건너뛴다.
 
     TEST_RUNNER_WB_DESK=1 TEST_RUNNER_WB_DESK_STEPS="tap:565,520;tap:600,289;type:지권" \
       xcodebuild -project ios/Workboard.xcodeproj -scheme Workboard \
@@ -93,8 +93,8 @@ TestFlight 판은 iPhone 앱 프로젝트를 빌려 만들어 그 아이콘(`ios
 - [x] 손가락을 대고 가만히 있어도 제때 끌기·메뉴로 바뀐다. 입력 훅에서 다음 프레임을 부탁하면 eframe 이 낡은 요청으로 버려서, 프레임 안에서 부탁한다(`App::wake_in`).
 - [ ] 하드웨어 키보드 키는 이 Mac 시뮬레이터에서 자동으로 누르지 못해 Mac 테스트(`os::fake_presses`)로만 확인했다. 실기기에서 Cmd+K, 방향키, Return 을 눌러 볼 것.
 - [x] 두 손가락으로 화이트보드·사진을 확대한다. 전에는 첫 손가락이 스크롤로 바뀌어 확대가 아예 되지 않았다. 이제 두 번째 손가락이 닿으면 핀치가 되고, 포인터는 두 손가락 가운데, 함께 움직이면 이동(`touch.rs` `Pinching`). 트랙패드 확대는 winit 이 넘기지 않는다.
-- [ ] 다른 앱에서 파일 끌어 넣기(winit 에 UIDropInteraction 이 없다).
-- [ ] 접근성(VoiceOver): AccessKit 이 iOS 를 지원하지 않는다.
+- [x] 다른 앱에서 파일 끌어 넣기(2026-12-05). winit 에 UIDropInteraction 이 없어서 winit 의 뷰에 직접 단다(`src/os.rs` `accept_drops`, delegate `WBDropDelegate`). 끄는 동안은 egui 의 hovered files 로, 놓으면 파일을 앱 안으로 복사해(NSItemProvider `loadFileRepresentationForTypeIdentifier`, 피커와 같은 `load_files`) dropped files 로 넘긴다(`os::take_drags`). 그래서 Mac 에서 Finder 파일을 놓을 때와 같은 곳에 간다: 대화(메시지 칸), 스레드(답글 칸), 작업 창(첨부). 끄는 동안 "놓으면 파일을 보냅니다" 상자도 Mac 처럼 뜬다. 링크나 고른 글자는 파일이 아니라서 받지 않는다(Mac 도 파일만 받는다). 파일 앱의 텍스트 파일은 파일 주소가 함께 와서 받는다. 같은 규칙으로 하드웨어 키보드 Cmd+V 가 파일 앱에서 복사한 파일도 붙여 넣는다(`os::pasteboard_files`, 원래 이름). 확인: Mac 테스트 `ipad_touch.rs` 의 `files_dragged_from_another_app_drop_where_they_do_on_the_mac`(같은 입구 `os::drag_over`/`drag_dropped` 로), 시뮬레이터에서 임시 코드로 뷰에 UIDropInteraction 이 붙은 것, PNG 파일 provider 를 놓아 상자가 뜨고 메시지 칸에 들어가는 것, 링크·글자·서식 있는 글 provider 를 거절하는 것, 클립보드의 PDF 를 Cmd+V 로 "Quarterly Report.pdf" 그대로 붙여 넣는 것. 시뮬레이터에는 다른 앱을 옆에 띄우고 끄는 자동화가 없어 실제 끌기는 실기기에서 볼 것(`docs/macbook/README.md`).
+- [x] 접근성(VoiceOver)(2026-12-05). AccessKit 은 iOS 판이 없지만(accesskit_winit 이 iOS 에서 아무것도 안 한다) egui 가 만드는 접근성 트리는 iOS 에서도 같다. 그래서 egui 에 작은 패치(`third_party/egui` `Context::set_accesskit_sink`)를 넣어 매 프레임 트리를 받고, 앱이 직접 iOS 에 보여 준다(`src/os.rs` `follow_screen_reader`, `show_tree`). 컨트롤마다 `UIAccessibilityElement`(클래스 `WBA11yElement`)를 하나씩 만들어 winit 뷰의 `accessibilityElements` 로 내놓는다: 이름, 값(글 칸의 글), 종류(버튼·링크·그림·제목·글, 고른 것·흐린 것), 화면 위치. 같은 컨트롤은 프레임이 바뀌어도 같은 요소라 VoiceOver 가 자리를 잃지 않고, 컨트롤이나 이름이 바뀌면 `UIAccessibilityLayoutChangedNotification` 을 보낸다. 두 번 탭(`accessibilityActivate`)은 버튼이면 AccessKit 클릭, 글 칸이면 포커스로 egui 에 들어가고(그 뒤 화면 키보드는 원래 코드대로), 세 손가락 쓸기(`accessibilityScroll:`)는 그 자리 스크롤이다. VoiceOver 같은 읽는 프로그램이 요소를 물어 올 때만 트리를 만든다(VoiceOver 가 켜져 있거나 10초 안에 물었을 때). 읽는 순서는 egui 가 만든 순서(사이드바, 페이지, 그 위의 창)이고 화면 밖 것은 뺀다. 확인: Mac 테스트 `voiceover_reads_the_screen_and_presses_and_types_on_ipad`(같은 트리 변환·요청 입구로 읽기 순서, 스크롤해 채널 열기, 글 칸 포커스·입력·값 읽기·보내기), 시뮬레이터에서 임시 코드로 뷰의 요소를 물어 54개 요소의 이름·종류·위치가 화면과 맞고, 메시지 칸 활성화로 포커스, "Rail Planner" 활성화로 플래너가 열리는 것. 남은 한계: 글 칸은 iOS 에 공개된 "텍스트 필드" 종류가 없어 힌트로 말한다("텍스트 필드. 편집하려면 두 번 탭하세요."). egui 는 제목을 따로 표시하지 않아 제목도 글로 읽힌다. 슬라이더의 위·아래 쓸기 조절은 egui 가 AccessKit 의 늘리기·줄이기를 받지 않아 없다. 시뮬레이터에는 VoiceOver 가 없고 이 Mac 의 Xcode 16.4 로는 XCUITest 를 빌드하지 못해, 실제 VoiceOver 동작은 실기기에서 볼 것(`docs/macbook/README.md`).
 
 시스템 연결
 - [x] 서버 보안 연결: 실기기에는 rustls-native-certs 가 읽을 인증서 파일이 없어 https 서버에 붙지 못했다. 공개 루트(webpki-roots)를 앱에 넣었다(wb-net, LiveKit). 시뮬레이터도 시스템 파일을 안 읽게 해서 실기기와 같게 시험한다. 2026-12-05 시뮬레이터에서 example.com 연결 성공, 자체 서명 인증서는 거절 확인.
@@ -104,7 +104,7 @@ TestFlight 판은 iPhone 앱 프로젝트를 빌려 만들어 그 아이콘(`ios
 - [x] "이 Mac" 문구를 "이 iPad" 로(로그인, 동영상 안내). 업데이트 확인은 TestFlight 안내. 동작 줄이기 설정을 따른다.
 - [x] 서버 토큰은 키체인 대신 앱 파일에 둔다(일부러). iOS 는 그 파일을 다른 앱에서 못 읽고, 옮기면 iPad 사용자가 모두 로그아웃된다.
 - [x] 고르기 창: 메시지·작업의 첨부는 "사진 / 파일" 을 물어 사진 보관함(PHPicker, HEIC 대신 JPEG 로 받는다)이나 파일 앱(문서 선택기)을, 프로필 사진·봇 아이콘은 사진 보관함을, Slack 가져오기는 zip 을 고르는 파일 앱을 연다. iOS 의 창은 나중에 답하므로 무엇을 위해 열었는지 `App::picking` 에 두었다가 답이 오면 처리한다(`src/app/picking.rs`). 2026-12-05 시뮬레이터에서 세 창이 뜨는 것, 고른 파일이 메시지 칸에 들어가는 것을 확인. 사진 보관함에서 실제로 눌러 고르는 것은 실기기에서 확인할 것.
-- [x] 하드웨어 키보드 Cmd+V 로 클립보드의 사진(스크린샷, 사진 앱·Safari 에서 복사한 그림)을 붙여 넣는다(UIPasteboard). iOS 가 처음 한 번 "붙여 넣기 허용" 을 물을 수 있다. 파일 앱에서 복사한 파일은 아직.
+- [x] 하드웨어 키보드 Cmd+V 로 클립보드의 사진(스크린샷, 사진 앱·Safari 에서 복사한 그림)을 붙여 넣는다(UIPasteboard). iOS 가 처음 한 번 "붙여 넣기 허용" 을 물을 수 있다. 파일 앱에서 복사한 파일도 2026-12-05 부터 붙여 넣는다(위 "끌어 넣기" 항목).
 - [x] HEIC 사진 변환, 동영상 크기·길이·첫 장면, 앱 안 동영상·음성 재생, 음성 메시지 녹음: `src/media.rs` 의 Mac 코드(AVFoundation, ImageIO)를 iPad 에서도 쓴다. 녹음 전에 AVAudioSession 을 녹음+재생(스피커)으로 바꾼다. 2026-12-05 시뮬레이터에서 HEIC→PNG, 동영상 320x240 2초·첫 장면, 재생, 2.6초 녹음, 클립보드 사진 확인.
 - [x] 카메라(허들 영상, 메시지용 사진 찍기): nokhwa 의 AVFoundation 은 macOS 에서만 동작해서 iPad 는 AVCaptureSession 을 직접 읽는다(`crates/wb-voice/src/video/ios_camera.rs`, 전면 카메라 먼저, iPad 를 돌리면 영상도 돈다). 시뮬레이터에는 카메라가 없어 "이 iPad에서 카메라를 찾지 못했습니다" 까지만 확인했다. 화면 분할 중에는 iOS 가 카메라를 멈춘다.
 - [x] 화면 공유: iPhone 앱의 방송 확장(`ios/WorkboardBroadcast`, LiveKit `LKSampleHandler`)을 Desk 앱에도 `com.seojigwon.workboard.desk.broadcast` 로 넣는다. 허들에서 "iPad screen" 을 고르면 Desk 가 앱 그룹 `group.com.seojigwon.workboard.desk` 폴더에 소켓(`rtc_SSFD`)을 열고 iOS 방송 시트를 띄운다. "방송 시작" 뒤 확장이 보내는 JPEG 를 받아(plist 머리말, iPad 방향대로 돌림) 화면 공유로 올린다(`crates/wb-voice/src/screen/ios.rs`, `broadcast.rs`). 다른 앱으로 가도 이어진다(허들 중 백그라운드 오디오). `scripts/ipad-device`·`scripts/ipad-testflight` 는 확장과 그것이 쓰는 LiveKit 프레임워크를 남기고 앱 그룹으로 서명한다. 2026-12-05 시뮬레이터에서 가짜 확장으로 받는 쪽 확인(시뮬레이터에는 방송 시트가 없고, 앱 그룹 경로가 길어 소켓을 못 만든다. 실기기 경로는 짧다). 서명과 실제 방송은 실기기에서 확인할 것.

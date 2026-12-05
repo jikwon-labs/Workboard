@@ -502,6 +502,16 @@
         }
       }
     },
+    "%lld tasks": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 %lld개"
+          }
+        }
+      }
+    },
     "%lld tasks are due today": {
       "extractionState": "manual",
       "localizations": {
@@ -686,6 +696,16 @@
         }
       }
     },
+    "1 task": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 1개"
+          }
+        }
+      }
+    },
     "1 task is due today": {
       "extractionState": "manual",
       "localizations": {
@@ -744,6 +764,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "필드 추가"
+          }
+        }
+      }
+    },
+    "Add tags from a task.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업에서 태그를 추가하세요."
           }
         }
       }
@@ -2407,6 +2437,16 @@
         }
       }
     },
+    "Delete the tag \"%@\"?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\" 태그를 삭제할까요?"
+          }
+        }
+      }
+    },
     "Delete this doc?": {
       "localizations": {
         "ko": {
@@ -3610,6 +3650,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "초대됨"
+          }
+        }
+      }
+    },
+    "It comes off every task.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 작업에서 빠집니다."
           }
         }
       }
@@ -5076,6 +5126,16 @@
         }
       }
     },
+    "No tags yet": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 태그가 없습니다"
+          }
+        }
+      }
+    },
     "No tasks": {
       "localizations": {
         "ko": {
@@ -6451,6 +6511,26 @@
         }
       }
     },
+    "Rename \"%@\" to": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\"의 새 이름"
+          }
+        }
+      }
+    },
+    "Rename a tag to another tag's name to merge the two.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "태그 이름을 다른 태그의 이름으로 바꾸면 두 태그가 합쳐집니다."
+          }
+        }
+      }
+    },
     "Rename folder": {
       "localizations": {
         "ko": {
@@ -7660,6 +7740,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "표"
+          }
+        }
+      }
+    },
+    "Tag": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "태그"
+          }
+        }
+      }
+    },
+    "Tag manager": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "태그 관리"
           }
         }
       }

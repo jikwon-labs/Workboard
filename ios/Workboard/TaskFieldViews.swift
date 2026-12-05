@@ -224,7 +224,8 @@ struct DurationWheels: View {
     }
 }
 
-/// Tags as small capsules; tapping one offers to remove it.
+/// Tags as small capsules, each in its colour as on the Mac; tapping one
+/// offers to remove it.
 struct TagFlow: View {
     let tags: [String]
     let remove: (String) -> Void
@@ -235,10 +236,7 @@ struct TagFlow: View {
                 Menu {
                     Button("Remove tag", role: .destructive) { remove(tag) }
                 } label: {
-                    Text(tag)
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                    TagPill(tag: tag)
                 }
                 .accessibilityIdentifier("tag-\(tag)")
             }

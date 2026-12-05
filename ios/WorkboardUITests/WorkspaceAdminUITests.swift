@@ -1,4 +1,5 @@
-// UI tests for Settings' workspace pages the Mac has too: Custom fields.
+// UI tests for Settings' workspace pages the Mac has too: Custom fields
+// and Tag manager.
 // Needs the open fake server (member 1 is the workspace's owner):
 //   swift run wb-fake-server --port 18787
 
@@ -40,6 +41,48 @@ final class WorkspaceAdminUITests: WorkboardUITestCase {
         wait(for: [gone], timeout: 5)
     }
 
+    /// Two tags on a task; renaming one onto the other's name (in capitals)
+    /// merges them, and Delete takes the tag off.
+    func testRenameATagOntoAnotherThenDeleteIt() {
+        let n = "\(Int.random(in: 100000...999999))"
+        let t = launchFresh(["-wbOpen", "task:204"])
+        XCTAssertTrue(t.descendants(matching: .any)["taskName"].firstMatch.waitForExistence(timeout: 10))
+        waitEnabled(t.buttons["taskMoreMenu"])
+        showTaskDetails(t)
+        for tag in ["m\(n)", "n\(n)"] {
+            let addTag = t.buttons["addTagButton"]
+            scrollTo(addTag, in: t)
+            addTag.tap()
+            let field = t.textFields["newTagField"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.tap()
+            field.typeText("\(tag)\n")
+            XCTAssertTrue(t.buttons["tag-\(tag)"].waitForExistence(timeout: 5))
+        }
+
+        let a = launchFresh(["-wbOpen", "settings"])
+        openSettingsLink(a, "tagManagerLink")
+        let second = a.buttons["tagRow-n\(n)"]
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        second.tap()
+        a.buttons["renameTagButton"].tap()
+        type(a.textFields["tagNewName"], "M\(n)")
+        a.buttons["tagRenameSave"].tap()
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: second)
+        wait(for: [gone], timeout: 5)
+        let first = a.buttons["tagRow-m\(n)"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.label.contains("1 task"), "merged: the task has it once")
+
+        first.tap()
+        a.buttons["deleteTagButton"].tap()
+        let confirm = a.buttons["confirmDeleteTag"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "asks first")
+        confirm.tap()
+        let deleted = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: first)
+        wait(for: [deleted], timeout: 5)
+    }
+
     /// A member doesn't see the workspace's admin pages.
     func testAMemberDoesNotSeeCustomFields() {
         let a = launchApp(["-wbReset", "YES", "-wbServer", openServer, "-wbMe", "2", "-wbOpen", "settings"])
@@ -47,5 +90,6 @@ final class WorkspaceAdminUITests: WorkboardUITestCase {
         for _ in 0..<6 where !trash.isHittable { a.swipeUp() }
         XCTAssertTrue(trash.waitForExistence(timeout: 10))
         XCTAssertFalse(a.buttons["customFieldsLink"].exists)
+        XCTAssertFalse(a.buttons["tagManagerLink"].exists)
     }
 }

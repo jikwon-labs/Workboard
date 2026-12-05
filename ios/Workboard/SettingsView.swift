@@ -192,6 +192,12 @@ struct SettingsView: View {
                             Label("Custom fields", systemImage: "rectangle.and.pencil.and.ellipsis")
                         }
                         .accessibilityIdentifier("customFieldsLink")
+                        NavigationLink {
+                            TagManagerView()
+                        } label: {
+                            Label("Tag manager", systemImage: "tag")
+                        }
+                        .accessibilityIdentifier("tagManagerLink")
                     }
                     LabeledContent("Name", value: client.view.name)
                     LabeledContent("Members", value: "\(client.view.members.count)")

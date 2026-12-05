@@ -1022,6 +1022,11 @@ pub struct Extra {
     /// default reaches everyone (a shared setting left out isn't taken).
     #[serde(default)]
     pub bot_name: String,
+    /// The bot's picture (a square PNG, like a profile photo); None: the
+    /// app's icon. Shared and the owner's like `bot_name`; written as null
+    /// when None so going back to the app's icon reaches everyone.
+    #[serde(default)]
+    pub bot_icon: Option<Attachment>,
     pub teams: Vec<Team>,
     pub inbox_cleared: Vec<String>,
     pub inbox_later: Vec<String>,
@@ -1153,6 +1158,7 @@ impl Default for Extra {
             labs: vec![],
             workspace_color: [48, 164, 108],
             bot_name: String::new(),
+            bot_icon: None,
             teams: vec![],
             inbox_cleared: vec![],
             inbox_later: vec![],

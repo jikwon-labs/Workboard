@@ -787,6 +787,8 @@ pub struct App {
     task_files: Vec<(u64, files::Pending)>,
     /// A picture chosen in Edit profile, while it gets ready and goes up.
     profile_photo: Option<files::Pending>,
+    /// A picture chosen as the bot's icon (Settings > General), likewise.
+    bot_icon_pick: Option<files::Pending>,
     /// Whose profile shows at the right of People (in Settings, the Teams
     /// hub or its own page), opened from their name there. Chat and the
     /// Posts page have their own (`ChatUi::profile`).
@@ -1457,6 +1459,7 @@ impl App {
             confirm_bulk_delete: false,
             task_files: vec![],
             profile_photo: None,
+            bot_icon_pick: None,
             people_profile: None,
             task_files_saved: None,
             sweep: Default::default(),

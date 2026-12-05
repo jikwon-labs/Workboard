@@ -1218,3 +1218,119 @@ fn the_workspace_bot_posts_under_its_name_and_only_the_owner_renames_it() {
     local.settle();
     assert!(local.has("Workspace name") && !local.has("Workspace bot name"));
 }
+
+/// The owner gives the bot an icon of their own (Settings > General): the
+/// picture's middle square, kept like a profile photo, drawn by the bot's
+/// messages in place of the app's icon. Nothing changes before Save, a
+/// picture chosen then cancelled is dropped, and Use app icon goes back.
+#[test]
+fn the_owner_gives_the_bot_an_icon_and_its_messages_show_it() {
+    let mut h = Ui1::new();
+    let cid = h.channel_id("general");
+    let me = h.app.data.me;
+    let mut m: Message = serde_json::from_value(serde_json::json!(
+        {"id": 92_001, "author": me, "text": "Started recording this huddle.", "ts": now_ts() - 60}
+    ))
+    .unwrap();
+    m.bot = Some(wb_net::BOT_NAME.into());
+    m.workboard_bot = true;
+    let c = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    c.messages.push(m);
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.net_status = Some(wb_net::Status::Connected);
+    h.app.sync_rt.role = Some(wb_net::Role::Owner);
+    h.app.open_settings("General");
+    h.settle();
+    for s in ["Bot icon", "Bot icon preview", "Upload icon"] {
+        assert!(h.has(s), "General shows {}", s);
+    }
+    assert!(!h.has("Use app icon"), "it's the app's icon already");
+    // chosen, then cancelled: dropped
+    crate::media::PICKED_PICTURE
+        .with(|p| *p.borrow_mut() = Some(crate::app::tests::test_picture("bot.png", 300, 200)));
+    h.click("Upload icon");
+    h.until("the icon is ready", |h| {
+        h.app
+            .bot_icon_pick
+            .as_ref()
+            .is_some_and(|p| p.att.is_some())
+    });
+    h.settle();
+    assert!(h.has("Use app icon"));
+    assert!(
+        h.app.data.extra.bot_icon.is_none(),
+        "nothing changes before Save"
+    );
+    h.click("Cancel");
+    assert!(h.app.bot_icon_pick.is_none(), "the chosen icon is dropped");
+    assert!(h.app.data.extra.bot_icon.is_none());
+    // chosen and saved
+    h.app.open_settings("General");
+    h.settle();
+    assert!(
+        !h.has("Use app icon"),
+        "the cancelled icon doesn't come back"
+    );
+    crate::media::PICKED_PICTURE
+        .with(|p| *p.borrow_mut() = Some(crate::app::tests::test_picture("bot.png", 300, 200)));
+    h.click("Upload icon");
+    h.until("the icon is ready", |h| {
+        h.app
+            .bot_icon_pick
+            .as_ref()
+            .is_some_and(|p| p.att.is_some())
+    });
+    h.settle();
+    h.click("Save");
+    let icon = h.app.data.extra.bot_icon.clone().expect("the bot's icon");
+    assert!(h.app.bot_icon_pick.is_none());
+    let path = h.app.files.local(&icon.file).expect("in the cache");
+    let img = image::load_from_memory(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!((img.width(), img.height()), (200, 200), "its middle square");
+    // the bot's message shows it, left of the bot's name
+    h.app.section = Section::Chat;
+    h.app.chat.open = Some(cid);
+    h.until("the icon is decoded", |h| {
+        crate::widgets::avatar_texture(&h.ctx, &icon.file).is_some()
+    });
+    h.settle();
+    let tex = crate::widgets::avatar_texture(&h.ctx, &icon.file).unwrap();
+    let painted: Vec<egui::Rect> = h
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if r.brush.as_ref().is_some_and(|b| b.fill_texture_id == tex) => {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .collect();
+    let text = h.rect("Started recording this huddle.");
+    assert!(
+        painted
+            .iter()
+            .any(|r| r.right() < text.left() && (r.top() - text.top()).abs() < 40.0),
+        "the icon by the bot's message: {:?} (text {:?})",
+        painted,
+        text
+    );
+    // Use app icon goes back to the app's
+    h.app.open_settings("General");
+    h.settle();
+    h.click("Use app icon");
+    h.settle();
+    assert!(!h.has("Use app icon"));
+    h.click("Save");
+    assert!(h.app.data.extra.bot_icon.is_none());
+}

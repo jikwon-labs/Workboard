@@ -1474,6 +1474,7 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
         ("workspace settings", |a| Modal::WorkspaceSettings {
             name: a.data.workspace.clone(),
             bot: a.data.extra.bot_name.clone(),
+            icon: a.data.extra.bot_icon.clone(),
         }),
         ("invite member only", |a| {
             on_server(a);

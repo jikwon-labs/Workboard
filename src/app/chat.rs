@@ -4849,10 +4849,10 @@ impl App {
                     );
                 }
             } else if m.workboard_bot {
-                // the workspace's own bot: the app's icon (its own margin
-                // drawn a little past the avatar's circle)
-                let r = Rect::from_center_size(ar.center(), vec2(32.0, 32.0));
-                super::menus::paint_app_icon(ui, r, 1.0);
+                // the workspace's own bot: the icon its owner chose, else
+                // the app's
+                let icon = self.data.extra.bot_icon.as_ref();
+                super::menus::paint_bot_icon(ui, ar.center(), 26.0, icon);
             } else if let Some(au) = self.data.member(m.author) {
                 paint_avatar(ui.painter(), ar.center(), 13.0, au, t.bg);
                 if let Some(p) = person {

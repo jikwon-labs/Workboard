@@ -30,8 +30,10 @@ pub const SHARED: &[&str] = &[
 ];
 
 /// Single settings that belong to the whole team (not lists of items): the
-/// newest change wins, by the stamps in `SyncMeta::values`. `extra.bot_name`:
-/// the name of the workspace's own bot (`wb_net::BOT_NAME` when empty).
+/// newest change wins, by the stamps in `SyncMeta::values`. `extra.bot_name`
+/// and `extra.bot_icon`: the name of the workspace's own bot
+/// (`wb_net::BOT_NAME` when empty) and its picture (an attachment, the app's
+/// icon when null).
 ///
 /// A setting added here needs no `META_V` bump: a copy that never had it
 /// keeps no stamp for it (stamp.rs), so it wins only once someone sets it,
@@ -41,6 +43,7 @@ pub const SHARED_VALUES: &[&str] = &[
     "extra.workspace_color",
     "extra.apps",
     "extra.bot_name",
+    "extra.bot_icon",
 ];
 
 /// Shared maps whose entries each belong to the whole team on their own:

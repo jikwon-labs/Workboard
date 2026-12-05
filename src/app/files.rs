@@ -1744,6 +1744,7 @@ impl App {
         }
         for (local, result) in self.files.take_prepared() {
             self.profile_photo_prepared(local, &result, &remote);
+            self.bot_icon_prepared(local, &result, &remote);
             let boxes = [&mut self.chat.channel.files, &mut self.chat.thread.files]
                 .into_iter()
                 .chain(self.drafts.chat.files.saved.values_mut())

@@ -388,7 +388,7 @@ impl App {
 
     /// Upload photo: choose a picture and start getting it ready.
     pub(super) fn pick_profile_photo(&mut self) {
-        if let Some(p) = media::pick_picture() {
+        if let Some(p) = media::pick_picture(tr("Choose a profile photo")) {
             self.use_profile_photo(&p);
         }
     }
@@ -435,8 +435,8 @@ impl App {
         }
     }
 
-    /// Before the files tick: ask for every member's photo (and the one
-    /// being chosen), decoded at avatar size.
+    /// Before the files tick: ask for every member's photo and the bot's
+    /// icon (and the ones being chosen), decoded at avatar size.
     pub(super) fn want_profile_photos(&self) {
         let chosen = self.profile_photo.as_ref().and_then(|p| p.att.as_ref());
         for a in self
@@ -445,6 +445,7 @@ impl App {
             .iter()
             .filter_map(|m| m.photo.as_ref())
             .chain(chosen)
+            .chain(self.bot_icons())
         {
             self.files.want(a, AVATAR_PX);
         }
@@ -459,6 +460,7 @@ impl App {
             .iter()
             .filter_map(|m| m.photo.as_ref())
             .chain(chosen)
+            .chain(self.bot_icons())
             .filter_map(|a| {
                 self.files
                     .texture(&a.file, AVATAR_PX)

@@ -598,8 +598,8 @@ fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
 }
 
 /// The app's icon in `rect` (`fade` 0 to 1); also the workspace bot's picture
-/// by its messages (chat.rs).
-pub(in crate::app) fn paint_app_icon(ui: &Ui, rect: Rect, fade: f32) {
+/// while it has none of its own (`paint_bot_icon`).
+fn paint_app_icon(ui: &Ui, rect: Rect, fade: f32) {
     let tint = Color32::WHITE.gamma_multiply(fade);
     match app_icon(ui.ctx()) {
         Some(tex) => {
@@ -612,6 +612,27 @@ pub(in crate::app) fn paint_app_icon(ui: &Ui, rect: Rect, fade: f32) {
                 rect.width() * 0.2,
                 Color32::from_gray(32).gamma_multiply(fade),
             );
+        }
+    }
+}
+
+/// The workspace bot's picture, `side` points wide, centred on `c`: the icon
+/// its owner chose (a rounded square, once it's here), else the app's icon
+/// (whose own margin is drawn a little past `side`).
+pub(in crate::app) fn paint_bot_icon(ui: &Ui, c: Pos2, side: f32, icon: Option<&Attachment>) {
+    let tex = icon.and_then(|a| crate::widgets::avatar_texture(ui.ctx(), &a.file));
+    match tex {
+        Some(tex) => {
+            let r = Rect::from_center_size(c, vec2(side, side));
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter().add(
+                egui::epaint::RectShape::filled(r, side * 0.22, Color32::WHITE)
+                    .with_texture(tex, uv),
+            );
+        }
+        None => {
+            let s = side * 32.0 / 26.0;
+            paint_app_icon(ui, Rect::from_center_size(c, vec2(s, s)), 1.0);
         }
     }
 }

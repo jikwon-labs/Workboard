@@ -118,8 +118,10 @@ impl App {
             SettingsTab::MySettings
         };
         self.settings_state = None;
-        // a photo picked last time and not saved doesn't come back
+        // a photo (or bot icon) picked last time and not saved doesn't come
+        // back
         self.profile_photo = None;
+        self.bot_icon_pick = None;
         self.section = Section::Settings;
     }
 
@@ -128,6 +130,7 @@ impl App {
             "General" => Modal::WorkspaceSettings {
                 name: self.data.workspace.clone(),
                 bot: self.data.extra.bot_name.clone(),
+                icon: self.data.extra.bot_icon.clone(),
             },
             "Trash" => Modal::Trash,
             "Apps" => Modal::ClickApps,

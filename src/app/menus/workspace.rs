@@ -96,6 +96,112 @@ impl App {
         close
     }
 
+    /// The bot's icon in Settings > General: how it looks by its messages,
+    /// Upload icon, and Use app icon while one is chosen. A picture chosen
+    /// here takes `icon`'s place once it's ready. True while one is getting
+    /// ready (Save waits for it).
+    fn bot_icon_row(&mut self, ui: &mut Ui, t: &Theme, icon: &mut Option<Attachment>) -> bool {
+        if let Some(a) = self.bot_icon_pick.as_ref().and_then(|p| p.att.clone()) {
+            if icon.as_ref().map(|i| &i.file) != Some(&a.file) {
+                *icon = Some(a);
+            }
+        }
+        let getting_ready = self
+            .bot_icon_pick
+            .as_ref()
+            .is_some_and(|p| p.att.is_none() && p.error.is_none());
+        ui.horizontal(|ui| {
+            let side = 36.0;
+            let (r, resp) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+            name_it(&resp, "Bot icon preview");
+            paint_bot_icon(ui, r.center(), side, icon.as_ref());
+            if getting_ready {
+                ui.painter()
+                    .rect_filled(r, side * 0.22, Color32::from_black_alpha(90));
+                egui::Spinner::new()
+                    .paint_at(ui, Rect::from_center_size(r.center(), vec2(18.0, 18.0)));
+            }
+            ui.add_space(6.0);
+            let upload = egui::Button::new(tr("Upload icon"))
+                .corner_radius(6)
+                .min_size(vec2(0.0, CONTROL_H));
+            if ui.add(upload).clicked() {
+                self.pick_bot_icon();
+            }
+            if icon.is_some() {
+                let back = ghost(
+                    egui::Button::new(RichText::new(tr("Use app icon")).color(t.text2))
+                        .min_size(vec2(0.0, CONTROL_H)),
+                );
+                if ui.add(back).clicked() {
+                    *icon = None;
+                    self.bot_icon_pick = None;
+                }
+            }
+        });
+        ui.label(
+            RichText::new(tr("JPG, PNG or WebP only"))
+                .small()
+                .color(t.text3),
+        );
+        getting_ready
+    }
+
+    /// Upload icon: choose a picture and start getting it ready as the
+    /// bot's icon (cut square and shrunk like a profile photo).
+    fn pick_bot_icon(&mut self) {
+        if let Some(p) = crate::media::pick_picture(tr("Choose an icon for the bot")) {
+            self.use_bot_icon(&p);
+        }
+    }
+
+    /// Start getting the picture at `path` ready as the bot's icon.
+    pub(in crate::app) fn use_bot_icon(&mut self, path: &std::path::Path) {
+        if !crate::media::photo_file(path) {
+            self.toast(tr("Choose a JPG, PNG or WebP picture."));
+            return;
+        }
+        match crate::app::profile::square_png(path) {
+            Ok(png) => {
+                let remote = self.media_remote();
+                self.bot_icon_pick = Some(self.files.add(None, Some(png), &remote));
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
+    /// A bot icon got ready (or didn't): it goes up to the server like a
+    /// profile photo, and is tried again later while it can't.
+    pub(in crate::app) fn bot_icon_prepared(
+        &mut self,
+        local: u64,
+        result: &Result<Attachment, String>,
+        remote: &crate::app::files::Remote,
+    ) {
+        let Some(p) = self.bot_icon_pick.as_mut().filter(|p| p.local == local) else {
+            return;
+        };
+        match result {
+            Ok(a) => {
+                let mut a = a.clone();
+                a.name = "Bot icon.png".into();
+                self.files.upload(&a, remote);
+                self.files.upload_soon(&a, remote);
+                p.att = Some(a);
+            }
+            Err(e) => {
+                p.error = Some(e.clone());
+                self.toast(App::error_text(e));
+            }
+        }
+    }
+
+    /// The bot's icon and the one being chosen, for the avatar textures.
+    pub(in crate::app) fn bot_icons(&self) -> impl Iterator<Item = &Attachment> {
+        let chosen = self.bot_icon_pick.as_ref().and_then(|p| p.att.as_ref());
+        self.data.extra.bot_icon.iter().chain(chosen)
+    }
+
     /// The WorkspaceSettings dialog. Returns true when it should close.
     pub(super) fn workspace_settings_body(
         &mut self,
@@ -103,8 +209,10 @@ impl App {
         t: &Theme,
         name: &mut String,
         bot: &mut String,
+        icon: &mut Option<Attachment>,
     ) -> bool {
         let mut close = false;
+        let mut getting_ready = false;
         field_label(ui, t, tr("Workspace name"));
         ui.add(field(name).desired_width(f32::INFINITY));
         ui.add_space(8.0);
@@ -157,6 +265,9 @@ impl App {
                 .small()
                 .color(t.text2),
             );
+            ui.add_space(8.0);
+            field_label(ui, t, tr("Bot icon"));
+            getting_ready = self.bot_icon_row(ui, t, icon);
         }
         ui.add_space(6.0);
         // archived tasks are not in the count, but say how many there are
@@ -177,9 +288,12 @@ impl App {
             counts += &crate::trf!(" \u{2022} {} archived", archived);
         }
         ui.label(RichText::new(counts).color(t.text2));
-        let ok = !name.trim().is_empty();
+        let ok = !name.trim().is_empty() && !getting_ready;
         let (save, cancel) = dialog_footer(ui, t, tr("Save"), ok);
         close |= cancel;
+        if cancel {
+            self.bot_icon_pick = None;
+        }
         if save && ok {
             self.data.workspace = name.trim().to_string();
             if on_server {
@@ -190,6 +304,8 @@ impl App {
                 } else {
                     b.to_string()
                 };
+                self.data.extra.bot_icon = icon.clone();
+                self.bot_icon_pick = None;
             }
             let mut list = Data::workspaces();
             if let Some(w) = list.iter_mut().find(|w| w.file == self.ws_file) {

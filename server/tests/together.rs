@@ -6407,6 +6407,7 @@ fn a_plain_member_cant_change_people_or_team_settings_and_gets_the_teams_version
     a.change(|d| {
         d["extra"]["workspace_color"] = json!([9, 9, 9]);
         d["extra"]["bot_name"] = json!("Chagok bot");
+        d["extra"]["bot_icon"] = json!({"file": "aa".repeat(32), "name": "Bot icon.png"});
         d["extra"]["apps"] = json!({"priorities": true, "tags": true});
         d["extra"]["fields"] = json!([{"id": 501, "name": "Budget", "kind": "number", "options": []}]);
         d["extra"]["automations"] = json!([{"id": 502, "enabled": true, "trigger_status": "complete", "action": "comment", "value": "done"}]);
@@ -6416,6 +6417,7 @@ fn a_plain_member_cant_change_people_or_team_settings_and_gets_the_teams_version
     b.wait("Ann's setup reaches Bo", |d| {
         d["extra"]["workspace_color"] == json!([9, 9, 9])
             && d["extra"]["bot_name"] == "Chagok bot"
+            && d["extra"]["bot_icon"]["file"] == "aa".repeat(32)
             && d["extra"]["teams"][0]["id"] == 504
             && d["extra"]["apps"]["priorities"] == true
     });
@@ -6433,6 +6435,7 @@ fn a_plain_member_cant_change_people_or_team_settings_and_gets_the_teams_version
         d["workspace"] = json!("Bo's workspace");
         d["extra"]["workspace_color"] = json!([1, 2, 3]);
         d["extra"]["bot_name"] = json!("Bo's bot");
+        d["extra"]["bot_icon"] = Value::Null;
         // features off, a field renamed, a rule deleted, a new template, joins a team
         d["extra"]["apps"]["priorities"] = json!(false);
         d["extra"]["fields"][0]["name"] = json!("Bo's field");
@@ -6460,6 +6463,7 @@ fn a_plain_member_cant_change_people_or_team_settings_and_gets_the_teams_version
             && d["workspace"] == "Team"
             && d["extra"]["workspace_color"] == json!([9, 9, 9])
             && d["extra"]["bot_name"] == "Chagok bot"
+            && d["extra"]["bot_icon"]["file"] == "aa".repeat(32)
             && d["extra"]["apps"]["priorities"] == true
             && d["extra"]["fields"][0]["name"] == "Budget"
             && d["extra"]["automations"][0]["id"] == 502
@@ -6483,7 +6487,7 @@ fn a_plain_member_cant_change_people_or_team_settings_and_gets_the_teams_version
         b.put_back
     );
     // once admin, the same changes go through, but the workspace's name
-    // and colour and its bot's name stay the owner's
+    // and colour and its bot's name and icon stay the owner's
     a.client.send(Msg::SetRole {
         member: 2,
         role: Role::Admin,
@@ -6499,6 +6503,7 @@ fn a_plain_member_cant_change_people_or_team_settings_and_gets_the_teams_version
         d["workspace"] = json!("Team 2");
         d["extra"]["workspace_color"] = json!([4, 5, 6]);
         d["extra"]["bot_name"] = json!("Admin's bot");
+        d["extra"]["bot_icon"] = json!({"file": "bb".repeat(32), "name": "Bot icon.png"});
         d["extra"]["apps"]["priorities"] = json!(false);
         d["extra"]["teams"][0]["members"] = json!([1, 2]);
     });
@@ -6515,22 +6520,26 @@ fn a_plain_member_cant_change_people_or_team_settings_and_gets_the_teams_version
             && d["workspace"] == "Team"
             && d["extra"]["workspace_color"] == json!([9, 9, 9])
             && d["extra"]["bot_name"] == "Chagok bot"
+            && d["extra"]["bot_icon"]["file"] == "aa".repeat(32)
     };
     a.wait(
         "an admin's changes reach Ann, but not the rename",
         admins_way,
     );
     b.wait("Bo gets the workspace's name and colour back", admins_way);
-    // the owner renames it, and its bot
+    // the owner renames it, and its bot, and gives the bot the app's icon
+    // back
     a.change(|d| {
         d["workspace"] = json!("Team 2");
         d["extra"]["workspace_color"] = json!([4, 5, 6]);
         d["extra"]["bot_name"] = json!("Team bot");
+        d["extra"]["bot_icon"] = Value::Null;
     });
     b.wait("the owner's rename reaches Bo", |d| {
         d["workspace"] == "Team 2"
             && d["extra"]["workspace_color"] == json!([4, 5, 6])
             && d["extra"]["bot_name"] == "Team bot"
+            && d["extra"]["bot_icon"].is_null()
     });
     server.stop();
 }

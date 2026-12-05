@@ -15,7 +15,7 @@ use egui::Response;
 mod fields;
 mod items;
 mod notify_page;
-pub(super) use notify_page::paint_app_icon;
+pub(super) use notify_page::paint_bot_icon;
 mod prefs;
 mod workspace;
 
@@ -28,6 +28,8 @@ pub(super) enum Modal {
         name: String,
         /// the workspace bot's name as typed (empty: the default)
         bot: String,
+        /// its icon as chosen (None: the app's)
+        icon: Option<Attachment>,
     },
     /// A new workspace, set up a step at a time: its name, the apps on the
     /// left bar, then (on a team server) the people to invite.
@@ -1680,6 +1682,9 @@ impl App {
         } else if matches!(modal, Modal::Profile { .. }) {
             // a photo chosen in Edit profile and not saved is dropped
             self.profile_photo = None;
+        } else if matches!(modal, Modal::WorkspaceSettings { .. }) {
+            // and so is a bot icon
+            self.bot_icon_pick = None;
         }
     }
 
@@ -1769,8 +1774,8 @@ impl App {
                 });
             }
             Modal::Invite { emails, role } => close = self.invite_body(ui, t, emails, role),
-            Modal::WorkspaceSettings { name, bot } => {
-                close = self.workspace_settings_body(ui, t, name, bot)
+            Modal::WorkspaceSettings { name, bot, icon } => {
+                close = self.workspace_settings_body(ui, t, name, bot, icon)
             }
             Modal::NewWorkspace {
                 step,

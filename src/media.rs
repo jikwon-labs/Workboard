@@ -408,7 +408,7 @@ thread_local! {
 
 /// In tests: the picture a test chose with `PICKED_PICTURE`.
 #[cfg(test)]
-pub fn pick_picture() -> Option<PathBuf> {
+pub fn pick_picture(_message: &str) -> Option<PathBuf> {
     PICKED_PICTURE.with(|p| p.borrow_mut().take())
 }
 #[cfg(all(target_os = "macos", not(test)))]
@@ -555,18 +555,19 @@ mod other {
         vec![]
     }
 
-    /// One picture, for a profile photo.
+    /// One picture (a profile photo, the bot's icon); `message` is the
+    /// panel's title, translated.
     #[cfg(windows)]
     #[cfg_attr(test, allow(dead_code))]
-    pub fn pick_picture() -> Option<PathBuf> {
+    pub fn pick_picture(message: &str) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_title(crate::i18n::tr("Choose a profile photo"))
+            .set_title(message)
             .add_filter(crate::i18n::tr("Pictures"), &PHOTO_EXTS)
             .pick_file()
     }
     #[cfg(not(windows))]
     #[cfg_attr(test, allow(dead_code))]
-    pub fn pick_picture() -> Option<PathBuf> {
+    pub fn pick_picture(_message: &str) -> Option<PathBuf> {
         None
     }
 
@@ -1249,15 +1250,16 @@ mod mac {
         })
     }
 
-    /// One picture, for a profile photo.
+    /// One picture (a profile photo, the bot's icon); `message` is the
+    /// panel's message, translated.
     #[cfg(not(test))]
-    pub fn pick_picture() -> Option<PathBuf> {
+    pub fn pick_picture(message: &str) -> Option<PathBuf> {
         autoreleasepool(|| unsafe {
             let panel: *mut Object = msg_send![class!(NSOpenPanel), openPanel];
             let _: () = msg_send![panel, setAllowsMultipleSelection: NO];
             let _: () = msg_send![panel, setCanChooseDirectories: NO];
             let _: () = msg_send![panel, setCanChooseFiles: YES];
-            let _: () = msg_send![panel, setMessage: ns(crate::i18n::tr("Choose a profile photo"))];
+            let _: () = msg_send![panel, setMessage: ns(message)];
             let types: Vec<*mut Object> = PHOTO_EXTS
                 .iter()
                 .map(|e| msg_send![class!(UTType), typeWithFilenameExtension: ns(e)])

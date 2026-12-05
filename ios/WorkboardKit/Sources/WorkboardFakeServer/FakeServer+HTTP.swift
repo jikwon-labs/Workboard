@@ -314,7 +314,8 @@ extension FakeServer {
         guard let c = view.channels.first(where: { $0.id == ch }) else { return deny("That conversation isn't on the server yet. Try again in a moment.") }
         let member = p.member ?? 0
         if requireSignIn, !c.members.isEmpty, !c.members.contains(member) { return deny("You're not in that conversation.") }
-        let identity = "\(member)-\(p.device ?? "device")"
+        // the member alone, as the real server: one device per person in a huddle
+        let identity = "\(member)"
         let name = view.member(member)?.name ?? ""
         let jwt = Self.livekitToken(key: lk.key, secret: lk.secret, identity: identity, name: name, room: CallAPI.room(channel: ch))
         log("call token for \(identity) in \(CallAPI.room(channel: ch))")

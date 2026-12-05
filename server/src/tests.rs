@@ -460,7 +460,7 @@ fn a_huddle_lets_in_whoever_may_see_its_conversation() {
         {"id": 13, "kind": "Direct", "members": [1, 2]},
     ]});
     let hub = test_hub(&home, Some(canon), Saved::default());
-    let gets_in = |member, ch| matches!(hub.call(member, "dev", ch), Ok(Msg::CallToken { .. }));
+    let gets_in = |member, ch| matches!(hub.call(member, ch), Ok(Msg::CallToken { .. }));
     assert!(gets_in(3, 10), "a public channel is everyone's");
     assert!(gets_in(3, 11));
     for ch in [12, 13] {

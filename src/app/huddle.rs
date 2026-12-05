@@ -730,7 +730,8 @@ impl App {
                 VoiceEvent::DeviceTrouble(why) => self.toast(why),
                 VoiceEvent::Left(why) => {
                     if let Some(why) = why {
-                        self.toast(why);
+                        // such as wb_voice::OTHER_DEVICE
+                        self.toast(tr(&why).to_string());
                     }
                     self.leave_huddle();
                 }

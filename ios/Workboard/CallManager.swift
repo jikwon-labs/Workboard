@@ -265,7 +265,11 @@ final class CallManager {
         signals = HuddleSignals()
         screens = []
         stopSharing()
-        if error != nil {
+        if error?.type == .duplicateIdentity {
+            // a person is in a huddle from one device at a time
+            // (wb_net::call_identity): the one that joined last stays
+            phase = .failed("You joined this huddle on another device.")
+        } else if error != nil {
             phase = .failed("The huddle was cut off. Check the connection and join again.")
         } else {
             phase = .idle
@@ -311,7 +315,7 @@ extension CallManager: CallKitActions {
 
 /// Someone else's shared screen in the huddle.
 struct SharedScreen: Identifiable, Equatable {
-    /// Their LiveKit identity ("<member>-<device>").
+    /// Their LiveKit identity ("<member>", "<member>-<device>" from servers before).
     let owner: String
     /// The name LiveKit has for them, when they aren't a member here.
     let name: String?

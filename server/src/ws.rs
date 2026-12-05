@@ -800,12 +800,10 @@ impl Conn {
                 );
                 None
             }
-            Some(Msg::CallJoin { channel }) => {
-                Some(match hub.call(member, &self.device, channel) {
-                    Ok(m) => m.to_json(),
-                    Err(why) => Msg::call_denied(&why, channel).to_json(),
-                })
-            }
+            Some(Msg::CallJoin { channel }) => Some(match hub.call(member, channel) {
+                Ok(m) => m.to_json(),
+                Err(why) => Msg::call_denied(&why, channel).to_json(),
+            }),
             Some(Msg::CallIn { channel }) => {
                 hub.call_in(conn, member, channel);
                 None

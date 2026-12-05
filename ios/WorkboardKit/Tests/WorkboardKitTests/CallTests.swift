@@ -36,8 +36,9 @@ final class CallTests: FakeServerTestCase {
         let claims = try JSON(parsing: Data(base64Encoded: b64)!)
         XCTAssertEqual(claims.at("video.room"), "wb-301")
         let identity = try XCTUnwrap(claims["sub"]?.string)
-        XCTAssertEqual(identity, "2-\(c.settings.device)", "<member>-<device>, as the real server names people")
+        XCTAssertEqual(identity, "2", "the member alone, as the real server names people")
         XCTAssertEqual(CallAPI.member(inIdentity: identity), 2)
+        XCTAssertEqual(CallAPI.member(inIdentity: "2-\(c.settings.device)"), 2, "as servers before named people")
         XCTAssertEqual(CallAPI.member(inIdentity: "member-7"), 7)
 
         // a conversation the server doesn't have: turned down, connection stays

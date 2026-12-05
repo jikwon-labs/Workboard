@@ -48,8 +48,9 @@ public enum CallAPI {
         message.localizedCaseInsensitiveContains("aren't set up") || message.localizedCaseInsensitiveContains("not set up")
     }
 
-    /// The member in a LiveKit identity: "<member>-<device>" from the real
-    /// server ("member-<id>" from older fake servers).
+    /// The member in a LiveKit identity: "<member>" from the real server
+    /// ("<member>-<device>" from servers before, "member-<id>" from older
+    /// fake servers).
     public static func member(inIdentity s: String) -> UInt64? {
         if s.hasPrefix("member-") { return UInt64(s.dropFirst(7)) }
         guard let dash = s.firstIndex(of: "-") else { return UInt64(s) }

@@ -192,8 +192,10 @@ fn addresses_people_type_become_urls() {
 
 #[test]
 fn a_call_identity_names_its_member() {
-    assert_eq!(call_identity(42, "dev-1"), "42-dev-1");
-    assert_eq!(identity_member(&call_identity(42, "dev-1")), Some(42));
+    assert_eq!(call_identity(42), "42");
+    assert_eq!(identity_member(&call_identity(42)), Some(42));
+    // as servers before wrote it, with the device
+    assert_eq!(identity_member("42-dev-1"), Some(42));
     assert_eq!(identity_member("someone"), None);
 }
 

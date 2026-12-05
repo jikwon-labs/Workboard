@@ -11,6 +11,8 @@ pub const T: &[(&str, &str)] = &[
     // call and huddle messages (kept in English, shown in the reader's language)
     ("Started a call", "통화를 시작했습니다"),
     ("Started a huddle", "허들을 시작했습니다"),
+    // the huddle ended here because you joined it on another device (wb_voice::OTHER_DEVICE)
+    ("You joined this huddle on another device.", "다른 기기에서 허들에 참여해 이 기기에서는 나갔습니다."),
     // what the server posts for someone who joined (server/src/joins.rs)
     ("Joined the workspace.", "워크스페이스에 들어왔습니다."),
     ("Hi! I just joined the workspace.", "안녕하세요! 워크스페이스에 새로 가입했습니다."),

@@ -22,6 +22,8 @@ struct App {
     role: Option<Role>,
     code: Option<String>,
     token: Option<(String, String)>,
+    /// The last code that signs a phone in as this person.
+    link: Option<String>,
     /// The last call token said the huddle can be recorded.
     record: bool,
     denied: Vec<String>,
@@ -40,6 +42,7 @@ impl App {
             role: None,
             code: None,
             token: None,
+            link: None,
             record: false,
             denied: vec![],
             connected: false,
@@ -61,6 +64,7 @@ impl App {
                 }
                 Event::Update { data, .. } => self.data = Some(data),
                 Event::Invite { code, .. } => self.code = Some(code),
+                Event::LinkCode { code, .. } => self.link = Some(code),
                 Event::CallToken {
                     url, token, record, ..
                 } => {
@@ -92,6 +96,14 @@ impl App {
         });
         self.until("invite code", |a| a.code.is_some());
         self.code.clone().unwrap()
+    }
+
+    /// A code that signs another device (a phone) in as this person.
+    fn link_code(&mut self) -> String {
+        self.link = None;
+        self.client.send(Msg::CreateLinkCode);
+        self.until("link code", |a| a.link.is_some());
+        self.link.clone().unwrap()
     }
 
     fn call_token(&mut self, channel: u64) -> Join {
@@ -181,6 +193,22 @@ impl Talker {
             }
             if cond(self) {
                 return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("timed out waiting for: {} (people {:?})", what, self.people);
+    }
+
+    /// Wait until the call ends for this device, and give why.
+    fn until_left(&mut self, what: &str) -> Option<String> {
+        let until = Instant::now() + Duration::from_secs(25);
+        while Instant::now() < until {
+            for e in self.call.events() {
+                match e {
+                    VoiceEvent::People(p) => self.people = p,
+                    VoiceEvent::Left(why) => return why,
+                    _ => {}
+                }
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -481,6 +509,86 @@ fn two_people_hear_each_other_in_a_huddle() {
 /// A stand-in for whisper-cli: checks it was given a WAV with something in
 /// it, notes the language it was asked for, and writes two parts (Korean)
 /// where whisper.cpp writes its JSON (`-of <base>` -> <base>.json).
+#[test]
+fn a_person_is_in_a_huddle_from_one_device_at_a_time() {
+    let Some(bin) = livekit_bin() else {
+        eprintln!("skipped: livekit-server isn't installed (brew install livekit)");
+        return;
+    };
+    let lk = start_livekit(&bin, "testkey", SECRET).expect("start livekit-server");
+    let home = workboard_server::testing::temp_home("voice-one-device");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join(workboard_server::LIVEKIT_FILE),
+        json!({"url": format!("ws://127.0.0.1:{}", lk.port), "key": "testkey", "secret": SECRET})
+            .to_string(),
+    )
+    .unwrap();
+    let server = TestServer::start_in(&home);
+    let workspace = json!({
+        "workspace": "Team", "spaces": [], "tasks": [], "docs": [], "me": 1, "next_id": 1, "favorites": [],
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+        "channels": [{"id": 10, "name": "core", "kind": "Channel", "private": true, "members": [1, 2], "messages": []}],
+        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1}}}
+    });
+    let mut mac = App::start(
+        server.port,
+        SignIn {
+            claim: Some(1),
+            ..Default::default()
+        },
+    );
+    mac.data = Some(workspace);
+    mac.until("Ann is the owner", |a| a.role == Some(Role::Owner));
+    mac.until("workspace on the server", |a| {
+        a.data
+            .as_ref()
+            .is_some_and(|d| d["members"].as_array().is_some_and(|m| m.len() == 2))
+    });
+    let mut phone = App::start(
+        server.port,
+        SignIn {
+            link_code: Some(mac.link_code()),
+            ..Default::default()
+        },
+    );
+    phone.until("Ann's phone signed in", |p| p.connected);
+    let mut bo = App::start(
+        server.port,
+        SignIn {
+            invite: Some(mac.invite(2)),
+            ..Default::default()
+        },
+    );
+    bo.until("Bo signed in", |b| b.connected);
+
+    // Ann is in the huddle on the Mac, with Bo
+    let mut on_mac = Talker::new(mac.call_token(10), 440.0);
+    let mut b = Talker::new(bo.call_token(10), 660.0);
+    on_mac.until("Ann joined on the Mac", |t| t.joined);
+    b.until("Bo sees Ann", |t| {
+        t.other().is_some_and(|p| p.name == "Ann")
+    });
+
+    // Ann joins from the phone: the Mac leaves the huddle and says why
+    let mut on_phone = Talker::new(phone.call_token(10), 520.0);
+    on_phone.until("Ann joined on the phone", |t| t.joined);
+    assert_eq!(
+        on_mac.until_left("the Mac leaves").as_deref(),
+        Some(wb_voice::OTHER_DEVICE)
+    );
+    // Bo sees one Ann, and the phone sees Bo and not another Ann
+    b.throughout("Bo sees Ann once", 3, |t| {
+        t.people.iter().filter(|p| p.name == "Ann").count() <= 1
+    });
+    b.until("Bo sees Ann once", |t| {
+        t.people.len() == 2 && t.other().is_some_and(|p| p.name == "Ann")
+    });
+    on_phone.until("the phone sees only Bo", |t| {
+        t.people.len() == 2 && t.other().is_some_and(|p| p.name == "Bo")
+    });
+}
+
 fn fake_whisper(dir: &std::path::Path) -> std::path::PathBuf {
     let script = dir.join("whisper-cli");
     std::fs::write(

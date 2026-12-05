@@ -59,12 +59,14 @@ fn is_false(b: &bool) -> bool {
 /// The shortest password the server takes.
 pub const MIN_PASSWORD: usize = 8;
 
-/// A huddle participant's LiveKit identity, "<member id>-<device>": the
-/// server writes it into the call token (one identity per computer, so the
-/// same person can be in a call from two), and apps read the member back
-/// out of it (`identity_member`).
-pub fn call_identity(member: u64, device: &str) -> String {
-    format!("{}-{}", member, device)
+/// A huddle participant's LiveKit identity: the member id. The server
+/// writes it into the call token, the same on every device of theirs, so a
+/// person is in a huddle from one device at a time: LiveKit lets the device
+/// that joined last stay and sends the other off (DUPLICATE_IDENTITY). Apps
+/// read the member back out of it (`identity_member`); tokens from servers
+/// before this said "<member id>-<device>".
+pub fn call_identity(member: u64) -> String {
+    member.to_string()
 }
 
 /// The member a huddle participant is, from their identity (`call_identity`).

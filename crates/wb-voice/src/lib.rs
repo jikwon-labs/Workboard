@@ -61,7 +61,7 @@ pub enum Audio {
 /// Someone in the call.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Person {
-    /// LiveKit identity: "<member id>-<device>" (`wb_net::call_identity`).
+    /// LiveKit identity: the member id (`wb_net::call_identity`).
     pub identity: String,
     pub name: String,
     pub me: bool,
@@ -197,6 +197,12 @@ pub fn cameras(video: Video) -> Vec<String> {
 /// Whose picture: a participant identity, or ME for your own camera (and
 /// `screen_key(ME)` for your own shared screen).
 pub const ME: &str = "";
+
+/// Why the call ended when the same person joined the huddle from another
+/// device: a person is in a huddle from one device at a time (the server
+/// gives every device of theirs the same identity, and LiveKit lets the
+/// newest one stay).
+pub const OTHER_DEVICE: &str = "You joined this huddle on another device.";
 
 const SCREEN_SUFFIX: &str = "#screen";
 
@@ -747,6 +753,7 @@ async fn run(
         tokio::select! {
             ev = events.recv() => match ev {
                 None => break Some("The call ended.".to_string()),
+                Some(RoomEvent::Disconnected { reason: livekit::DisconnectReason::DuplicateIdentity }) => break Some(OTHER_DEVICE.to_string()),
                 Some(RoomEvent::Disconnected { reason }) => break Some(format!("Disconnected from the call ({:?}).", reason)),
                 Some(RoomEvent::ActiveSpeakersChanged { speakers }) => {
                     speaking = speakers.iter().map(|p| p.identity().to_string()).collect();

@@ -66,7 +66,7 @@ pub fn room_name(channel: u64) -> String {
 
 impl Hub {
     /// A token for the huddle of `channel`, for someone allowed in it.
-    pub(crate) fn call(&self, member: u64, device: &str, channel: u64) -> Result<Msg, String> {
+    pub(crate) fn call(&self, member: u64, channel: u64) -> Result<Msg, String> {
         let cfg = load_livekit(self.setup_home(LIVEKIT_FILE))
             .ok_or("Voice huddles aren't set up on this server yet.")?;
         let g = self.state();
@@ -92,7 +92,7 @@ impl Hub {
         let token = call_token(
             &cfg,
             &self.room(channel),
-            &wb_net::call_identity(member, device),
+            &wb_net::call_identity(member),
             &name,
             now_ms() / 1000,
         );

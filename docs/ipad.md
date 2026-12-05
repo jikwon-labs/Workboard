@@ -103,7 +103,7 @@ iPhone 앱(`ios/`, SwiftUI)과는 별개다. 맥 앱(Rust + egui) 코드를 iOS 
 - [x] 하드웨어 키보드 Cmd+V 로 클립보드의 사진(스크린샷, 사진 앱·Safari 에서 복사한 그림)을 붙여 넣는다(UIPasteboard). iOS 가 처음 한 번 "붙여 넣기 허용" 을 물을 수 있다. 파일 앱에서 복사한 파일은 아직.
 - [x] HEIC 사진 변환, 동영상 크기·길이·첫 장면, 앱 안 동영상·음성 재생, 음성 메시지 녹음: `src/media.rs` 의 Mac 코드(AVFoundation, ImageIO)를 iPad 에서도 쓴다. 녹음 전에 AVAudioSession 을 녹음+재생(스피커)으로 바꾼다. 2026-12-05 시뮬레이터에서 HEIC→PNG, 동영상 320x240 2초·첫 장면, 재생, 2.6초 녹음, 클립보드 사진 확인.
 - [x] 카메라(허들 영상, 메시지용 사진 찍기): nokhwa 의 AVFoundation 은 macOS 에서만 동작해서 iPad 는 AVCaptureSession 을 직접 읽는다(`crates/wb-voice/src/video/ios_camera.rs`, 전면 카메라 먼저, iPad 를 돌리면 영상도 돈다). 시뮬레이터에는 카메라가 없어 "이 iPad에서 카메라를 찾지 못했습니다" 까지만 확인했다. 화면 분할 중에는 iOS 가 카메라를 멈춘다.
-- [ ] 화면 공유(RPScreenRecorder 로 앱 화면, 다음으로 방송 확장).
+- [x] 화면 공유: iPhone 앱의 방송 확장(`ios/WorkboardBroadcast`, LiveKit `LKSampleHandler`)을 Desk 앱에도 `com.seojigwon.workboard.desk.broadcast` 로 넣는다. 허들에서 "iPad screen" 을 고르면 Desk 가 앱 그룹 `group.com.seojigwon.workboard.desk` 폴더에 소켓(`rtc_SSFD`)을 열고 iOS 방송 시트를 띄운다. "방송 시작" 뒤 확장이 보내는 JPEG 를 받아(plist 머리말, iPad 방향대로 돌림) 화면 공유로 올린다(`crates/wb-voice/src/screen/ios.rs`, `broadcast.rs`). 다른 앱으로 가도 이어진다(허들 중 백그라운드 오디오). `scripts/ipad-device`·`scripts/ipad-testflight` 는 확장과 그것이 쓰는 LiveKit 프레임워크를 남기고 앱 그룹으로 서명한다. 2026-12-05 시뮬레이터에서 가짜 확장으로 받는 쪽 확인(시뮬레이터에는 방송 시트가 없고, 앱 그룹 경로가 길어 소켓을 못 만든다. 실기기 경로는 짧다). 서명과 실제 방송은 실기기에서 확인할 것.
 - [x] 허들 중 다른 앱으로 가도 통화와 서버 연결이 이어진다(`UIBackgroundModes` audio, 허들 중에는 `wb_net::set_away` 를 하지 않는다). 실기기 확인 전.
 - [x] "다운로드 폴더에 저장"·CSV 내보내기는 앱의 Documents 에 저장하고, 파일 앱의 "나의 iPad > Workboard Desk" 에 보인다(`os::downloads_dir`, `UIFileSharingEnabled`). 버튼과 알림도 "파일 앱에 저장".
 - [x] 링크 미리 보기: iPad 에는 curl 이 없어 iOS 의 URLSession 으로 페이지를 읽는다(`os::http_get`). 2026-12-05 시뮬레이터에서 rust-lang.org 의 제목·설명 확인.

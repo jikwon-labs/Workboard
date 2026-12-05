@@ -33,21 +33,24 @@ fi
 echo "ipad-device: iPad $device"
 
 profile="$out/desk.mobileprovision"
+# (and made since the app group for screen sharing came in)
 has_device() {
-    [ -f "$profile" ] && security cms -D -i "$profile" 2>/dev/null | grep -q "$device"
+    [ -f "$profile" ] && security cms -D -i "$profile" 2>/dev/null | grep -q "$device" &&
+        security cms -D -i "$profile" 2>/dev/null | grep -q "group.$bundle"
 }
+# (Xcode's module cache breaks on a folder with a space in its path)
+dd="${TMPDIR:-/tmp}/wb-ipad-device"
+built="$dd/Build/Products/Debug-iphoneos/Workboard.app"
 if ! has_device; then
     echo "ipad-device: making a development profile (Xcode automatic signing)"
-    # (Xcode's module cache breaks on a folder with a space in its path)
-    dd="${TMPDIR:-/tmp}/wb-ipad-device"
     # WB_BUNDLE_ID, not PRODUCT_BUNDLE_IDENTIFIER: the iPhone app's screen
-    # broadcast extension is built too, as $bundle.broadcast
+    # broadcast extension is built too, as $bundle.broadcast (copied in below)
     xcodebuild -project ios/Workboard.xcodeproj -scheme Workboard -configuration Debug \
         -destination "id=$device" -derivedDataPath "$dd" -allowProvisioningUpdates \
         WB_BUNDLE_ID="$bundle" CODE_SIGN_ENTITLEMENTS="$PWD/ios/ipad-egui/Desk.entitlements" \
         build >"$out/xcode.log" 2>&1 ||
         { grep -E "error|Signing|Provision" "$out/xcode.log" | tail -20 >&2; exit 1; }
-    cp "$dd/Build/Products/Debug-iphoneos/Workboard.app/embedded.mobileprovision" "$profile"
+    cp "$built/embedded.mobileprovision" "$profile"
     has_device || { echo "ipad-device: the profile doesn't list this iPad" >&2; exit 1; }
 fi
 
@@ -65,6 +68,11 @@ mkdir -p "$app"
 cp ios/ipad-egui/Info.plist "$app/"
 cp "$bin" "$app/workboard"
 cp "$profile" "$app/embedded.mobileprovision"
+# the screen broadcast extension, signed by Xcode, and the LiveKit
+# frameworks it loads from the app (crates/wb-voice/src/screen/ios.rs)
+for d in PlugIns Frameworks; do
+    [ -d "$built/$d" ] && cp -R "$built/$d" "$app/"
+done
 # push notifications (src/notifier.rs), when the profile allows them
 aps=
 if security cms -D -i "$profile" 2>/dev/null | grep -q "aps-environment"; then
@@ -83,6 +91,10 @@ cat >"$out/entitlements.plist" <<EOF
 	<string>$team</string>
 	<key>get-task-allow</key>
 	<true/>$aps
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$bundle</string>
+	</array>
 </dict>
 </plist>
 EOF

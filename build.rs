@@ -10,7 +10,9 @@
 // iPad simulator: the push entitlement goes inside the program (the
 // __TEXT,__entitlements section, as Xcode does for simulator builds), so the
 // simulator gives the app a push token; signed with it the way a device app
-// is, the simulator refuses to start the app (scripts/ipad-sim).
+// is, the simulator refuses to start the app (scripts/ipad-sim). The app
+// group is the one the screen broadcast extension shares
+// (ios/ipad-egui/Desk.entitlements).
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
@@ -20,7 +22,9 @@ fn main() {
             let file = out.join("desk-sim.entitlements");
             let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-<plist version=\"1.0\"><dict><key>aps-environment</key><string>development</string></dict></plist>\n";
+<plist version=\"1.0\"><dict><key>aps-environment</key><string>development</string>\
+<key>com.apple.security.application-groups</key><array><string>group.com.seojigwon.workboard.desk</string></array>\
+</dict></plist>\n";
             if std::fs::write(&file, plist).is_ok() {
                 println!(
                     "cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__entitlements,{}",

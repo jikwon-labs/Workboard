@@ -42,8 +42,8 @@ mkdir -p "$out"
 archive="$out/Desk.xcarchive"
 echo "ipad-testflight: archiving (the iPhone app's project, as $bundle $version)"
 # WB_BUNDLE_ID, not PRODUCT_BUNDLE_IDENTIFIER: the iPhone app's screen
-# broadcast extension is built too, as $bundle.broadcast (it goes away with
-# the rest of the iPhone app below)
+# broadcast extension is built too, as $bundle.broadcast, and stays: the
+# Desk app shares the iPad's screen through it (crates/wb-voice/src/screen/ios.rs)
 xcodebuild -project ios/Workboard.xcodeproj -scheme Workboard -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$out/dd" \
     -allowProvisioningUpdates WB_BUNDLE_ID="$bundle" CODE_SIGN_ENTITLEMENTS="$PWD/ios/ipad-egui/Desk.entitlements" \
@@ -53,8 +53,10 @@ xcodebuild -project ios/Workboard.xcodeproj -scheme Workboard -configuration Rel
 app="$archive/Products/Applications/Workboard.app"
 old="$out/old-Info.plist"
 cp "$app/Info.plist" "$old"
-# keep only the icons from the iPhone app's bundle
-find "$app" -mindepth 1 -maxdepth 1 ! -name 'Assets.car' ! -name 'AppIcon*.png' -exec rm -rf {} +
+# keep only the icons from the iPhone app's bundle, and the screen broadcast
+# extension (PlugIns) with the LiveKit frameworks it loads from the app
+find "$app" -mindepth 1 -maxdepth 1 ! -name 'Assets.car' ! -name 'AppIcon*.png' \
+    ! -name PlugIns ! -name Frameworks -exec rm -rf {} +
 rm -rf "$archive/dSYMs"
 cp target/$target/release/workboard "$app/workboard"
 plist="$app/Info.plist"
@@ -90,6 +92,10 @@ cat >"$out/entitlements.plist" <<PLIST
 	<true/>
 	<key>aps-environment</key>
 	<string>development</string>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$bundle</string>
+	</array>
 </dict>
 </plist>
 PLIST

@@ -380,8 +380,49 @@ fn run_webrtc(
     pump(out, limits, stop, &shared, || cap.capture_frame())
 }
 
-/// iPad: libwebrtc has no screen capturer there (iOS shares the screen
-/// through a broadcast extension, not built yet), so there is nothing to share.
+/// BGRA rows turned `deg` degrees clockwise (0, 90, 180, 270), so the
+/// picture stands as the iPad is held.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn turn_bgra(src: Vec<u8>, w: u32, h: u32, deg: i64) -> (Vec<u8>, u32, u32) {
+    let (w, h) = (w as usize, h as usize);
+    let px = |x: usize, y: usize| &src[(y * w + x) * 4..(y * w + x) * 4 + 4];
+    match deg {
+        90 | 270 => {
+            let mut out = vec![0u8; w * h * 4];
+            // the new picture is h wide and w high
+            for y in 0..w {
+                for x in 0..h {
+                    let (sx, sy) = if deg == 90 {
+                        (y, h - 1 - x)
+                    } else {
+                        (w - 1 - y, x)
+                    };
+                    out[(y * h + x) * 4..(y * h + x) * 4 + 4].copy_from_slice(px(sx, sy));
+                }
+            }
+            (out, h as u32, w as u32)
+        }
+        180 => {
+            let mut out = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    out[(y * w + x) * 4..(y * w + x) * 4 + 4]
+                        .copy_from_slice(px(w - 1 - x, h - 1 - y));
+                }
+            }
+            (out, w as u32, h as u32)
+        }
+        _ => (src, w as u32, h as u32),
+    }
+}
+
+/// The iPad's broadcast extension's messages (and the Mac's tests of them).
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+#[path = "screen/broadcast.rs"]
+mod broadcast;
+
+/// iPad: libwebrtc has no screen capturer there; iOS's screen broadcast
+/// extension sends the pictures instead.
 #[cfg(target_os = "ios")]
 #[path = "screen/ios.rs"]
 mod imp;
@@ -505,6 +546,21 @@ mod imp;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_turn_clockwise() {
+        // 2x1: red, blue (BGRA)
+        let src = vec![0, 0, 255, 255, 255, 0, 0, 255];
+        let (out, w, h) = turn_bgra(src.clone(), 2, 1, 90);
+        assert_eq!((w, h), (1, 2));
+        // clockwise: the left (red) goes on top
+        assert_eq!(&out[0..4], &[0, 0, 255, 255]);
+        let (out, w, h) = turn_bgra(src.clone(), 2, 1, 270);
+        assert_eq!((w, h), (1, 2));
+        assert_eq!(&out[0..4], &[255, 0, 0, 255]);
+        let (out, _, _) = turn_bgra(src, 2, 1, 180);
+        assert_eq!(&out[0..4], &[255, 0, 0, 255]);
+    }
     use crate::quality::Kind;
 
     #[test]

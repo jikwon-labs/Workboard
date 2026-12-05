@@ -3,10 +3,15 @@
 <plist version="1.0">
 <dict>
 	<!-- What scripts/ipad-device and scripts/ipad-testflight sign the
-	     borrowed iPhone project with for com.seojigwon.workboard.desk: push
-	     only. The iPhone app's own entitlements also have the app group of
-	     its screen broadcast extension, which the Desk app doesn't use. -->
+	     borrowed iPhone project with for com.seojigwon.workboard.desk: push,
+	     and the app group the screen broadcast extension
+	     (com.seojigwon.workboard.desk.broadcast) hands its pictures over in
+	     (crates/wb-voice/src/screen/ios.rs). -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.seojigwon.workboard.desk</string>
+	</array>
 </dict>
 </plist>

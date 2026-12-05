@@ -81,6 +81,10 @@ struct TaskListBody: View {
     @FocusState private var subFocused: Bool
     /// A short note at the bottom ("Sort by Manual to drag...").
     @State private var note: String?
+    /// Rows dragged onto other rows and headers (ListRowDrops.swift), and
+    /// the place a dragged row is over.
+    @State private var drops = ListDrops()
+    @State private var dropOver: ListDrops.Spot?
 
     var editing: Bool { editMode.isEditing }
 
@@ -108,6 +112,7 @@ struct TaskListBody: View {
         }()
         // the rows as shown, for the arrow keys
         let keyOrder = groups.filter { !collapsed.contains($0.key) }.flatMap { rows(of: $0, byId: byId, v: v) }.map(\.id)
+        wireDrops(groups)
         return ScrollViewReader { proxy in List(selection: $selection) {
             CalmTitle(verbatim: v.list(listId)?.name ?? "",
                       detail: space.map { $0.privateOwner != nil ? String(localized: "Personal") : $0.name },
@@ -168,9 +173,8 @@ struct TaskListBody: View {
                                             .accessibilityHidden(true)
                                     }
                                 }
-                                .modifier(RowDrag(task: t.id, enabled: can) { payload, after in
-                                    drop(payload, onto: r.task, in: g, after: after)
-                                })
+                                .modifier(RowDrag(task: t.id, group: g.key, drops: can ? drops : nil,
+                                                  targeted: dropOver == .row(group: g.key, task: t.id)))
                                 // after the task's last subtask shown
                                 if let p = subAdding, r.id == rows.last(where: { $0.task == p || $0.parent == p })?.id,
                                    let t = v.allTasks.first(where: { $0.id == p }) {
@@ -202,7 +206,7 @@ struct TaskListBody: View {
                     }
                 } header: {
                     GroupHeader(listId: listId, group: g, title: groupTitle(g, v), collapsed: collapsed.contains(g.key), canAdd: can,
-                                onDrop: can && prefs.groupBy != .none ? { payload in drop(payload, onto: nil, in: g, after: false) } : nil) { action in
+                                drops: can && prefs.groupBy != .none ? drops : nil, targeted: dropOver == .header(g.key)) { action in
                         groupAction(action, g, groups)
                     }
                 }
@@ -367,19 +371,39 @@ struct TaskListBody: View {
         return out
     }
 
+    /// The list's rules for a dragged row, as App::drop_row: over a row of
+    /// a group (dropped before or after it) or a group's header (to the top
+    /// of the group). It may drop where Edits.dropTask would take it.
+    func wireDrops(_ groups: [TaskGroup]) {
+        func place(_ s: ListDrops.Spot) -> (UInt64?, TaskGroup)? {
+            switch s {
+            case .row(let key, let task): return groups.first { $0.key == key }.map { (task, $0) }
+            case .header(let key): return groups.first { $0.key == key }.map { (nil, $0) }
+            }
+        }
+        let (by, manual, list) = (prefs.groupBy, prefs.sortBy == .manual, listId)
+        drops.allows = { [client] task, spot, after in
+            guard let (target, g) = place(spot), var d = client.data else { return false }
+            return Edits.dropTask(&d, dragged: task, onto: target, after: after, group: g, by: by, manual: manual,
+                                  lists: [list], me: client.me ?? 0, ts: nowTs()) != .refused
+        }
+        drops.perform = { task, spot, after in
+            guard let (target, g) = place(spot) else { return }
+            drop(task, onto: target, in: g, after: after)
+        }
+        drops.over = { dropOver = $0 }
+    }
+
     /// A task row dropped on a row of group `g` (before or after it), or on
     /// the group's header (`target` nil), as App::drop_row: a new place with
     /// Sort: Manual, and the group's value when it comes from another group.
-    @discardableResult
-    func drop(_ payload: String, onto target: UInt64?, in g: TaskGroup, after: Bool) -> Bool {
-        guard let id = RowDrag.taskId(payload) else { return false }
+    func drop(_ id: UInt64, onto target: UInt64?, in g: TaskGroup, after: Bool) {
         var out = Edits.Drop.refused
         client.edit { d, me in
             out = Edits.dropTask(&d, dragged: id, onto: target, after: after, group: g, by: prefs.groupBy,
                                  manual: prefs.sortBy == .manual, lists: [listId], me: me, ts: nowTs())
         }
         if out == .needsManual { note = String(localized: "Sort by Manual to drag tasks into your own order") }
-        return out == .moved
     }
 
     /// A task's menu (long press, or "..." on a wide row): the Mac's task
@@ -656,17 +680,18 @@ struct GroupHeader: View {
     let title: String
     let collapsed: Bool
     let canAdd: Bool
-    /// A task dragged onto the header: into this group (nil: no drops).
-    var onDrop: ((String) -> Bool)?
+    /// Tasks dragged onto the header go into this group (nil: no drops).
+    var drops: ListDrops?
+    /// A dragged task is over it.
+    var targeted = false
     let act: (Action) -> Void
-    @State private var targeted = false
 
     var body: some View {
-        if let onDrop {
+        if let drops {
             header
                 .padding(.vertical, 2)
                 .background(targeted ? Color.wbAccent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .dropDestination(for: String.self) { items, _ in items.first.map(onDrop) ?? false } isTargeted: { targeted = $0 }
+                .background { DropMarker(spot: .header(group.key), drops: drops) }
         } else {
             header
         }
@@ -961,29 +986,21 @@ struct ListTaskRow<Menu: View>: View {
 }
 
 /// Dragging a List row and dropping one on it (src/app/listview.rs's row
-/// drag): the payload names the task; a drop on the lower half of a row
-/// goes after it. The row is outlined while something is over it.
+/// drag, dropped by ListDropTaker): a drop on the lower half of a row goes
+/// after it. The row is outlined while a dragged row is over it.
 struct RowDrag: ViewModifier {
     let task: UInt64
-    let enabled: Bool
-    let perform: (String, Bool) -> Bool
-    @State private var height: CGFloat = 44
-    @State private var targeted = false
-
-    static func payload(_ id: UInt64) -> String { "workboard-task:\(id)" }
-    static func taskId(_ payload: String) -> UInt64? {
-        payload.hasPrefix("workboard-task:") ? UInt64(payload.dropFirst("workboard-task:".count)) : nil
-    }
+    let group: String
+    /// nil: the list can't be changed, no drags.
+    let drops: ListDrops?
+    let targeted: Bool
 
     func body(content: Content) -> some View {
-        if enabled {
+        if let drops {
             content
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-                .draggable(Self.payload(task))
-                .dropDestination(for: String.self) { items, at in
-                    guard let s = items.first else { return false }
-                    return perform(s, at.y > height / 2)
-                } isTargeted: { targeted = $0 }
+                // a drag needs a payload; the drop knows the row by its marker
+                .draggable("workboard-task:\(task)")
+                .background { DropMarker(spot: .row(group: group, task: task), drops: drops) }
                 .overlay {
                     if targeted {
                         RoundedRectangle(cornerRadius: 8).stroke(Color.wbAccent, lineWidth: 2).padding(-6)

@@ -110,15 +110,72 @@ final class ListViewUITests: WorkboardUITestCase {
         // lifting it: start moving at half a second, slowly, and rest on
         // the header before letting go
         row.press(forDuration: 0.5, thenDragTo: header, withVelocity: .slow, thenHoldForDuration: 0.6)
-        // it now heads the In progress group, above the launch post
+        // it now heads the In progress group, above the launch post, and
+        // To do, left empty, is gone
+        XCTAssertTrue(a.buttons["group-s:to do"].waitForNonExistence(timeout: 5), "To do is empty")
         option(a, "groupMenu", "None")
         option(a, "groupMenu", "Status")
         let moved = a.buttons["task-202"], launch = a.buttons["task-201"]
         XCTAssertTrue(moved.waitForExistence(timeout: 5))
         XCTAssertLessThan(moved.frame.minY, launch.frame.minY)
         XCTAssertGreaterThan(moved.frame.minY, a.buttons["group-s:in progress"].frame.minY, "under the In progress header")
-        // put it back
-        a.buttons["task-202"].press(forDuration: 0.5, thenDragTo: a.buttons["group-s:to do"], withVelocity: .slow, thenHoldForDuration: 0.6)
+        putBackInToDo(a)
+    }
+
+    func testDraggingATaskOntoARowOfAnotherGroupPutsItThere() {
+        let a = openList()
+        let row = a.buttons["task-202"], launch = a.buttons["task-201"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(launch.exists)
+        // onto the lower half of the launch post: after it, in In progress
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.5, thenDragTo: launch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)),
+                   withVelocity: .slow, thenHoldForDuration: 0.6)
+        XCTAssertTrue(a.buttons["group-s:to do"].waitForNonExistence(timeout: 5), "To do is empty")
+        let moved = a.buttons["task-202"]
+        XCTAssertGreaterThan(moved.frame.minY, a.buttons["task-201"].frame.minY, "after the launch post")
+        XCTAssertGreaterThan(moved.frame.minY, a.buttons["group-s:in progress"].frame.minY)
+        putBackInToDo(a)
+    }
+
+    func testDraggingASubtaskReordersItsParentsSubtasks() {
+        let a = openList()
+        let parent = a.buttons["task-201"]
+        XCTAssertTrue(parent.waitForExistence(timeout: 5))
+        // two new subtasks of the launch post, named apart from other runs'
+        let run = UUID().uuidString.prefix(4)
+        parent.press(forDuration: 1.0)
+        a.buttons["Add subtask"].tap()
+        let field = a.textFields["newSubtaskField"]
+        type(field, "First \(run)\n")
+        type(field, "Second \(run)\n")
+        func sub(_ name: String) -> XCUIElement { a.buttons.matching(NSPredicate(format: "label CONTAINS %@", "\(name) \(run)")).firstMatch }
+        let first = sub("First"), second = sub("Second")
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(second.frame.minY, first.frame.minY)
+        // Return on the empty field closes it and the keyboard, so the rows
+        // hold still
+        type(field, "\n")
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        // the second onto the upper half of the first: before it
+        second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.5, thenDragTo: first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)),
+                   withVelocity: .slow, thenHoldForDuration: 0.6)
+        let swapped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in second.frame.minY < first.frame.minY }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [swapped], timeout: 5), .completed, "the second subtask is first now")
+        XCTAssertGreaterThan(first.frame.minY, parent.frame.minY, "both still under their parent")
+    }
+
+    /// Task 202 back in To do, as the other tests expect, from Select mode:
+    /// the empty To do group has no header to drop it on.
+    func putBackInToDo(_ a: XCUIApplication) {
+        option(a, "selectTasks")
+        a.buttons["task-202"].tap()
+        a.buttons["bulkActions"].tap()
+        a.buttons["Status"].tap()
+        a.buttons["to do"].tap()
+        a.buttons["selectDone"].tap()
+        XCTAssertTrue(a.buttons["group-s:to do"].waitForExistence(timeout: 5), "back in To do")
     }
 
     func testATasksMenuRenamesItAndAddsASubtask() {

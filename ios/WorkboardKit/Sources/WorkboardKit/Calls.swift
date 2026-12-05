@@ -16,11 +16,14 @@ public struct CallGrant: Equatable, Sendable {
     public let url: String
     public let token: String
     public let room: String
+    /// The server can record this huddle into meeting notes (HuddleRecord.swift).
+    public let record: Bool
 
-    public init(url: String, token: String, room: String) {
+    public init(url: String, token: String, room: String, record: Bool = false) {
         self.url = url
         self.token = token
         self.room = room
+        self.record = record
     }
 }
 

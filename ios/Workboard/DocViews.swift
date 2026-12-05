@@ -256,6 +256,7 @@ struct DocDetailView: View {
                 if editing && can { save(d) }
             }
             .navigationTitle(editing ? "Editing" : "")
+            .notesRecent(client, "doc:\(docId)")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(editing)
             .toolbar {
@@ -300,6 +301,7 @@ struct DocDetailView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Section {
+                                StarButton(key: Favorites.docKey(d.id))
                                 Button { copyLink(d) } label: { Label("Copy link", systemImage: "link") }
                                     .accessibilityIdentifier("copyDocLinkButton")
                                 Button { export(d) } label: { Label("Export as Markdown", systemImage: "square.and.arrow.up") }

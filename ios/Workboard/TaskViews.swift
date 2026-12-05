@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import WorkboardKit
 
 /// A space's lists and folders, and its menu (statuses, rename, colour,
@@ -26,14 +27,15 @@ struct SpaceDetailView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
                 }
-                if !s.lists.isEmpty {
+                SpaceOverviewCards(space: s)
+                if !s.lists.isEmpty && cards("Lists") {
                     Section {
                         ForEach(s.lists) { l in listLink(l) }
                     } header: {
                         CalmHeader("Lists")
                     }
                 }
-                ForEach(s.folders) { f in
+                ForEach(cards("Folders") ? s.folders : []) { f in
                     Section {
                         ForEach(f.lists) { l in listLink(l) }
                     } header: {
@@ -41,19 +43,20 @@ struct SpaceDetailView: View {
                             Label { CalmHeader(verbatim: f.name) } icon: { Image(systemName: "folder") }
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            if canEdit {
-                                Menu {
+                            Menu {
+                                FavoriteButton(place: .folder(f.id))
+                                if canEdit {
                                     Button { prompt = .newList(space: s.id, folder: f.id) } label: { Label("New list", systemImage: "plus") }
                                     Button { prompt = .renameFolder(f.id) } label: { Label("Rename", systemImage: "pencil") }
                                     Button(role: .destructive) {
                                         client.edit { d, _ in Edits.setFolderArchived(&d, folder: f.id, true) }
                                     } label: { Label("Archive", systemImage: "archivebox") }
-                                } label: {
-                                    Image(systemName: "ellipsis")
                                 }
-                                .accessibilityLabel("Folder \(f.name)")
-                                .accessibilityIdentifier("folderMenu-\(f.id)")
+                            } label: {
+                                Image(systemName: "ellipsis")
                             }
+                            .accessibilityLabel("Folder \(f.name)")
+                            .accessibilityIdentifier("folderMenu-\(f.id)")
                         }
                     }
                 }
@@ -73,6 +76,8 @@ struct SpaceDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        FavoriteButton(place: .space(s.id))
+                        OverviewCardsMenu()
                         if level >= .edit {
                             Button { prompt = .newList(space: s.id, folder: nil) } label: { Label("New list", systemImage: "list.bullet") }
                                 .accessibilityIdentifier("newListButton")
@@ -100,7 +105,6 @@ struct SpaceDetailView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
-                    .disabled(!client.canEdit)
                     .accessibilityLabel("Space menu")
                     .accessibilityIdentifier("spaceMenu")
                 }
@@ -112,6 +116,9 @@ struct SpaceDetailView: View {
             EmptyNote(title: "This space is gone", systemImage: "square.grid.2x2")
         }
     }
+
+    /// Whether an Overview card is on (Customize in the space's menu).
+    func cards(_ card: String) -> Bool { client.data.map { OverviewCards.shows($0, card) } ?? true }
 
     func listLink(_ l: ListView) -> some View {
         NavigationLink(value: Nav.Route.list(l.id)) {
@@ -127,6 +134,7 @@ struct SpaceDetailView: View {
         }
         .accessibilityIdentifier("list-\(l.id)")
         .contextMenu {
+            FavoriteButton(place: .list(l.id))
             if client.canEdit(list: l.id) {
                 Button { prompt = .renameList(l.id) } label: { Label("Rename", systemImage: "pencil") }
                 Button {
@@ -146,6 +154,11 @@ struct ListTasksView: View {
     let listId: UInt64
     /// List, Board or Calendar, remembered per list on this phone.
     @State private var mode: ListMode = .list
+    /// The CSV file being saved (Export to CSV), while the Files sheet is up.
+    @State private var exporting: CsvFile?
+    @State private var importing = false
+    /// "Imported 3 tasks into Website", or why nothing was.
+    @State private var imported: String?
 
     var body: some View {
         let name = client.view.list(listId)?.name ?? String(localized: "List")
@@ -162,7 +175,27 @@ struct ListTasksView: View {
                     .accessibilityLabel("View")
                     .accessibilityIdentifier("viewModeMenu")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        FavoriteButton(place: .list(listId))
+                        Button { exporting = CsvFile(text: Csv.text(Csv.tasks(inList: listId, view: client.view), view: client.view)) } label: {
+                            Label("Export to CSV", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier("exportCsvButton")
+                        Button { importing = true } label: { Label("Import from CSV", systemImage: "square.and.arrow.down") }
+                            .disabled(!client.canEdit(list: listId))
+                            .accessibilityIdentifier("importCsvButton")
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("List menu")
+                    .accessibilityIdentifier("listMenu")
+                }
             }
+            .notesRecent(client, "list:\(listId)")
+            .fileExporter(isPresented: Binding(isPresent: $exporting), document: exporting, contentType: .commaSeparatedText, defaultFilename: Csv.fileName(today: dayString())) { _ in exporting = nil }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in importCsv(result) }
+            .alert(imported ?? "", isPresented: Binding(isPresent: $imported)) { Button("OK") {} }
             .onAppear { mode = ListMode(rawValue: UserDefaults.standard.string(forKey: "listMode-\(listId)") ?? "") ?? .list }
             .onChange(of: mode) { UserDefaults.standard.set(mode.rawValue, forKey: "listMode-\(listId)") }
             // following someone onto this list's board (HereViews.swift) switches to it
@@ -201,6 +234,20 @@ struct ListTasksView: View {
         case .timeline: BarsView(listId: listId, lanes: true)
         case .table: TableListView(listId: listId)
         }
+    }
+
+    /// Import from CSV (import_csv): the file's rows become tasks in this list.
+    func importCsv(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let opened = url.startAccessingSecurityScopedResource()
+        defer { if opened { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            imported = String(localized: "Couldn't read \(url.lastPathComponent)")
+            return
+        }
+        var n = 0
+        client.edit { d, me in n = Csv.importTasks(&d, text: text, list: listId, me: me, ts: nowTs()) { client.newId() } }
+        imported = String(localized: "Imported \(n) tasks into \(client.view.list(listId)?.name ?? "")")
     }
 }
 
@@ -413,6 +460,7 @@ struct TaskDetailView: View {
                 }
             }
             .calmBar(String(localized: "Task"))
+            .notesRecent(client, "task:\(taskId)")
             .toolbar {
                 if focus != nil {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -421,6 +469,7 @@ struct TaskDetailView: View {
                 } else {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
+                            StarButton(key: Favorites.taskKey(t.id))
                             if can {
                                 Button {
                                     client.edit { d, me in Edits.duplicateTask(&d, task: t.id, me: me, ts: nowTs()) { client.newId() } }

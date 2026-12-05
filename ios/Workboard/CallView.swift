@@ -23,6 +23,7 @@ struct CallView: View {
             VStack(spacing: 4) {
                 Text("Huddle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Text(title).font(.title3.bold())
+                RecordingLine(channel: calls.channel)
             }
             .padding(.top, 24)
             .padding(.bottom, 12)
@@ -83,7 +84,7 @@ struct CallView: View {
                 .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
             if calls.phase == .inCall {
-                HStack(spacing: 20) {
+                HStack(spacing: calls.record.shows ? 14 : 20) {
                     SmallCallButton(icon: "hand.raised.fill", label: calls.handUp ? "Lower hand" : "Raise hand", on: calls.handUp) {
                         Task { await calls.toggleHand() }
                     }
@@ -97,6 +98,13 @@ struct CallView: View {
                         calls.toggleScreenShare()
                     }
                     .accessibilityIdentifier("callShareScreen")
+                    // the server records it and writes AI meeting notes (HuddleRecord)
+                    if calls.record.shows {
+                        SmallCallButton(icon: "record.circle", label: calls.record.isOn ? String(localized: "Stop recording") : String(localized: "Record for meeting notes"), on: calls.record.isOn, tint: .red) {
+                            calls.toggleRecord(client: client)
+                        }
+                        .accessibilityIdentifier("callRecord")
+                    }
                     if calls.cameraOn {
                         SmallCallButton(icon: "arrow.triangle.2.circlepath.camera", label: "Switch camera", on: false) {
                             Task { await calls.flipCamera() }
@@ -183,7 +191,10 @@ private struct HuddleStage: View {
     @State private var opened: String?
 
     var body: some View {
-        let people: [Participant] = [room.localParticipant] + room.remoteParticipants.values.sorted { ($0.name ?? "") < ($1.name ?? "") }
+        // the server's recorder isn't a person: no tile
+        let people: [Participant] = [room.localParticipant] + room.remoteParticipants.values
+            .filter { !HuddleRecord.isRecorder($0.identity?.stringValue ?? "") }
+            .sorted { ($0.name ?? "") < ($1.name ?? "") }
         Group {
             if calls.screens.isEmpty {
                 ParticipantsGrid(room: room, people: people, signals: calls.signals, handUp: calls.handUp)
@@ -700,6 +711,8 @@ private struct SmallCallButton: View {
     let icon: String
     let label: String
     let on: Bool
+    /// The colour it fills with when on (the record button's red).
+    var tint: Color = .primary
     let action: () -> Void
 
     var body: some View {
@@ -707,11 +720,38 @@ private struct SmallCallButton: View {
             Image(systemName: icon)
                 .font(.system(size: 18, weight: .semibold))
                 .frame(width: 48, height: 48)
-                .foregroundStyle(on ? Color(.systemBackground) : .primary)
-                .background(Circle().fill(on ? Color.primary : Color(.secondarySystemFill)))
+                .foregroundStyle(on ? (tint == .primary ? Color(.systemBackground) : .white) : .primary)
+                .background(Circle().fill(on ? tint : Color(.secondarySystemFill)))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+/// Under the huddle's name: "Recording" with a red dot while the server
+/// records it, then "Writing meeting notes…" until the notes are posted
+/// in the conversation (huddle_status).
+private struct RecordingLine: View {
+    @Environment(SyncClient.self) private var client
+    @Environment(CallManager.self) private var calls
+    let channel: UInt64?
+
+    var body: some View {
+        if calls.phase == .inCall && calls.record.recording {
+            HStack(spacing: 5) {
+                Circle().fill(.red).frame(width: 7, height: 7)
+                Text("Recording")
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.red)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("huddleRecording")
+        } else if let ch = channel, HuddleRecord.writingNotes(client.data, channel: ch) {
+            Text("Writing meeting notes…")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("huddleWritingNotes")
+        }
     }
 }
 

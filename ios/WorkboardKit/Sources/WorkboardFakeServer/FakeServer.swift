@@ -186,6 +186,13 @@ public final class FakeServer: @unchecked Sendable {
     /// tests in the simulator can drive sign-in, incoming messages and the
     /// server going away.
     public var adminHTTP = false
+    /// Call tokens offer recording a huddle into meeting notes
+    /// (call_record, FakeServer+Record.swift), as a server with whisper does.
+    public var recordsHuddles = false
+    /// How long writing the meeting notes takes after Stop recording.
+    public var notesDelay: TimeInterval = 2
+    /// Huddles being recorded, by conversation.
+    var recordings: [UInt64: Recording] = [:]
     /// The workspaces POST /auth/workspaces lists for an account here
     /// (id "" is the server's first, as in registry.rs); nil answers 404,
     /// as an older server that keeps one workspace does.
@@ -485,10 +492,8 @@ public final class FakeServer: @unchecked Sendable {
             request(m, from: p)
         case let .callJoin(ch):
             callJoin(ch, from: p)
-        case .callRecord:
-            // no recording here (its call tokens never offer it), as a real
-            // server without whisper answers
-            send(.error(code: ServerErrorCode.denied.rawValue, message: "This server can't write down recordings yet (whisper isn't set up on it)."), to: p)
+        case let .callRecord(ch, on, lang):
+            callRecord(ch, on: on, lang: lang, from: p)
         case let .typing(ch, thread):
             typing(ch, thread: thread, from: p)
         case let .here(page, at, say):

@@ -994,6 +994,17 @@
         }
       }
     },
+    "Add bookmark": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "북마크 추가"
+          }
+        }
+      }
+    },
     "Add column": {
       "extractionState": "manual",
       "localizations": {
@@ -1097,6 +1108,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@에 작업 추가"
+          }
+        }
+      }
+    },
+    "Add to Favorites": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "즐겨찾기에 추가"
           }
         }
       }
@@ -2304,6 +2326,28 @@
         }
       }
     },
+    "Bookmarks": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "북마크"
+          }
+        }
+      }
+    },
+    "Bookmarks make it easy to save items or any URL from around the web.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "북마크로 항목이나 웹 주소를 쉽게 저장할 수 있습니다."
+          }
+        }
+      }
+    },
     "Bot icon": {
       "localizations": {
         "ko": {
@@ -2416,6 +2460,39 @@
         }
       }
     },
+    "Category %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카테고리 %@"
+          }
+        }
+      }
+    },
+    "Category name": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카테고리 이름"
+          }
+        }
+      }
+    },
+    "Celebrate when a task is completed": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업을 완료하면 축하 효과 표시"
+          }
+        }
+      }
+    },
     "Change": {
       "localizations": {
         "ko": {
@@ -2502,6 +2579,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "채널"
+          }
+        }
+      }
+    },
+    "Channels settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "채널 설정"
           }
         }
       }
@@ -2877,6 +2965,17 @@
         }
       }
     },
+    "Compact list rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "목록 행을 좁게"
+          }
+        }
+      }
+    },
     "Complete": {
       "localizations": {
         "ko": {
@@ -3155,6 +3254,17 @@
         }
       }
     },
+    "Couldn't read %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@을(를) 읽을 수 없습니다"
+          }
+        }
+      }
+    },
     "Couldn't read the Slack export: %@": {
       "localizations": {
         "ko": {
@@ -3359,6 +3469,17 @@
         }
       }
     },
+    "Customize": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용자 지정"
+          }
+        }
+      }
+    },
     "Cut": {
       "extractionState": "manual",
       "localizations": {
@@ -3548,6 +3669,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "작업 1개를 삭제할까요?"
+          }
+        }
+      }
+    },
+    "Delete category": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카테고리 삭제"
           }
         }
       }
@@ -4496,12 +4628,34 @@
         }
       }
     },
+    "Export to CSV": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CSV로 내보내기"
+          }
+        }
+      }
+    },
     "F": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "금"
+          }
+        }
+      }
+    },
+    "Favorites": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "즐겨찾기"
           }
         }
       }
@@ -4610,6 +4764,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "필터"
+          }
+        }
+      }
+    },
+    "Find in conversation": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화에서 찾기"
           }
         }
       }
@@ -5212,6 +5377,17 @@
         }
       }
     },
+    "https://...": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "https://..."
+          }
+        }
+      }
+    },
     "Huddle": {
       "localizations": {
         "ko": {
@@ -5282,6 +5458,17 @@
         }
       }
     },
+    "Import from CSV": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CSV에서 가져오기"
+          }
+        }
+      }
+    },
     "Import from Slack": {
       "localizations": {
         "ko": {
@@ -5308,6 +5495,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "메시지 %lld개를 채널 %lld개로 가져왔습니다."
+          }
+        }
+      }
+    },
+    "Imported %lld tasks into %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 %1$lld개를 %2$@에 가져왔습니다"
           }
         }
       }
@@ -5738,6 +5936,17 @@
         }
       }
     },
+    "Labs": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실험실"
+          }
+        }
+      }
+    },
     "Lanes": {
       "extractionState": "manual",
       "localizations": {
@@ -5926,6 +6135,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "목록"
+          }
+        }
+      }
+    },
+    "List menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "목록 메뉴"
           }
         }
       }
@@ -6452,6 +6672,28 @@
         }
       }
     },
+    "Move down": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아래로 이동"
+          }
+        }
+      }
+    },
+    "Move to category": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카테고리로 옮기기"
+          }
+        }
+      }
+    },
     "Move to group": {
       "extractionState": "manual",
       "localizations": {
@@ -6463,6 +6705,28 @@
         }
       }
     },
+    "Move up": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위로 이동"
+          }
+        }
+      }
+    },
+    "Name (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이름 (선택)"
+          }
+        }
+      }
+    },
     "Name this filter": {
       "extractionState": "manual",
       "localizations": {
@@ -6470,6 +6734,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "필터 이름"
+          }
+        }
+      }
+    },
+    "New category": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 카테고리"
+          }
+        }
+      }
+    },
+    "Next match": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다음 결과"
           }
         }
       }
@@ -6683,6 +6969,17 @@
         }
       }
     },
+    "Previous match": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이전 결과"
+          }
+        }
+      }
+    },
     "Problem": {
       "extractionState": "manual",
       "localizations": {
@@ -6727,6 +7024,17 @@
         }
       }
     },
+    "Record for meeting notes": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "녹음해서 회의록 만들기"
+          }
+        }
+      }
+    },
     "Redo": {
       "extractionState": "manual",
       "localizations": {
@@ -6734,6 +7042,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "다시 실행"
+          }
+        }
+      }
+    },
+    "Remove bookmark": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "북마크 삭제"
           }
         }
       }
@@ -6749,6 +7068,28 @@
         }
       }
     },
+    "Remove from category": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카테고리에서 빼기"
+          }
+        }
+      }
+    },
+    "Remove from Favorites": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "즐겨찾기에서 제거"
+          }
+        }
+      }
+    },
     "Remove group": {
       "extractionState": "manual",
       "localizations": {
@@ -6756,6 +7097,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "그룹 삭제"
+          }
+        }
+      }
+    },
+    "Rename category": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "카테고리 이름 바꾸기"
           }
         }
       }
@@ -6991,6 +7343,17 @@
         }
       }
     },
+    "Shows the link when left empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비워 두면 링크가 그대로 보입니다"
+          }
+        }
+      }
+    },
     "Sort": {
       "extractionState": "manual",
       "localizations": {
@@ -7053,6 +7416,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "처음부터 시작"
+          }
+        }
+      }
+    },
+    "Start the week on Monday in the Planner": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "플래너에서 한 주를 월요일부터 시작"
           }
         }
       }
@@ -7167,6 +7541,17 @@
         }
       }
     },
+    "There are no Docs in this location yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 위치에는 아직 문서가 없습니다."
+          }
+        }
+      }
+    },
     "This week": {
       "extractionState": "manual",
       "localizations": {
@@ -7207,6 +7592,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "길게 누른 채 끌면 여러 개를 고릅니다"
+          }
+        }
+      }
+    },
+    "Try features early. Turn them on or off at any time.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 기능을 먼저 써 보세요. 언제든 켜고 끌 수 있습니다."
           }
         }
       }
@@ -7317,6 +7713,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "선 위에 글자 쓰기"
+          }
+        }
+      }
+    },
+    "Writing meeting notes…": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "회의록 만드는 중…"
           }
         }
       }
@@ -14177,6 +14584,17 @@
         }
       }
     },
+    "Your recently opened items will appear here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근에 연 항목이 여기에 표시됩니다."
+          }
+        }
+      }
+    },
     "Your tasks without a due date. Drag one onto a day.": {
       "extractionState": "manual",
       "localizations": {
@@ -14369,6 +14787,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "🌴 휴가 중"
+          }
+        }
+      }
+    },
+    "🎉 Nice! \"%@\" is complete": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🎉 잘했어요! \"%@\" 완료"
           }
         }
       }

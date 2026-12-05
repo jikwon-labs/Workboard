@@ -319,7 +319,7 @@ extension FakeServer {
         let name = view.member(member)?.name ?? ""
         let jwt = Self.livekitToken(key: lk.key, secret: lk.secret, identity: identity, name: name, room: CallAPI.room(channel: ch))
         log("call token for \(identity) in \(CallAPI.room(channel: ch))")
-        send(.callToken(channel: ch, url: lk.url, token: jwt), to: p)
+        send(.callToken(channel: ch, url: lk.url, token: jwt, record: recordsHuddles), to: p)
     }
 
     /// PUT/GET/HEAD /files/<sha256>, like server/src/files.rs (no ranges).

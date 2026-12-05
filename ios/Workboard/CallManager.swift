@@ -52,6 +52,9 @@ final class CallManager {
     private(set) var screens: [SharedScreen] = []
     /// Your screen is being shared (published).
     private(set) var sharingScreen = false
+    /// Recording the huddle into AI meeting notes: whether the server can,
+    /// whether its recorder is in the call (HuddleRecord.swift).
+    private(set) var record = RecordState()
     /// The LiveKit room; replaced for every call.
     private(set) var room = Room(roomOptions: CallManager.roomOptions)
     var showCall = false
@@ -126,6 +129,7 @@ final class CallManager {
             return nil
         }
         let title = client.view.channels.first { $0.id == ch }.map { client.view.title(of: $0, me: client.me ?? 0) } ?? "Huddle"
+        record = RecordState(canRecord: grant.record)
         let viaCallKit = await callKit.start(title: title, channel: ch, video: video)
         do {
             let r = Room(roomOptions: Self.roomOptions)
@@ -137,13 +141,15 @@ final class CallManager {
                 guard let self, let r, r === self.room else { return }
                 self.signals.take(signal, from: who)
             } onJoin: { [weak self, weak r] who in
+                guard let self, let r, r === self.room else { return }
+                self.refreshRecorder()
                 // someone new hears from you that your hand is up
-                guard let self, let r, r === self.room, self.handUp else { return }
-                Task { await self.send(.hand(true), to: [who]) }
+                if self.handUp { Task { await self.send(.hand(true), to: [who]) } }
             } onLeave: { [weak self, weak r] who in
                 guard let self, let r, r === self.room else { return }
                 self.signals.left(who)
                 self.refreshScreens()
+                self.refreshRecorder()
             } onTracks: { [weak self, weak r] in
                 guard let self, let r, r === self.room else { return }
                 self.refreshScreens()
@@ -158,8 +164,9 @@ final class CallManager {
             }
             try? await r.localParticipant.setMicrophone(enabled: micOn)
             if video { try? await r.localParticipant.setCamera(enabled: true) }
-            // someone may already be sharing
+            // someone may already be sharing, or recording
             refreshScreens()
+            refreshRecorder()
         } catch {
             if viaCallKit { callKit.reportEnded(failed: true) }
             phase = .failed("Couldn't join the huddle. Is the call server running? (\(error.localizedDescription))")
@@ -237,6 +244,26 @@ final class CallManager {
         if next != screens { screens = next }
     }
 
+    /// Record / Stop recording (huddle_record): the server's recorder joins
+    /// or leaves; until it does the button shows as pressed, for a while.
+    func toggleRecord(client: SyncClient) {
+        guard phase == .inCall, let ch = channel else { return }
+        let on = !record.isOn
+        guard client.recordHuddle(channel: ch, on: on, lang: HuddleRecord.lang(Locale.preferredLanguages)) else { return }
+        record.press(on)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(HuddleRecord.waitSeconds))
+            self?.record.tick()
+        }
+    }
+
+    /// The server's recorder in the call or not (it isn't a person: the
+    /// huddle shows Recording while it is there).
+    func refreshRecorder() {
+        guard phase == .inCall else { return }
+        record.heard(identities: room.remoteParticipants.values.compactMap { $0.identity?.stringValue })
+    }
+
     /// Reactions that have finished showing go.
     func pruneReactions() {
         signals.prune()
@@ -264,6 +291,7 @@ final class CallManager {
         handUp = false
         signals = HuddleSignals()
         screens = []
+        record = RecordState()
         stopSharing()
         if error?.type == .duplicateIdentity {
             // a person is in a huddle from one device at a time
@@ -287,6 +315,7 @@ final class CallManager {
         handUp = false
         signals = HuddleSignals()
         screens = []
+        record = RecordState()
         stopSharing()
         await r.disconnect()
     }

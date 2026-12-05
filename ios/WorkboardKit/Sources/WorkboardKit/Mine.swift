@@ -7,7 +7,8 @@
 //   replies_seen  seconds                              the later one wins
 //   inbox         {"<row key>": {tab, at}}             newest change per row
 //   replies_read  {"<row key>": {on, at}}              newest change per row
-//   set           {"notify" | "muted_until": {value, at}}   newest change
+//   set           {"notify" | "muted_until" | "channel_groups": {value, at}}
+//                                                      newest change
 //   ai_chats      {"<chat>": {chat, at} | {gone, at}}   my AI chats I haven't
 //                 shared, each whole: newest change per chat; a deleted (or
 //                 shared) one stays as gone, so a device that still has it
@@ -39,9 +40,9 @@ public struct MineView: Equatable, Sendable {
 }
 
 public enum Mine {
-    /// The settings kept in step (wb_sync::mine::MINE_SETTINGS, but for the
-    /// Mac's categories of channels, which this app doesn't have).
-    public static let settingKeys = ["notify", "muted_until"]
+    /// The settings kept in step (wb_sync::mine::MINE_SETTINGS): my
+    /// notification choices and my categories of channels in the sidebar.
+    public static let settingKeys = ["notify", "muted_until", "channel_groups"]
     /// Fields of notify each device keeps for itself.
     public static let notifyLocal = ["fired"]
 
@@ -253,6 +254,7 @@ public enum Mine {
             if data.at("extra.notify") != .object(n) { data.set("extra.notify", .object(n)) }
         }
         if let m = v.settings["muted_until"], data.at("extra.muted_until") != m { data.set("extra.muted_until", m) }
+        if let g = v.settings["channel_groups"], g.array != nil, data.at("extra.channel_groups") != g { data.set("extra.channel_groups", g) }
         if let me, let want = v.aiChats { applyAiChats(want, me: me, to: &data) }
         return data != before
     }

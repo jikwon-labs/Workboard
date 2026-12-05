@@ -43,7 +43,7 @@ struct ChatListView: View {
                     .listRowBackground(Color.clear)
             }
             section("Unread", unread)
-            section("Channels", channels)
+            ChannelCategorySections(channels: channels)
             section("Direct messages", dms)
             if client.settings.meFromServer {
                 appsSection
@@ -304,6 +304,11 @@ struct ConversationView: View {
     /// How many of the newest messages the list holds; scrolling to its
     /// top brings in older ones. A long history isn't laid out at once.
     @State private var window = ConversationView.page
+    /// The find bar's words while it is open (nil: closed).
+    @State private var finding: String?
+    /// The match the find bar is at.
+    @State private var findAt: FindHit?
+    @State private var addingBookmark = false
 
     static let page = 200
 
@@ -314,6 +319,8 @@ struct ConversationView: View {
             let all = filter == .all ? c.messages : c.messages.filter(filter.keeps)
             let shown = all.count > window ? Array(all.suffix(window)) : all
             let atBottom = position == nil || position == shown.last?.id
+            let hits = finding.map { ConversationFind.hits($0, in: all, members: v.members, me: me, botName: v.botName) } ?? []
+            let at = ConversationFind.current(hits, was: findAt)
             Group {
                 if filter == .files {
                     ConversationFilesView(channel: c) { f in
@@ -325,10 +332,25 @@ struct ConversationView: View {
                         }
                     }
                 } else {
-                    messageList(c, shown: shown, earlier: all.count - shown.count, atBottom: atBottom, me: me)
+                    messageList(c, shown: shown, earlier: all.count - shown.count, atBottom: atBottom, me: me,
+                                lit: Set(hits.map(\.message)), current: at.map { hits[$0].message })
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                if let f = finding {
+                    ConversationFindBar(
+                        text: Binding(get: { f }, set: { finding = $0 }),
+                        counter: ConversationFind.counter(at, count: hits.count, finding: ConversationFind.finding(f)),
+                        found: !hits.isEmpty,
+                        step: { s in goToMatch(ConversationFind.step(at, by: s, count: hits.count), hits) },
+                        close: {
+                            finding = nil
+                            findAt = nil
+                        }
+                    )
+                }
+                BookmarksBar(channelId: c.id) { addingBookmark = true }
                 if filter != .all {
                     MessageFilterBanner(filter: $filter)
                 } else if let n = c.latestAnnouncement, n.id != hiddenNotice {
@@ -340,6 +362,12 @@ struct ConversationView: View {
                         hide: { withAnimation { hiddenNotice = n.id } }
                     )
                 }
+                }
+            }
+            .onChange(of: finding) {
+                // what's typed changed: to the match it was at, else the newest
+                let hs = finding.map { ConversationFind.hits($0, in: all, members: v.members, me: me, botName: v.botName) } ?? []
+                goToMatch(ConversationFind.current(hs, was: findAt), hs)
             }
             .onAppear {
                 readLine = c.firstUnread(me: me)
@@ -400,7 +428,7 @@ struct ConversationView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    MessageFilterMenu(filter: $filter)
+                    MessageFilterMenu(filter: $filter, find: { finding = finding ?? "" }, bookmark: { addingBookmark = true })
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -450,6 +478,7 @@ struct ConversationView: View {
             }
             .sheet(isPresented: $settings) { ChannelSettingsView(channelId: c.id) }
             .sheet(isPresented: $posting) { NewPostSheet(channelId: c.id) }
+            .sheet(isPresented: $addingBookmark) { AddBookmarkSheet(channel: c.id) }
             .sheet(item: $summary) { AIResultSheet(request: $0) }
         } else {
             EmptyNote(title: "This conversation is gone", systemImage: "bubble.left")
@@ -458,7 +487,8 @@ struct ConversationView: View {
 
     /// The messages the filter keeps (all of them when it is off).
     /// `earlier`: how many older messages aren't in the list yet.
-    func messageList(_ c: ChannelView, shown: [MessageView], earlier: Int, atBottom: Bool, me: UInt64) -> some View {
+    /// `lit`: the messages the find bar found, `current` the one it is at.
+    func messageList(_ c: ChannelView, shown: [MessageView], earlier: Int, atBottom: Bool, me: UInt64, lit: Set<UInt64> = [], current: UInt64? = nil) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if earlier > 0 {
@@ -494,6 +524,7 @@ struct ConversationView: View {
                             .accessibilityIdentifier("replies-\(m.id)")
                         }
                     }
+                    .background(current == m.id ? Color.yellow.opacity(0.28) : lit.contains(m.id) ? Color.yellow.opacity(0.1) : .clear)
                     .id(m.id)
                 }
             }
@@ -523,6 +554,17 @@ struct ConversationView: View {
             withAnimation { position = id }
             jump = nil
         }
+    }
+
+    /// The find bar goes to match `i` and scrolls it into sight.
+    func goToMatch(_ i: Int?, _ hits: [FindHit]) {
+        guard let i, hits.indices.contains(i) else {
+            findAt = nil
+            return
+        }
+        let moved = findAt?.message != hits[i].message
+        findAt = hits[i]
+        if moved || jump == nil { jump = hits[i].message }
     }
 
     /// The other person's status in a direct message between two, shown

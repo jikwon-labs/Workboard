@@ -136,6 +136,7 @@ struct MainScreen: View {
         .sheet(item: $nav.creating) { NewItemSheet(kind: $0) }
         .animation(.default, value: client.state.isConnected)
         .overlay(alignment: .top) { NoticeToast() }
+        .overlay(alignment: .top) { CelebrationOverlay() }
         // following someone on a shared page opens the page they go to (HereViews.swift)
         .onAppear { client.here.opener = { [weak nav, weak client] page in client.map { nav?.openHere(page, client: $0) ?? false } ?? false } }
         // "/poll" in any message box

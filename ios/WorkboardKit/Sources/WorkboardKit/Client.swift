@@ -224,6 +224,9 @@ public final class SyncClient {
     public var signingIn: Bool { pendingSignIn != nil }
     /// A request the server turned down (error code "denied"), shown briefly.
     public internal(set) var notice: String?
+    /// A task I just completed, with the Labs option Confetti on (shown
+    /// briefly; the Mac shows a toast).
+    public var celebration: Celebration?
     public internal(set) var accountRequest: AccountRequest = .idle
     /// Bumped every time a snapshot from the server is merged in.
     public private(set) var updatesReceived = 0
@@ -890,8 +893,8 @@ public final class SyncClient {
             heardTyping(channel: channel, member: member, thread: thread)
         case let .here(member, page, at, say):
             here.heard(member: member, page: page, at: at, say: say)
-        case let .callToken(channel, url, token, _):
-            finishCall(channel, .success(CallGrant(url: url, token: token, room: CallAPI.room(channel: channel, workspace: ServerAddress.workspaceID(settings.server)))))
+        case let .callToken(channel, url, token, record):
+            finishCall(channel, .success(CallGrant(url: url, token: token, room: CallAPI.room(channel: channel, workspace: ServerAddress.workspaceID(settings.server)), record: record)))
         case .invite, .access, .backups, .restored:
             handleAdmin(m)
         case let .presence(list):
@@ -1308,6 +1311,9 @@ public final class SyncClient {
         storage.save(settings)
         Sync.patchShared(&d, old: old, new: meta)
         syncMeta = meta
+        if Lab.isOn(d, .confetti), let done = Lab.completed(before: before, after: d).first {
+            celebration = Celebration(task: done)
+        }
         data = d
         refresh()
         schedulePush()

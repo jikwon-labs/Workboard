@@ -2,7 +2,7 @@
 //   swift run wb-fake-server [--port 8787] [--host 127.0.0.1] [--seed FILE] [--save FILE]
 //                            [--sign-in] [--invite MEMBER_ID ...] [--no-mail] [--admin-http]
 //                            [--livekit-dev | --livekit-url URL --livekit-key K --livekit-secret S]
-//                            [--ai] [--ai-gap SECS]
+//                            [--ai] [--ai-gap SECS] [--record]
 //   swift run wb-fake-server --write-sample FILE   (writes the sample and exits)
 //
 // Without --seed it starts from SampleWorkspace. With --save the snapshot is
@@ -25,6 +25,8 @@
 // key, empty for none) over HTTP, for UI tests running in the simulator.
 // --ai starts with the AI on (a made-up key; answers are made up too, see
 // FakeServer+AI.swift); --ai-gap sets the seconds between an answer's pieces.
+// --record makes call tokens offer recording a huddle into meeting notes
+// (FakeServer+Record.swift: Stop recording writes made-up notes at once).
 
 import Foundation
 import WorkboardFakeServer
@@ -41,10 +43,11 @@ var lk: LiveKitConfig?
 var adminHTTP = false
 var noMail = false
 var aiOn = false
+var record = false
 var aiGap: Double?
 var args = CommandLine.arguments.dropFirst()
 func usage() -> Never {
-    print("usage: wb-fake-server [--port N] [--host ADDR] [--seed FILE] [--save FILE] [--sign-in] [--invite MEMBER] [--no-mail] [--admin-http] [--livekit-dev | --livekit-url U --livekit-key K --livekit-secret S] [--ai] [--ai-gap SECS] | --write-sample FILE")
+    print("usage: wb-fake-server [--port N] [--host ADDR] [--seed FILE] [--save FILE] [--sign-in] [--invite MEMBER] [--no-mail] [--admin-http] [--livekit-dev | --livekit-url U --livekit-key K --livekit-secret S] [--ai] [--ai-gap SECS] [--record] | --write-sample FILE")
     exit(2)
 }
 while let a = args.popFirst() {
@@ -57,6 +60,7 @@ while let a = args.popFirst() {
     case "--admin-http": adminHTTP = true
     case "--no-mail": noMail = true
     case "--ai": aiOn = true
+    case "--record": record = true
     case "--ai-gap": aiGap = Double(args.popFirst() ?? "")
     case "--invite": inviteFor.append(UInt64(args.popFirst() ?? "") ?? 1)
     case "--livekit-dev": lk = .dev
@@ -84,6 +88,7 @@ for path in [save, seed].compactMap({ $0 }) {
 let server = FakeServer(snapshot: start, requireSignIn: signIn, livekit: lk)
 server.log = { print($0) }
 server.adminHTTP = adminHTTP
+server.recordsHuddles = record
 server.canMail = !noMail
 if aiOn { server.setAiKey("sk-ant-api03-fake-workboard-0000demo") }
 if let aiGap { server.aiGap = aiGap }

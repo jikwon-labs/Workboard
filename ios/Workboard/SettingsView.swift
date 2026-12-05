@@ -168,6 +168,12 @@ struct SettingsView: View {
                         Label("Theme", systemImage: "paintpalette")
                     }
                     .accessibilityIdentifier("themeLink")
+                    NavigationLink {
+                        LabsView()
+                    } label: {
+                        Label("Labs", systemImage: "flask")
+                    }
+                    .accessibilityIdentifier("labsLink")
                 }
                 Section("Workspace") {
                     NavigationLink {

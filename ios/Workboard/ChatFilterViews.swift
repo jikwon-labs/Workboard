@@ -52,9 +52,25 @@ extension MessageFilter {
 /// The toolbar button that picks what the conversation shows.
 struct MessageFilterMenu: View {
     @Binding var filter: MessageFilter
+    /// Opens the conversation's find bar (with it, the menu offers Find).
+    var find: (() -> Void)? = nil
+    /// Adds a bookmark over the conversation.
+    var bookmark: (() -> Void)? = nil
 
     var body: some View {
         Menu {
+            if find != nil || bookmark != nil {
+                Section {
+                    if let find {
+                        Button(action: find) { Label("Find in conversation", systemImage: "magnifyingglass") }
+                            .accessibilityIdentifier("findInConversationButton")
+                    }
+                    if let bookmark {
+                        Button(action: bookmark) { Label("Add bookmark", systemImage: "bookmark") }
+                            .accessibilityIdentifier("addBookmarkButton")
+                    }
+                }
+            }
             Picker("Filter messages", selection: $filter) {
                 ForEach(MessageFilter.allCases, id: \.self) { f in
                     Label(f.menuTitle, systemImage: f.icon).tag(f)

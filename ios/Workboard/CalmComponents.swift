@@ -258,17 +258,19 @@ struct CalmTaskRow: View {
     var body: some View {
         let v = client.view
         let closed = v.status(of: task).isClosed
+        // Labs: Compact list rows
+        let compact = Lab.isOn(client.data, .compact)
         HStack(spacing: 10) {
             TaskCheck(task: task)
             NavigationLink(value: Nav.Route.task(task.id)) {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(task.name)
-                            .font(.system(size: 17))
+                            .font(.system(size: compact ? 15 : 17))
                             .strikethrough(closed)
                             .foregroundStyle(closed ? .secondary : .primary)
-                            .lineLimit(2)
-                        if showList, let place = where_(v) {
+                            .lineLimit(compact ? 1 : 2)
+                        if showList && !compact, let place = where_(v) {
                             Text(place).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -289,7 +291,7 @@ struct CalmTaskRow: View {
                         }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, compact ? 0 : 4)
             }
             .accessibilityIdentifier("task-\(task.id)")
         }
@@ -297,6 +299,7 @@ struct CalmTaskRow: View {
         .sidebarPicked(.task(task.id))
         .contextMenu { TaskMenuItems(task: task) }
         .windowDrag(.task(task.id))
+        .listRowInsets(compact ? EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16) : nil)
     }
 
     /// "Space · List".

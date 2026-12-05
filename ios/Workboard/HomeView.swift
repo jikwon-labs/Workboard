@@ -52,6 +52,7 @@ struct HomeView: View {
                         .sidebarPicked(.place(p))
                 }
             }
+            FavoritesSection()
             if spaces.isEmpty {
                 EmptyNote(title: "No spaces yet", systemImage: "square.grid.2x2").listRowBackground(Color.clear)
             }
@@ -136,6 +137,7 @@ struct HomeView: View {
                 .hoverEffect(.highlight)
                 .accessibilityIdentifier("list-\(l.id)")
                 .sidebarPicked(.list(l.id))
+                .contextMenu { FavoriteButton(place: .list(l.id)) }
             }
             if lists.isEmpty {
                 Text("No lists in this space").font(.subheadline).foregroundStyle(.secondary)
@@ -154,6 +156,7 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("space-\(s.id)")
             .contextMenu {
+                FavoriteButton(place: .space(s.id))
                 if client.canEdit && s.privateOwner == nil {
                     let full = client.level(ofSpace: s.id) >= .full
                     if full {

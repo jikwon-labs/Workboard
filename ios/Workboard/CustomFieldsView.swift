@@ -124,6 +124,10 @@ struct NewCustomFieldView: View {
                                     Text(L(k.detail)).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
+                            // one element for the row: iOS 27 joins the
+                            // identifiers of an inline picker row's parts
+                            // ("customFieldKind-text-customFieldKind-text-...")
+                            .accessibilityElement(children: .combine)
                             .tag(k)
                             .accessibilityIdentifier("customFieldKind-\(k.rawValue)")
                         }

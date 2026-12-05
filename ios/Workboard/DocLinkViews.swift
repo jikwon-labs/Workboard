@@ -104,6 +104,9 @@ struct DocLinkSuggestions: View {
                 }
                 .padding(.horizontal, 4)
             }
+            // a container of its own: iOS 27 gives a plain view's identifier
+            // to everything in it, the "docLink-" buttons too
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("docLinkList")
         }
     }

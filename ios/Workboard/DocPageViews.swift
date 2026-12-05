@@ -358,6 +358,9 @@ struct ArchivedDocRow: View {
             }
         }
         .padding(.vertical, 3)
+        // a container of its own: iOS 27 gives a plain stack's identifier
+        // to everything in it, the ⋯ menu's "archivedDocMenu-" too
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("archivedDoc-\(doc.id)")
     }
 

@@ -15,8 +15,8 @@ final class DocFoldersUITests: WorkboardUITestCase {
         XCTAssertTrue(reveal(newFolder, in: a))
         waitEnabled(newFolder)
         newFolder.tap()
-        type(a.textFields["docFolderNameField"], name)
-        a.buttons["docFolderSave"].tap()
+        type(alertField(a, "docFolderNameField"), name)
+        a.buttons["docFolderSave"].firstMatch.tap() // (iOS 27 shows an alert button twice)
         let row = folderRow(a, name)
         XCTAssertTrue(row.waitForExistence(timeout: 5), "listed under Folders")
         return row
@@ -36,8 +36,9 @@ final class DocFoldersUITests: WorkboardUITestCase {
         let more = a.buttons["docMoreMenu"]
         waitEnabled(more)
         more.tap()
-        a.buttons["moveToFolderMenu"].tap()
-        let into = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'intoDocFolder-' AND label CONTAINS %@", "Plans \(tag)")).firstMatch
+        menuRow(a, "moveToFolderMenu", label: "Move to folder").tap()
+        // (no identifier in a navigation bar menu on iOS 27: see menuRow)
+        let into = a.buttons.matching(NSPredicate(format: "(identifier BEGINSWITH 'intoDocFolder-' OR identifier == '') AND label CONTAINS %@", "Plans \(tag)")).firstMatch
         XCTAssertTrue(into.waitForExistence(timeout: 5))
         into.tap()
         a.navigationBars.buttons.element(boundBy: 0).tap()
@@ -52,22 +53,22 @@ final class DocFoldersUITests: WorkboardUITestCase {
         a.buttons["doc-402"].tap()
         waitEnabled(more)
         more.tap()
-        a.buttons["moveToFolderMenu"].tap()
-        a.buttons["noDocFolderButton"].tap()
+        menuRow(a, "moveToFolderMenu", label: "Move to folder").tap()
+        menuRow(a, "noDocFolderButton", label: "No folder").tap()
         a.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(a.staticTexts["No docs in this folder"].waitForExistence(timeout: 5))
 
         // renamed from its ⋯ menu
         a.buttons["docFolderMenu"].tap()
-        a.buttons["renameDocFolderButton"].tap()
-        type(a.textFields["docFolderNameField"], "Roadmaps \(tag)")
-        a.buttons["docFolderSave"].tap()
+        menuRow(a, "renameDocFolderButton", label: "Rename folder").tap()
+        type(alertField(a, "docFolderNameField"), "Roadmaps \(tag)")
+        a.buttons["docFolderSave"].firstMatch.tap() // (iOS 27 shows an alert button twice)
         XCTAssertTrue(a.staticTexts["Roadmaps \(tag)"].waitForExistence(timeout: 5))
 
         // deleted: back on Docs without it
         a.buttons["docFolderMenu"].tap()
-        a.buttons["deleteDocFolderButton"].tap()
-        let confirm = a.buttons["confirmDeleteDocFolder"]
+        menuRow(a, "deleteDocFolderButton", label: "Delete folder").tap()
+        let confirm = a.buttons["confirmDeleteDocFolder"].firstMatch // (iOS 27 shows a dialog button twice)
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         XCTAssertTrue(a.buttons["newDocFolderButton"].waitForExistence(timeout: 5), "back on Docs")

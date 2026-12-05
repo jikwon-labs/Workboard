@@ -53,6 +53,21 @@ func reveal(_ e: XCUIElement, in a: XCUIApplication, timeout: TimeInterval = 5) 
     return shown()
 }
 
+/// A row of the menu that is open, by its identifier. iOS 27 drops the
+/// identifiers of the rows of a menu opened from the navigation bar (a
+/// toolbar Menu, and the menus inside it); a row there has none, so it is
+/// found by its label instead (the UI tests run in English).
+func menuRow(_ a: XCUIApplication, _ id: String, label: String) -> XCUIElement {
+    a.buttons.matching(NSPredicate(format: "identifier == %@ OR (identifier == '' AND label == %@)", id, label)).firstMatch
+}
+
+/// The text field of the alert that is open, by its identifier. iOS 27
+/// drops the identifier of a TextField in an .alert, so there it is the
+/// alert's field without one.
+func alertField(_ a: XCUIApplication, _ id: String) -> XCUIElement {
+    a.alerts.textFields.matching(NSPredicate(format: "identifier == %@ OR identifier == ''", id)).firstMatch
+}
+
 extension XCTestCase {
     /// Test-only admin call on the sign-in server (blocking; UI tests run on the main thread).
     @discardableResult

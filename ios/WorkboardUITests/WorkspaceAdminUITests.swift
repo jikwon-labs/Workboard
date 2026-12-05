@@ -34,7 +34,7 @@ final class WorkspaceAdminUITests: WorkboardUITestCase {
 
         row.swipeLeft()
         a.buttons["Delete"].tap()
-        let confirm = a.buttons["confirmDeleteCustomField"]
+        let confirm = a.buttons["confirmDeleteCustomField"].firstMatch // (iOS 27 shows a dialog button twice)
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "asks first")
         confirm.tap()
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: row)
@@ -66,8 +66,8 @@ final class WorkspaceAdminUITests: WorkboardUITestCase {
         XCTAssertTrue(second.waitForExistence(timeout: 5))
         second.tap()
         a.buttons["renameTagButton"].tap()
-        type(a.textFields["tagNewName"], "M\(n)")
-        a.buttons["tagRenameSave"].tap()
+        type(alertField(a, "tagNewName"), "M\(n)")
+        a.buttons["tagRenameSave"].firstMatch.tap() // (iOS 27 shows an alert button twice)
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: second)
         wait(for: [gone], timeout: 5)
         let first = a.buttons["tagRow-m\(n)"]
@@ -76,7 +76,7 @@ final class WorkspaceAdminUITests: WorkboardUITestCase {
 
         first.tap()
         a.buttons["deleteTagButton"].tap()
-        let confirm = a.buttons["confirmDeleteTag"]
+        let confirm = a.buttons["confirmDeleteTag"].firstMatch // (iOS 27 shows a dialog button twice)
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "asks first")
         confirm.tap()
         let deleted = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: first)

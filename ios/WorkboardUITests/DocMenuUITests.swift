@@ -17,7 +17,7 @@ final class DocMenuUITests: WorkboardUITestCase {
     func testDuplicateOpensTheCopy() {
         let a = launchFresh(["-wbOpen", "doc:402"])
         openMenu(a)
-        a.buttons["duplicateDocButton"].tap()
+        menuRow(a, "duplicateDocButton", label: "Duplicate").tap()
         XCTAssertTrue(a.staticTexts["noticeToast"].waitForExistence(timeout: 5), "Doc duplicated")
         XCTAssertTrue(a.staticTexts["Meeting notes (copy)"].waitForExistence(timeout: 5), "the copy opens")
         XCTAssertTrue(a.staticTexts["docBody"].label.contains("Decided to move the beta by one week."))
@@ -31,7 +31,7 @@ final class DocMenuUITests: WorkboardUITestCase {
     func testCopyLinkSaysItCopied() {
         let a = launchFresh(["-wbOpen", "doc:401"])
         openMenu(a)
-        a.buttons["copyDocLinkButton"].tap()
+        menuRow(a, "copyDocLinkButton", label: "Copy link").tap()
         let note = a.staticTexts["noticeToast"]
         XCTAssertTrue(note.waitForExistence(timeout: 5))
         XCTAssertEqual(note.label, "Link copied")
@@ -41,8 +41,9 @@ final class DocMenuUITests: WorkboardUITestCase {
     func testExportOpensTheShareSheetWithTheFile() {
         let a = launchFresh(["-wbOpen", "doc:401"])
         openMenu(a)
-        a.buttons["exportDocButton"].tap()
-        let named = a.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Launch plan (401)'")).firstMatch
+        menuRow(a, "exportDocButton", label: "Export as Markdown").tap()
+        // (iOS 27's share sheet names the file in its header, not a static text)
+        let named = a.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Launch plan (401)'")).firstMatch
         XCTAssertTrue(named.waitForExistence(timeout: 10), "the share sheet shows the file")
     }
 
@@ -51,7 +52,7 @@ final class DocMenuUITests: WorkboardUITestCase {
     func testAnEmptyPageOpensForWriting() {
         let a = launchFresh(["-wbOpen", "doc:402"])
         openMenu(a)
-        a.buttons["addPageButton"].tap()
+        menuRow(a, "addPageButton", label: "Add sub page").tap()
         let title = a.textFields["docTitleField"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         a.buttons["docDone"].tap()

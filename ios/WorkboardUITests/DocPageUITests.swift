@@ -14,14 +14,15 @@ final class DocPageUITests: WorkboardUITestCase {
         let new = a.buttons["docNewTag"]
         if new.waitForExistence(timeout: 2) { new.tap() }
         let tag = "t\(Int.random(in: 10000...99999))"
-        let field = a.textFields["docNewTagField"]
+        let field = alertField(a, "docNewTagField")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText(tag)
-        a.alerts.buttons.element(boundBy: 0).tap()
+        // (by name: iOS 27 puts Cancel first, and shows a button twice)
+        a.alerts.buttons["Add"].firstMatch.tap()
         XCTAssertTrue(a.buttons["docTag-\(tag)"].waitForExistence(timeout: 5), "the tag shows under the title")
         let more = a.buttons["docMoreMenu"]
         more.tap()
-        let wiki = a.buttons["docWikiButton"]
+        let wiki = menuRow(a, "docWikiButton", label: "Mark as Wiki")
         XCTAssertTrue(wiki.waitForExistence(timeout: 5))
         wiki.tap()
         // read again from the server
@@ -53,7 +54,7 @@ final class DocPageUITests: WorkboardUITestCase {
         let more = a.buttons["docMoreMenu"]
         waitEnabled(more)
         more.tap()
-        a.buttons["archiveDocButton"].tap()
+        menuRow(a, "archiveDocButton", label: "Archive").tap()
         sleep(1)
         let b = launchFresh(["-wbOpen", "docs:archived"])
         let menu = b.buttons["archivedDocMenu-402"]

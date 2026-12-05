@@ -9,7 +9,7 @@ final class DocPagesUITests: WorkboardUITestCase {
         let more = a.buttons["docMoreMenu"]
         waitEnabled(more)
         more.tap()
-        a.buttons["addPageButton"].tap()
+        menuRow(a, "addPageButton", label: "Add sub page").tap()
         // the new page opens for writing
         let title = a.textFields["docTitleField"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -70,7 +70,7 @@ final class DocVersionsUITests: WorkboardUITestCase {
 
         // the menu opens the list: the new text first, the one before it next
         a.buttons["docMoreMenu"].tap()
-        a.buttons["docVersionsButton"].tap()
+        menuRow(a, "docVersionsButton", label: "Version history").tap()
         let rows = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'docVersion-'"))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(rows.count, 2)

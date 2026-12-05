@@ -31,7 +31,8 @@ final class DocTablesUITests: WorkboardUITestCase {
         XCTAssertTrue(text.contains("| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |\n| \(tag) |  |  |"), text)
         a.buttons["docDone"].tap()
         // read as a table, which a tap opens to edit again
-        let shown = a.otherElements.matching(NSPredicate(format: "identifier BEGINSWITH 'docTable-'")).firstMatch
+        // (any kind of element: iOS 27 no longer reports it as "other")
+        let shown = a.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'docTable-'")).firstMatch
         XCTAssertTrue(shown.waitForExistence(timeout: 5))
         shown.tap()
         XCTAssertTrue(a.buttons["tableAddColumn"].waitForExistence(timeout: 5))
@@ -63,7 +64,9 @@ final class DocTablesUITests: WorkboardUITestCase {
         let a = launchFresh(["-wbOpen", "task:201"])
         let desc = a.textFields["taskDescription"]
         waitEnabled(desc)
-        desc.tap()
+        // at its end, after the words already there (iOS 27 puts the cursor
+        // where the field is tapped, and a tap in its middle typed mid-text)
+        desc.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.9)).tap()
         desc.typeText(" [[Launch")
         let pick = a.buttons["docLink-401"]
         XCTAssertTrue(pick.waitForExistence(timeout: 5))

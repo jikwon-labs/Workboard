@@ -167,6 +167,9 @@ pub const T: &[(&str, &str)] = &[
     ("Forwarded from {}", "{}에서 전달됨"),
     ("Also send to {}", "{}에도 보내기"),
     ("Replied in a thread · View thread", "스레드에 답장함 · 스레드 보기"),
+    // a long message folded to its first lines
+    ("Show more", "더보기"),
+    ("Show less", "접기"),
     ("Drafts", "임시 저장"),
     ("Messages you start and don't send show up here.", "쓰다가 보내지 않은 메시지가 여기에 나옵니다."),
     ("Thread in {}", "{}의 스레드"),

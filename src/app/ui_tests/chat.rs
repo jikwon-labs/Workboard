@@ -2700,6 +2700,148 @@ fn formatting_buttons_and_keys_wrap_the_selection_and_marks_are_hidden() {
     assert!(h.painted_text("**ship it** now `cargo test`").is_empty());
 }
 
+/// Puts `text` in the last message of channel `cid` (what another app or
+/// the MCP server posts: Markdown over several lines) and draws it.
+fn set_last_text(h: &mut Ui1, cid: u64, text: &str) {
+    let c = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    c.messages.last_mut().unwrap().text = text.into();
+    h.settle();
+}
+
+/// A post written in Markdown shows formatted: a heading bigger than the
+/// text, a table as cells in columns, a quote after a bar (it used to
+/// start with a box: the fonts have no bar letter) and a divider, with
+/// none of the marks.
+#[test]
+fn a_markdown_post_shows_headings_tables_and_quotes() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    h.click("Post");
+    h.send_message("plan");
+    let md = "# Plan\n\nIntro **now**\n\n| Problem | Why |\n|---|---|\n| Slow | Excel |\n\n> Decided today\n\n---\n\nend";
+    set_last_text(&mut h, cid, md);
+    assert_eq!(last_in(&h, cid).text, md, "kept as written");
+
+    // the heading: its marks gone, bigger than the text under it
+    let sizes = h.shapes_where(|s| match s {
+        egui::Shape::Text(ts) if ts.galley.text() == "Plan\n\nIntro now\n" => {
+            let job = &ts.galley.job;
+            Some(
+                job.sections
+                    .iter()
+                    .map(|x| {
+                        let words = job.text[x.byte_range.clone()].to_string();
+                        (words, x.format.font_id.size)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        _ => None,
+    });
+    let secs = sizes
+        .first()
+        .expect("the heading and text before the table");
+    let size_of = |w: &str| secs.iter().find(|(t, _)| t == w).unwrap().1;
+    assert!(size_of("Plan") > size_of("Intro ") + 3.0, "{secs:?}");
+
+    // the table: one cell per text, the header above the row, in columns
+    let at = |t: &str| {
+        let p = h.painted_text(t);
+        assert!(!p.is_empty(), "{t:?} is drawn in a cell");
+        p[0].0
+    };
+    let (problem, why, slow, excel) = (at("Problem"), at("Why"), at("Slow"), at("Excel"));
+    assert!(
+        (problem.left() - slow.left()).abs() < 2.5,
+        "{problem:?} {slow:?}"
+    );
+    assert!((why.left() - excel.left()).abs() < 2.5, "{why:?} {excel:?}");
+    assert!(slow.top() > problem.bottom() && why.left() > problem.right());
+    assert!(h.has("Slow | Excel"), "a row reads as its cells");
+
+    // the quote and the divider, and no marks or boxes anywhere in it
+    at("Decided today");
+    assert!(
+        h.texts().iter().any(|t| t.trim() == "end"),
+        "the text after the divider"
+    );
+    let marks: Vec<String> = h
+        .texts()
+        .into_iter()
+        .filter(|t| {
+            ["Plan", "Problem", "Slow", "Decided", "end"]
+                .iter()
+                .any(|w| t.contains(w))
+        })
+        .filter(|t| t.contains(['|', '>', '#', '\u{258E}']) || t.contains("---"))
+        .collect();
+    assert!(marks.is_empty(), "marks shown: {marks:?}");
+    let bars = h.shapes_where(|s| match s {
+        egui::Shape::Rect(r) if r.rect.width() == 3.0 => Some(r.rect),
+        _ => None,
+    });
+    let quote = h.painted_text("Decided today")[0].0;
+    assert!(
+        bars.iter().any(|b| b.right() < quote.left()
+            && b.center().y > quote.top()
+            && b.center().y < quote.bottom()),
+        "a bar before the quote: {bars:?} {quote:?}"
+    );
+}
+
+/// A message longer than `FOLD_AT` lines shows its first `FOLD_TO` with
+/// "Show more" under them, in the channel and on the Posts page; it opens
+/// whole and "Show less" folds it again. A short one shows whole.
+#[test]
+fn a_long_message_folds_under_show_more() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    h.send_message("short one");
+    assert!(!h.has("Show more"), "a short message shows whole");
+    h.click("Post");
+    h.send_message("plan");
+    let long = (1..=40)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    set_last_text(&mut h, cid, &long);
+    let shown = |h: &Ui1| -> Vec<String> {
+        h.tree
+            .iter()
+            .map(|(n, _)| n.clone())
+            .filter(|n| n.starts_with("line 1\n"))
+            .collect()
+    };
+    let folded = |h: &Ui1| {
+        let s = shown(h);
+        assert!(h.has("Show more"));
+        assert!(!s.is_empty(), "its first lines show");
+        assert!(
+            s.iter()
+                .all(|n| n.contains("line 10") && !n.contains("line 11")),
+            "the lines after the first ten are folded: {s:?}"
+        );
+    };
+    folded(&h);
+    h.app.section = Section::Posts;
+    h.settle();
+    folded(&h);
+
+    h.click("general");
+    h.click("Show more");
+    assert!(h.has(&long), "opened whole");
+    h.click("Show less");
+    folded(&h);
+}
+
 /// A message with a web address gets the page's preview (fetched once by
 /// the sender's app); its writer can take it away.
 #[test]

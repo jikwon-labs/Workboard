@@ -122,6 +122,107 @@ pub(super) const FOUND_BG: Color32 = Color32::from_rgb(0xff, 0xe5, 0x6b);
 pub(super) const FOUND_AT_BG: Color32 = Color32::from_rgb(0xff, 0x96, 0x32);
 const FOUND_TEXT: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
 
+/// A message with more lines than this (as laid out, a table's row as one
+/// line) shows its first `FOLD_TO` lines and "Show more" under them.
+const FOLD_AT: usize = 15;
+const FOLD_TO: usize = 10;
+
+/// How far a quote's text is in from its bar.
+const QUOTE_IN: f32 = 12.0;
+
+/// How far a checklist item is in for each step, and the room its box
+/// takes with the gap after it.
+const CHECK_STEP: f32 = 18.0;
+const CHECK_W: f32 = 21.0;
+
+/// A checklist item's box in a message ("- [ ] ", "- [x] "), drawn as the
+/// app's check boxes are (`widgets::Check`) but not clickable: the list is
+/// the writer's. It sits on the item's first line.
+fn paint_list_box(ui: &mut Ui, t: &Theme, on: bool, size: f32) {
+    let row = ui.fonts(|f| f.row_height(&FontId::proportional(size)));
+    let (r, resp) = ui.allocate_exact_size(vec2(CHECK_W, row), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, false, on, ""));
+    let b = Rect::from_center_size(pos2(r.left() + 8.0, r.center().y), vec2(14.0, 14.0));
+    if on {
+        ui.painter().rect_filled(b, 3.5, t.primary);
+        let c = b.center();
+        let tick = vec![
+            c + vec2(-3.4, 0.2),
+            c + vec2(-0.9, 2.6),
+            c + vec2(3.6, -2.4),
+        ];
+        ui.painter()
+            .add(egui::Shape::line(tick, Stroke::new(1.7_f32, t.on_primary)));
+    } else {
+        let line = if t.dark {
+            Color32::from_gray(110)
+        } else {
+            Color32::from_gray(165)
+        };
+        ui.painter().rect(
+            b,
+            3.5,
+            ui.visuals().extreme_bg_color,
+            Stroke::new(1.2_f32, line),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// The room inside a cell of a table in a message.
+const CELL_PAD: egui::Vec2 = egui::vec2(8.0, 4.0);
+
+/// A table in a message laid out (`App::table_layout`): its columns'
+/// widths, each row's cells (with their text as shown) and how many lines
+/// each row takes.
+struct TableLayout {
+    widths: Vec<f32>,
+    cells: Vec<
+        Vec<(
+            std::sync::Arc<egui::Galley>,
+            std::rc::Rc<super::kept::ShownText>,
+        )>,
+    >,
+    lines: Vec<usize>,
+}
+
+/// The link at `p` in a text as shown laid out as `galley` at `pos`.
+fn link_under(
+    shown: &super::kept::ShownText,
+    galley: &egui::Galley,
+    pos: egui::Pos2,
+    p: egui::Pos2,
+) -> Option<String> {
+    let c = galley.cursor_from_pos(p - pos).ccursor.index;
+    shown
+        .links
+        .iter()
+        .find(|(s, e, _)| c >= *s && c < *e)
+        .map(|l| l.2.clone())
+}
+
+/// Over a link (`over` says which is at a point of `resp`): the pointing
+/// hand and where it goes. A web address clicked opens in the browser; a
+/// workboard:// one comes back to be opened here.
+fn follow_link(
+    ui: &Ui,
+    resp: &egui::Response,
+    over: impl Fn(egui::Pos2) -> Option<String>,
+) -> Option<String> {
+    if let Some(url) = resp.hover_pos().and_then(&over) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        resp.clone().on_hover_text(url);
+    }
+    if resp.clicked() {
+        let url = resp.interact_pointer_pos().and_then(&over)?;
+        if url.starts_with("workboard://") {
+            return Some(url);
+        }
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+    }
+    None
+}
+
 /// Where `q` (lowercased) is in `text`, whatever the case of its letters:
 /// byte ranges of `text`, one after another, not overlapping.
 pub(super) fn find_spans(text: &str, q: &str) -> Vec<(usize, usize)> {
@@ -1472,13 +1573,30 @@ impl App {
     /// marked and links clickable. A workboard:// link clicked comes back
     /// to be opened here; a web address opens in the browser.
     pub(super) fn message_text(&self, ui: &mut Ui, src: &str, size: f32) -> Option<String> {
-        self.message_text_found(ui, src, size, None)
+        self.message_text_found(ui, src, size, None, None)
     }
 
-    /// The words the find box found in a message's text, as shown: byte
-    /// ranges of `ShownText::r`'s text.
-    pub(super) fn found_in_text(&self, src: &str, q: &str) -> Vec<(usize, usize)> {
-        find_spans(&self.shown_text(src).r.text, q)
+    /// `message_text`, folded to its first `FOLD_TO` lines when it has more
+    /// than `FOLD_AT`, with "Show more" under them. `fold` keeps whether it
+    /// is opened.
+    pub(super) fn message_text_folded(
+        &self,
+        ui: &mut Ui,
+        src: &str,
+        size: f32,
+        fold: egui::Id,
+    ) -> Option<String> {
+        self.message_text_found(ui, src, size, None, Some(fold))
+    }
+
+    /// How many times the words `q` are in a text as shown, part by part
+    /// (as `message_text_found` lights them up).
+    fn found_in_text(&self, src: &str, q: &str) -> usize {
+        super::chatfmt::parts(src)
+            .iter()
+            .flat_map(|p| p.texts())
+            .map(|s| find_spans(&self.shown_text(s).r.text, q).len())
+            .sum()
     }
 
     /// How many times the find box's words `q` (lowercased) are in what
@@ -1496,7 +1614,7 @@ impl App {
         // only a text that has the words is laid out as shown to count them
         // (most don't, and every message is looked in)
         let body = if text.to_lowercase().contains(q) {
-            self.found_in_text(&text, q).len()
+            self.found_in_text(&text, q)
         } else {
             0
         };
@@ -1504,27 +1622,172 @@ impl App {
     }
 
     /// `message_text`, with `found` = (the words looked for, which of them
-    /// the find box is at) lit up.
+    /// the find box is at) lit up, and `fold` as in `message_text_folded`
+    /// (one with words found shows whole). Quotes, tables and dividers are
+    /// drawn as parts of their own (`chatfmt::parts`).
     fn message_text_found(
         &self,
         ui: &mut Ui,
         src: &str,
         size: f32,
         found: Option<(&str, Option<usize>)>,
+        fold: Option<egui::Id>,
     ) -> Option<String> {
+        use super::chatfmt::Part;
         let t = self.t();
-        // parsed once per text (kept.rs): this runs for every message drawn
-        let shown = self.shown_text(src);
+        let parts = super::chatfmt::parts(src);
+        // the words found are counted part by part, in the order shown
+        let mut seen = 0;
+        let mut found_in = |s: &str| {
+            found.map(|(q, at)| {
+                let n = find_spans(&self.shown_text(s).r.text, q).len();
+                let here = at.and_then(|a| a.checked_sub(seen)).filter(|a| *a < n);
+                seen += n;
+                (q, here)
+            })
+        };
+        // only a long text can have more lines than a message shows folded
+        let fold = fold.filter(|_| found.is_none()).filter(|_| {
+            (src.len() > 300 || src.bytes().filter(|b| *b == b'\n').count() >= FOLD_AT)
+                && self.text_lines(ui, &parts, size) > FOLD_AT
+        });
+        let open = fold.is_some_and(|k| ui.data(|d| d.get_temp::<bool>(k).unwrap_or(false)));
+        // the lines still to show when folded
+        let mut left = (fold.is_some() && !open).then_some(FOLD_TO);
+        let mut link = None;
+        for part in &parts {
+            if left == Some(0) {
+                break;
+            }
+            let clicked = match part {
+                Part::Text(s) => self.text_piece(ui, s, size, found_in(s), false, &mut left),
+                Part::Quote(s) => {
+                    let f = found_in(s);
+                    let inner = egui::Frame::new()
+                        .inner_margin(egui::Margin {
+                            left: QUOTE_IN as i8,
+                            ..Default::default()
+                        })
+                        .show(ui, |ui| self.text_piece(ui, s, size, f, true, &mut left));
+                    let r = inner.response.rect;
+                    let bar =
+                        Rect::from_min_size(r.min + vec2(1.0, 1.0), vec2(3.0, r.height() - 2.0));
+                    ui.painter().rect_filled(bar, 1.5, t.text3);
+                    inner.inner
+                }
+                Part::Table(rows) => {
+                    let found: Vec<Vec<_>> = rows
+                        .iter()
+                        .map(|row| row.iter().map(|c| found_in(c)).collect())
+                        .collect();
+                    ui.add_space(2.0);
+                    let l = self.table_piece(ui, rows, &found, size, &mut left);
+                    ui.add_space(2.0);
+                    l
+                }
+                Part::Checks(items) => {
+                    // the items as close together as lines of text
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        let mut l = None;
+                        for (steps, on, text) in items {
+                            if left == Some(0) {
+                                break;
+                            }
+                            let f = found_in(text);
+                            let clicked = ui
+                                .horizontal_top(|ui| {
+                                    ui.add_space(*steps as f32 * CHECK_STEP);
+                                    paint_list_box(ui, &t, *on, size);
+                                    ui.vertical(|ui| {
+                                        self.text_piece(ui, text, size, f, false, &mut left)
+                                    })
+                                    .inner
+                                })
+                                .inner;
+                            l = l.or(clicked);
+                        }
+                        l
+                    })
+                    .inner
+                }
+                Part::Rule => {
+                    let w = ui.available_width();
+                    let (r, _) = ui.allocate_exact_size(vec2(w, 9.0), Sense::hover());
+                    ui.painter()
+                        .hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, t.border));
+                    if let Some(n) = &mut left {
+                        *n -= 1;
+                    }
+                    None
+                }
+            };
+            link = link.or(clicked);
+        }
+        if let Some(k) = fold {
+            let (name, label) = if open {
+                ("Show less", tr("Show less"))
+            } else {
+                ("Show more", tr("Show more"))
+            };
+            let b = ui
+                .add(egui::Label::new(RichText::new(label).color(t.text2)).sense(Sense::click()))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            name_it(&b, name);
+            if b.clicked() {
+                ui.data_mut(|d| d.insert_temp(k, !open));
+            }
+        }
+        link
+    }
+
+    /// How many lines `parts` take at the width there is (a table's row
+    /// counting as its tallest cell).
+    fn text_lines(&self, ui: &Ui, parts: &[super::chatfmt::Part], size: f32) -> usize {
+        use super::chatfmt::Part;
+        let w = ui.available_width();
+        let lines = |s: &str, w: f32| {
+            let shown = self.shown_text(s);
+            let mut job = self.rich_job(ui, &shown, size, &[], None, false, false);
+            job.wrap.max_width = w;
+            ui.fonts(|f| f.layout_job(job)).rows.len()
+        };
+        parts
+            .iter()
+            .map(|p| match p {
+                Part::Text(s) => lines(s, w),
+                Part::Quote(s) => lines(s, w - QUOTE_IN),
+                Part::Table(rows) => self.table_layout(ui, rows, &[], size).lines.iter().sum(),
+                Part::Rule => 1,
+                Part::Checks(items) => items
+                    .iter()
+                    .map(|(steps, _, s)| lines(s, w - *steps as f32 * CHECK_STEP - CHECK_W))
+                    .sum(),
+            })
+            .sum()
+    }
+
+    /// How a text as shown (`shown_text`) is laid out: its styles, mentions
+    /// and links coloured and the words found lit up (`spans`, `at` the one
+    /// the find box is at). `quote`: grey, as in a quote; `strong`: bold, as
+    /// a table's header.
+    #[allow(clippy::too_many_arguments)]
+    fn rich_job(
+        &self,
+        ui: &Ui,
+        shown: &super::kept::ShownText,
+        size: f32,
+        spans: &[(usize, usize)],
+        at: Option<usize>,
+        quote: bool,
+        strong: bool,
+    ) -> egui::text::LayoutJob {
+        let t = self.t();
         let (r, mentions, links) = (&shown.r, &shown.mentions, &shown.links);
-        let bold = crate::app::bold_font(ui.ctx(), size);
         let code_bg = if t.dark {
             Color32::from_white_alpha(18)
         } else {
             Color32::from_black_alpha(12)
-        };
-        let (spans, at) = match found {
-            Some((q, at)) => (find_spans(&r.text, q), at),
-            None => (vec![], None),
         };
         // the words found start and end pieces of their own
         let cuts: std::borrow::Cow<[usize]> = if spans.is_empty() {
@@ -1549,15 +1812,22 @@ impl App {
                 .map(|x| x.2)
                 .unwrap_or_default();
             let mention = mentions.iter().any(|(x, y)| *x <= a && b <= *y);
+            let sz = size
+                + match look.heading {
+                    1 => 5.0,
+                    2 => 3.0,
+                    3 => 1.5,
+                    _ => 0.0,
+                };
             let mut f = egui::TextFormat {
                 font_id: if look.code || look.block {
                     FontId::monospace(size - 1.0)
-                } else if look.bold {
-                    bold.clone()
+                } else if look.bold || strong {
+                    crate::app::bold_font(ui.ctx(), sz)
                 } else {
-                    FontId::proportional(size)
+                    FontId::proportional(sz)
                 },
-                color: if look.quote { t.text2 } else { t.text },
+                color: if look.quote || quote { t.text2 } else { t.text },
                 italics: look.italic,
                 ..Default::default()
             };
@@ -1580,50 +1850,204 @@ impl App {
             job.append("", 0.0, egui::TextFormat::default());
         }
         job.wrap.max_width = f32::INFINITY;
-        if links.is_empty() {
+        if !links.is_empty() {
+            // colour the links (char ranges of the shown text)
+            let full = job.text.clone();
+            let char_at = |byte: usize| match shown.cut_chars.get(&byte) {
+                Some(&c) => c,
+                None => full[..byte].chars().count(),
+            };
+            for s in job.sections.iter_mut() {
+                let (a, b) = (char_at(s.byte_range.start), char_at(s.byte_range.end));
+                if links.iter().any(|(ls, le, _)| a < *le && b > *ls) {
+                    s.format.color = t.primary;
+                    s.format.underline = Stroke::new(1.0_f32, t.primary);
+                }
+            }
+        }
+        job
+    }
+
+    /// One text part of a message (see `message_text_found`). `left`: the
+    /// lines still to show when it is folded, less the ones this takes.
+    fn text_piece(
+        &self,
+        ui: &mut Ui,
+        src: &str,
+        size: f32,
+        found: Option<(&str, Option<usize>)>,
+        quote: bool,
+        left: &mut Option<usize>,
+    ) -> Option<String> {
+        let t = self.t();
+        // parsed once per text (kept.rs): this runs for every message drawn
+        let shown = self.shown_text(src);
+        let (spans, at) = match found {
+            Some((q, at)) => (find_spans(&shown.r.text, q), at),
+            None => (vec![], None),
+        };
+        let mut job = self.rich_job(ui, &shown, size, &spans, at, quote, false);
+        if left.is_none() && shown.links.is_empty() {
+            // a plain label: its text can be selected and copied
             ui.add(egui::Label::new(job).wrap());
             return None;
         }
-        // colour the links (char ranges of the shown text)
-        let full = job.text.clone();
-        let char_at = |byte: usize| match shown.cut_chars.get(&byte) {
-            Some(&c) => c,
-            None => full[..byte].chars().count(),
-        };
-        for s in job.sections.iter_mut() {
-            let (a, b) = (char_at(s.byte_range.start), char_at(s.byte_range.end));
-            if links.iter().any(|(ls, le, _)| a < *le && b > *ls) {
-                s.format.color = t.primary;
-                s.format.underline = Stroke::new(1.0_f32, t.primary);
-            }
+        if let Some(n) = *left {
+            job.wrap.max_rows = n;
         }
-        let links = links.clone();
         let (pos, galley, resp) = egui::Label::new(job)
             .wrap()
-            .sense(Sense::click())
+            .sense(if shown.links.is_empty() {
+                Sense::hover()
+            } else {
+                Sense::click()
+            })
             .layout_in_ui(ui);
         ui.painter().galley(pos, galley.clone(), t.text);
-        let at = |p: egui::Pos2| galley.cursor_from_pos(p - pos).ccursor.index;
-        let over = resp
-            .hover_pos()
-            .map(at)
-            .and_then(|c| links.iter().find(|(s, e, _)| c >= *s && c < *e).cloned());
-        if let Some((_, _, url)) = &over {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            resp.clone().on_hover_text(url.as_str());
+        // what shows of a folded text is what a screen reader reads
+        let said: String = galley
+            .rows
+            .iter()
+            .map(|r| r.text() + if r.ends_with_newline { "\n" } else { "" })
+            .collect();
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &said));
+        if let Some(n) = left {
+            *n = if galley.elided {
+                0
+            } else {
+                n.saturating_sub(galley.rows.len())
+            };
         }
-        if resp.clicked() {
-            let url = resp
-                .interact_pointer_pos()
-                .map(at)
-                .and_then(|c| links.iter().find(|(s, e, _)| c >= *s && c < *e))
-                .map(|l| l.2.clone())?;
-            if url.starts_with("workboard://") {
-                return Some(url);
+        follow_link(ui, &resp, |p| link_under(&shown, &galley, pos, p))
+    }
+
+    /// The cells of a table laid out: each column as wide as its widest
+    /// cell, the widest giving way when there's no room (their text wraps).
+    fn table_layout(
+        &self,
+        ui: &Ui,
+        rows: &[Vec<&str>],
+        found: &[Vec<Option<(&str, Option<usize>)>>],
+        size: f32,
+    ) -> TableLayout {
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
+        let jobs: Vec<Vec<_>> = rows
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                (0..cols)
+                    .map(|c| {
+                        let shown = self.shown_text(row.get(c).copied().unwrap_or(""));
+                        let f = found.get(r).and_then(|x| x.get(c)).copied().flatten();
+                        let (spans, at) = match f {
+                            Some((q, at)) => (find_spans(&shown.r.text, q), at),
+                            None => (vec![], None),
+                        };
+                        let job = self.rich_job(ui, &shown, size, &spans, at, false, r == 0);
+                        (job, shown)
+                    })
+                    .collect()
+            })
+            .collect();
+        let natural: Vec<f32> = (0..cols)
+            .map(|c| {
+                jobs.iter()
+                    .map(|row| ui.fonts(|f| f.layout_job(row[c].0.clone())).size().x)
+                    .fold(0.0, f32::max)
+                    + 2.0 * CELL_PAD.x
+            })
+            .collect();
+        let avail = ui.available_width();
+        let min = (2.0 * CELL_PAD.x + 40.0).min(avail / cols as f32);
+        let widths = super::docs::fit_columns(&natural, avail, min);
+        let mut cells = vec![];
+        let mut lines = vec![];
+        for row in jobs {
+            let laid: Vec<_> = row
+                .into_iter()
+                .zip(&widths)
+                .map(|((mut job, shown), w)| {
+                    job.wrap.max_width = w - 2.0 * CELL_PAD.x;
+                    (ui.fonts(|f| f.layout_job(job)), shown)
+                })
+                .collect();
+            lines.push(laid.iter().map(|(g, _)| g.rows.len()).max().unwrap_or(1));
+            cells.push(laid);
+        }
+        TableLayout {
+            widths,
+            cells,
+            lines,
+        }
+    }
+
+    /// A table part of a message: the header shaded, the rows right against
+    /// each other. `left` as in `text_piece`: a folded one shows the rows
+    /// that fit.
+    fn table_piece(
+        &self,
+        ui: &mut Ui,
+        rows: &[Vec<&str>],
+        found: &[Vec<Option<(&str, Option<usize>)>>],
+        size: f32,
+        left: &mut Option<usize>,
+    ) -> Option<String> {
+        let t = self.t();
+        let lay = self.table_layout(ui, rows, found, size);
+        let total: f32 = lay.widths.iter().sum();
+        let mut link = None;
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (r, (row, lines)) in lay.cells.iter().zip(&lay.lines).enumerate() {
+                if let Some(n) = left {
+                    if *lines > *n {
+                        *n = 0;
+                        break;
+                    }
+                    *n -= lines;
+                }
+                let h = row.iter().map(|(g, _)| g.size().y).fold(0.0, f32::max) + 2.0 * CELL_PAD.y;
+                let has_links = row.iter().any(|(_, s)| !s.links.is_empty());
+                let sense = if has_links {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                };
+                let (rect, resp) = ui.allocate_exact_size(vec2(total, h), sense);
+                if r == 0 {
+                    ui.painter().rect_filled(rect, 0.0, t.column_bg);
+                }
+                let mut x = rect.left();
+                let mut at = vec![];
+                for (w, (g, _)) in lay.widths.iter().zip(row) {
+                    let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(*w, h));
+                    // Middle: neighbours share one line instead of drawing two
+                    ui.painter().rect_stroke(
+                        cell,
+                        0.0,
+                        Stroke::new(1.0_f32, t.border),
+                        egui::StrokeKind::Middle,
+                    );
+                    let pos = cell.min + CELL_PAD;
+                    ui.painter().galley(pos, g.clone(), t.text);
+                    at.push((cell, pos));
+                    x += w;
+                }
+                let words: Vec<String> = row.iter().map(|(g, _)| g.text().to_string()).collect();
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Label, true, words.join(" | "))
+                });
+                if has_links {
+                    let over = |p: egui::Pos2| {
+                        let k = at.iter().position(|(c, _)| c.contains(p))?;
+                        link_under(&row[k].1, &row[k].0, at[k].1, p)
+                    };
+                    let l = follow_link(ui, &resp, over);
+                    link = link.take().or(l);
+                }
             }
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-        }
-        None
+        });
+        link
     }
 
     /// The tools at the right of a conversation's header, drawn right to
@@ -4525,6 +4949,8 @@ impl App {
                     let found = found
                         .as_ref()
                         .map(|(q, at)| (q.as_str(), at.and_then(|k| k.checked_sub(in_title))));
+                    // a long one folds (the Posts page keeps the same key)
+                    let fold = Some(egui::Id::new(("msg_fold", cid, m.id)));
                     let link = if writing_notes(m) {
                         // turning until the server puts the notes in it
                         ui.horizontal_top(|ui| {
@@ -4537,12 +4963,12 @@ impl App {
                                         "Writing meeting notes",
                                     )
                                 });
-                            ui.vertical(|ui| self.message_text_found(ui, &text, 14.0, found))
+                            ui.vertical(|ui| self.message_text_found(ui, &text, 14.0, found, fold))
                                 .inner
                         })
                         .inner
                     } else {
-                        self.message_text_found(ui, &text, 14.0, found)
+                        self.message_text_found(ui, &text, 14.0, found, fold)
                     };
                     if let Some(link) = link {
                         self.link_pending = Some(link);
@@ -5975,12 +6401,12 @@ fn run_key(m: &Message) -> u64 {
     }
 }
 
-/// What an announcement says in one line: its title, else its text.
+/// What an announcement says in one line: its title, else its text's
+/// first line (without its marks: "# Plan" shows as "Plan").
 fn announcement_line(m: &Message) -> String {
     match typed_post_title(m) {
         Some(t) => t.to_string(),
-        None => m
-            .text
+        None => super::chatfmt::plain(&m.text)
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty())

@@ -657,7 +657,8 @@ impl App {
                         // mentions and links
                         if !m.text.is_empty() {
                             let text = crate::app::chat::shown_text(&m);
-                            if let Some(link) = self.message_text(ui, &text, 14.0) {
+                            let fold = egui::Id::new(("msg_fold", cid, m.id));
+                            if let Some(link) = self.message_text_folded(ui, &text, 14.0, fold) {
                                 self.link_pending = Some(link);
                             }
                         }

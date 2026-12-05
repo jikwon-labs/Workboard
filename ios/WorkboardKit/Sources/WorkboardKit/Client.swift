@@ -1254,10 +1254,13 @@ public final class SyncClient {
     }
 
     /// Change the copy, stamp what changed and push it (now, or after the
-    /// next reconnect). Returns false when editing is not allowed.
+    /// next reconnect). Returns false when editing is not allowed: offline
+    /// with nothing to edit, or a change the team server would put back in a
+    /// space shared with me to view or comment only (then `notice` says why).
+    /// `restoring`: ids coming back from this iPhone's Trash.
     @discardableResult
-    public func edit(_ change: (inout JSON, _ me: UInt64) -> Void) -> Bool {
-        editCarrying { d, me in
+    public func edit(restoring: Set<UInt64> = [], _ change: (inout JSON, _ me: UInt64) -> Void) -> Bool {
+        editCarrying(restoring: restoring) { d, me in
             change(&d, me)
             return []
         }
@@ -1267,14 +1270,19 @@ public final class SyncClient {
     /// are nobody's decision (`Sync.carryMapEntry`): returned by `change` as
     /// (map path, key, value), they are noted without a stamp.
     @discardableResult
-    func editCarrying(_ change: (inout JSON, _ me: UInt64) -> [(path: String, key: String, value: JSON)]) -> Bool {
-        guard canEdit, var d = data, let me = settings.me else { return false }
+    func editCarrying(restoring: Set<UInt64> = [], _ change: (inout JSON, _ me: UInt64) -> [(path: String, key: String, value: JSON)]) -> Bool {
+        guard canEdit, let before = data, let me = settings.me else { return false }
+        var d = before
         let carried = change(&d, me)
         // activity lines are written without ids; give them theirs before
         // stamping, as the Mac app does before it saves
         Sync.fillActivityIds(&d)
         Sync.fillBoardIds(&d)
         Sync.fillGoalIds(&d)
+        if let why = refusal(before, d, me: me, restoring: restoring) {
+            notice = why
+            return false
+        }
         let old = syncMeta
         var meta = old
         for c in carried { Sync.carryMapEntry(&meta, c.path, c.key, c.value) }

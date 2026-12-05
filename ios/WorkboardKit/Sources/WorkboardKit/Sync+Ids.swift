@@ -21,37 +21,43 @@ extension Sync {
     public static func fillActivityIds(_ data: inout JSON) -> Bool {
         guard var tasks = data["tasks"]?.array else { return false }
         var changed = false
-        for ti in tasks.indices {
-            let tid = idOf(tasks[ti]) ?? 0
-            guard let acts = tasks[ti]["activity"]?.array else { continue }
-            if acts.allSatisfy({ (idOf($0) ?? 0) != 0 }) {
-                var seen = Set<UInt64?>()
-                if acts.allSatisfy({ seen.insert(idOf($0)).inserted }) { continue }
-            }
-            struct Key: Hashable { let ts: Int64; let author: UInt64; let comment: Bool; let text: String }
-            var counts: [Key: Int] = [:]
-            var seen = Set<UInt64>()
-            var out: [JSON] = []
-            for var a in acts {
-                guard a.object != nil else { continue }
-                let ts = a["ts"]?.int ?? 0
-                let author = a["author"]?.uint ?? 0
-                let comment = a["comment"]?.bool ?? false
-                let text = a["text"]?.string ?? ""
-                let key = Key(ts: ts, author: author, comment: comment, text: text)
-                let nth = counts[key, default: 0]
-                counts[key] = nth + 1
-                var id = a["id"]?.uint ?? 0
-                if id == 0 {
-                    id = activityId(task: tid, ts: ts, author: author, comment: comment, text: text, nth: nth)
-                    a["id"] = .id(id)
-                    changed = true
-                }
-                if seen.insert(id).inserted { out.append(a) } else { changed = true }
-            }
-            tasks[ti]["activity"] = .array(out)
-        }
+        for ti in tasks.indices where fillActivityIds(task: &tasks[ti]) { changed = true }
         if changed { data["tasks"] = .array(tasks) }
+        return changed
+    }
+
+    /// The same for one task. True when anything changed.
+    @discardableResult
+    static func fillActivityIds(task: inout JSON) -> Bool {
+        let tid = idOf(task) ?? 0
+        guard let acts = task["activity"]?.array else { return false }
+        if acts.allSatisfy({ (idOf($0) ?? 0) != 0 }) {
+            var seen = Set<UInt64?>()
+            if acts.allSatisfy({ seen.insert(idOf($0)).inserted }) { return false }
+        }
+        struct Key: Hashable { let ts: Int64; let author: UInt64; let comment: Bool; let text: String }
+        var counts: [Key: Int] = [:]
+        var seen = Set<UInt64>()
+        var out: [JSON] = []
+        var changed = false
+        for var a in acts {
+            guard a.object != nil else { continue }
+            let ts = a["ts"]?.int ?? 0
+            let author = a["author"]?.uint ?? 0
+            let comment = a["comment"]?.bool ?? false
+            let text = a["text"]?.string ?? ""
+            let key = Key(ts: ts, author: author, comment: comment, text: text)
+            let nth = counts[key, default: 0]
+            counts[key] = nth + 1
+            var id = a["id"]?.uint ?? 0
+            if id == 0 {
+                id = activityId(task: tid, ts: ts, author: author, comment: comment, text: text, nth: nth)
+                a["id"] = .id(id)
+                changed = true
+            }
+            if seen.insert(id).inserted { out.append(a) } else { changed = true }
+        }
+        if changed { task["activity"] = .array(out) }
         return changed
     }
 

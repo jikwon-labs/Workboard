@@ -202,7 +202,8 @@ extension SyncClient {
     public func restoreFromTrash(_ id: UInt64) -> RestoreResult? {
         guard let item = trash.first(where: { $0.id == id }) else { return nil }
         var result: RestoreResult = .restored
-        let ok = edit { d, me in result = Edits.restore(&d, item, me: me, ts: nowTs()) }
+        let back = Set(item.items.compactMap { $0["id"]?.uint })
+        let ok = edit(restoring: back) { d, me in result = Edits.restore(&d, item, me: me, ts: nowTs()) }
         guard ok else { return nil }
         if case .nowhere = result { return result }
         setTrash(trash.filter { $0.id != id })

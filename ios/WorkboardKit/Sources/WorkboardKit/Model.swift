@@ -114,11 +114,14 @@ public struct SpaceView: Identifiable, Hashable, Sendable {
     public let lists: [ListView]
     public let privateOwner: UInt64?
     public let archived: Bool
+    /// Who it is shared with (Share & permissions); nil: never shared, everyone's.
+    public let sharing: SpaceSharing?
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
         name = j["name"]?.string ?? ""
         color = (j["color"]?.array ?? []).compactMap { $0.int.map(Int.init) }
+        sharing = SpaceSharing(j["sharing"])
         let st = (j["statuses"]?.array ?? []).map(StatusView.init)
         statuses = st.isEmpty ? StatusView.defaults : st
         folders = (j["folders"]?.array ?? []).map(FolderView.init).filter { !$0.archived }
@@ -677,6 +680,8 @@ public struct WorkspaceView: Sendable {
     /// none) and the icon its owner chose (extra.bot_icon; nil: the app's).
     public let botName: String
     public let botIcon: AttachmentView?
+    /// Who each space is shared with, archived ones too (Sharing.swift).
+    let rules: SpaceRules
     /// Every task by id, archived ones too, and whether it is closed in its
     /// list's statuses (archived spaces and lists too): what a goal's tasks
     /// target counts, as goal_progress does on the Mac.
@@ -708,6 +713,7 @@ public struct WorkspaceView: Sendable {
         name = data["workspace"]?.string ?? ""
         members = (data["members"]?.array ?? []).map(MemberView.init)
         spaces = (data["spaces"]?.array ?? []).map(SpaceView.init).filter { !$0.archived }
+        rules = SpaceRules(data["spaces"]?.array ?? [])
         let taskJSON = data["tasks"]?.array ?? []
         let allTasks: [TaskView]
         if let prev, let old = prev.data["tasks"]?.array, old.count == prev.view.allTasks.count {

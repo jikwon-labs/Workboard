@@ -51,5 +51,12 @@ the egui contributors) so text boxes edit like the Mac. Used through
 - `src/lib.rs`: `#![allow(warnings)]`, so the old code does not fill every
   build with warnings.
 
+- `src/context.rs` (`Context::set_accesskit_sink`, called in `end_pass`;
+  `AccessKitSink` exported from `src/lib.rs`): a function the app gives is
+  told each pass's accessibility tree before it goes into the platform
+  output. On iPad AccessKit has no adapter (accesskit_winit does nothing on
+  iOS), so the app shows the tree to VoiceOver itself (`src/os.rs`
+  `follow_screen_reader`).
+
 When egui is upgraded, check whether upstream already does these, carry over
 what it does not, and update this file.

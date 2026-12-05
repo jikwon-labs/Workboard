@@ -1128,6 +1128,294 @@ pub fn fake_picked(paths: Vec<PathBuf>) {
     FAKE_PICKED.with(|p| *p.borrow_mut() = Some(paths));
 }
 
+/// iPad: files dragged in from another app (Files, Photos, Safari beside
+/// the app). winit has no drop target on iOS, so `ios` puts a
+/// UIDropInteraction on its view and tells what happens here; the next
+/// frame gets it as egui's hovered and dropped files, the way winit hands
+/// over files dragged from Finder on the Mac (`take_drags`).
+#[cfg(any(target_os = "ios", test))]
+#[derive(Default)]
+struct DragIn {
+    /// a drag over the window: how many items, and where (UIKit points)
+    over: Option<(usize, egui::Pos2)>,
+    /// the drag left the window without a drop
+    left: bool,
+    /// drops whose files have arrived, each with where it was let go
+    drops: Vec<(Vec<PathBuf>, egui::Pos2)>,
+}
+
+#[cfg(all(target_os = "ios", not(test)))]
+static DRAG_IN: std::sync::Mutex<DragIn> = std::sync::Mutex::new(DragIn {
+    over: None,
+    left: false,
+    drops: Vec::new(),
+});
+
+#[cfg(test)]
+thread_local! {
+    static DRAG_IN: std::cell::RefCell<DragIn> = std::cell::RefCell::new(DragIn::default());
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn with_drag_in<R>(f: impl FnOnce(&mut DragIn) -> R) -> R {
+    #[cfg(test)]
+    return DRAG_IN.with(|d| f(&mut d.borrow_mut()));
+    #[cfg(not(test))]
+    return f(&mut DRAG_IN.lock().unwrap());
+}
+
+/// A drag from another app is over the window with `items` things, at
+/// `at` (UIKit points from the window's top left). Tests call it as iOS
+/// does.
+#[cfg(any(target_os = "ios", test))]
+pub fn drag_over(items: usize, at: (f32, f32)) {
+    with_drag_in(|d| {
+        d.over = Some((items, egui::pos2(at.0, at.1)));
+        d.left = false;
+    });
+}
+
+/// The drag went away (out of the window, or cancelled), or was let go
+/// (its files come later by `drag_dropped`).
+#[cfg(any(target_os = "ios", test))]
+pub fn drag_ended(dropped: bool) {
+    with_drag_in(|d| {
+        d.left = d.over.take().is_some() && !dropped;
+    });
+}
+
+/// The files of a drop, copied into the app, and where it was let go.
+#[cfg(any(target_os = "ios", test))]
+pub fn drag_dropped(paths: Vec<PathBuf>, at: (f32, f32)) {
+    if paths.is_empty() {
+        return;
+    }
+    with_drag_in(|d| d.drops.push((paths, egui::pos2(at.0, at.1))));
+}
+
+/// Before egui sees a frame: a drag from another app as egui's hovered
+/// files (with the pointer where the finger is, as `drag_pointer` reads
+/// it), or its files as dropped ones. `scale` is egui points per UIKit
+/// point. Nothing elsewhere: winit does it on the Mac and Windows.
+pub fn take_drags(raw: &mut egui::RawInput, scale: f32) {
+    #[cfg(any(target_os = "ios", test))]
+    with_drag_in(|d| {
+        for (paths, at) in d.drops.drain(..) {
+            raw.events.push(egui::Event::PointerMoved(at * scale));
+            raw.dropped_files.extend(paths.into_iter().map(|p| {
+                egui::DroppedFile {
+                    name: p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    path: Some(p),
+                    ..Default::default()
+                }
+            }));
+        }
+        if let Some((n, at)) = d.over {
+            raw.events.push(egui::Event::PointerMoved(at * scale));
+            raw.hovered_files = vec![egui::HoveredFile::default(); n.max(1)];
+        } else if std::mem::take(&mut d.left) {
+            raw.events.push(egui::Event::PointerGone);
+        }
+    });
+    #[cfg(not(any(target_os = "ios", test)))]
+    let _ = (raw, scale);
+}
+
+/// What a screen reader (VoiceOver) is told about one control on iPad,
+/// made from egui's accessibility tree (`a11y_items`).
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct A11yItem {
+    /// egui's accessibility node, for activating it
+    pub node: u64,
+    pub label: String,
+    /// a text box's text, a slider's number
+    pub value: Option<String>,
+    pub kind: A11yKind,
+    /// a chosen tab, a ticked box
+    pub selected: bool,
+    pub disabled: bool,
+    /// where it is, in egui points
+    pub rect: egui::Rect,
+}
+
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum A11yKind {
+    Button,
+    Link,
+    TextField,
+    Header,
+    Image,
+    Text,
+    Adjustable,
+}
+
+#[cfg(any(target_os = "ios", test))]
+impl A11yKind {
+    /// Activating it focuses it (a text box, which then takes the iPad's
+    /// keyboard) rather than clicking it.
+    pub fn focuses(self) -> bool {
+        self == A11yKind::TextField
+    }
+}
+
+/// The controls a screen reader reads, in egui's order (the order they
+/// were made in, depth first from the window, which follows the layout:
+/// the sidebar, then the page, then what is over it). Only what has words
+/// and is at least partly inside `visible` (the window, in egui points);
+/// boxes that only group others are left out, their contents not.
+#[cfg(any(target_os = "ios", test))]
+pub fn a11y_items(update: &egui::accesskit::TreeUpdate, visible: egui::Rect) -> Vec<A11yItem> {
+    use egui::accesskit::{Role, Toggled};
+    let nodes: std::collections::HashMap<_, _> =
+        update.nodes.iter().map(|(id, n)| (*id, n)).collect();
+    let Some(root) = update.tree.as_ref().map(|t| t.root) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        let Some(n) = nodes.get(&id) else { continue };
+        stack.extend(n.children().iter().rev().copied());
+        let kind = match n.role() {
+            Role::Button
+            | Role::CheckBox
+            | Role::RadioButton
+            | Role::ComboBox
+            | Role::ColorWell => A11yKind::Button,
+            Role::Link => A11yKind::Link,
+            Role::TextInput | Role::MultilineTextInput | Role::SearchInput => A11yKind::TextField,
+            Role::Heading => A11yKind::Header,
+            Role::Image => A11yKind::Image,
+            Role::Slider | Role::SpinButton => A11yKind::Adjustable,
+            Role::Label | Role::ProgressIndicator => A11yKind::Text,
+            // a click-sensing row with words of its own reads as a button
+            Role::Unknown if n.supports_action(egui::accesskit::Action::Click) => A11yKind::Button,
+            _ => continue,
+        };
+        let Some(b) = n.bounds() else { continue };
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(b.x0 as f32, b.y0 as f32),
+            egui::pos2(b.x1 as f32, b.y1 as f32),
+        );
+        if !rect.intersects(visible) || rect.area() <= 0.0 {
+            continue;
+        }
+        let text = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+        let (label, value) = match kind {
+            // a label's words are its value in egui
+            A11yKind::Text => (text(n.label()).or(text(n.value())), None),
+            A11yKind::TextField => (text(n.label()).or(text(n.placeholder())), text(n.value())),
+            A11yKind::Adjustable => (
+                text(n.label()),
+                text(n.value()).or(n.numeric_value().map(|v| format!("{v}"))),
+            ),
+            _ => (text(n.label()).or(text(n.value())), None),
+        };
+        // a text box with no name is still a place to type
+        let Some(label) = label.or_else(|| kind.focuses().then(String::new)) else {
+            continue;
+        };
+        out.push(A11yItem {
+            node: id.0,
+            label,
+            value,
+            kind,
+            selected: n.toggled() == Some(Toggled::True),
+            disabled: n.is_disabled(),
+            rect,
+        });
+    }
+    out
+}
+
+/// What VoiceOver asked of the app since the last frame: activate (click,
+/// or focus a text box) or scroll at a control.
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, Debug)]
+pub enum A11yAsk {
+    Activate {
+        node: u64,
+        focus: bool,
+    },
+    /// a page (three fingers) at this point, in egui points
+    Scroll {
+        at: egui::Pos2,
+        by: egui::Vec2,
+    },
+}
+
+#[cfg(all(target_os = "ios", not(test)))]
+static A11Y_ASKED: std::sync::Mutex<Vec<A11yAsk>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    static A11Y_ASKED: std::cell::RefCell<Vec<A11yAsk>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// VoiceOver asked for this (a double-tap on a control, a three-finger
+/// swipe); the next frame does it. Tests call it as the iPad does.
+#[cfg(any(target_os = "ios", test))]
+pub fn a11y_ask(ask: A11yAsk) {
+    #[cfg(test)]
+    A11Y_ASKED.with(|a| a.borrow_mut().push(ask));
+    #[cfg(not(test))]
+    A11Y_ASKED.lock().unwrap().push(ask);
+}
+
+/// Before egui sees a frame: what VoiceOver asked for, as the AccessKit
+/// actions egui takes from the Mac's screen reader (a click, or focus for
+/// a text box) and as a mouse wheel. Nothing elsewhere, where AccessKit
+/// itself sends them.
+pub fn take_a11y(raw: &mut egui::RawInput) {
+    #[cfg(any(target_os = "ios", test))]
+    {
+        #[cfg(test)]
+        let asked = A11Y_ASKED.with(|a| std::mem::take(&mut *a.borrow_mut()));
+        #[cfg(not(test))]
+        let asked = std::mem::take(&mut *A11Y_ASKED.lock().unwrap());
+        for ask in asked {
+            match ask {
+                A11yAsk::Activate { node, focus } => {
+                    use egui::accesskit::{Action, ActionRequest, NodeId};
+                    raw.events
+                        .push(egui::Event::AccessKitActionRequest(ActionRequest {
+                            action: if focus { Action::Focus } else { Action::Click },
+                            target: NodeId(node),
+                            data: None,
+                        }));
+                }
+                A11yAsk::Scroll { at, by } => {
+                    raw.events.push(egui::Event::PointerMoved(at));
+                    raw.events.push(egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: by,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "ios", test)))]
+    let _ = raw;
+}
+
+/// iPad: once a screen reader (VoiceOver, Switch Control, Voice Control)
+/// or another app reading the screen is on, egui makes its accessibility
+/// tree each frame and `ios` shows it to iOS as accessibility elements.
+/// AccessKit, which does this on the Mac, has nothing for iOS. Nothing
+/// elsewhere.
+pub fn follow_screen_reader(ctx: &egui::Context, native_ppp: f32) {
+    #[cfg(target_os = "ios")]
+    ios::follow_screen_reader(ctx, native_ppp);
+    #[cfg(not(target_os = "ios"))]
+    let _ = (ctx, native_ppp);
+}
+
 /// Whether a huddle is on (huddle.rs sets it every frame). On iPad the
 /// app then stays connected in the background, as a call does on the Mac
 /// when its window is hidden: iOS keeps it running for the call's sound
@@ -1403,9 +1691,15 @@ mod ios {
         let view = h.ui_view.as_ptr() as *mut Object;
         let window: *mut Object = unsafe { msg_send![view, window] };
         WINDOW.store(window, Ordering::SeqCst);
+        VIEW.store(view, Ordering::SeqCst);
         catch_keys(view);
+        // SAFETY: winit's live view, on the main thread
+        unsafe { accept_drops(view) };
         put_in_scene();
     }
+
+    /// winit's view, which takes drops and holds the accessibility elements.
+    static VIEW: AtomicPtr<Object> = AtomicPtr::new(null_mut());
 
     /// Once there is a window and a scene: show the window in the scene.
     fn put_in_scene() {
@@ -1836,25 +2130,43 @@ mod ios {
     }
 
     unsafe fn load_providers(providers: Vec<*mut Object>) {
+        let typed = providers
+            .into_iter()
+            .map(|provider| {
+                let movie = ns_string_of("public.movie");
+                let is_movie: bool = msg_send![provider, hasItemConformingToTypeIdentifier: movie];
+                let kind = if is_movie {
+                    "public.movie"
+                } else {
+                    "public.image"
+                };
+                (provider, kind.to_string())
+            })
+            .collect();
+        load_files(typed, "picked", picked);
+    }
+
+    /// Each provider's file of the given type, copied into the app (iOS
+    /// lends it only while its handler runs, on another thread), then all
+    /// of them to `done` in the given order once the last has come.
+    unsafe fn load_files(
+        providers: Vec<(*mut Object, String)>,
+        folder: &str,
+        done: impl Fn(Vec<std::path::PathBuf>) + Send + Sync + 'static,
+    ) {
         let n = providers.len();
         if n == 0 {
-            picked(vec![]);
+            done(vec![]);
             return;
         }
-        let dir = std::env::temp_dir().join("picked");
+        let done = std::sync::Arc::new(done);
+        let dir = std::env::temp_dir().join(folder);
         let _ = std::fs::create_dir_all(&dir);
         let left = std::sync::Arc::new(std::sync::Mutex::new((n, vec![None; n])));
-        for (i, provider) in providers.into_iter().enumerate() {
-            let movie = ns_string_of("public.movie");
-            let is_movie: bool = msg_send![provider, hasItemConformingToTypeIdentifier: movie];
-            let kind = if is_movie {
-                "public.movie"
-            } else {
-                "public.image"
-            };
-            let (left, dir) = (left.clone(), dir.clone());
-            // the photo's own name (IMG_0005), as iOS's copy is named
-            // after its id
+        for (i, (provider, kind)) in providers.into_iter().enumerate() {
+            let (left, dir, done) = (left.clone(), dir.clone(), done.clone());
+            // the file's own name (IMG_0005, Report.pdf), as iOS's copy is
+            // named after its id
             let suggested: *mut Object = msg_send![provider, suggestedName];
             let suggested = ns_string(suggested).filter(|n| !n.is_empty());
             let block = ConcreteBlock::new(move |url: *mut Object, _err: *mut Object| {
@@ -1871,6 +2183,13 @@ mod ios {
                             )
                         };
                     let name = match (&suggested, ns_string(ext).filter(|e| !e.is_empty())) {
+                        // a file from Files may come named with its extension
+                        (Some(s), Some(e))
+                            if s.to_lowercase()
+                                .ends_with(&format!(".{}", e.to_lowercase())) =>
+                        {
+                            Some(s.clone())
+                        }
                         (Some(s), Some(e)) => Some(format!("{s}.{e}")),
                         _ => ns_string(name),
                     };
@@ -1887,12 +2206,499 @@ mod ios {
                 l.0 -= 1;
                 if l.0 == 0 {
                     // in the order they were chosen
-                    picked(l.1.iter().flatten().cloned().collect());
+                    done(l.1.iter().flatten().cloned().collect());
                 }
             })
             .copy();
-            let _: *mut Object = msg_send![provider, loadFileRepresentationForTypeIdentifier: ns_string_of(kind) completionHandler: &*block];
+            let _: *mut Object = msg_send![provider, loadFileRepresentationForTypeIdentifier: ns_string_of(&kind) completionHandler: &*block];
         }
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    fn wake() {
+        if let Some(ctx) = CTX.get() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The type to load a dragged item's file as, if it is a file: the
+    /// first of its types that is data other than text, or (for a text file
+    /// from Files, which comes with a name) text. A link or picked text is
+    /// no file (on the Mac only files drop on the window).
+    unsafe fn file_type(provider: *mut Object) -> Option<String> {
+        let ut = |id: &str| -> *mut Object {
+            msg_send![class!(UTType), typeWithIdentifier: ns_string_of(id)]
+        };
+        let (data, text, url, folder) = (
+            ut("public.data"),
+            ut("public.text"),
+            ut("public.url"),
+            ut("public.folder"),
+        );
+        let types: *mut Object = msg_send![provider, registeredTypeIdentifiers];
+        let n: usize = if types.is_null() {
+            0
+        } else {
+            msg_send![types, count]
+        };
+        let mut texts = None;
+        for i in 0..n {
+            let id: *mut Object = msg_send![types, objectAtIndex: i];
+            let t: *mut Object = msg_send![class!(UTType), typeWithIdentifier: id];
+            if t.is_null() {
+                continue;
+            }
+            let is = |other: *mut Object| -> bool {
+                !other.is_null() && msg_send![t, conformsToType: other]
+            };
+            if is(url) {
+                return None;
+            }
+            if is(folder) || !is(data) {
+                continue;
+            }
+            if is(text) {
+                texts = texts.or(ns_string(id));
+                continue;
+            }
+            return ns_string(id);
+        }
+        let named: *mut Object = msg_send![provider, suggestedName];
+        texts.filter(|_| ns_string(named).is_some_and(|n| !n.is_empty()))
+    }
+
+    /// The dragged items that are files, with the type to load each as.
+    unsafe fn drop_files(session: *mut Object) -> Vec<(*mut Object, String)> {
+        let items: *mut Object = msg_send![session, items];
+        let n: usize = if items.is_null() {
+            0
+        } else {
+            msg_send![items, count]
+        };
+        (0..n)
+            .filter_map(|i| {
+                let item: *mut Object = msg_send![items, objectAtIndex: i];
+                let provider: *mut Object = msg_send![item, itemProvider];
+                if provider.is_null() {
+                    return None;
+                }
+                file_type(provider).map(|t| (provider, t))
+            })
+            .collect()
+    }
+
+    unsafe fn drop_at(interaction: *mut Object, session: *mut Object) -> (f32, f32) {
+        let view: *mut Object = msg_send![interaction, view];
+        let p: CGPoint = msg_send![session, locationInView: view];
+        (p.x as f32, p.y as f32)
+    }
+
+    /// Files dragged from another app (Files, Photos, Safari beside the
+    /// app) drop on winit's view, as files from Finder drop on the Mac
+    /// window (`super::take_drags`).
+    unsafe fn accept_drops(view: *mut Object) {
+        let Some(mut decl) = ClassDecl::new("WBDropDelegate", class!(NSObject)) else {
+            return;
+        };
+        extern "C" fn can_handle(
+            _: &Object,
+            _: Sel,
+            _i: *mut Object,
+            session: *mut Object,
+        ) -> objc::runtime::BOOL {
+            // SAFETY: UIKit's drop session, on the main thread
+            if unsafe { drop_files(session) }.is_empty() {
+                objc::runtime::NO
+            } else {
+                objc::runtime::YES
+            }
+        }
+        extern "C" fn entered(_: &Object, _: Sel, i: *mut Object, session: *mut Object) {
+            // SAFETY: as above
+            unsafe { super::drag_over(drop_files(session).len(), drop_at(i, session)) };
+            wake();
+        }
+        extern "C" fn updated(
+            _: &Object,
+            _: Sel,
+            i: *mut Object,
+            session: *mut Object,
+        ) -> *mut Object {
+            // SAFETY: as above; the proposal is autoreleased for UIKit
+            unsafe {
+                super::drag_over(drop_files(session).len(), drop_at(i, session));
+                wake();
+                let alloc: *mut Object = msg_send![class!(UIDropProposal), alloc];
+                // UIDropOperationCopy: the other app keeps its file
+                let p: *mut Object = msg_send![alloc, initWithDropOperation: 2usize];
+                msg_send![p, autorelease]
+            }
+        }
+        extern "C" fn exited(_: &Object, _: Sel, _i: *mut Object, _session: *mut Object) {
+            super::drag_ended(false);
+            wake();
+        }
+        extern "C" fn perform(_: &Object, _: Sel, i: *mut Object, session: *mut Object) {
+            // SAFETY: as above; the providers are read here, their files
+            // come later on other threads
+            unsafe {
+                let at = drop_at(i, session);
+                super::drag_ended(true);
+                wake();
+                load_files(drop_files(session), "dropped", move |paths| {
+                    super::drag_dropped(paths, at);
+                    wake();
+                });
+            }
+        }
+        type Two = extern "C" fn(&Object, Sel, *mut Object, *mut Object);
+        decl.add_method(
+            sel!(dropInteraction:canHandleSession:),
+            can_handle
+                as extern "C" fn(&Object, Sel, *mut Object, *mut Object) -> objc::runtime::BOOL,
+        );
+        decl.add_method(sel!(dropInteraction:sessionDidEnter:), entered as Two);
+        decl.add_method(
+            sel!(dropInteraction:sessionDidUpdate:),
+            updated as extern "C" fn(&Object, Sel, *mut Object, *mut Object) -> *mut Object,
+        );
+        decl.add_method(sel!(dropInteraction:sessionDidExit:), exited as Two);
+        // a drag cancelled over the window ends without leaving it
+        decl.add_method(sel!(dropInteraction:sessionDidEnd:), exited as Two);
+        decl.add_method(sel!(dropInteraction:performDrop:), perform as Two);
+        if let Some(p) = Protocol::get("UIDropInteractionDelegate") {
+            decl.add_protocol(p);
+        }
+        let cls = decl.register();
+        // kept for the life of the app: the interaction holds it weakly
+        let delegate: *mut Object = msg_send![cls, new];
+        let alloc: *mut Object = msg_send![class!(UIDropInteraction), alloc];
+        let interaction: *mut Object = msg_send![alloc, initWithDelegate: delegate];
+        let _: () = msg_send![view, addInteraction: interaction];
+        let _: () = msg_send![interaction, release];
+    }
+
+    // ---- VoiceOver ----
+
+    #[link(name = "UIKit", kind = "framework")]
+    extern "C" {
+        fn UIAccessibilityIsVoiceOverRunning() -> objc::runtime::BOOL;
+        fn UIAccessibilityPostNotification(n: u32, argument: *mut Object);
+        static UIAccessibilityLayoutChangedNotification: u32;
+        static UIAccessibilityPageScrolledNotification: u32;
+        static UIAccessibilityVoiceOverStatusDidChangeNotification: *mut Object;
+        static UIAccessibilityTraitButton: u64;
+        static UIAccessibilityTraitLink: u64;
+        static UIAccessibilityTraitImage: u64;
+        static UIAccessibilityTraitSelected: u64;
+        static UIAccessibilityTraitStaticText: u64;
+        static UIAccessibilityTraitNotEnabled: u64;
+        static UIAccessibilityTraitHeader: u64;
+    }
+
+    /// The elements iOS is shown now, by egui node: the element (retained)
+    /// and what it was last told.
+    struct Shown {
+        elements: std::collections::HashMap<u64, (usize, super::A11yItem)>,
+        /// the elements in reading order, as an NSArray (retained)
+        array: usize,
+        /// node and label of each, to tell iOS when the screen changed
+        said: Vec<(u64, String)>,
+    }
+
+    static SHOWN: std::sync::Mutex<Option<Shown>> = std::sync::Mutex::new(None);
+    /// UIKit points per egui point, and the window in egui points
+    /// (left, top, right, bottom as f32 bits), for the tree's sink.
+    static A11Y_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+    static A11Y_VISIBLE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+    /// When iOS last asked the view for its elements: something reads
+    /// the screen (VoiceOver, Switch Control, Voice Control, a test).
+    static ASKED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    static A11Y_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    pub fn follow_screen_reader(ctx: &egui::Context, native_ppp: f32) {
+        static ONCE: Once = Once::new();
+        let view = VIEW.load(Ordering::SeqCst);
+        if view.is_null() {
+            return;
+        }
+        let _ = CTX.set(ctx.clone());
+        ONCE.call_once(|| {
+            // SAFETY: winit's live view and NotificationCenter, on the main
+            // thread; the observer's block stays for the life of the app
+            unsafe {
+                let cls = object_getClass(view);
+                class_addMethod(
+                    cls,
+                    sel!(accessibilityElements),
+                    view_elements as *const _,
+                    c"@@:".as_ptr(),
+                );
+                let center: *mut Object = msg_send![class!(NSNotificationCenter), defaultCenter];
+                let block = ConcreteBlock::new(|_note: *mut Object| wake()).copy();
+                let _: *mut Object = msg_send![center, addObserverForName: UIAccessibilityVoiceOverStatusDidChangeNotification object: null_mut::<Object>() queue: null_mut::<Object>() usingBlock: &*block];
+                std::mem::forget(block);
+            }
+        });
+        // SAFETY: a plain UIKit function
+        let voiceover = unsafe { UIAccessibilityIsVoiceOverRunning() } == objc::runtime::YES;
+        let asked = ASKED_AT
+            .lock()
+            .unwrap()
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10));
+        let want = voiceover || asked;
+        let r = ctx.screen_rect();
+        A11Y_SCALE.store(
+            (ctx.pixels_per_point() / native_ppp.max(0.1)).to_bits(),
+            Ordering::Relaxed,
+        );
+        for (cell, v) in A11Y_VISIBLE
+            .iter()
+            .zip([r.min.x, r.min.y, r.max.x, r.max.y])
+        {
+            cell.store(v.to_bits(), Ordering::Relaxed);
+        }
+        if want == A11Y_ON.swap(want, Ordering::SeqCst) {
+            return;
+        }
+        if want {
+            ctx.enable_accesskit();
+            ctx.set_accesskit_sink(Some(std::sync::Arc::new(|u| {
+                // SAFETY: egui ends its pass on the main thread
+                unsafe { show_tree(u) }
+            })));
+        } else {
+            ctx.disable_accesskit();
+            ctx.set_accesskit_sink(None);
+            // SAFETY: main thread, as above
+            unsafe { forget_shown() };
+        }
+    }
+
+    extern "C" fn view_elements(_this: &Object, _: Sel) -> *mut Object {
+        let was = ASKED_AT.lock().unwrap().replace(std::time::Instant::now());
+        if was.is_none() || !A11Y_ON.load(Ordering::SeqCst) {
+            // the next frame makes the tree
+            wake();
+        }
+        // (not waiting: should UIKit ask while `show_tree` holds the lock,
+        // on this same thread, it gets nothing this once)
+        let shown = SHOWN.try_lock();
+        match shown.as_ref().ok().and_then(|s| s.as_ref()) {
+            Some(s) if s.array != 0 => s.array as *mut Object,
+            // SAFETY: an autoreleased empty array, on the main thread
+            _ => unsafe { msg_send![class!(NSArray), array] },
+        }
+    }
+
+    unsafe fn forget_shown() {
+        if let Some(s) = SHOWN.lock().unwrap().take() {
+            for (el, _) in s.elements.values() {
+                let _: () = msg_send![*el as *mut Object, release];
+            }
+            if s.array != 0 {
+                let _: () = msg_send![s.array as *mut Object, release];
+            }
+        }
+        UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, null_mut());
+    }
+
+    /// The element class: a control of egui's that VoiceOver can activate
+    /// (`super::A11yAsk`).
+    unsafe fn element_class() -> *const objc::runtime::Class {
+        static CLASS: AtomicPtr<objc::runtime::Class> = AtomicPtr::new(null_mut());
+        let c = CLASS.load(Ordering::SeqCst);
+        if !c.is_null() {
+            return c;
+        }
+        let Some(mut decl) = ClassDecl::new("WBA11yElement", class!(UIAccessibilityElement)) else {
+            return null_mut();
+        };
+        decl.add_ivar::<u64>("wbNode");
+        extern "C" fn activate(this: &Object, _: Sel) -> objc::runtime::BOOL {
+            // SAFETY: declared below
+            let node = unsafe { *this.get_ivar::<u64>("wbNode") };
+            let item = shown_item(node);
+            let Some(item) = item.filter(|i| !i.disabled) else {
+                return objc::runtime::NO;
+            };
+            super::a11y_ask(super::A11yAsk::Activate {
+                node,
+                focus: item.kind.focuses(),
+            });
+            wake();
+            objc::runtime::YES
+        }
+        extern "C" fn scroll(this: &Object, _: Sel, direction: isize) -> objc::runtime::BOOL {
+            // SAFETY: declared below
+            let node = unsafe { *this.get_ivar::<u64>("wbNode") };
+            let Some(item) = shown_item(node) else {
+                return objc::runtime::NO;
+            };
+            let page = f32::from_bits(A11Y_VISIBLE[3].load(Ordering::Relaxed))
+                - f32::from_bits(A11Y_VISIBLE[1].load(Ordering::Relaxed));
+            let page = page.max(100.0) * 0.8;
+            // UIAccessibilityScrollDirection: Right, Left, Up, Down, Next,
+            // Previous. Up (three fingers up) shows what is below.
+            let by = match direction {
+                1 => egui::vec2(page, 0.0),
+                2 => egui::vec2(-page, 0.0),
+                3 | 5 => egui::vec2(0.0, -page),
+                4 | 6 => egui::vec2(0.0, page),
+                _ => return objc::runtime::NO,
+            };
+            super::a11y_ask(super::A11yAsk::Scroll {
+                at: item.rect.center(),
+                by,
+            });
+            wake();
+            // SAFETY: a plain UIKit function, on the main thread
+            unsafe {
+                UIAccessibilityPostNotification(UIAccessibilityPageScrolledNotification, null_mut())
+            };
+            objc::runtime::YES
+        }
+        decl.add_method(
+            sel!(accessibilityActivate),
+            activate as extern "C" fn(&Object, Sel) -> objc::runtime::BOOL,
+        );
+        decl.add_method(
+            sel!(accessibilityScroll:),
+            scroll as extern "C" fn(&Object, Sel, isize) -> objc::runtime::BOOL,
+        );
+        let cls = decl.register() as *const _ as *mut objc::runtime::Class;
+        CLASS.store(cls, Ordering::SeqCst);
+        cls
+    }
+
+    fn shown_item(node: u64) -> Option<super::A11yItem> {
+        let shown = SHOWN.try_lock().ok()?;
+        shown.as_ref()?.elements.get(&node).map(|(_, i)| i.clone())
+    }
+
+    fn traits(item: &super::A11yItem) -> u64 {
+        use super::A11yKind::*;
+        // SAFETY: UIKit's constants
+        unsafe {
+            let mut t = match item.kind {
+                Button => UIAccessibilityTraitButton,
+                Link => UIAccessibilityTraitLink,
+                Header => UIAccessibilityTraitHeader,
+                Image => UIAccessibilityTraitImage,
+                Text | Adjustable => UIAccessibilityTraitStaticText,
+                // a text box: no public trait; the hint says what it is
+                TextField => 0,
+            };
+            if item.selected {
+                t |= UIAccessibilityTraitSelected;
+            }
+            if item.disabled {
+                t |= UIAccessibilityTraitNotEnabled;
+            }
+            t
+        }
+    }
+
+    /// The tree egui made this pass, as accessibility elements of winit's
+    /// view: the same element for the same control from pass to pass (so
+    /// VoiceOver keeps its place), told only what changed; iOS hears when
+    /// the controls or their words change.
+    unsafe fn show_tree(update: &egui::accesskit::TreeUpdate) {
+        let view = VIEW.load(Ordering::SeqCst);
+        let class = element_class();
+        if view.is_null() || class.is_null() {
+            return;
+        }
+        let f = |i: usize| f32::from_bits(A11Y_VISIBLE[i].load(Ordering::Relaxed));
+        let visible = egui::Rect::from_min_max(egui::pos2(f(0), f(1)), egui::pos2(f(2), f(3)));
+        let scale = f32::from_bits(A11Y_SCALE.load(Ordering::Relaxed));
+        let items = super::a11y_items(update, visible);
+        let mut guard = SHOWN.lock().unwrap();
+        let shown = guard.get_or_insert_with(|| Shown {
+            elements: Default::default(),
+            array: 0,
+            said: vec![],
+        });
+        let mut order = Vec::with_capacity(items.len());
+        let mut seen = std::collections::HashSet::new();
+        for item in items {
+            if !seen.insert(item.node) {
+                continue;
+            }
+            let fresh = !shown.elements.contains_key(&item.node);
+            let entry = shown.elements.entry(item.node).or_insert_with(|| {
+                let alloc: *mut Object = msg_send![class, alloc];
+                let el: *mut Object = msg_send![alloc, initWithAccessibilityContainer: view];
+                (*el).set_ivar::<u64>("wbNode", item.node);
+                let _: () = msg_send![el, setIsAccessibilityElement: objc::runtime::YES];
+                (el as usize, item.clone())
+            });
+            let el = entry.0 as *mut Object;
+            let old = &entry.1;
+            if fresh || old.label != item.label {
+                let _: () = msg_send![el, setAccessibilityLabel: ns_string_of(&item.label)];
+            }
+            if fresh || old.value != item.value {
+                let v = item
+                    .value
+                    .as_deref()
+                    .map_or(null_mut(), |v| ns_string_of(v));
+                let _: () = msg_send![el, setAccessibilityValue: v];
+            }
+            if fresh || old.kind != item.kind {
+                let hint = if item.kind.focuses() {
+                    ns_string_of(crate::i18n::tr("Text field. Double-tap to edit."))
+                } else {
+                    null_mut()
+                };
+                let _: () = msg_send![el, setAccessibilityHint: hint];
+            }
+            if fresh || traits(old) != traits(&item) {
+                let _: () = msg_send![el, setAccessibilityTraits: traits(&item)];
+            }
+            if fresh || old.rect != item.rect {
+                let r = item.rect;
+                let frame = CGRect {
+                    x: (r.min.x * scale) as f64,
+                    y: (r.min.y * scale) as f64,
+                    w: (r.width() * scale) as f64,
+                    h: (r.height() * scale) as f64,
+                };
+                let _: () = msg_send![el, setAccessibilityFrameInContainerSpace: frame];
+            }
+            order.push((el, item.node, item.label.clone()));
+            entry.1 = item;
+        }
+        // a new screen or new words (typing in a box or scrolling is not)
+        let said: Vec<_> = order.iter().map(|(_, n, l)| (*n, l.clone())).collect();
+        if said == shown.said && shown.array != 0 {
+            return;
+        }
+        let els: Vec<*mut Object> = order.iter().map(|(e, ..)| *e).collect();
+        let array: *mut Object =
+            msg_send![class!(NSArray), arrayWithObjects: els.as_ptr() count: els.len()];
+        let _: *mut Object = msg_send![array, retain];
+        if shown.array != 0 {
+            let _: () = msg_send![shown.array as *mut Object, release];
+        }
+        shown.array = array as usize;
+        // the controls gone from the screen
+        shown.elements.retain(|node, (el, _)| {
+            let keep = seen.contains(node);
+            if !keep {
+                let _: () = msg_send![*el as *mut Object, release];
+            }
+            keep
+        });
+        shown.said = said;
+        drop(guard);
+        UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, null_mut());
     }
 
     fn now_ns() -> u128 {

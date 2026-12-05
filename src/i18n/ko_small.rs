@@ -68,6 +68,8 @@ pub const T: &[(&str, &str)] = &[
     ("The file arrived damaged. Try again.", "파일이 손상된 채로 도착했습니다. 다시 시도하세요."),
     // media
     ("Choose files to send", "보낼 파일을 고르세요"),
+    // VoiceOver on iPad (src/os.rs)
+    ("Text field. Double-tap to edit.", "텍스트 필드. 편집하려면 두 번 탭하세요."),
     // huddle
     ("Huddles need the team's server. Connect in Work together.", "허들은 팀 서버가 있어야 합니다. 함께 작업하기에서 연결하세요."),
     ("Huddles go through the team's server, and it can't be reached right now. Try again once it's connected.", "허들은 팀 서버를 거치는데, 지금은 서버에 연결할 수 없습니다. 연결되면 다시 시도하세요."),

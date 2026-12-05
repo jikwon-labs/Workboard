@@ -439,8 +439,17 @@ struct ContextImpl {
     #[cfg(feature = "accesskit")]
     is_accesskit_enabled: bool,
 
+    /// Workboard patch: told each pass's accessibility tree (see
+    /// [`Context::set_accesskit_sink`]).
+    #[cfg(feature = "accesskit")]
+    accesskit_sink: Option<AccessKitSink>,
+
     loaders: Arc<Loaders>,
 }
+
+/// Workboard patch: a function told each pass's accessibility tree.
+#[cfg(feature = "accesskit")]
+pub type AccessKitSink = Arc<dyn Fn(&accesskit::TreeUpdate) + Send + Sync>;
 
 impl ContextImpl {
     fn begin_pass(&mut self, mut new_raw_input: RawInput) {
@@ -2352,11 +2361,17 @@ impl ContextImpl {
                     .map(|id| id.accesskit_id())
                     .filter(|f| nodes.iter().any(|(n, _)| n == f))
                     .unwrap_or(root_id);
-                platform_output.accesskit_update = Some(accesskit::TreeUpdate {
+                let update = accesskit::TreeUpdate {
                     nodes,
                     tree: Some(accesskit::Tree::new(root_id)),
                     focus: focus_id,
-                });
+                };
+                // Workboard patch: the tree also goes to the app's own
+                // screen reader bridge (iPad, where AccessKit has none)
+                if let Some(sink) = &self.accesskit_sink {
+                    sink(&update);
+                }
+                platform_output.accesskit_update = Some(update);
             }
         }
 
@@ -3289,6 +3304,15 @@ impl Context {
     #[cfg(feature = "accesskit")]
     pub fn disable_accesskit(&self) {
         self.write(|ctx| ctx.is_accesskit_enabled = false);
+    }
+
+    /// Workboard patch: `sink` is told the accessibility tree at the end of
+    /// every pass that makes one (while AccessKit is enabled), for a screen
+    /// reader bridge of the app's own. It runs while the context is locked,
+    /// so it must not call the context. `None` stops it.
+    #[cfg(feature = "accesskit")]
+    pub fn set_accesskit_sink(&self, sink: Option<AccessKitSink>) {
+        self.write(|ctx| ctx.accesskit_sink = sink);
     }
 }
 

@@ -479,6 +479,10 @@ pub mod text {
     };
 }
 
+// Workboard patch: the screen reader bridge's callback type
+#[cfg(feature = "accesskit")]
+pub use self::context::AccessKitSink;
+
 pub use self::{
     containers::*,
     context::{Context, RepaintCause, RequestRepaintInfo},

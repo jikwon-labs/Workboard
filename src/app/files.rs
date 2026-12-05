@@ -2104,6 +2104,11 @@ impl App {
         if let Some(wait) = self.touch.fix(raw) {
             self.wake_after(std::time::Duration::from_secs_f64(wait));
         }
+        // iPad: files dragged in from another app, and what VoiceOver asked
+        let native = raw.viewport().native_pixels_per_point.unwrap_or(1.0);
+        crate::os::take_drags(raw, native / ctx.pixels_per_point());
+        crate::os::take_a11y(raw);
+        crate::os::follow_screen_reader(ctx, native);
         // every text box: a syllable left open in one isn't typed into the next
         if self.ime.ends_syllable(ctx.memory(|m| m.focused()), raw) {
             crate::os::end_composition();

@@ -30,10 +30,12 @@ ios/
     Sources/wb-cli/            손 검증용 명령줄 클라이언트(다른 기기 역할)
     Tests/WorkboardKitTests/   단위·통합 테스트 127개
   Workboard/               SwiftUI 앱(화면, 통화, 알림)
+  WorkboardBroadcast/      화면 공유 확장(ReplayKit 방송 업로드, 아래 "화면 공유")
   WorkboardUITests/        시뮬레이터에서 앱을 직접 조작하는 UI 테스트 24개
   Workboard.xcodeproj      손으로 쓴 프로젝트(폴더 동기화 그룹, objectVersion 77)
   Config/Info.plist        ATS 예외, 마이크·카메라 문구, 백그라운드 모드, workboard:// URL 스킴
-  Config/Workboard.entitlements  푸시용(`CODE_SIGN_ENTITLEMENTS` 에 연결됨, 아래 "알림" 참고)
+  Config/Workboard.entitlements  푸시와 앱 그룹(`CODE_SIGN_ENTITLEMENTS` 에 연결됨, 아래 "알림"·"화면 공유" 참고)
+  Config/WorkboardBroadcast-Info.plist, WorkboardBroadcast.entitlements  화면 공유 확장의 Info.plist·앱 그룹
   scripts/make_ios_icon.swift  앱 아이콘 생성
   screenshots/             시뮬레이터 스크린샷(라이트·다크)
 ```
@@ -263,6 +265,52 @@ workboard://join?server=<host[:port]>&code=<XXXX-XXXX-XXXX>&email=<선택>
 - CallKit 이 오디오 세션을 맡는다. LiveKit 의 자동 세션 설정을 끄고, CallKit 이 세션을 켤 때(`didActivate`) LiveKit 오디오 엔진을 허용한다. 통화가 끝나면 LiveKit 자동 설정으로 돌아간다.
 - 방이 스스로 끊기면(서버·네트워크) CallKit 에도 끝났다고 알린다. 걸려 오는 통화 벨은 없다(VoIP 푸시 필요).
 - 시뮬레이터에는 CallKit 이 없어서 그때는 CallKit 없이 예전처럼 돈다. **실기기에서는 아직 확인하지 못했다.**
+
+### 화면 공유 (2026-12-05)
+
+**보기.** 누가 화면을 공유하면(LiveKit 소스 `screen_share`) 허들 화면 가운데를 그 화면이 채운다. 맥 규칙(`src/app/huddle.rs`, `src/app/huddle/panel.rs`)을 `HuddleScreens`(WorkboardKit)로 옮겼다.
+
+- 화면 아래에 "Alex Kim's screen"(한국어 "Alex Kim님의 화면"), 그 아래에 모두의 타일이 정사각형 띠(옆으로 넘김)로 붙는다. 이름은 워크스페이스 멤버 이름을 먼저 쓴다.
+- 여럿이 공유하면 맥처럼 identity 순으로 위아래로 쌓고 높이를 똑같이 나눈다(너비는 `min(폭, 높이/비율)`). 공유가 끝난 화면은 빠지고, 남은 게 없으면 원래 참가자 격자로 돌아간다.
+- iPhone 은 자기 화면을 무대에 그리지 않는다(기기 전체를 공유하면 그 화면 안에 다시 들어간다). 대신 맥처럼 "Sharing your screen"(내 화면 공유 중) 표시가 제목 아래에 뜬다.
+- 화면을 누르거나 오른쪽 위 확대 버튼을 누르면 전체 화면(`ScreenViewer`)으로 열린다. 손가락 두 개로 확대(최대 6배), 두 번 탭하면 2.5배/원래대로, 확대된 상태에서만 끌어서 이동, 확대 안 된 상태에서 옆으로 넘기면 다음 공유 화면, 한 번 탭하면 위 막대가 숨는다. 위에 "1 of 2" 처럼 몇 번째인지 나온다.
+- 앱은 원래 세로 고정인데, 전체 화면 보기에서만 기기를 돌리면 같이 돈다(`ScreenOrientation`, `AppDelegate.supportedInterfaceOrientationsFor`). 회전 잠금을 켠 사람을 위해 왼쪽 위 Rotate 버튼이 가로·세로를 바꾼다. 닫으면 세로로 돌아온다. 보고 있던 화면이 끝나면 다음 화면으로 넘어가고, 하나도 없으면 닫힌다.
+- 허들을 아래로 내리면 탭 위 막대가 "Alex Kim's screen · tap to view" 로 바뀐다.
+- 화질: 방을 `adaptiveStream`·`dynacast` 로 연다. 영상이 그려지는 크기에 맞는 층을 서버가 보내고(맥 `quality::layer_for` 와 같은 역할), 안 보이는 영상은 받지 않는다.
+- 함께 고친 버그: 참가자 타일 목록이 LiveKit `Participant` 자체를 키로 썼는데, 이 객체의 hash 는 말하기·트랙 상태까지 포함해서 바뀐다. 두 번째 사람이 들어오거나 말하면 SwiftUI 가 앱을 멈췄다. `ObjectIdentifier` 로 바꿨다.
+
+**보내기.** 기기 전체 화면을 ReplayKit 방송 업로드 확장(`ios/WorkboardBroadcast`, `WorkboardBroadcast.appex`)으로 공유한다. 다른 앱으로 넘어가도 계속 보인다.
+
+- 허들 화면 작은 버튼 줄의 Share screen(겹친 사각형 아이콘)을 누르면 LiveKit `BroadcastManager.requestActivation()` 이 iOS 방송 시트를 Workboard 를 골라 둔 채 연다. 방송이 시작되면 LiveKit 이 그 프레임을 이 허들의 화면 공유 트랙으로 올린다. 같은 버튼(켜진 상태), iOS 상태 막대의 빨간 표시, 허들 나가기 중 어느 것으로든 끝난다.
+- 확장은 `LKSampleHandler` 를 물려받기만 한다. LiveKit 은 이름으로 짝을 찾는다: 확장 번들 ID 는 앱 번들 ID + `.broadcast`(`com.seojigwon.workboard.broadcast`), 앱 그룹은 `group.` + 앱 번들 ID(`group.com.seojigwon.workboard`, 두 entitlements 모두 `group.$(WB_BUNDLE_ID)`). 프레임은 앱 그룹 폴더의 소켓으로 앱에 넘어간다. 허들 밖에서(제어 센터) 방송을 시작하면 받을 소켓이 없어 바로 끝난다.
+- 보내는 설정은 맥 화면 공유(`crates/wb-voice/src/quality.rs`)와 같다: 긴 변 최대 1920, 초당 10프레임, 2.5 Mbps, 작은 보기용 960 너비·초당 5프레임 층 하나. 화면은 해상도를 지키고 프레임을 버린다(LiveKit 기본이 화면 공유에 그렇게 한다).
+- iOS 27 의 LiveKit 은 확장 없이 앱 안에서 ScreenCaptureKit 으로 잡는 쪽을 기본으로 하지만, 그건 앱이 백그라운드로 가면 그 용도의 백그라운드 모드가 없으면 멈춘다. 배포 대상이 iOS 17 이라 확장은 어차피 필요해서, 모든 버전에서 확장을 쓴다(`useScreenCaptureKit: false`).
+- 프로젝트: 번들 ID 를 프로젝트 설정 `WB_BUNDLE_ID` 에서 앱(`$(WB_BUNDLE_ID)`)과 확장(`$(WB_BUNDLE_ID).broadcast`)이 같이 가져간다. `scripts/ipad-device`·`scripts/ipad-testflight` 는 이 프로젝트를 빌려 Desk 앱을 만들기 때문에 `PRODUCT_BUNDLE_IDENTIFIER` 대신 `WB_BUNDLE_ID` 를 바꾸고, 앱 그룹이 없는 `ios/ipad-egui/Desk.entitlements` 로 서명한다(확장은 `…desk.broadcast` 로 같이 빌드되고 Desk 앱에서는 빠진다). 확장은 LiveKit 을 링크하지만 프레임워크는 앱의 `Frameworks` 것을 쓴다(`@executable_path/../../Frameworks`). appex 안에 `Frameworks` 폴더가 생기면 App Store 가 거절하므로 빌드 결과에 없는 것을 확인했다. 확장의 `MARKETING_VERSION` 은 앱과 같아야 해서 버전 올리기는 지금처럼 모든 `MARKETING_VERSION = x;` 를 바꾸면 된다.
+- TestFlight: 자동 서명(`-allowProvisioningUpdates`)이 새 App ID 와 앱 그룹을 등록해 줄 것으로 본다. 안 되면 사람이 Apple Developer 에서 등록한다(`docs/macbook/README.md`).
+
+**확인한 것.**
+
+- `swift test`: `HuddleScreensTests` 8개(순서·크기·보던 화면 고르기), `BroadcastSetupTests` 4개(확장 이름, 버전 일치, 앱 그룹, 확장 Info.plist).
+- 실제 livekit-server(17880 포트) + 가짜 서버 + `screen_sharer` 로 iPhone 16 Pro 시뮬레이터에서 화면 보기, 카메라 타일과 함께인 배치, 둘이 공유할 때, 공유가 끝날 때, 전체 화면, 가로 회전, 375pt 폭·한국어를 스크린샷으로 확인했다.
+- 확장: 빌드된 앱의 `PlugIns/WorkboardBroadcast.appex`(Info.plist, 번들 ID, 버전, 앱 그룹 entitlements), iOS 가 확장을 등록함(PlugInKit "plugin INSTALLED … contained in com.seojigwon.workboard"), Share screen 이 ReplayKit 피커를 누름(`RPSystemBroadcastPickerView buttonPressed` → `setBroadcastPickerPreferredExt`).
+- `ScreenShareUITests`(LiveKit 과 공유자가 있어야 해서 `TEST_RUNNER_WB_SCREEN_SHARE=1` 일 때만)는 `build-for-testing` 으로 컴파일만 했다. 이 맥의 Xcode 16.4 로는 UI 테스트를 돌릴 수 없다.
+
+**확인 못 한 것.** 시뮬레이터에는 방송 시트가 없어서 iPhone 에서 실제로 화면을 보내는 것, 그 화면이 맥·다른 iPhone 에 보이는 것은 실기기에서만 확인할 수 있다. 손가락 확대·끌기는 시뮬레이터에서 직접 해 보지 못했다(코드만). TestFlight 서명, Desk 스크립트의 서명도 아직 돌려 보지 않았다.
+
+**다시 해 보기.** 시뮬레이터는 127.0.0.1 로는 LiveKit 미디어(ICE)에 못 붙는다. livekit-server 에 맥의 LAN 주소를 준다.
+
+```sh
+ip=$(ipconfig getifaddr en0)
+livekit-server --dev --bind 127.0.0.1 --bind "$ip" --node-ip "$ip"   # 또는 config 의 rtc.node_ip
+(cd ios/WorkboardKit && swift run wb-fake-server --port 18790 --livekit-dev)
+cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --secret secret \
+    --room wb-301 --identity 2-mac --name "Alex Kim" --camera 200,120,60
+#   --identity 3-pc --color 30,150,90 --size 1280x1024 : 두 번째 공유자
+#   --secs 60 : 60초 뒤 공유를 멈추고 나간다(끝날 때 확인)
+#   --picture FILE --size WxH : 날 RGB 파일을 화면으로
+```
+
+앱을 `-wbServer ws://127.0.0.1:18790 -wbOpen channel:301` 로 띄우고 헤드폰 버튼으로 허들에 들어간다. 부하가 큰 맥에서는 첫 입장이 ICE 시간 초과로 실패할 때가 있다. 다시 들어가면 된다.
 
 ## 알림
 
@@ -522,7 +570,7 @@ workboard://join?server=<host[:port]>&code=<XXXX-XXXX-XXXX>&email=<선택>
 - **실제 workboard-server 로 손 검증:** 계정까지 들어간 서버가 Mac mini 에 설치돼 있지만(2026-11-16, `ee1e990`) iPhone 으로 붙여 보지는 않았다. 위 "실제 서버와 아직 다른 점" 참고.
 - **실제 LiveKit 음성·영상, 원격 푸시:** 실기기가 필요하다. 푸시는 번들 ID·Push capability·entitlements·.p8 키·서버 설정까지 끝났고 실기기에서 배너를 확인하는 일만 남았다(위 "알림").
 - **iOS 17·18 런타임 실행 확인:** 이 맥에 런타임이 없다. 배포 대상은 17.0.
-- **맥에만 남은 것:** 화면 공유 보내기. Slack 가져오기는 2026-12-05 에 들어갔다(위 "Slack 가져오기와 워크스페이스 만들기"). 2026-11-17 에 작업 필드·보기·스페이스 관리·앱 화면·자동화·그룹 대화·문서 하위 페이지가 들어갔다(위 두 절). 함께 보기(얼굴·포인터·말풍선·따라가기)는 2026-12-05 에 들어갔다(위 "함께 보기").
+- **맥에만 남은 것:** 없다. 화면 공유는 보기·보내기 모두 2026-12-05 에 들어갔다(위 "화면 공유", 보내기는 실기기 확인 전). Slack 가져오기는 2026-12-05 에 들어갔다(위 "Slack 가져오기와 워크스페이스 만들기"). 2026-11-17 에 작업 필드·보기·스페이스 관리·앱 화면·자동화·그룹 대화·문서 하위 페이지가 들어갔다(위 두 절). 함께 보기(얼굴·포인터·말풍선·따라가기)는 2026-12-05 에 들어갔다(위 "함께 보기").
 - **iPad:** 깨지지 않는 정도.
 - **한 서버의 여러 워크스페이스(2026-11-18):** 서버 하나가 워크스페이스를 여러 개 두게 됐다(`docs/server-design.md` "한 서버에 여러 워크스페이스"). iPhone 은 `/w/<id>` 주소로 로그인하고 초대 링크로 들어오는 것까지 된다(`ServerAddress`, `InviteLink`, `CallAPI.room`). 여러 워크스페이스를 보관하고 오가는 것은 2026-11-19 에 들어갔다(위 "워크스페이스 전환"). 로그인 때 `POST /auth/workspaces` 로 목록을 받아 고르게 하는 일이 남았다. 열려 있지 않은 워크스페이스의 push 는 2026-11-19 에 들어갔다.
 

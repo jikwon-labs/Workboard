@@ -1015,6 +1015,13 @@ pub struct Extra {
     pub muted_until: i64,
     pub labs: Vec<String>,
     pub workspace_color: [u8; 3],
+    /// The name of the workspace's own bot, which posts "Started recording"
+    /// and meeting notes (`Message::workboard_bot`); empty: "Workboard"
+    /// (`Data::bot_name`). Shared with the team; on a server only the
+    /// owner changes it. Always written, even empty, so going back to the
+    /// default reaches everyone (a shared setting left out isn't taken).
+    #[serde(default)]
+    pub bot_name: String,
     pub teams: Vec<Team>,
     pub inbox_cleared: Vec<String>,
     pub inbox_later: Vec<String>,
@@ -1145,6 +1152,7 @@ impl Default for Extra {
             muted_until: 0,
             labs: vec![],
             workspace_color: [48, 164, 108],
+            bot_name: String::new(),
             teams: vec![],
             inbox_cleared: vec![],
             inbox_later: vec![],

@@ -102,6 +102,7 @@ impl App {
         ui: &mut Ui,
         t: &Theme,
         name: &mut String,
+        bot: &mut String,
     ) -> bool {
         let mut close = false;
         field_label(ui, t, tr("Workspace name"));
@@ -134,6 +135,29 @@ impl App {
                 }
             }
         });
+        // the bot that posts for the team server (recordings, meeting
+        // notes): only there, and like the rest here only its owner's
+        let on_server = self.on_server();
+        if on_server {
+            ui.add_space(8.0);
+            field_label(ui, t, tr("Bot name"));
+            let r = ui.add(
+                field(bot)
+                    .hint_text(wb_net::BOT_NAME)
+                    .char_limit(wb_net::MAX_BOT_NAME)
+                    .desired_width(f32::INFINITY),
+            );
+            r.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "Workspace bot name")
+            });
+            ui.label(
+                RichText::new(tr(
+                    "The bot tells the conversation when a huddle is being recorded and when its meeting notes are ready.",
+                ))
+                .small()
+                .color(t.text2),
+            );
+        }
         ui.add_space(6.0);
         // archived tasks are not in the count, but say how many there are
         let live = self
@@ -158,6 +182,15 @@ impl App {
         close |= cancel;
         if save && ok {
             self.data.workspace = name.trim().to_string();
+            if on_server {
+                // the default's own name is the default (empty)
+                let b = bot.trim();
+                self.data.extra.bot_name = if b == wb_net::BOT_NAME {
+                    String::new()
+                } else {
+                    b.to_string()
+                };
+            }
             let mut list = Data::workspaces();
             if let Some(w) = list.iter_mut().find(|w| w.file == self.ws_file) {
                 w.name = self.data.workspace.clone();

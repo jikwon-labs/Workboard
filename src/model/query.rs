@@ -8,6 +8,22 @@ impl Data {
         self.members.iter().find(|m| m.id == id)
     }
 
+    /// The name the workspace's own bot goes by (Settings > General).
+    pub fn bot_name(&self) -> String {
+        wb_net::bot_name(&self.extra.bot_name)
+    }
+
+    /// The name a message goes under when a bot posted it: the workspace's
+    /// own bot under its current name, a webhook, command or workflow under
+    /// its own. None for a person's message.
+    pub fn bot_of(&self, m: &Message) -> Option<String> {
+        if m.workboard_bot {
+            Some(self.bot_name())
+        } else {
+            m.bot.clone()
+        }
+    }
+
     /// Who a text @mentions (see `mentioned_ids`).
     pub fn mentions_in(&self, text: &str) -> Vec<u64> {
         mentioned_ids(text, &self.members, &[])

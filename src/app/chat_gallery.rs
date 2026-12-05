@@ -30,10 +30,7 @@ impl App {
                 .chain(m.replies.iter())
                 .filter(|x| keep(x))
             {
-                let author = match &x.bot {
-                    Some(b) => b.clone(),
-                    None => self.who(x.author),
-                };
+                let author = self.data.bot_of(x).unwrap_or_else(|| self.who(x.author));
                 for (index, a) in x.attachments.iter().enumerate() {
                     out.push(SentFile {
                         ch,

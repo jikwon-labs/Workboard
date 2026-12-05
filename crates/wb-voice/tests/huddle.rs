@@ -565,6 +565,11 @@ fn messages_of(team: &Value, channel: u64) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Posted by the workspace's own bot (under its default name) for `who`.
+fn by_the_bot(m: &Value, who: u64) -> bool {
+    m["workboard_bot"] == true && m["bot"] == wb_net::BOT_NAME && m["author"] == who
+}
+
 // Recording a huddle for meeting notes, for real: the server joins the
 // call as the recorder (everyone in it sees that), records Ann (Bo is
 // muted), and when it is stopped writes it down (a stand-in for
@@ -654,10 +659,12 @@ fn a_recorded_huddle_becomes_meeting_notes() {
     };
     a.until("Ann sees the recording", recorder);
     b.until("Bo sees the recording", recorder);
+    // the bot says so, naming who pressed it
     until_saved(&home, "the conversation says it is recorded", |t| {
-        messages_in(t, 10)
-            .iter()
-            .any(|m| m.contains("녹음하기 시작했습니다"))
+        messages_of(t, 10).iter().any(|m| {
+            m["text"] == "Ann님이 허들 녹음을 시작했습니다. 끝나면 회의록을 올리겠습니다."
+                && by_the_bot(m, 1)
+        })
     });
     // pressing it again changes nothing
     bo.client.send(Msg::CallRecord {
@@ -676,8 +683,8 @@ fn a_recorded_huddle_becomes_meeting_notes() {
         lang: String::new(),
     });
     a.until("the recorder left", |t| !recorder(t));
-    // while it is written down the conversation says so, as Ann (who
-    // pressed Record), marked for the apps to show it turning
+    // while it is written down the bot says so, for Ann (who pressed
+    // Record), marked for the apps to show it turning
     let writing = |m: &Value| m["event"] == workboard_server::notes::WRITING_EVENT;
     let team = until_saved(&home, "the notes are said to be on the way", |t| {
         messages_of(t, 10).iter().any(writing)
@@ -687,7 +694,7 @@ fn a_recorded_huddle_becomes_meeting_notes() {
         note["text"],
         "녹음을 마쳤습니다. 회의록을 만드는 중입니다. 몇 분 걸립니다."
     );
-    assert_eq!(note["author"], 1);
+    assert!(by_the_bot(&note, 1), "{}", note);
     std::fs::remove_file(&hold).unwrap();
 
     let team = until_saved(&home, "the meeting notes doc", |t| {
@@ -713,10 +720,12 @@ fn a_recorded_huddle_becomes_meeting_notes() {
     assert_eq!(doc["private"], false, "a public channel's notes are open");
     assert_eq!(doc["ai"], "notes", "listed on the Artifacts page");
     let id = doc["id"].as_u64().unwrap();
-    let team = until_saved(&home, "the notes are linked in the conversation", |t| {
-        messages_in(t, 10).iter().any(|m| {
-            m.contains(&format!("](workboard://doc/{})", id))
-                && m.contains("회의를 시작하고 인사했다.")
+    let team = until_saved(&home, "the bot links the notes in the conversation", |t| {
+        messages_of(t, 10).iter().any(|m| {
+            let text = m["text"].as_str().unwrap_or("");
+            text.contains(&format!("](workboard://doc/{})", id))
+                && text.contains("회의를 시작하고 인사했다.")
+                && by_the_bot(m, 1)
         })
     });
     // in the message that said they were on the way, which no longer turns

@@ -249,7 +249,8 @@ impl App {
                     && m.thread_of.is_none()
                     && wants(&keys, skip, &key)
                 {
-                    let who = self.who(m.author);
+                    // a bot (the workspace's own, a webhook) posts under its own name
+                    let who = self.data.bot_of(m).unwrap_or_else(|| self.who(m.author));
                     let target = format!("chat:{}", c.id);
                     if m.call.is_some() {
                         if n.huddles {

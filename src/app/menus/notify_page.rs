@@ -597,7 +597,9 @@ fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(tex)
 }
 
-fn paint_app_icon(ui: &Ui, rect: Rect, fade: f32) {
+/// The app's icon in `rect` (`fade` 0 to 1); also the workspace bot's picture
+/// by its messages (chat.rs).
+pub(in crate::app) fn paint_app_icon(ui: &Ui, rect: Rect, fade: f32) {
     let tint = Color32::WHITE.gamma_multiply(fade);
     match app_icon(ui.ctx()) {
         Some(tex) => {

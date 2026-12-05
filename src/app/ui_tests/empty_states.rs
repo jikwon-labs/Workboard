@@ -527,6 +527,7 @@ fn a_new_workspace_shows_its_colour_chosen() {
     let text = h.app.t().text;
     h.app.modal = Some(Modal::WorkspaceSettings {
         name: "My Workspace".into(),
+        bot: String::new(),
     });
     h.settle();
     let chosen = |h: &Ui1| {

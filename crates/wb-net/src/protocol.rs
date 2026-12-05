@@ -83,6 +83,24 @@ pub fn is_recorder(identity: &str) -> bool {
     identity == RECORDER_IDENTITY
 }
 
+/// The name the workspace's own bot goes by until its owner names it
+/// (`extra.bot_name`, Settings > General). What the server posts in a
+/// conversation for someone ("Started recording", meeting notes) goes under
+/// the bot, marked `workboard_bot`.
+pub const BOT_NAME: &str = "Workboard";
+
+/// The longest name the bot may have (characters).
+pub const MAX_BOT_NAME: usize = 40;
+
+/// The bot's name from `extra.bot_name` as a copy of the workspace has it:
+/// `BOT_NAME` when it has none.
+pub fn bot_name(set: &str) -> String {
+    match set.trim() {
+        "" => BOT_NAME.to_string(),
+        n => n.chars().take(MAX_BOT_NAME).collect(),
+    }
+}
+
 /// A backup of the team's copy on the server.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Backup {

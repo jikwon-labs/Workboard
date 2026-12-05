@@ -663,6 +663,7 @@ fn test_msg(id: u64, author: u64, text: &str, ts: i64) -> Message {
         forwarded: None,
         thread_of: None,
         bot: None,
+        workboard_bot: false,
     }
 }
 
@@ -805,6 +806,7 @@ fn chat_msg(id: u64, author: u64, text: &str, ts: i64) -> Message {
         forwarded: None,
         thread_of: None,
         bot: None,
+        workboard_bot: false,
     }
 }
 

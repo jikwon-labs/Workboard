@@ -95,6 +95,7 @@ fn huddle_bar_shows_people_mute_and_leave() {
         forwarded: None,
         thread_of: None,
         bot: None,
+        workboard_bot: false,
         mentions: vec![],
         attachments: vec![],
         id,
@@ -1102,4 +1103,118 @@ fn the_app_tells_the_server_which_huddle_it_is_in() {
     h.app.leave_huddle();
     h.app.call_in_tick();
     assert_eq!(h.app.sync_rt.call_told, None);
+}
+
+/// What the team server posts for someone (a huddle being recorded, its
+/// meeting notes) comes from the workspace's own bot: its name and APP,
+/// not the person's name. Their own message right after starts under their
+/// name again, and Up edits their message, not the bot's after it. Only the
+/// owner names the bot (Settings > General, on a team server), and its
+/// messages, earlier ones too, go by the new name.
+#[test]
+fn the_workspace_bot_posts_under_its_name_and_only_the_owner_renames_it() {
+    let mut h = Ui1::new();
+    let cid = h.channel_id("general");
+    let me = h.app.data.me;
+    let my_name = h.app.who(me);
+    let now = now_ts();
+    let msg = |id: u64, text: &str, ts: i64, bot: bool| -> Message {
+        let mut m: Message = serde_json::from_value(
+            serde_json::json!({"id": id, "author": me, "text": text, "ts": ts}),
+        )
+        .unwrap();
+        if bot {
+            m.bot = Some(wb_net::BOT_NAME.into());
+            m.workboard_bot = true;
+        }
+        m
+    };
+    // posted for me: the bot's "recording", my own words, the bot's notes
+    let c = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    c.messages.push(msg(
+        91_001,
+        "Started recording this huddle.",
+        now - 60,
+        true,
+    ));
+    c.messages.push(msg(91_002, "Sounds good", now - 50, false));
+    c.messages
+        .push(msg(91_003, "Meeting notes: Kickoff", now - 40, true));
+    h.app.section = Section::Chat;
+    h.app.chat.open = Some(cid);
+    h.settle();
+    // `name` heads the row of `text` (just above it, lined up with it)
+    let heads = |h: &Ui1, name: &str, text: &str| -> bool {
+        let t = h.rect(text);
+        h.tree.iter().any(|(n, r)| {
+            n == name
+                && r.bottom() <= t.top() + 2.0
+                && t.top() - r.bottom() < 30.0
+                && (r.left() - t.left()).abs() < 4.0
+        })
+    };
+    assert!(heads(&h, "Workboard", "Started recording this huddle."));
+    assert!(heads(&h, "Workboard", "Meeting notes: Kickoff"));
+    assert!(!heads(&h, &my_name, "Started recording this huddle."));
+    assert!(
+        heads(&h, &my_name, "Sounds good"),
+        "my own words start under my name again"
+    );
+    // and says it's an app, which my row doesn't
+    let app_on_row = |h: &Ui1, text: &str| -> bool {
+        let t = h.rect(text);
+        h.tree
+            .iter()
+            .any(|(n, r)| n == "APP" && r.bottom() <= t.top() + 2.0 && t.top() - r.bottom() < 30.0)
+    };
+    assert!(app_on_row(&h, "Started recording this huddle."));
+    assert!(app_on_row(&h, "Meeting notes: Kickoff"));
+    assert!(!app_on_row(&h, "Sounds good"));
+    // Up in the empty box: my words, not the bot's notes after them
+    let p = h.find("Message composer").unwrap();
+    h.hover(p);
+    h.click("Message composer");
+    h.key(egui::Key::ArrowUp);
+    assert_eq!(h.app.chat.edit.as_ref().map(|e| e.1), Some(91_002));
+    h.key(egui::Key::Escape);
+
+    // the owner, on the team server, names the bot
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.net_status = Some(wb_net::Status::Connected);
+    h.app.sync_rt.role = Some(wb_net::Role::Owner);
+    h.app.open_settings("General");
+    h.settle();
+    assert!(h.has("Bot name"));
+    h.click("Workspace bot name");
+    h.type_text("Chagok bot");
+    h.click("Save");
+    assert_eq!(h.app.data.extra.bot_name, "Chagok bot");
+    h.app.section = Section::Chat;
+    h.settle();
+    assert!(
+        heads(&h, "Chagok bot", "Started recording this huddle."),
+        "earlier messages go by the new name"
+    );
+    assert!(heads(&h, "Chagok bot", "Meeting notes: Kickoff"));
+    // an admin doesn't see it (General is the owner's)
+    h.app.sync_rt.role = Some(wb_net::Role::Admin);
+    h.app.open_settings("General");
+    h.settle();
+    assert!(!h.has("Workspace bot name"));
+    // without a team server there is no bot to name
+    let mut local = Ui1::new();
+    local.app.open_settings("General");
+    local.settle();
+    assert!(local.has("Workspace name") && !local.has("Workspace bot name"));
 }

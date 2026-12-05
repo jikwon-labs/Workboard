@@ -1473,6 +1473,7 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
         ("shortcuts", |_| Modal::Shortcuts),
         ("workspace settings", |a| Modal::WorkspaceSettings {
             name: a.data.workspace.clone(),
+            bot: a.data.extra.bot_name.clone(),
         }),
         ("invite member only", |a| {
             on_server(a);

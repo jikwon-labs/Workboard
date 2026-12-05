@@ -33,8 +33,9 @@
 // fields, automations, templates and teams, or who a Slack user comes in
 // as (`extra.slack_map`, set by Import from Slack). Admins may do all of
 // that, but the owner's own entry stays the owner's (`guard_entries`) and
-// only the owner renames or recolours the workspace (`OWNER_VALUES`) or
-// renames a channel or changes the order of channels (`guard_channel_names`).
+// only the owner renames or recolours the workspace or renames its bot
+// (`OWNER_VALUES`) or renames a channel or changes the order of channels
+// (`guard_channel_names`).
 // And
 // chat messages and task comments stay their authors' (`guard_authors`): a
 // plain member can't write as someone else or change or delete what someone
@@ -86,8 +87,8 @@ impl PutBack {
 pub const ADMIN_VALUES: &[&str] = wb_sync::SHARED_VALUES;
 
 /// Of those, what only the owner changes, not an admin: the workspace's
-/// name and colour.
-pub const OWNER_VALUES: &[&str] = &["workspace", "extra.workspace_color"];
+/// name and colour, and its bot's name.
+pub const OWNER_VALUES: &[&str] = &["workspace", "extra.workspace_color", "extra.bot_name"];
 
 /// Team-wide collections only the owner and admins add to, change or
 /// delete from: custom fields, automations, templates and teams. Everyone

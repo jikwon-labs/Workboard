@@ -147,6 +147,7 @@ impl App {
                     ts: now_ts(),
                     mentions,
                     bot: Some(WORKFLOW_BOT.into()),
+                    workboard_bot: false,
                     ..serde_json::from_value(
                         serde_json::json!({"id": 0, "author": 0, "text": "", "ts": 0}),
                     )

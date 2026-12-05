@@ -376,6 +376,7 @@ impl App {
                 forwarded: None,
                 thread_of: None,
                 bot: None,
+                workboard_bot: false,
                 mentions: vec![],
                 attachments: vec![],
                 id,

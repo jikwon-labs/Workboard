@@ -70,8 +70,8 @@ impl MsgQuery {
 /// `from:who` names the writer of `m`: "me", or the start of their name
 /// (or of a word in it), or of the bot's name for a webhook's message.
 fn from_matches(who: &str, m: &Message, data: &Data) -> bool {
-    if let Some(bot) = &m.bot {
-        return name_starts(bot, who);
+    if let Some(bot) = data.bot_of(m) {
+        return name_starts(&bot, who);
     }
     if who == "me" && m.author == data.me {
         return true;

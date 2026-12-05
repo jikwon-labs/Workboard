@@ -510,6 +510,12 @@ pub struct Message {
     /// shown in place of the person who set it up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
+    /// Posted by the workspace's own bot (the server, for its author): "Started
+    /// recording", meeting notes. Shown under the bot's current name
+    /// (`Data::bot_name`, the owner sets it in Settings > General) and the
+    /// app's icon; `bot` keeps the name it had then, for apps from before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workboard_bot: bool,
     /// A goal shared to the conversation from its page ("Share to team
     /// chat"), as it stood then.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -127,6 +127,7 @@ impl App {
         Some(match label {
             "General" => Modal::WorkspaceSettings {
                 name: self.data.workspace.clone(),
+                bot: self.data.extra.bot_name.clone(),
             },
             "Trash" => Modal::Trash,
             "Apps" => Modal::ClickApps,

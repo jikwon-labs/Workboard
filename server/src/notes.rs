@@ -8,8 +8,9 @@
 // (apps show "Recording" for it, so everyone in the call sees that it is
 // being recorded) and only listens: each participant's audio goes to its own
 // file in recordings/<id>/ in the workspace's folder, 16 kHz mono, lined up
-// with the clock (silence where they said nothing). It posts "Started
-// recording" in the conversation as the person who pressed it. The
+// with the clock (silence where they said nothing). The workspace's own
+// bot (hooks.rs `post_as_workboard`, named in Settings > General) says in
+// the conversation that it started and who pressed it. The
 // recording ends with `call_record {on: false}` from anyone in the
 // conversation, when nobody else has been in the call for ALONE_SECS, after
 // MAX_SECS, or when the server stops.
@@ -26,13 +27,13 @@
 // discussion, open questions). The doc gets the notes and then the whole
 // transcript; it is a meeting note owned by the person who pressed Record,
 // open to everyone in a public channel and private to them in a DM or a
-// private channel (they can share it). The message posted in the
+// private channel (they can share it). The bot's message in the
 // conversation links the doc and carries the notes' summary. When the AI
 // fails the doc still gets the transcript.
 //
 // While it is written down and summed up (minutes): as soon as a recording
-// with someone in it ends, the server posts "Recording ended. Writing the
-// meeting notes..." as the person who pressed Record, marked with the event
+// with someone in it ends, the bot posts "Recording ended. Writing the
+// meeting notes..." for the person who pressed Record, marked with the event
 // WRITING_EVENT (apps show it turning, and the huddle says so). When the
 // notes are done that same message becomes the one linking them (or saying
 // why there are none), without the event. A server stopped meanwhile loses
@@ -248,14 +249,9 @@ impl Hub {
             "meeting notes: member {} started recording the huddle of {}",
             member, channel
         );
-        self.post_as(
-            member,
-            channel,
-            say(
-                lang,
-                "Started recording this huddle. The meeting notes will follow when it ends.",
-            ),
-        );
+        // the bot says it, naming who pressed Record
+        let who = canon::shown_name(self.state().canon.as_deref(), member);
+        self.post_as_workboard(member, channel, &started_text(lang, &who));
         let job = Job {
             member,
             channel,
@@ -285,46 +281,6 @@ impl Hub {
         Ok(())
     }
 
-    /// Post `text` in `channel` as `member` (as mcp.rs's send_message does).
-    fn post_as(self: &Arc<Self>, member: u64, channel: u64, text: String) -> bool {
-        self.post(member, channel, text, None).is_some()
-    }
-
-    /// Post `text` in `channel` as `member`, with `event` on it when given;
-    /// the message's id once it is in.
-    fn post(
-        self: &Arc<Self>,
-        member: u64,
-        channel: u64,
-        text: String,
-        event: Option<&str>,
-    ) -> Option<u64> {
-        let now = now_ms() / 1000;
-        let id = wb_sync::random_u64() >> 12;
-        let w = schedule::Waiting {
-            member,
-            item: wb_net::ScheduledMsg {
-                id,
-                channel,
-                parent: None,
-                text,
-                at: now,
-                mentions: vec![],
-            },
-        };
-        let mut part = {
-            let g = self.state();
-            g.canon
-                .as_deref()
-                .and_then(|c| schedule::with_message(c, &w, now))?
-        };
-        if let Some(e) = event {
-            // with_message's shape: the conversation with only this message
-            part["channels"][0]["messages"][0]["event"] = json!(e);
-        }
-        (!self.push(member, "notes", part)).then_some(id)
-    }
-
     /// Make `member`'s message `id` in `channel` say `text`, without an
     /// event. False when it isn't there any more (deleted).
     fn rewrite_message(self: &Arc<Self>, member: u64, channel: u64, id: u64, text: &str) -> bool {
@@ -351,10 +307,10 @@ impl Hub {
         // only when there is something to write down: otherwise the answer
         // comes at once
         let writing = match &recorded {
-            Ok(r) if !r.tracks.is_empty() => self.post(
+            Ok(r) if !r.tracks.is_empty() => self.post_as_workboard_with(
                 job.member,
                 job.channel,
-                say(lang, WRITING_TEXT),
+                &say(lang, WRITING_TEXT),
                 Some(WRITING_EVENT),
             ),
             _ => None,
@@ -390,7 +346,7 @@ impl Hub {
         let rewritten =
             writing.is_some_and(|id| self.rewrite_message(job.member, job.channel, id, &text));
         if !rewritten {
-            self.post_as(job.member, job.channel, text);
+            self.post_as_workboard(job.member, job.channel, &text);
         }
     }
 
@@ -1097,8 +1053,11 @@ pub fn say(lang: &str, en: &str) -> String {
     }
     match en {
         "Recording" => "녹음 중",
+        "{} started recording this huddle. The meeting notes will follow when it ends." => {
+            "{}님이 허들 녹음을 시작했습니다. 끝나면 회의록을 올리겠습니다."
+        }
         "Started recording this huddle. The meeting notes will follow when it ends." => {
-            "이 허들을 녹음하기 시작했습니다. 끝나면 회의록을 올리겠습니다."
+            "허들 녹음을 시작했습니다. 끝나면 회의록을 올리겠습니다."
         }
         "Meeting notes:" => "회의록:",
         "Nothing was said in the recording, so there are no meeting notes." => {
@@ -1112,6 +1071,22 @@ pub fn say(lang: &str, en: &str) -> String {
         _ => en,
     }
     .to_string()
+}
+
+/// What the bot says when a recording starts, naming `who` pressed Record
+/// (when they have a name).
+pub fn started_text(lang: &str, who: &str) -> String {
+    if who.is_empty() {
+        return say(
+            lang,
+            "Started recording this huddle. The meeting notes will follow when it ends.",
+        );
+    }
+    say(
+        lang,
+        "{} started recording this huddle. The meeting notes will follow when it ends.",
+    )
+    .replacen("{}", who, 1)
 }
 
 /// Remove recordings a stopped server left behind (none survive a restart).
@@ -1307,10 +1282,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
-    // When a recording with someone in it ends, the conversation says the
-    // notes are on the way, as the person who pressed Record and marked for
-    // the apps to show it turning; when they are written that same message
-    // links them and is no longer marked. No livekit-server: the recording
+    // When a recording with someone in it ends, the workspace's bot says
+    // the notes are on the way, for the person who pressed Record and marked
+    // for the apps to show it turning; when they are written that same
+    // message links them, still the bot's, and is no longer marked. No livekit-server: the recording
     // is a file made here.
     #[test]
     fn the_notes_are_said_to_be_on_the_way_until_they_are_in() {
@@ -1406,6 +1381,8 @@ mod tests {
         let note = messages(&hub).into_iter().find(marked).unwrap();
         assert_eq!(note["text"], WRITING_TEXT);
         assert_eq!(note["author"], 1);
+        assert_eq!(note["workboard_bot"], true, "{}", note);
+        assert_eq!(note["bot"], wb_net::BOT_NAME);
         assert_eq!(messages(&hub).len(), 1);
 
         std::fs::remove_file(&hold).unwrap();
@@ -1418,6 +1395,7 @@ mod tests {
         assert!(text.contains("](workboard://doc/"), "{}", text);
         assert!(text.contains("They said hello."), "{}", text);
         assert!(after[0].get("event").is_none(), "{}", after[0]);
+        assert_eq!(after[0]["workboard_bot"], true, "{}", after[0]);
         assert!(!dir.exists(), "the recording is gone");
     }
 }

@@ -136,7 +136,7 @@ impl App {
                 }
                 MiniMsg {
                     id: m.id,
-                    who: m.bot.clone().unwrap_or_else(|| self.who(m.author)),
+                    who: self.data.bot_of(m).unwrap_or_else(|| self.who(m.author)),
                     time: local(m.ts).map(|x| x.text("%-I:%M %p")).unwrap_or_default(),
                     title: m.post_title.clone().filter(|s| !s.trim().is_empty()),
                     text,

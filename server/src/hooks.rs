@@ -231,9 +231,54 @@ impl Hub {
         text: &str,
         bot: &str,
     ) -> bool {
+        self.post_for(member, channel, parent, text, Some(bot), None)
+            .is_some()
+    }
+
+    /// Post `text` in `channel` as `member`'s, under the workspace's own bot
+    /// (`extra.bot_name`, marked `workboard_bot`): what the server tells a
+    /// conversation for someone, like "Started recording" and meeting notes.
+    /// False when it couldn't be (or was turned down).
+    pub(crate) fn post_as_workboard(
+        self: &Arc<Self>,
+        member: u64,
+        channel: u64,
+        text: &str,
+    ) -> bool {
+        self.post_as_workboard_with(member, channel, text, None)
+            .is_some()
+    }
+
+    /// `post_as_workboard`, with `event` on the message when given (notes.rs's
+    /// "writing_notes"); the message's id once it is in.
+    pub(crate) fn post_as_workboard_with(
+        self: &Arc<Self>,
+        member: u64,
+        channel: u64,
+        text: &str,
+        event: Option<&str>,
+    ) -> Option<u64> {
+        match self.post_for(member, channel, None, text, None, event) {
+            Some((id, true)) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Post `text` for `member` under `bot`'s name, or the workspace's own
+    /// bot's when None, with `event` on it when given. The message's id and
+    /// whether the team's copy took it; None when it couldn't be posted.
+    fn post_for(
+        self: &Arc<Self>,
+        member: u64,
+        channel: u64,
+        parent: Option<u64>,
+        text: &str,
+        bot: Option<&str>,
+        event: Option<&str>,
+    ) -> Option<(u64, bool)> {
         let text: String = text.trim().chars().take(MAX_TEXT).collect();
         if text.is_empty() {
-            return false;
+            return None;
         }
         let id = wb_sync::random_u64() >> 12;
         let now = now_ms() / 1000;
@@ -251,18 +296,25 @@ impl Hub {
         let copy = {
             let g = self.state();
             g.canon.as_deref().and_then(|c| {
+                let name = match bot {
+                    Some(b) => b.to_string(),
+                    None => workboard_bot_name(c),
+                };
+                let mut mark = json!({"bot": name.chars().take(60).collect::<String>()});
+                if bot.is_none() {
+                    mark["workboard_bot"] = json!(true);
+                }
+                if let Some(e) = event {
+                    mark["event"] = json!(e);
+                }
                 let mut c = schedule::with_message(c, &w, now)?;
-                set_bot(&mut c, channel, parent, id, bot);
+                mark_message(&mut c, channel, parent, id, mark);
                 Some(c)
             })
         };
-        match copy {
-            Some(c) => {
-                self.push(member, "hook", c);
-                true
-            }
-            None => false,
-        }
+        let c = copy?;
+        let refused = self.push(member, if bot.is_some() { "hook" } else { "bot" }, c);
+        Some((id, !refused))
     }
 
     /// POST /hooks/<token>: an incoming webhook's message.
@@ -396,8 +448,18 @@ impl Hub {
     }
 }
 
-/// Mark message `id` (in `channel`, thread `parent`) as posted by `bot`.
-fn set_bot(c: &mut Value, channel: u64, parent: Option<u64>, id: u64, bot: &str) {
+/// The name the workspace's own bot goes by in the team's copy.
+pub(crate) fn workboard_bot_name(canon: &Value) -> String {
+    wb_net::bot_name(
+        wb_sync::json::get_path(canon, "extra.bot_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+    )
+}
+
+/// Set the fields of `mark` (`bot`, `workboard_bot`, `event`) on message
+/// `id` in `channel` (thread `parent`).
+fn mark_message(c: &mut Value, channel: u64, parent: Option<u64>, id: u64, mark: Value) {
     let Some(ch) = c
         .get_mut("channels")
         .and_then(|a| a.as_array_mut())
@@ -423,7 +485,9 @@ fn set_bot(c: &mut Value, channel: u64, parent: Option<u64>, id: u64, bot: &str)
         l.iter_mut()
             .find(|x| x.get("id").and_then(|i| i.as_u64()) == Some(id))
     }) {
-        m["bot"] = json!(bot.chars().take(60).collect::<String>());
+        for (k, v) in mark.as_object().into_iter().flatten() {
+            m[k.as_str()] = v.clone();
+        }
     }
 }
 

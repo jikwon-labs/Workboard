@@ -1024,6 +1024,7 @@ impl App {
             forwarded: None,
             thread_of: None,
             bot: None,
+            workboard_bot: false,
             mentions,
             attachments: files,
             id,
@@ -1976,7 +1977,7 @@ impl App {
                 (
                     m.id,
                     announcement_line(m),
-                    m.bot.clone().unwrap_or_else(|| self.who(m.author)),
+                    self.data.bot_of(m).unwrap_or_else(|| self.who(m.author)),
                     m.ts,
                 )
             })
@@ -2910,7 +2911,7 @@ impl App {
             let earlier = if gallery.is_some() { 0 } else { matching.len().saturating_sub(limit) };
             // where the rows to draw are; each is copied only when drawn (rows
             // scrolled out of sight aren't, see below)
-            let shown: Vec<((usize, usize), u64, i64, u64, bool)> = if gallery.is_some() { vec![] } else { matching[earlier..].iter().map(|&(at, m)| (at, m.id, m.ts, m.author, m.post_title.is_none() && m.call.is_none())).collect() };
+            let shown: Vec<((usize, usize), u64, i64, u64, bool)> = if gallery.is_some() { vec![] } else { matching[earlier..].iter().map(|&(at, m)| (at, m.id, m.ts, run_key(m), m.post_title.is_none() && m.call.is_none())).collect() };
             // what a row's remembered height depends on besides its message
             let row_key = (self.data_gen.get(), self.files.loaded(), ui.ctx().pixels_per_point().to_bits());
             let list = egui::ScrollArea::vertical().id_salt(("chat_scroll", cid, gallery.is_some())).max_height(ui.available_height() - composer_h).auto_shrink([false, false]).stick_to_bottom(!going && gallery.is_none()).show(ui, |ui| {
@@ -3703,6 +3704,8 @@ impl App {
                                         && m.call.is_none()
                                         && m.post_title.is_none()
                                         && m.poll.is_none()
+                                        && m.bot.is_none()
+                                        && !m.workboard_bot
                                 })
                                 .map(|m| (c.id, m.id, m.text.clone()))
                         });
@@ -4340,8 +4343,12 @@ impl App {
             }
             if m.author == me {
                 ui.separator();
+                // what a bot posted for me (meeting notes) is the bot's
+                // words: mine to delete, not to edit
                 if m.call.is_none()
                     && m.poll.is_none()
+                    && m.bot.is_none()
+                    && !m.workboard_bot
                     && row(ui, Icon::Edit, "Edit message").clicked()
                 {
                     acts.push(ChatAction::Edit { ch: cid, msg: m.id });
@@ -4390,10 +4397,11 @@ impl App {
         let bg = ui.painter().add(egui::Shape::Noop);
         let inner = ui.horizontal_top(|ui| {
             ui.set_width(w);
-            // someone in the workspace (not a webhook's or workflow's
+            // someone in the workspace (not a bot's, webhook's or workflow's
             // message): their avatar and name open their profile
+            let bot = self.data.bot_of(m);
             let person =
-                (m.bot.is_none() && self.data.member(m.author).is_some()).then_some(m.author);
+                (bot.is_none() && self.data.member(m.author).is_some()).then_some(m.author);
             let (ar, ar_resp) = ui.allocate_exact_size(
                 vec2(36.0, if compact { 18.0 } else { 36.0 }),
                 if !compact && person.is_some() {
@@ -4416,6 +4424,11 @@ impl App {
                         t.text3,
                     );
                 }
+            } else if m.workboard_bot {
+                // the workspace's own bot: the app's icon (its own margin
+                // drawn a little past the avatar's circle)
+                let r = Rect::from_center_size(ar.center(), vec2(32.0, 32.0));
+                super::menus::paint_app_icon(ui, r, 1.0);
             } else if let Some(au) = self.data.member(m.author) {
                 paint_avatar(ui.painter(), ar.center(), 13.0, au, t.bg);
                 if let Some(p) = person {
@@ -4429,8 +4442,8 @@ impl App {
                 ui.set_width(w - 50.0);
                 if !compact {
                     ui.horizontal(|ui| {
-                        // a webhook's or command's message shows its name
-                        let name = m.bot.clone().unwrap_or_else(|| self.who(m.author));
+                        // a bot's, webhook's or command's message shows its name
+                        let name = bot.clone().unwrap_or_else(|| self.who(m.author));
                         // a long name is shortened with "…", leaving room for
                         // the time after it (it pushed the time and the rest
                         // of the row past a narrow window's edge)
@@ -4449,7 +4462,7 @@ impl App {
                                 ui.add(label);
                             }
                         });
-                        if m.bot.is_some() {
+                        if bot.is_some() {
                             egui::Frame::new()
                                 .fill(t.column_bg)
                                 .corner_radius(3)
@@ -5311,6 +5324,7 @@ impl App {
             forwarded: None,
             thread_of: None,
             bot: None,
+            workboard_bot: false,
             mentions,
             attachments: files,
             id,
@@ -5945,6 +5959,20 @@ pub(super) const DEFAULT_POST_TITLE: &str = "Update";
 /// announcements too).
 pub(super) fn is_announcement(m: &Message) -> bool {
     m.post_title.is_some() && (m.post_type.is_empty() || m.post_type == "Announcement")
+}
+
+/// Who a message is shown under, for running messages one after another
+/// together: its author, or a bot as itself. A bot posts for someone (its
+/// author) but isn't them, so their own message right after a bot's starts
+/// a new run, and the other way round. (Member ids stay far below the top
+/// bit.)
+fn run_key(m: &Message) -> u64 {
+    const BOT: u64 = 1 << 63;
+    match &m.bot {
+        _ if m.workboard_bot => BOT,
+        Some(name) => BOT | wb_sync::fnv(name.as_bytes()) >> 1,
+        None => m.author,
+    }
 }
 
 /// What an announcement says in one line: its title, else its text.

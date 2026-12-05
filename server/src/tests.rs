@@ -470,6 +470,65 @@ fn a_huddle_lets_in_whoever_may_see_its_conversation() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+// What the server says in a conversation for someone (a recording started,
+// its meeting notes) goes under the workspace's own bot: marked as the
+// bot's, under the name its owner gave it ("Workboard" before that), and
+// still its author's message (theirs to delete, never pushed to them).
+#[test]
+fn the_server_posts_for_someone_as_the_workspaces_bot() {
+    let home = std::env::temp_dir().join(format!("wb-bot-{:x}", wb_sync::random_u64()));
+    std::fs::create_dir_all(&home).unwrap();
+    let canon = json!({"workspace": "Team",
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+        "channels": [{"id": 10, "name": "general", "kind": "Channel", "members": [], "messages": []}],
+        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1}}}});
+    let hub = Arc::new(test_hub(&home, Some(canon), Saved::default()));
+    let said = |text: &str| -> Value {
+        let g = hub.state();
+        wb_sync::json::array_at(&g.canon.as_deref().unwrap()["channels"][0], "messages")
+            .iter()
+            .find(|m| m["text"] == text)
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let text = notes::started_text("ko", "Ann");
+    assert_eq!(
+        text,
+        "Ann님이 허들 녹음을 시작했습니다. 끝나면 회의록을 올리겠습니다."
+    );
+    assert!(hub.post_as_workboard(1, 10, &text));
+    let m = said(&text);
+    assert_eq!(m["workboard_bot"], true, "{m}");
+    assert_eq!(m["bot"], wb_net::BOT_NAME);
+    assert_eq!(m["author"], 1);
+    // named by the owner: what it says next goes under that name
+    {
+        let mut g = hub.state();
+        let mut c = (**g.canon.as_ref().unwrap()).clone();
+        c["extra"]["bot_name"] = json!("  Chagok bot ");
+        g.canon = Some(Arc::new(c));
+    }
+    assert!(hub.post_as_workboard(1, 10, "Meeting notes: [x](workboard://doc/7)"));
+    let m = said("Meeting notes: [x](workboard://doc/7)");
+    assert_eq!(m["bot"], "Chagok bot");
+    assert_eq!(m["workboard_bot"], true);
+    // a conversation that isn't there gets nothing
+    assert!(!hub.post_as_workboard(1, 99, "nowhere"));
+    // a webhook's message is its own, not the workspace's bot
+    assert!(hub.post_as_bot(1, 10, None, "Build passed", "CI"));
+    let m = said("Build passed");
+    assert_eq!(m["bot"], "CI");
+    assert!(m.get("workboard_bot").is_none(), "{m}");
+    assert_eq!(
+        notes::started_text("en", ""),
+        notes::say(
+            "en",
+            "Started recording this huddle. The meeting notes will follow when it ends."
+        )
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
     Hub {
         home: home.to_path_buf(),

@@ -40,7 +40,7 @@ public enum Sync {
     /// wb_net::OLDEST_SYNC (5).
     public static let metaV: UInt32 = 5
     /// Single settings that belong to the whole team (SHARED_VALUES).
-    public static let sharedValues: [String] = ["workspace", "extra.workspace_color", "extra.apps"]
+    public static let sharedValues: [String] = ["workspace", "extra.workspace_color", "extra.apps", "extra.bot_name"]
     /// Shared maps merged entry by entry, newest change per key wins
     /// (SHARED_MAPS): `values` keeps a stamp per entry ("<path>/<key>").
     /// `extra.slack_map`: Slack user id -> the member a Mac's Import from

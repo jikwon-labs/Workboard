@@ -114,6 +114,8 @@ pub const T: &[(&str, &str)] = &[
     // workspace settings, new workspace, profile
     ("Workspace name", "워크스페이스 이름"),
     ("Workspace color", "워크스페이스 색상"),
+    ("Bot name", "봇 이름"),
+    ("The bot tells the conversation when a huddle is being recorded and when its meeting notes are ready.", "허들 녹음을 시작할 때와 회의록이 준비됐을 때 봇이 대화에 알립니다."),
     ("{} people \u{2022} {} spaces \u{2022} {} tasks", "사람 {}명 \u{2022} 스페이스 {}개 \u{2022} 작업 {}개"),
     ("Name your workspace", "워크스페이스 이름을 정하세요"),
     ("e.g. Acme Inc.", "예: Acme Inc."),

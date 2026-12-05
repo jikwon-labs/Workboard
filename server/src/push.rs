@@ -834,6 +834,18 @@ pub fn notes_in(
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| "Someone".into())
     };
+    // who a message comes from: a bot (the workspace's own, a webhook)
+    // posts for its author but under its own name
+    let own_bot = crate::hooks::workboard_bot_name(canon);
+    let sender = |author: u64, m: &Value| {
+        if m.get("workboard_bot").and_then(Value::as_bool) == Some(true) {
+            return own_bot.clone();
+        }
+        match m.get("bot").and_then(Value::as_str) {
+            Some(b) if !b.trim().is_empty() => b.to_string(),
+            _ => name(author),
+        }
+    };
     // the app's rule (wb_sync::mentions): the ids a message keeps, else its text
     let named: Vec<(u64, &str)> = people
         .iter()
@@ -874,11 +886,11 @@ pub fn notes_in(
             .iter()
             .filter_map(|m| m.as_u64())
             .collect();
-        let title = |author: u64| {
+        let title = |who: &str| {
             if direct {
-                name(author)
+                who.to_string()
             } else {
-                format!("{} in #{}", name(author), text_field(ch, "name"))
+                format!("{} in #{}", who, text_field(ch, "name"))
             }
         };
         // everyone who may read it: a public channel is everyone's
@@ -906,7 +918,8 @@ pub fn notes_in(
             // the strongest reason for each member
             to.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
             to.dedup_by_key(|x| x.0);
-            let mut p = payload(&title(author), &body_of(m), cid, parent);
+            let who = sender(author, m);
+            let mut p = payload(&title(&who), &body_of(m), cid, parent);
             // which message, and its time: the phone takes the notification
             // away once that is read (on any of the member's devices)
             p["id"] = json!(id);
@@ -914,7 +927,7 @@ pub fn notes_in(
             let text = text_field(m, "text");
             let ts = secs(m.get("ts").and_then(|t| t.as_i64()).unwrap_or(0));
             let chat = Chat {
-                who: name(author),
+                who,
                 name: ch_name.clone(),
                 dm: direct,
                 parent,
@@ -1757,6 +1770,35 @@ mod tests {
         };
         assert!(title(5).starts_with("Jiwon"), "{}", title(5));
         assert!(title(6).starts_with("Alex Kim"), "{}", title(6));
+    }
+
+    #[test]
+    fn a_bots_message_pushes_under_the_bots_name() {
+        // posted for Ann by the workspace's bot (named by the owner since)
+        // and by a webhook she set up
+        let mut own = msg(5, 1, "Ann started recording this huddle.");
+        own["bot"] = json!("Workboard");
+        own["workboard_bot"] = json!(true);
+        let mut hook = msg(6, 1, "Deployed");
+        hook["bot"] = json!("Deploy bot");
+        let c = json!({"members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+            "extra": {"bot_name": "Chagok bot"},
+            "channels": [{"id": 301, "name": "", "kind": "Direct", "members": [1, 2],
+                "messages": [own, hook, msg(7, 1, "hi")]}]});
+        let n = notes(&c, &HashSet::new(), &[], now());
+        let title = |id: u64| {
+            n.iter().find(|x| x.id == id).unwrap().payload["aps"]["alert"]["title"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            title(5),
+            "Chagok bot",
+            "the workspace's bot, by its name now"
+        );
+        assert_eq!(title(6), "Deploy bot");
+        assert_eq!(title(7), "Ann");
     }
 
     #[test]

@@ -133,6 +133,7 @@ fn a_member_on_a_server_sees_no_invite_or_workspace_settings() {
     h.app.section = Section::Home;
     h.app.modal = Some(Modal::WorkspaceSettings {
         name: h.app.data.workspace.clone(),
+        bot: String::new(),
     });
     h.settle();
     assert!(h.has("Only the owner of this workspace can change its name and color."));

@@ -15,6 +15,7 @@ use egui::Response;
 mod fields;
 mod items;
 mod notify_page;
+pub(super) use notify_page::paint_app_icon;
 mod prefs;
 mod workspace;
 
@@ -25,6 +26,8 @@ pub(super) enum Modal {
     },
     WorkspaceSettings {
         name: String,
+        /// the workspace bot's name as typed (empty: the default)
+        bot: String,
     },
     /// A new workspace, set up a step at a time: its name, the apps on the
     /// left bar, then (on a team server) the people to invite.
@@ -1766,7 +1769,9 @@ impl App {
                 });
             }
             Modal::Invite { emails, role } => close = self.invite_body(ui, t, emails, role),
-            Modal::WorkspaceSettings { name } => close = self.workspace_settings_body(ui, t, name),
+            Modal::WorkspaceSettings { name, bot } => {
+                close = self.workspace_settings_body(ui, t, name, bot)
+            }
             Modal::NewWorkspace {
                 step,
                 name,

@@ -1,7 +1,7 @@
 // The Mac's task menu (right click on a table row, a Gantt name or a
 // Timeline bar; task_menu_items in src/app/parity/context_menus.rs) where
-// it does more than one plain edit: picking a person under Assignees, the
-// Due date choices, and Save as template.
+// it does more than one plain edit: picking a person under Assignees and
+// the Due date choices (Save as template is in Templates.swift).
 
 import Foundation
 
@@ -45,20 +45,5 @@ extension Edits {
         for a in next where !now.contains(a) { changed = toggleAssignee(&data, task: task, member: a, me: me, ts: ts) || changed }
         for a in now where !next.contains(a) { changed = toggleAssignee(&data, task: task, member: a, me: me, ts: ts) || changed }
         return changed
-    }
-
-    /// Save as template (task menu): a team template that makes this task,
-    /// with its name, description, checklist items, tags and priority, in
-    /// the Mac's TaskTemplate shape.
-    @discardableResult
-    public static func saveTaskAsTemplate(_ data: inout JSON, task: UInt64, id: UInt64) -> Bool {
-        guard let t = (data["tasks"]?.array ?? []).first(where: { $0["id"]?.uint == task }) else { return false }
-        let name = t["name"]?.string ?? ""
-        let checklist = (t["checklist"]?.array ?? []).compactMap { $0["text"]?.string }
-        var ts = data.at("extra.templates")?.array ?? []
-        ts.append(["id": .id(id), "name": .string(name), "task_name": .string(name), "description": .string(t["description"]?.string ?? ""),
-                   "checklist": .array(checklist.map(JSON.string)), "tags": t["tags"] ?? [], "priority": .int(t["priority"]?.int ?? 0)])
-        data.set("extra.templates", .array(ts))
-        return true
     }
 }

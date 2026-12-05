@@ -106,7 +106,7 @@ iPhone 앱(`ios/`, SwiftUI)과는 별개다. 맥 앱(Rust + egui) 코드를 iOS 
 - [ ] 화면 공유(RPScreenRecorder 로 앱 화면, 다음으로 방송 확장).
 - [x] 허들 중 다른 앱으로 가도 통화와 서버 연결이 이어진다(`UIBackgroundModes` audio, 허들 중에는 `wb_net::set_away` 를 하지 않는다). 실기기 확인 전.
 - [x] "다운로드 폴더에 저장"·CSV 내보내기는 앱의 Documents 에 저장하고, 파일 앱의 "나의 iPad > Workboard Desk" 에 보인다(`os::downloads_dir`, `UIFileSharingEnabled`). 버튼과 알림도 "파일 앱에 저장".
-- [ ] 링크 미리 보기(Mac 은 curl 을 띄운다).
-- [ ] 앱 안 알림 소리.
+- [x] 링크 미리 보기: iPad 에는 curl 이 없어 iOS 의 URLSession 으로 페이지를 읽는다(`os::http_get`). 2026-12-05 시뮬레이터에서 rust-lang.org 의 제목·설명 확인.
+- [x] 앱이 앞에 있을 때 새 소식 소리: 시스템 메시지 소리(AudioServices 1007).
 
 iPhone 앱(SwiftUI)을 iPad 에서 쓸 때와 Mac 과의 차이는 `docs/ios-design.md` "아직 안 된 것".

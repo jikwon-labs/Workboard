@@ -1059,6 +1059,26 @@ pub fn follow_background() {
     ios::follow_background();
 }
 
+/// iPad: the short sound for news while the app is in front (the
+/// system's message tone), as the Mac plays Glass.
+#[cfg(target_os = "ios")]
+pub fn play_alert_sound() {
+    #[link(name = "AudioToolbox", kind = "framework")]
+    extern "C" {
+        fn AudioServicesPlaySystemSound(id: u32);
+    }
+    // SAFETY: a plain AudioToolbox call; 1007 is the system's tri-tone
+    unsafe { AudioServicesPlaySystemSound(1007) }
+}
+
+/// iPad: a web page's bytes through iOS's URLSession (the Mac and Windows
+/// use curl, which iOS doesn't have), waiting at most 7 seconds. Blocks:
+/// for a thread of its own.
+#[cfg(target_os = "ios")]
+pub fn http_get(url: &str, agent: &str) -> Option<Vec<u8>> {
+    ios::http_get(url, agent)
+}
+
 /// What a picker is asked for (`App::pick`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PickKind {
@@ -1588,6 +1608,45 @@ mod ios {
         // NSUTF8StringEncoding
         let made: *mut Object = msg_send![alloc, initWithBytes: s.as_ptr() as *const std::ffi::c_void length: s.len() encoding: 4usize];
         msg_send![made, autorelease]
+    }
+
+    pub fn http_get(url: &str, agent: &str) -> Option<Vec<u8>> {
+        let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+        // SAFETY: Foundation's URLSession, which may be used from any
+        // thread; the handler runs on one of its own
+        unsafe {
+            let u: *mut Object = msg_send![class!(NSURL), URLWithString: ns_string_of(url)];
+            if u.is_null() {
+                return None;
+            }
+            // NSURLRequestUseProtocolCachePolicy, 6 seconds
+            let req: *mut Object = msg_send![class!(NSMutableURLRequest), requestWithURL: u cachePolicy: 0usize timeoutInterval: 6.0f64];
+            let _: () = msg_send![req, setValue: ns_string_of(agent) forHTTPHeaderField: ns_string_of("User-Agent")];
+            let _: () = msg_send![req, setValue: ns_string_of("text/html,application/xhtml+xml") forHTTPHeaderField: ns_string_of("Accept")];
+            let done = ConcreteBlock::new(
+                move |data: *mut Object, _resp: *mut Object, _err: *mut Object| {
+                    let bytes = (!data.is_null()).then(|| {
+                        let len: usize = msg_send![data, length];
+                        let p: *const u8 = msg_send![data, bytes];
+                        if p.is_null() || len == 0 {
+                            vec![]
+                        } else {
+                            std::slice::from_raw_parts(p, len).to_vec()
+                        }
+                    });
+                    let _ = tx.send(bytes);
+                },
+            )
+            .copy();
+            let session: *mut Object = msg_send![class!(NSURLSession), sharedSession];
+            let task: *mut Object =
+                msg_send![session, dataTaskWithRequest: req completionHandler: &*done];
+            let _: () = msg_send![task, resume];
+        }
+        rx.recv_timeout(std::time::Duration::from_secs(7))
+            .ok()
+            .flatten()
+            .filter(|b| !b.is_empty())
     }
 
     pub fn pasteboard_text() -> Option<String> {

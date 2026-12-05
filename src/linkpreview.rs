@@ -2,8 +2,9 @@
 // chat message's first web address points to, from the page's <meta>
 // tags (Open Graph, Twitter cards, description) or its <title>. Fetched
 // once by the writer's app with the system's curl (on macOS, and on
-// Windows 10 and later), at most a few seconds and the first 512 KB of the
-// page, and kept on the message (`Message::preview`).
+// Windows 10 and later; iPad has no curl and asks iOS's own URLSession),
+// at most a few seconds and the first 512 KB of the page, and kept on the
+// message (`Message::preview`).
 
 use crate::model::LinkPreview;
 
@@ -15,7 +16,17 @@ const MAX_DESC: usize = 300;
 
 /// The preview of `url`, or None when the page can't be read or says
 /// nothing worth showing. Blocks: run it on its own thread.
-#[cfg(not(test))]
+#[cfg(all(target_os = "ios", not(test)))]
+pub fn fetch(url: &str) -> Option<LinkPreview> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return None;
+    }
+    let body = crate::os::http_get(url, "Mozilla/5.0 (compatible; Workboard link preview)")?;
+    let body = &body[..body.len().min(MAX_BYTES)];
+    from_html(url, &String::from_utf8_lossy(body))
+}
+
+#[cfg(not(any(target_os = "ios", test)))]
 pub fn fetch(url: &str) -> Option<LinkPreview> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;

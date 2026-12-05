@@ -154,6 +154,8 @@ pub fn play_sound() {
     apple::play_sound();
     #[cfg(windows)]
     win::play_sound();
+    #[cfg(target_os = "ios")]
+    crate::os::play_alert_sound();
 }
 
 /// Remember the app's window (Windows needs it for the taskbar button and

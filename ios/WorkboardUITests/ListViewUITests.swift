@@ -164,7 +164,8 @@ final class ListViewUITests: WorkboardUITestCase {
         a.buttons["Cancel"].tap()
         a.buttons["task-202"].press(forDuration: 1.0)
         longMenuRow(a, "Make subtask of...").tap()
-        a.buttons["Write the launch post"].firstMatch.tap()
+        // the row reads "Write the launch post, Website": by its identifier
+        a.buttons["pick-201"].tap()
         // now under the launch post, not a row of its own
         XCTAssertFalse(a.buttons["task-202"].waitForExistence(timeout: 2))
         XCTAssertTrue(a.buttons["subtasks-201"].waitForExistence(timeout: 5))

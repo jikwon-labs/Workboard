@@ -490,6 +490,85 @@ fn huddle_bar_and_screen_chooser_fit_the_window() {
     }
 }
 
+/// The huddle bar is dragged out of the way with the mouse (it came up over
+/// the middle of the page and stayed there): it follows the pointer from its
+/// title row or from a button pressed and moved (which then doesn't press),
+/// its buttons still click where it went, it never leaves the window, and
+/// the next huddle comes up where it was left.
+#[test]
+fn huddle_bar_moves_where_it_is_dragged() {
+    let mut h = Ui1::new();
+    in_huddle(&mut h);
+    let bar = |h: &Ui1| {
+        h.ctx
+            .memory(|m| m.area_rect(egui::Id::new("huddle_bar")))
+            .expect("the bar")
+    };
+    let start = bar(&h);
+    // the title row: an open hand over it (the pointer is on the window, as
+    // it is for a person)
+    let title = pos2(start.left() + 120.0, start.top() + 23.0);
+    h.hover(title);
+    assert_eq!(h.cursor, egui::CursorIcon::Grab);
+    h.drag_by(title, title + vec2(-400.0, -200.0));
+    let moved = bar(&h);
+    assert!(
+        (moved.min - (start.min + vec2(-400.0, -200.0))).length() < 1.5,
+        "follows the pointer: {:?} -> {:?}",
+        start,
+        moved
+    );
+    assert_eq!(moved.size(), start.size(), "as large as before");
+    // its buttons still work where it went
+    h.click("Mute");
+    assert!(h.app.huddle.muted);
+    // a button pressed and moved moves the card and isn't pressed
+    let leave = h.rect("Leave").center();
+    h.drag_by(leave, leave + vec2(150.0, 60.0));
+    assert!(h.app.huddle.channel.is_some(), "still in the huddle");
+    let moved = bar(&h);
+    assert!(h.rect("Leave").contains(leave + vec2(150.0, 60.0)));
+    // dragged past the window's corner: it stops at the edges
+    let title = pos2(moved.left() + 120.0, moved.top() + 23.0);
+    h.drag_by(title, title + vec2(3000.0, 3000.0));
+    let window = Rect::from_min_max(pos2(0.0, 0.0), h.size.to_pos2());
+    let corner = bar(&h);
+    assert!(window.contains_rect(corner), "inside: {:?}", corner);
+    assert!(corner.right() > window.right() - 20.0 && corner.bottom() > window.bottom() - 20.0);
+    // and comes back from there at once (no dead zone past the edge)
+    let title = pos2(corner.left() + 120.0, corner.top() + 23.0);
+    h.drag_by(title, title + vec2(-100.0, -100.0));
+    let back = bar(&h);
+    assert!((back.min - (corner.min + vec2(-100.0, -100.0))).length() < 1.5);
+    // at the window's top, the screen chooser still fits above it
+    let title = pos2(back.left() + 120.0, back.top() + 23.0);
+    h.drag_by(title, title + vec2(0.0, -3000.0));
+    assert!(bar(&h).top() < 20.0, "at the top: {:?}", bar(&h));
+    h.click("Share screen");
+    assert!(h.app.huddle.share_menu);
+    let menu = h
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::new("huddle_share_menu")))
+        .expect("the chooser");
+    assert!(window.contains_rect(menu), "chooser {:?}", menu);
+    assert!(
+        !menu.intersects(bar(&h)),
+        "chooser {:?} over the bar {:?}",
+        menu,
+        bar(&h)
+    );
+    // closed, it goes back up where it was put
+    h.app.huddle.share_menu = false;
+    h.settle();
+    let back = bar(&h);
+    assert!(back.top() < 20.0, "back at the top: {:?}", back);
+    // the next huddle comes up there too
+    h.app.leave_huddle();
+    h.settle();
+    in_huddle(&mut h);
+    assert!((bar(&h).min - back.min).length() < 1.5);
+}
+
 /// Raise hand, reactions and the microphone, speaker and camera menus: the
 /// hand shows on your tile and the button turns to Lower hand, a reaction
 /// picked (or one that comes from someone else) floats over the sender's

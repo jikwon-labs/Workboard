@@ -173,6 +173,11 @@ impl App {
         r.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Huddle in a small window")
         });
+        // an open hand over the title row: the card is picked up there (it
+        // moves when dragged from anywhere on it, see huddle_bar)
+        if ui.rect_contains_pointer(row) && !r.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
         if r.on_hover_text(tr("Open in a small window")).clicked() {
             *small = true;
         }

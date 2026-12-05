@@ -129,6 +129,9 @@ pub struct HuddleRt {
     /// when it draws one: the pass it was drawn in, and the box's left and
     /// right and the top of its Message / Post / Ask tabs.
     pub(super) dock: Option<(u64, Rect)>,
+    /// Where the bar was dragged to (the middle of its bottom edge); None:
+    /// its usual place. Kept for the next huddle while the app runs.
+    pub(super) place: Option<egui::Pos2>,
     /// Your hand is raised.
     pub(super) hand: bool,
     /// Reactions showing over their sender's tile: (tile key, emoji, when).
@@ -213,6 +216,7 @@ impl Default for HuddleRt {
             recording: false,
             record_want: None,
             dock: None,
+            place: None,
             hand: false,
             reactions: vec![],
             menu: None,
@@ -317,6 +321,7 @@ impl App {
         let (audio, video) = (self.huddle.audio, self.huddle.video);
         let screen_env = self.huddle.screen_env.clone();
         let (mic, speaker, camera_pick) = self.huddle_devices();
+        let place = self.huddle.place;
         self.huddle = HuddleRt {
             channel: Some(ch),
             waiting: true,
@@ -327,6 +332,7 @@ impl App {
             mic,
             speaker,
             camera_pick,
+            place,
             ..Default::default()
         };
         self.access_request(wb_net::Msg::CallJoin { channel: ch });
@@ -336,6 +342,7 @@ impl App {
         let (audio, video) = (self.huddle.audio, self.huddle.video);
         let screen_env = self.huddle.screen_env.clone();
         let (mic, speaker, camera_pick) = self.huddle_devices();
+        let place = self.huddle.place;
         self.huddle = HuddleRt {
             audio,
             video,
@@ -343,6 +350,7 @@ impl App {
             mic,
             speaker,
             camera_pick,
+            place,
             ..Default::default()
         };
     }
@@ -1059,8 +1067,9 @@ impl App {
     /// its name, the stage with everyone's tiles and the row of buttons
     /// (panel.rs). Over Chat's message box and as wide as it at most (it
     /// covered the top of the box's tabs, and the sidebar beside a narrow
-    /// page); elsewhere near the window's bottom, inside the window. Not
-    /// while the huddle shows in the small window.
+    /// page); elsewhere near the window's bottom, inside the window. Dragged
+    /// elsewhere, it stays there (`HuddleRt::place`). Not while the huddle
+    /// shows in the small window.
     pub(super) fn huddle_bar(&mut self, ctx: &egui::Context) {
         let Some(ch) = self.huddle.channel else {
             return;
@@ -1111,10 +1120,21 @@ impl App {
         let stage_max = (room - 2.0 * margin - 26.0 - buttons_h - 2.0 * s.gap).min(620.0);
         let stage = stage_max >= s.strip + 2.0 * s.pad;
         self.huddle_textures(ctx);
-        let bar = egui::Area::new(egui::Id::new("huddle_bar"))
+        // dragged somewhere: there, inside the window and with room above
+        // for the chooser; the card is as large there as in its usual place
+        let bar_id = egui::Id::new("huddle_bar");
+        let size = ctx
+            .memory(|m| m.area_rect(bar_id))
+            .map_or(vec2(width, 0.0), |r| r.size());
+        let pos = self
+            .huddle
+            .place
+            .map_or(at, |p| keep_inside(p, size, screen, menu_h));
+        let bar = egui::Area::new(bar_id)
             .order(egui::Order::Middle)
             .pivot(Align2::CENTER_BOTTOM)
-            .fixed_pos(at)
+            .current_pos(pos)
+            .movable(true)
             .show(ctx, |ui| {
                 panel_frame(14, margin as i8)
                     .shadow(egui::epaint::Shadow {
@@ -1136,8 +1156,16 @@ impl App {
                         self.huddle_toolbar(ui, inner_w, s, chat, &mut press);
                     });
             });
+        // the card moves when dragged from anywhere on it: its buttons and
+        // pictures only click, so egui gives a drag that starts on them to
+        // the card under them
+        if bar.response.dragged() {
+            let to = pos + bar.response.drag_delta();
+            self.huddle.place = Some(keep_inside(to, bar.response.rect.size(), screen, menu_h));
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
         // the screen chooser above the card
-        let top = pos2(at.x, bar.response.rect.top() - 8.0);
+        let top = pos2(bar.response.rect.center().x, bar.response.rect.top() - 8.0);
         self.share_menu(ctx, &t, 380.0, Some(top));
         // the huddle floats over the page but under dialogs: put an open
         // dialog (and its dimmed background) back on top
@@ -1158,6 +1186,20 @@ impl App {
             self.open_mini(ch);
         }
     }
+}
+
+/// Where the huddle bar's bottom middle goes when dragged to `p`: the whole
+/// card (`size`) inside the window with a margin, and `above` free over it
+/// for the screen chooser. In a window too short for both, its top shows.
+fn keep_inside(p: egui::Pos2, size: egui::Vec2, screen: Rect, above: f32) -> egui::Pos2 {
+    let m = 8.0;
+    let half = size.x / 2.0;
+    pos2(
+        p.x.min(screen.right() - m - half)
+            .max(screen.left() + m + half),
+        p.y.min(screen.bottom() - m)
+            .max(screen.top() + m + above + size.y),
+    )
 }
 
 /// What was pressed among a huddle's buttons this frame.

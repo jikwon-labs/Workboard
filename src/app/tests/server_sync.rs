@@ -1579,6 +1579,69 @@ fn my_ai_chats_go_between_my_devices() {
     other.until("still gone", |v| !v.ai_chats.contains_key(&mine_id));
 }
 
+/// My favorites go between my devices through the server: a List and a
+/// task starred on the Mac show on my other device with the ones the Mac
+/// had before, and a List un-starred or a doc starred there shows on the
+/// Mac, which keeps its own order.
+#[test]
+fn my_favorites_go_between_my_devices() {
+    use crate::sync::mine::{collect, fav_key, resolve, split, MAX_SEND};
+    let server = TestServer::start();
+    let addr = format!("127.0.0.1:{}", server.port);
+    let mut a = app();
+    a.connect_server(&addr, "").unwrap();
+    net_until(&mut a, "the server keeps my state", |a| a.sync_rt.mine_ok);
+    let mut other = Phone::link(&mut a, &addr);
+    let key = |l: Location| fav_key(&serde_json::to_value(l).unwrap());
+
+    let had = a.data.favorites.clone();
+    let list = a
+        .data
+        .spaces
+        .iter()
+        .flat_map(|s| s.lists.iter())
+        .map(|l| Location::List(l.id))
+        .find(|l| !had.contains(l))
+        .unwrap();
+    a.apply(Action::ToggleFavorite(list));
+    let task = format!("task:{}", a.data.tasks[0].id);
+    a.data.extra.starred.push(task.clone());
+    a.send_mine();
+    other.until("my other device gets them", |v| {
+        v.favorites.contains(&key(list)) && v.starred.contains(&task)
+    });
+    let there = resolve(other.mine.as_ref().unwrap());
+    for f in &had {
+        assert!(there.favorites.contains(&key(*f)), "had before: {:?}", f);
+    }
+
+    // there: the List un-starred and a doc starred
+    let theirs = other.mine.clone().unwrap();
+    let mut v = resolve(&theirs);
+    let known = collect(&v, &theirs, 1);
+    v.favorites.retain(|f| *f != key(list));
+    v.starred.push("doc:424242".into());
+    let later = chrono::Utc::now().timestamp_millis() + 1000;
+    for p in split(&collect(&v, &known, later), MAX_SEND) {
+        other.client.send(wb_net::Msg::Mine { data: p });
+    }
+    net_until(&mut a, "the Mac takes the other device's favorites", |a| {
+        a.data.extra.starred.contains(&"doc:424242".to_string())
+    });
+    assert_eq!(
+        a.data.favorites, had,
+        "un-starred there, in the Mac's order"
+    );
+    assert!(a
+        .data
+        .extra
+        .starred
+        .ends_with(&[task, "doc:424242".to_string()]));
+    // and the Mac doesn't bring it back
+    a.send_mine();
+    other.until("still un-starred", |v| !v.favorites.contains(&key(list)));
+}
+
 /// Two computers on one goal through a server: what one records reaches
 /// the other with its history and milestone, edits to different parts of
 /// it both stay (a rename and a tick, or two different targets, with both

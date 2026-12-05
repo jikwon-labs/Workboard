@@ -751,6 +751,61 @@ fn my_reading_state_reaches_my_other_devices_only() {
     server.stop();
 }
 
+/// My favorites (the sidebar's and starred items) go to my other devices
+/// and to nobody else, item by item: what each device stars stays, and
+/// un-starring on one holds on the others.
+#[test]
+fn my_favorites_reach_my_other_devices_only() {
+    use wb_sync::mine::{collect, resolve, sendable, split, MineView, COLLECTED, MAX_SEND};
+    let home = TempHome::new("mine-favorites");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b) = two_apps(server.port);
+    let mut phone = second_device(server.port, &mut a);
+    a.until("A's state", |a| a.mine.is_some());
+    phone.until("the phone's state", |p| p.mine.is_some());
+    b.until("B's state", |b| b.mine.is_some());
+
+    // the Mac's favorites: a List and a task, there before it ever agreed
+    let mut mac = MineView::default();
+    mac.favorites = vec![r#"{"List":7}"#.into()];
+    mac.starred = vec!["task:5".into()];
+    let mac_known = collect(&mac, a.mine.as_ref().unwrap(), now());
+    for p in split(&mac_known, MAX_SEND) {
+        assert!(p.get(COLLECTED).is_none(), "what stays on the Mac");
+        a.client.send(Msg::Mine { data: p });
+    }
+    phone.until("the phone gets the Mac's favorites", |p| {
+        let v = resolve(p.mine.as_ref().unwrap());
+        v.favorites == [r#"{"List":7}"#] && v.starred == ["task:5"]
+    });
+
+    // the phone takes them in, then un-stars the List and stars a doc
+    let theirs = phone.mine.clone().unwrap();
+    let mut on_phone = resolve(&theirs);
+    let phone_known = collect(&on_phone, &theirs, now());
+    on_phone.favorites.clear();
+    on_phone.starred.push("doc:3".into());
+    let sent = collect(&on_phone, &phone_known, now() + 1);
+    phone.client.send(Msg::Mine {
+        data: sendable(&sent),
+    });
+    a.until("the Mac gets the phone's changes", |a| {
+        let v = resolve(a.mine.as_ref().unwrap());
+        v.favorites.is_empty() && v.starred == ["task:5", "doc:3"]
+    });
+
+    // someone else never hears any of it
+    b.change(say_as("ping", 3100, 2));
+    a.wait("B's message at A", |d| {
+        texts(d).contains(&"ping".to_string())
+    });
+    b.pump();
+    let theirs = resolve(b.mine.as_ref().unwrap());
+    assert!(theirs.favorites.is_empty() && theirs.starred.is_empty());
+    assert!(!b.mine.as_ref().unwrap().to_string().contains("task:5"));
+    server.stop();
+}
+
 /// A scheduled message waits on the server, then goes out as its writer's
 /// (for everyone, even with the writer gone); one taken back never does.
 #[test]

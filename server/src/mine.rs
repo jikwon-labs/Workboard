@@ -1,5 +1,5 @@
-// Each person's own reading state, notification choices and unshared AI
-// chats, kept in step between their devices (`wb_sync::mine`): the server
+// Each person's own reading state, notification choices, favorites and
+// unshared AI chats, kept in step between their devices (`wb_sync::mine`): the server
 // keeps the merged state of every member and sends it only to that member's
 // connections.
 
@@ -30,6 +30,14 @@ impl Hub {
         if !data.is_object() || serde_json::to_string(data).map_or(true, |s| s.len() > MAX_MINE) {
             return None;
         }
+        // what stays on a device (the apps never send it) isn't kept
+        let stripped;
+        let data = if data.get(wb_sync::mine::COLLECTED).is_some() {
+            stripped = wb_sync::mine::sendable(data);
+            &stripped
+        } else {
+            data
+        };
         let (merged, part) = {
             let mut g = self.state();
             let kept = g

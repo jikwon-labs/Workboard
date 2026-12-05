@@ -1,10 +1,11 @@
-// One person's own reading state, notification choices and AI chats, kept
-// in step between that person's devices (a Mac and an iPhone) through the
-// team server, and never shown to anyone else.
+// One person's own reading state, notification choices, favorites and AI
+// chats, kept in step between that person's devices (a Mac and an iPhone)
+// through the team server, and never shown to anyone else.
 //
 // Each app turns what it has into a small "view" (`MineView`): where it has
 // read up to in each conversation, its Inbox rows moved to Later or Cleared,
-// replies marked read, and its notification settings. `collect` compares the
+// replies marked read, its notification settings, and its sidebar favorites
+// and starred items. `collect` compares the
 // view with the last state both sides agreed on (`known`) and stamps what
 // changed here since; `merge` puts two such states together; `resolve` turns
 // one back into a view for the app to take in. The server keeps the merged
@@ -22,13 +23,23 @@
 //   sidebar's categories of channels): the newest change wins;
 // - AI chats I haven't shared (`ai_chats`, chat by chat, each whole): the
 //   newest change wins; a deleted (or shared) one stays as `gone`, so a
-//   device that still has it doesn't bring it back.
+//   device that still has it doesn't bring it back;
+// - favorites (`favorites`: the sidebar's, each a Location as JSON text,
+//   `{"Space":5}`; `starred`: starred tasks, docs, dashboards, whiteboards
+//   and forms, "task:5"): item by item, the newest change wins, so starring
+//   one on the Mac and another on the iPhone keeps both, and un-starring
+//   holds. New ones go at the end, in the order they were starred.
 // A tie goes to the side that already had it (the server's copy on the
 // server, the server's copy in the app), so the first device to bring a
 // value keeps it. What a device has before it ever agreed with the server
 // (`known` empty: just updated, or just joined) is stamped 0, so it never
-// undoes a change made on another device since. Parts a newer app adds are
-// passed along untouched.
+// undoes a change made on another device since. The same goes for the
+// favorites until this device has collected them once itself (`collected`,
+// kept in its own copy of the state and never sent): until then its `known`
+// may hold only what an older version of the app passed along, so what it
+// has is stamped 0 and nothing it lacks counts as un-starred, and updating
+// a device never wipes another device's favorites. Parts a newer app adds
+// are passed along untouched.
 //
 // The iPhone app has the same in Swift (WorkboardKit/Mine.swift).
 
@@ -45,6 +56,20 @@ pub const MINE_SETTINGS: &[&str] = &["notify", "muted_until", "channel_groups"];
 /// system to show later.
 pub const NOTIFY_LOCAL: &[&str] = &["fired", "scheduled"];
 
+/// The favorites kept in step item by item: the sidebar's (`favorites`)
+/// and starred items (`extra.starred`).
+pub const MINE_LISTS: &[&str] = &["favorites", "starred"];
+
+/// In a device's own copy of the agreed state only (never sent, see
+/// `sendable`): the parts of `MINE_LISTS` this device has collected itself.
+pub const COLLECTED: &str = "collected";
+
+/// A sidebar favorite (a Location as serde writes it: `{"Space":5}`,
+/// `"Home"`) as its key in `favorites`: compact JSON, as both apps write it.
+pub fn fav_key(loc: &Value) -> String {
+    serde_json::to_string(loc).unwrap_or_default()
+}
+
 /// What one device has, in the shape both apps build.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MineView {
@@ -59,6 +84,12 @@ pub struct MineView {
     /// chat id -> my AI chat that only I can see (`extra.ai_chats` with
     /// `personal`), as the workspace file has it
     pub ai_chats: BTreeMap<u64, Value>,
+    /// my sidebar favorites (top-level `favorites`), each as `fav_key`, in
+    /// this device's order
+    pub favorites: Vec<String>,
+    /// my starred items (`extra.starred`: "task:5", "doc:7"...), in this
+    /// device's order
+    pub starred: Vec<String>,
 }
 
 impl MineView {
@@ -87,6 +118,20 @@ impl MineView {
                 .filter_map(|s| s.as_str().map(String::from))
                 .collect()
         };
+        v.favorites = data
+            .get("favorites")
+            .and_then(|f| f.as_array())
+            .into_iter()
+            .flatten()
+            .map(fav_key)
+            .collect();
+        v.starred = extra
+            .and_then(|e| e.get("starred"))
+            .and_then(|l| l.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(String::from))
+            .collect();
         v.inbox_cleared = list("inbox_cleared");
         v.inbox_later = list("inbox_later");
         v.replies_read = list("replies_read");
@@ -154,6 +199,9 @@ const PARTS: &[&str] = &[
     "replies_read",
     "set",
     "ai_chats",
+    "favorites",
+    "starred",
+    COLLECTED,
 ];
 
 /// The most one `mine` message should carry (bytes of JSON): `split` cuts
@@ -168,6 +216,23 @@ fn fresh(known: &Value) -> bool {
 
 fn obj<'a>(v: &'a Value, k: &str) -> Option<&'a Map<String, Value>> {
     v.get(k).and_then(|o| o.as_object())
+}
+
+/// The strings in list `k` of `v`.
+fn names(v: &Value, k: &str) -> BTreeSet<String> {
+    v.get(k)
+        .and_then(|l| l.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(String::from))
+        .collect()
+}
+
+/// Whether a favorite's entry says it is on.
+fn on(e: Option<&Value>) -> bool {
+    e.and_then(|e| e.get("on"))
+        .and_then(|o| o.as_bool())
+        .unwrap_or(false)
 }
 
 /// An Inbox row's place in a view: "cleared", "later" or "" (where it belongs).
@@ -269,7 +334,35 @@ pub fn collect(view: &MineView, known: &Value, now: i64) -> Value {
         }
     }
 
+    // favorites, item by item; until this device has collected a part
+    // itself, what it has counts as old and nothing it lacks as taken away
+    let mut collected = names(known, COLLECTED);
+    let mut lists = Map::new();
+    for (part, have) in [("favorites", &view.favorites), ("starred", &view.starred)] {
+        let ours = collected.contains(part);
+        let now = if ours { now } else { 0 };
+        let known_l = obj(known, part).cloned().unwrap_or_default();
+        let here: BTreeSet<&str> = have.iter().map(|k| k.as_str()).collect();
+        let mut l = known_l.clone();
+        let keys: BTreeSet<&str> = known_l
+            .keys()
+            .map(|k| k.as_str())
+            .filter(|_| ours)
+            .chain(here.iter().copied())
+            .collect();
+        for k in keys {
+            let is_on = here.contains(k);
+            if is_on != on(known_l.get(k)) {
+                l.insert(k.to_string(), json!({"on": is_on, "at": now}));
+            }
+        }
+        lists.insert(part.to_string(), Value::Object(l));
+        collected.insert(part.to_string());
+    }
+
     let mut out = known.as_object().cloned().unwrap_or_default();
+    out.extend(lists);
+    out.insert(COLLECTED.into(), json!(collected));
     out.insert("read".into(), Value::Object(read));
     out.insert("replies_seen".into(), json!(replies_seen));
     out.insert("inbox".into(), Value::Object(inbox));
@@ -289,6 +382,11 @@ pub fn collect(view: &MineView, known: &Value, now: i64) -> Value {
 /// bigger than `max` goes in a message of its own.
 pub fn split(part: &Value, max: usize) -> Vec<Value> {
     let size = |v: &Value| serde_json::to_string(v).map_or(0, |s| s.len());
+    // what stays on this device never goes; nothing left: nothing to send
+    let part = &sendable(part);
+    if part.as_object().is_some_and(|o| o.is_empty()) {
+        return vec![];
+    }
     let chats = match obj(part, "ai_chats") {
         Some(c) if size(part) > max => c.clone(),
         _ => return vec![part.clone()],
@@ -316,15 +414,28 @@ pub fn split(part: &Value, max: usize) -> Vec<Value> {
     out
 }
 
-/// The part of `state` that `base` doesn't have: the read positions, rows
+/// `state` as it may leave the device: without `COLLECTED`.
+pub fn sendable(state: &Value) -> Value {
+    let mut v = state.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.remove(COLLECTED);
+    }
+    v
+}
+
+/// The part of `state` that `base` doesn't have:the read positions, rows
 /// and settings whose entry differs, `replies_seen` when it differs, and
 /// parts from a newer app that differ. Merging it into anything is the
 /// same as merging all of `state`, as far as `base` goes there already (a
 /// missing entry is never taken as a change), so a device sends only this
-/// instead of its whole state each time something changed.
+/// instead of its whole state each time something changed. What stays on
+/// the device (`COLLECTED`) is never in it.
 pub fn changes(state: &Value, base: &Value) -> Value {
     let mut out = Map::new();
     for (k, v) in state.as_object().into_iter().flatten() {
+        if k == COLLECTED {
+            continue;
+        }
         let had = base.get(k);
         match (v.as_object(), had.and_then(|h| h.as_object())) {
             (Some(entries), Some(old)) if k != "replies_seen" => {
@@ -387,8 +498,23 @@ pub fn merge(base: &mut Value, other: &Value) -> bool {
                 .unwrap_or(0),
         );
     b.insert("replies_seen".into(), json!(seen));
-    // the newest change per row, setting or chat
-    for part in ["inbox", "replies_read", "set", "ai_chats"] {
+    // the parts this device collected itself: all either copy says
+    if other.get(COLLECTED).is_some_and(|c| c.is_array()) {
+        let mut all = names(other, COLLECTED);
+        if let Some(Value::Array(had)) = b.get(COLLECTED) {
+            all.extend(had.iter().filter_map(|s| s.as_str().map(String::from)));
+        }
+        b.insert(COLLECTED.into(), json!(all));
+    }
+    // the newest change per row, setting, chat or favorite
+    for part in [
+        "inbox",
+        "replies_read",
+        "set",
+        "ai_chats",
+        "favorites",
+        "starred",
+    ] {
         // no AI chats on either side: none in the shape either (it stays
         // as the iPhone app gives it, and nothing goes round for it)
         if part == "ai_chats"
@@ -451,7 +577,38 @@ pub fn resolve(mine: &Value) -> MineView {
             v.ai_chats.insert(id, c.clone());
         }
     }
+    v.favorites = on_in_order(mine, "favorites");
+    v.starred = on_in_order(mine, "starred");
     v
+}
+
+/// The favorites in `part` that are on, in the order they were starred (at
+/// the same moment, by key).
+fn on_in_order(mine: &Value, part: &str) -> Vec<String> {
+    let mut on_ones: Vec<(i64, &String)> = obj(mine, part)
+        .into_iter()
+        .flatten()
+        .filter(|(_, e)| on(Some(e)))
+        .map(|(k, e)| (at(e), k))
+        .collect();
+    on_ones.sort();
+    on_ones.into_iter().map(|(_, k)| k.clone()).collect()
+}
+
+/// `want` in the order of an app's list `order`: the ones still in it in
+/// their order, then the new ones in `want`'s order (for favorites, the
+/// order they were starred). Used to take resolved favorites into an app's
+/// list without reordering it.
+pub fn in_order(order: &[String], want: &[String]) -> Vec<String> {
+    let keep: BTreeSet<&String> = want.iter().collect();
+    let mut had: BTreeSet<&String> = BTreeSet::new();
+    let mut out = vec![];
+    for k in order.iter().filter(|k| keep.contains(k)).chain(want) {
+        if had.insert(k) {
+            out.push(k.clone());
+        }
+    }
+    out
 }
 
 /// A list in `order`, with what `want` has: the ones still in it in their
@@ -539,8 +696,8 @@ mod tests {
         assert_eq!(whole, partly);
         // nothing changed: nothing to send
         assert_eq!(changes(&state, &state), json!({}));
-        // nothing agreed yet: everything
-        assert_eq!(changes(&state, &json!({})), state);
+        // nothing agreed yet: everything that leaves the device
+        assert_eq!(changes(&state, &json!({})), sendable(&state));
     }
 
     #[test]
@@ -685,8 +842,10 @@ mod tests {
         assert_eq!(server["pins"], json!({"a": 1}));
         // an older app sends them back as they came, so nothing goes round
         let back = collect(&resolve(&server), &server, 9000);
-        assert_eq!(back, server);
-        assert!(!merge(&mut server, &back));
+        assert_eq!(sendable(&back), server);
+        for p in split(&back, MAX_SEND) {
+            assert!(!merge(&mut server, &p));
+        }
     }
 
     #[test]
@@ -708,6 +867,8 @@ mod tests {
         v.inbox_later.insert("b".into());
         v.replies_read.insert("r".into());
         v.settings.insert("muted_until".into(), json!(9));
+        v.favorites = vec![fav_key(&json!({"Space": 5})), fav_key(&json!("Home"))];
+        v.starred = vec!["task:3".into()];
         let mut got = collect(&v, &agreed(), 1000);
         assert_eq!(
             got,
@@ -717,8 +878,16 @@ mod tests {
                 "inbox": {"a": {"tab": "cleared", "at": 1000}, "b": {"tab": "later", "at": 1000}},
                 "replies_read": {"r": {"on": true, "at": 1000}},
                 "set": {"muted_until": {"value": 9, "at": 1000}},
+                // never collected here before: stamped 0
+                "favorites": {"{\"Space\":5}": {"on": true, "at": 0}, "\"Home\"": {"on": true, "at": 0}},
+                "starred": {"task:3": {"on": true, "at": 0}},
+                "collected": ["favorites", "starred"],
             })
         );
+        // collected once: a change is stamped with its time
+        v.starred.clear();
+        let again = collect(&v, &got, 1500);
+        assert_eq!(again["starred"]["task:3"], json!({"on": false, "at": 1500}));
         merge(
             &mut got,
             &json!({"inbox": {"a": {"tab": "", "at": 2000}}, "read": {"10": {"ts": 400, "at": 900}, "11": {"ts": 3, "at": 900}}}),
@@ -809,9 +978,17 @@ mod tests {
         for id in 0..20 {
             v.ai_chats.insert(id, chat(id, &[&long]));
         }
-        let state = collect(&v, &agreed(), 1000);
+        let kept = collect(&v, &agreed(), 1000);
+        // what stays on the device never goes
+        let state = sendable(&kept);
+        assert!(state.get(COLLECTED).is_none());
+        assert_eq!(split(&kept, 1 << 20), vec![state.clone()]);
         // small enough: as it is
         assert_eq!(split(&state, 1 << 20), vec![state.clone()]);
+        assert_eq!(
+            split(&json!({ COLLECTED: ["starred"] }), 1 << 20),
+            vec![] as Vec<Value>
+        );
         let pieces = split(&state, 2000);
         assert!(pieces.len() > 3, "{} pieces", pieces.len());
         assert!(pieces[0].get("ai_chats").is_none());
@@ -832,5 +1009,122 @@ mod tests {
         let want: BTreeSet<String> = ["b", "c", "d"].iter().map(|s| s.to_string()).collect();
         let order: Vec<String> = ["c", "a", "b"].iter().map(|s| s.to_string()).collect();
         assert_eq!(keep_order(&order, &want), vec!["c", "b", "d"]);
+        let want: Vec<String> = ["d", "b", "c", "e"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(in_order(&order, &want), vec!["c", "b", "d", "e"]);
+    }
+
+    fn keys(l: &[&str]) -> Vec<String> {
+        l.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A device that has agreed on its favorites once: its changes are
+    /// stamped with their time.
+    fn agreed_favorites() -> Value {
+        collect(&view(), &agreed(), 1)
+    }
+
+    #[test]
+    fn favorites_starred_on_two_devices_both_stay_and_un_starring_holds() {
+        let fav = |id: u64| fav_key(&json!({ "List": id }));
+        // the Mac stars a List and a task, the iPhone another List and a doc
+        let mut mac = view();
+        mac.favorites = vec![fav(7)];
+        mac.starred = keys(&["task:5"]);
+        let mac_known = collect(&mac, &agreed_favorites(), 1000);
+        let mut phone = view();
+        phone.favorites = vec![fav(9)];
+        phone.starred = keys(&["doc:3"]);
+        let phone_known = collect(&phone, &agreed_favorites(), 1001);
+        let mut server = json!({});
+        merge(&mut server, &changes(&mac_known, &json!({})));
+        merge(&mut server, &changes(&phone_known, &json!({})));
+        let got = resolve(&server);
+        assert_eq!(got.favorites, vec![fav(7), fav(9)], "in the order starred");
+        assert_eq!(got.starred, keys(&["task:5", "doc:3"]));
+
+        // the phone takes it in
+        let mut phone_known = phone_known;
+        merge(&mut phone_known, &server);
+        let phone = resolve(&phone_known);
+        assert_eq!(phone.favorites, vec![fav(7), fav(9)]);
+
+        // un-starred on the Mac later: gone, also for the phone that still
+        // has it as it was
+        mac.favorites.clear();
+        let sent = collect(&mac, &mac_known, 2000);
+        assert_eq!(sent["favorites"][fav(7)], json!({"on": false, "at": 2000}));
+        merge(&mut server, &changes(&sent, &mac_known));
+        merge(&mut server, &collect(&phone, &phone_known, 2500));
+        assert_eq!(
+            resolve(&server).favorites,
+            vec![fav(9)],
+            "un-starring holds"
+        );
+        // starred again later: back, at the end
+        mac.favorites.push(fav(7));
+        merge(&mut server, &collect(&mac, &sent, 3000));
+        assert_eq!(resolve(&server).favorites, vec![fav(9), fav(7)]);
+    }
+
+    /// Updating a device to the version that keeps favorites in step: what
+    /// it has comes along, and it neither undoes nor wipes what another
+    /// device did, even when an older version of it kept what the server
+    /// passed along.
+    #[test]
+    fn updating_a_device_never_wipes_another_devices_favorites() {
+        // the updated Mac's favorites and stars reach the server, then it
+        // un-stars a doc
+        let mut mac = view();
+        mac.favorites = keys(&["\"Home\"", "{\"Space\":1}"]);
+        mac.starred = keys(&["task:1", "doc:2"]);
+        let first = collect(&mac, &agreed(), 1000);
+        assert_eq!(first["favorites"]["\"Home\""]["at"], json!(0), "had before");
+        let mut server = json!({});
+        merge(&mut server, &sendable(&first));
+        mac.starred = keys(&["task:1"]);
+        merge(&mut server, &changes(&collect(&mac, &first, 2000), &first));
+
+        // the phone, still on the older version, kept what the server
+        // passed along in its own state, and has stars of its own
+        let mut old_known = agreed();
+        old_known["favorites"] = server["favorites"].clone();
+        old_known["starred"] = server["starred"].clone();
+        let mut phone = view();
+        phone.starred = keys(&["doc:2", "wb:4"]);
+        // updated: what it has is stamped 0, what it lacks isn't taken away
+        let sent = collect(&phone, &old_known, 3000);
+        assert_eq!(sent["starred"]["wb:4"], json!({"on": true, "at": 0}));
+        assert_eq!(sent["starred"]["task:1"], server["starred"]["task:1"]);
+        assert!(sent["favorites"]
+            .get("\"Home\"")
+            .is_some_and(|e| on(Some(e))));
+        merge(&mut server, &sendable(&sent));
+        let got = resolve(&server);
+        assert_eq!(
+            got.favorites,
+            keys(&["\"Home\"", "{\"Space\":1}"]),
+            "the Mac's stay"
+        );
+        assert_eq!(
+            got.starred,
+            keys(&["task:1", "wb:4"]),
+            "un-starred on the Mac holds"
+        );
+        // from then on its own changes count
+        let mut taken = sent.clone();
+        merge(&mut taken, &server);
+        let mut later = resolve(&taken);
+        later.starred.retain(|s| s != "task:1");
+        let next = collect(&later, &taken, 4000);
+        assert_eq!(next["starred"]["task:1"], json!({"on": false, "at": 4000}));
+    }
+
+    #[test]
+    fn favorites_of_a_workspace_file() {
+        let data =
+            json!({"favorites": ["Home", {"List": 7}], "extra": {"starred": ["form:2", "task:1"]}});
+        let v = MineView::of_data(&data);
+        assert_eq!(v.favorites, keys(&["\"Home\"", "{\"List\":7}"]));
+        assert_eq!(v.starred, keys(&["form:2", "task:1"]));
     }
 }

@@ -2,7 +2,8 @@
 // devices (an iPhone, another Mac) through the team server: where I've read
 // up to in each conversation, Inbox rows moved to Later or Cleared, replies
 // marked read, my notification settings, my categories of channels in
-// the sidebar and the AI chats I haven't shared (`sync::mine`).
+// the sidebar, my favorites (the sidebar's and starred items) and the AI
+// chats I haven't shared (`sync::mine`).
 
 use super::*;
 use crate::sync::mine::{self, MineView};
@@ -20,8 +21,23 @@ impl App {
             inbox_cleared: e.inbox_cleared.iter().cloned().collect(),
             inbox_later: e.inbox_later.iter().cloned().collect(),
             replies_read: e.replies_read.iter().cloned().collect(),
+            favorites: self.favorite_keys(),
+            starred: e.starred.clone(),
             ..Default::default()
         };
+        // a favorite from a newer app that this one can't show stays one
+        for (k, f) in e
+            .mine_sync
+            .get("favorites")
+            .and_then(|f| f.as_object())
+            .into_iter()
+            .flatten()
+        {
+            let on = f.get("on").and_then(|o| o.as_bool()) == Some(true);
+            if on && serde_json::from_str::<crate::model::Location>(k).is_err() {
+                v.favorites.push(k.clone());
+            }
+        }
         for c in &self.data.channels {
             if c.last_read > 0 {
                 v.read.insert(c.id, c.last_read);
@@ -42,6 +58,15 @@ impl App {
             }
         }
         v
+    }
+
+    /// My sidebar favorites as `sync::mine` keys them (`{"Space":5}`).
+    fn favorite_keys(&self) -> Vec<String> {
+        self.data
+            .favorites
+            .iter()
+            .map(|l| mine::fav_key(&serde_json::to_value(l).unwrap_or_default()))
+            .collect()
     }
 
     /// My AI chats that only I can see: kept in step with my other devices.
@@ -94,6 +119,8 @@ impl App {
         e.mine_sync.is_null().hash(&mut h);
         let _ = serde_json::to_writer(Feed(&mut h), &e.notify);
         let _ = serde_json::to_writer(Feed(&mut h), &e.channel_groups);
+        let _ = serde_json::to_writer(Feed(&mut h), &self.data.favorites);
+        e.starred.hash(&mut h);
         for c in self.my_own_ai_chats() {
             let _ = serde_json::to_writer(Feed(&mut h), c);
         }
@@ -160,12 +187,12 @@ impl App {
         let mut merged = theirs.clone();
         mine::merge(&mut merged, &ours);
         let changed = self.apply_mine(&mine::resolve(&merged));
-        let newer_here = merged != theirs;
-        self.data.extra.mine_sync = merged.clone();
-        if newer_here {
-            // what the server lacks: also what a send that never arrived
-            // (the connection broke) had
-            self.send_mine_part(&mine::changes(&merged, &theirs));
+        // what the server lacks: also what a send that never arrived (the
+        // connection broke) had
+        let newer_here = mine::changes(&merged, &theirs);
+        self.data.extra.mine_sync = merged;
+        if newer_here.as_object().is_some_and(|o| !o.is_empty()) {
+            self.send_mine_part(&newer_here);
         }
         // what the next look compares against moved: look again
         self.sync_rt.mine_print = None;
@@ -203,7 +230,28 @@ impl App {
             }
             changed = true;
         }
+        // my favorites as my devices agreed on them: the ones here keep
+        // their order, new ones go at the end (one this app can't show is
+        // left out)
+        let have = self.favorite_keys();
+        if have != v.favorites {
+            let favorites: Vec<crate::model::Location> = mine::in_order(&have, &v.favorites)
+                .iter()
+                .filter_map(|k| serde_json::from_str(k).ok())
+                .collect();
+            if favorites != self.data.favorites {
+                self.data.favorites = favorites;
+                changed = true;
+            }
+        }
         let e = &mut self.data.extra;
+        if e.starred != v.starred {
+            let starred = mine::in_order(&e.starred, &v.starred);
+            if starred != e.starred {
+                e.starred = starred;
+                changed = true;
+            }
+        }
         if v.replies_seen > e.replies_seen {
             e.replies_seen = v.replies_seen;
             changed = true;

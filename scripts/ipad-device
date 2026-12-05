@@ -67,6 +67,7 @@ rm -rf "$app"
 mkdir -p "$app"
 cp ios/ipad-egui/Info.plist "$app/"
 cp "$bin" "$app/workboard"
+scripts/ipad-icons "$app" iphoneos
 cp "$profile" "$app/embedded.mobileprovision"
 # the screen broadcast extension, signed by Xcode, and the LiveKit
 # frameworks it loads from the app (crates/wb-voice/src/screen/ios.rs)

@@ -76,6 +76,10 @@ iPhone 앱(`ios/`, SwiftUI)과는 별개다. 맥 앱(Rust + egui) 코드를 iOS 
 - `ios/ipad-egui/Info.plist` 의 `UIRequiresFullScreen` 을 false 로 바꿔, iPad 화면 분할·Stage Manager 에서 다른 앱 옆에 둘 수 있다. TestFlight 판에는 다음 iPad 배포부터 들어간다.
 - 2026-11-29 iPad mini 시뮬레이터에서 확인: 문서를 오른쪽에 띄운 채 왼쪽에서 #general 을 열었다. 다른 앱 옆에 두고 창 크기를 바꾸는 것은 시뮬레이터에서 시험하지 못했다.
 
+## 앱 아이콘
+
+TestFlight 판은 iPhone 앱 프로젝트를 빌려 만들어 그 아이콘(`ios/Workboard/Assets.xcassets`)을 그대로 쓴다. 손으로 묶는 시뮬레이터판(`scripts/ipad-sim`)과 케이블 설치판(`scripts/ipad-device`)은 아이콘이 빠져 홈 화면에 빈칸으로 보였다. 2026-12-05 부터 `scripts/ipad-icons` 가 같은 카탈로그를 iPad 용 `Assets.car` 로 컴파일하고 `CFBundleIcons` 를 Info.plist 에 넣는다. 시뮬레이터 홈 화면에서 확인.
+
 ## Mac 과 같게 맞추기 (2026-12-05 전수조사)
 
 목표는 iPad 의 Desk 앱이 Mac 앱과 기능이 같은 것이다. 2026-12-05 에 코드 전체를 훑어 빠진 것을 모았다. 끝난 것은 `[x]`, 남은 것은 `[ ]`.

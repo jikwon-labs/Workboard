@@ -1,0 +1,23 @@
+#!/bin/sh
+# Put the app icon into a Workboard Desk app made by hand (scripts/ipad-sim,
+# scripts/ipad-device): the iPhone app's icon catalog
+# (ios/Workboard/Assets.xcassets, the same icon TestFlight's Desk gets)
+# compiled for iPad into Assets.car, and its CFBundleIcons into the app's
+# Info.plist. Without them the home screen shows a blank icon.
+#   scripts/ipad-icons <app> iphonesimulator|iphoneos
+set -eu
+cd "$(dirname "$0")/.."
+app=$1
+platform=$2
+partial=$(mktemp -t wb-icons).plist
+xcrun actool ios/Workboard/Assets.xcassets --compile "$app" --platform "$platform" \
+    --minimum-deployment-target 17.0 --target-device ipad --app-icon AppIcon \
+    --output-partial-info-plist "$partial" --errors >/dev/null
+python3 - "$app/Info.plist" "$partial" <<'PY'
+import plistlib, sys
+info, partial = sys.argv[1:]
+p = plistlib.load(open(info, "rb"))
+p.update(plistlib.load(open(partial, "rb")))
+plistlib.dump(p, open(info, "wb"))
+PY
+rm -f "$partial"

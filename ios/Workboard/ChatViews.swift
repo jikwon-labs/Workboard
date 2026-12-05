@@ -1128,6 +1128,13 @@ struct Composer: View {
                     .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemBackground)))
                     .disabled(!can)
                     .accessibilityIdentifier("composer")
+                    // a hardware keyboard (iPad): Return sends, Shift+Return
+                    // starts a new line, as on the Mac
+                    .onKeyPress(.return, phases: .down) { key in
+                        guard !key.modifiers.contains(.shift), !key.modifiers.contains(.option) else { return .ignored }
+                        sendNow()
+                        return .handled
+                    }
                 if let schedule, !text.isBlank, pending.isEmpty {
                     Menu {
                         ForEach(ScheduleTimes.choices(), id: \.0) { label, at in
@@ -1142,15 +1149,7 @@ struct Composer: View {
                     .accessibilityLabel("Schedule message")
                     .accessibilityIdentifier("scheduleButton")
                 }
-                Button {
-                    if send(text, ready, mentioned) {
-                        text = ""
-                        for f in pending { if let v = f.voice { SoundPlayer.shared.stop(v.path) } }
-                        pending = []
-                        mentioned = []
-                        completed = nil
-                    }
-                } label: {
+                Button(action: sendNow) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: 32))
                         .symbolRenderingMode(.hierarchical)
@@ -1213,6 +1212,18 @@ struct Composer: View {
 
     /// Attachments in one message, as on the Mac (MAX_PER_MESSAGE).
     let maxFiles = 10
+
+    /// The send button (or Return on a hardware keyboard).
+    func sendNow() {
+        guard client.canEdit, !uploading, !(text.isBlank && ready.isEmpty) else { return }
+        if send(text, ready, mentioned) {
+            text = ""
+            for f in pending { if let v = f.voice { SoundPlayer.shared.stop(v.path) } }
+            pending = []
+            mentioned = []
+            completed = nil
+        }
+    }
 
     /// This composer, telling `f` as the person types.
     func onTyping(_ f: @escaping () -> Void) -> Composer {

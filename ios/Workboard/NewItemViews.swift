@@ -50,6 +50,12 @@ struct NewItemSheet: View {
                         .focused($focused)
                         .lineLimit(1...4)
                         .accessibilityIdentifier("newItemName")
+                        // a hardware keyboard (iPad): Return saves, as on the Mac
+                        .onKeyPress(.return, phases: .down) { key in
+                            guard key.modifiers.isEmpty, ready else { return .ignored }
+                            save()
+                            return .handled
+                        }
                     if kind == .task {
                         TextField("Notes", text: $note, axis: .vertical)
                             .font(.system(size: 15))
@@ -72,6 +78,7 @@ struct NewItemSheet: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                     .frame(height: 44)
                     .padding(.horizontal, 12)
                 Button(action: save) {
@@ -85,6 +92,7 @@ struct NewItemSheet: View {
                 .buttonStyle(.plain)
                 .disabled(!ready)
                 .opacity(ready ? 1 : 0.5)
+                .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityIdentifier("newItemSave")
             }
             .padding(.horizontal, 14)

@@ -381,6 +381,15 @@ struct ConversationView: View {
                 bottomSeen = c.messages.last?.ts ?? 0
                 markRead(c)
             }
+            .task(id: c.id) {
+                // iOS 27 opens a conversation that doesn't fit on the
+                // screen a little short of the bottom when its last message
+                // is taller than its first guess (a poll's card): half of
+                // it stayed under the message box. Down to it once the list
+                // is laid out, unless the list was moved already.
+                try? await Task.sleep(for: .milliseconds(300))
+                if position == nil, filter == .all, let last = c.messages.last?.id { position = last }
+            }
             .onChange(of: atBottom) { if atBottom { bottomSeen = c.messages.last?.ts ?? 0 } }
             .onChange(of: c.messages.last?.id) { old, new in
                 // at the bottom when the one before it was (set at once

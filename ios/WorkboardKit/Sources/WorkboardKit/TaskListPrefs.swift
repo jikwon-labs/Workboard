@@ -338,6 +338,75 @@ public enum ListColumns {
     /// field_col_key: a custom field's column.
     public static func fieldKey(_ id: UInt64) -> String { "field:\(id)" }
 
+    /// prop_width (src/app/parity.rs): an extra property column's width.
+    public static func propWidth(_ name: String) -> Double {
+        switch name {
+        case "Latest comment": return 180
+        case "Tags": return 140
+        case "Created by": return 120
+        default: return 105
+        }
+    }
+
+    /// FIELD_COL_W: a custom field column's width.
+    public static let fieldWidth: Double = 130
+
+    /// A column placed in a row: its key ("Assignee", "Tags", "field:7"),
+    /// left edge from the row's left and width.
+    public struct Placed: Equatable, Sendable {
+        public let key: String
+        public let x: Double
+        public let width: Double
+    }
+
+    /// col_layout_with (src/app/listview/columns.rs): the columns that fit a
+    /// row `width` wide, left to right. The built-in columns are taken from
+    /// the right (Comments, Status, Priority, Due date, Assignee, Date
+    /// created) while the name keeps 220 px, dropping those that do not fit
+    /// (least important first); then custom fields and properties while the
+    /// name keeps 300 px. `trailing` is the room kept at the right (the
+    /// Mac's 40 px for the row's "..." button).
+    public static func layout(width: Double, hidden: Set<String>, priorities: Bool, fields: [UInt64], trailing: Double = 40) -> [Placed] {
+        let builtins: [(String, Double)] = [
+            ("Assignee", 100), ("Due date", 100), ("Priority", 100),
+            ("Status", 130), ("Comments", 90), ("Date created", 110),
+        ]
+        func off(_ name: String) -> Bool { hidden.contains(name) || (name == "Priority" && !priorities) }
+        var budget = width - trailing - 220
+        var dropped: Set<String> = []
+        for (name, w) in builtins where !off(name) {
+            if w <= budget {
+                budget -= w
+            } else {
+                budget = -1
+                dropped.insert(name)
+            }
+        }
+        var x = width - trailing
+        var out: [Placed] = []
+        for (name, w) in [("Comments", 90.0), ("Status", 130), ("Priority", 100), ("Due date", 100), ("Assignee", 100), ("Date created", 110)] {
+            guard !off(name), !dropped.contains(name) else { continue }
+            x -= w
+            out.append(Placed(key: name, x: x, width: w))
+        }
+        let minName = 300.0
+        for id in fields {
+            let key = fieldKey(id), w = fieldWidth
+            if !hidden.contains(key) && x - w >= minName {
+                x -= w
+                out.append(Placed(key: key, x: x, width: w))
+            }
+        }
+        for p in properties {
+            let w = propWidth(p)
+            if !hidden.contains(p) && x - w >= minName {
+                x -= w
+                out.append(Placed(key: p, x: x, width: w))
+            }
+        }
+        return out.sorted { $0.x < $1.x }
+    }
+
     /// What a column shows for a task: the built-in columns besides
     /// Assignee, Due date, Priority and Status (drawn as avatars, a tag, a
     /// flag and a dot), the properties and custom fields.

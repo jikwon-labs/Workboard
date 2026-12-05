@@ -466,6 +466,50 @@ extension Edits {
         return changed
     }
 
+    /// What dropping a dragged row did.
+    public enum Drop: Equatable, Sendable {
+        /// The order or the group's value changed.
+        case moved
+        /// Dropped in its own group while sorted by something else: the
+        /// Mac says "Sort by Manual to drag tasks into your own order".
+        case needsManual
+        /// Not a place it can go (a subtask under another parent, or onto
+        /// itself).
+        case refused
+    }
+
+    /// App::drop_row: a row dropped on the row `target` (before it, or
+    /// after it) of group `g`. Rows with the same parent only; with Sort:
+    /// Manual the order changes; a top-level task dropped into another
+    /// group takes that group's value. `target` nil is a drop on the
+    /// group's header: to the top of the group (Sort: Manual) and its value.
+    @discardableResult
+    public static func dropTask(_ data: inout JSON, dragged: UInt64, onto target: UInt64?, after: Bool, group g: TaskGroup?, by: GroupBy,
+                                manual: Bool, lists: [UInt64]?, me: UInt64, ts: Int64, today: Date = Date()) -> Drop {
+        let tasks = data["tasks"]?.array ?? []
+        guard let d = tasks.first(where: { $0["id"]?.uint == dragged }) else { return .refused }
+        let parent = d["parent"]?.uint
+        var reorder: (UInt64, Bool)?
+        if let target {
+            guard target != dragged, let tg = tasks.first(where: { $0["id"]?.uint == target }),
+                  tg["parent"]?.uint == parent else { return .refused }
+            reorder = (target, after)
+        } else {
+            guard parent == nil, let g else { return .refused }
+            if let first = g.tasks.first(where: { $0 != dragged }), g.tasks.first != dragged { reorder = (first, false) }
+        }
+        var changed = false
+        if manual, let (t, a) = reorder {
+            changed = reorderTask(&data, dragged: dragged, target: t, after: a, lists: lists, ts: ts)
+        }
+        if parent == nil, by != .none, let g, !g.tasks.contains(dragged) {
+            // after the reorder so the new order goes along
+            return moveToGroup(&data, task: dragged, group: g, by: by, me: me, ts: ts, today: today) || changed ? .moved : .refused
+        }
+        if !manual { return .needsManual }
+        return changed ? .moved : .refused
+    }
+
     /// Several tasks at once, as the bulk bar's Assignees menu: a member
     /// every one of them has is taken off all; otherwise added to each (in
     /// place of the one they have when a task has a single assignee).

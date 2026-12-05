@@ -238,6 +238,76 @@ final class TaskListTests: XCTestCase {
         XCTAssertEqual(Set(orders).count, 3)
     }
 
+    func testDroppingARowAsTheMacDoes() {
+        var d = sample()
+        var p = ListPrefs()
+        func group(_ key: String, _ d: JSON) -> TaskGroup {
+            let v = WorkspaceView(d)
+            return TaskList.groups(v, list: 111, tasks: TaskList.shown(v, list: 111, prefs: p, me: 1, at: m), prefs: p, at: m).first { $0.key == key }!
+        }
+        // into another group with Sort: Manual: the group's status and the place
+        XCTAssertEqual(Edits.dropTask(&d, dragged: 202, onto: 201, after: true, group: group("s:in progress", d), by: .status,
+                                      manual: true, lists: [111], me: 1, ts: 20, today: now), .moved)
+        XCTAssertEqual(task(d, 202)["status"], "in progress")
+        XCTAssertEqual(group("s:in progress", d).tasks, [201, 202])
+        // sorted by name: a drop in its own group changes nothing and says so
+        p.sortBy = .name
+        let before = d
+        XCTAssertEqual(Edits.dropTask(&d, dragged: 202, onto: 201, after: false, group: group("s:in progress", d), by: .status,
+                                      manual: false, lists: [111], me: 1, ts: 21, today: now), .needsManual)
+        XCTAssertEqual(d, before)
+        // ...but another group still takes its value, without a new order
+        XCTAssertEqual(Edits.dropTask(&d, dragged: 202, onto: 208, after: false, group: group("s:to do", d), by: .status,
+                                      manual: false, lists: [111], me: 1, ts: 22, today: now), .moved)
+        XCTAssertEqual(task(d, 202)["status"], "to do")
+        XCTAssertEqual(task(d, 202)["order"], task(before, 202)["order"])
+        // on a group's header with Sort: Manual: its value and the top of it
+        p.sortBy = .manual
+        XCTAssertEqual(Edits.dropTask(&d, dragged: 201, onto: nil, after: false, group: group("s:to do", d), by: .status,
+                                      manual: true, lists: [111], me: 1, ts: 23, today: now), .moved)
+        XCTAssertEqual(task(d, 201)["status"], "to do")
+        XCTAssertEqual(group("s:to do", d).tasks.first, 201)
+        // subtasks move among their parent's subtasks only
+        var tasks = d["tasks"]!.array!
+        var sub = tasks.first { $0["id"]?.uint == 209 }!
+        sub["id"] = 211
+        sub["name"] = "Second sub"
+        sub["order"] = 2
+        tasks.append(sub)
+        d["tasks"] = .array(tasks)
+        XCTAssertEqual(Edits.dropTask(&d, dragged: 211, onto: 209, after: false, group: group("s:to do", d), by: .status,
+                                      manual: true, lists: [111], me: 1, ts: 24, today: now), .moved)
+        XCTAssertEqual(WorkspaceView(d).subtasks(of: 208).map(\.id), [211, 209])
+        XCTAssertEqual(Edits.dropTask(&d, dragged: 209, onto: 201, after: false, group: group("s:to do", d), by: .status,
+                                      manual: true, lists: [111], me: 1, ts: 25, today: now), .refused)
+        XCTAssertEqual(Edits.dropTask(&d, dragged: 209, onto: nil, after: false, group: group("s:to do", d), by: .status,
+                                      manual: true, lists: [111], me: 1, ts: 26, today: now), .refused, "a subtask isn't put in a group")
+        XCTAssertEqual(Edits.dropTask(&d, dragged: 201, onto: 201, after: false, group: group("s:to do", d), by: .status,
+                                      manual: true, lists: [111], me: 1, ts: 27, today: now), .refused)
+    }
+
+    func testColumnsFitTheRowAsOnTheMac() {
+        let hidden = ListColumns.defaultHidden
+        func keys(_ w: Double, hidden: Set<String> = ListColumns.defaultHidden, pr: Bool = true, fields: [UInt64] = []) -> [String] {
+            ListColumns.layout(width: w, hidden: hidden, priorities: pr, fields: fields).map(\.key)
+        }
+        // wide: Assignee, Due date, Priority, Status, Comments from the right edge less 40
+        let wide = ListColumns.layout(width: 1200, hidden: hidden, priorities: true, fields: [])
+        XCTAssertEqual(wide.map(\.key), ["Assignee", "Due date", "Priority", "Status", "Comments"])
+        XCTAssertEqual(wide.last!.x + wide.last!.width, 1160)
+        XCTAssertEqual(wide.first!.x, 1160 - 520)
+        // narrow: once one doesn't fit, the rest are dropped too (least important last)
+        XCTAssertEqual(keys(600), ["Assignee", "Due date", "Priority"])
+        XCTAssertEqual(keys(600, pr: false), ["Assignee", "Due date", "Status"], "no Priorities: room for Status")
+        XCTAssertEqual(keys(250), [])
+        // custom fields and properties while the name keeps 300
+        var shown = hidden
+        shown.remove("Tags")
+        XCTAssertEqual(keys(1200, hidden: shown, fields: [7]), ["Tags", "field:7", "Assignee", "Due date", "Priority", "Status", "Comments"])
+        XCTAssertEqual(keys(900, hidden: shown, fields: [7]), ["Assignee", "Due date", "Priority", "Status", "Comments"])
+        XCTAssertEqual(keys(1200, hidden: shown.union(["field:7"]), fields: [7]), ["Tags", "Assignee", "Due date", "Priority", "Status", "Comments"])
+    }
+
     func testBulkChanges() {
         var d = sample()
         let ids: [UInt64] = [201, 202, 208]

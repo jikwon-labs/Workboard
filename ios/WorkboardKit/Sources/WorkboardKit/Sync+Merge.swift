@@ -569,6 +569,8 @@ extension Sync {
         // each person's own reading state and choices (wb_sync::PERSONAL_EXTRA)
         if case .object(var extra)? = v["extra"] {
             for k in personalExtra { extra[k] = nil }
+            // filters saved under a name are each person's own and never merged
+            extra["saved_filters"] = nil
             v["extra"] = .object(extra)
         }
         if v.at("extra.sync")?.object != nil {

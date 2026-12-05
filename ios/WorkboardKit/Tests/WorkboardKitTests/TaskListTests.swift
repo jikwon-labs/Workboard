@@ -1,0 +1,323 @@
+import XCTest
+@testable import WorkboardKit
+import WorkboardFakeServer
+
+/// A list's List view as the Mac's: view settings in the shape of
+/// listview::ViewPrefs, the condition filter of filter_model.rs, saved
+/// filters (src/filters.rs), App::sort, App::groups_by, App::move_to_group,
+/// App::reorder_task and the bulk bar (src/app/parity/bulk.rs).
+final class TaskListTests: XCTestCase {
+    // a Wednesday at noon UTC
+    let now = ISO8601DateFormatter().date(from: "2026-11-18T12:00:00Z")!
+    var m: ListMoment { ListMoment(now) }
+
+    /// The sample with more tasks in Website (111): tags, a subtask, an
+    /// archived one, start dates and estimates.
+    func sample() -> JSON {
+        var d = SampleWorkspace.make(now: now)
+        var tasks = d["tasks"]!.array!
+        func add(_ id: Int64, _ name: String, _ status: String, order: Int64, extra: [String: JSON] = [:]) {
+            var t = tasks[0]
+            t["id"] = .int(id)
+            t["name"] = .string(name)
+            t["status"] = .string(status)
+            t["order"] = .int(order)
+            t["assignees"] = []
+            t["due"] = .null
+            t["priority"] = 0
+            for (k, v) in extra { t[k] = v }
+            tasks.append(t)
+        }
+        add(207, "Ship it", "complete", order: 50, extra: ["tags": ["launch"], "priority": 3])
+        add(208, "Banner art", "to do", order: 30, extra: ["tags": ["Design", "launch"], "assignees": [3], "start": .string(dayString(now)), "estimate_min": 90])
+        add(209, "Banner sub", "to do", order: 1, extra: ["parent": 208])
+        add(210, "Old idea", "to do", order: 60, extra: ["archived": true])
+        tasks[0]["tags"] = ["launch"]
+        d["tasks"] = .array(tasks)
+        return d
+    }
+
+    func names(_ ts: [TaskView]) -> [String] { ts.map(\.name) }
+
+    func testViewPrefsKeepTheMacsShapeAndUnknownKeys() {
+        let mac: JSON = [
+            "group_by": "Priority", "sort_by": "DueDate", "sort_desc": true, "show_closed": true, "subtasks_open": false,
+            "hidden_cols": ["Comments", "Date created", "field:9"],
+            "filter_rows": [["field": "Status", "not": false, "values": ["to do"]], ["field": "FutureField", "not": true, "values": ["x"]]],
+            "filter_join": "Or",
+            "filter_groups": [["join": "Or", "rows": [["field": "Tags", "not": false, "values": ["launch"]]]]],
+            "archived": false, "newer_setting": 3,
+        ]
+        let p = ListPrefs(mac)
+        XCTAssertEqual(p.groupBy, .priority)
+        XCTAssertEqual(p.sortBy, .dueDate)
+        XCTAssertTrue(p.sortDesc && p.showClosed)
+        XCTAssertFalse(p.shows("Comments"))
+        XCTAssertTrue(p.shows("Status"))
+        XCTAssertEqual(p.filter.join, .or)
+        XCTAssertEqual(p.filter.conditions, 2, "the row with a field this app doesn't know doesn't count")
+        XCTAssertNil(p.filter.rows[1].field)
+        // written back as read: the unknown field and setting stay
+        XCTAssertEqual(p.json, mac)
+        XCTAssertEqual(ListPrefs(p.json), p)
+        // a place never changed: Status, Manual, closed hidden, the
+        // properties and Date created hidden (ViewPrefs::new)
+        let fresh = ListPrefs()
+        XCTAssertEqual(fresh.groupBy, .status)
+        XCTAssertEqual(fresh.sortBy, .manual)
+        XCTAssertFalse(fresh.shows("Date created"))
+        XCTAssertFalse(fresh.shows("Tags"))
+        XCTAssertTrue(fresh.shows("Assignee"))
+        XCTAssertNil(fresh.json["filter_join"], "And is left out")
+        XCTAssertNil(fresh.json["filter_groups"], "no groups are left out")
+        XCTAssertEqual(fresh.json["hidden_cols"]?.array?.first, "Created by", "written in name order")
+    }
+
+    func testTheListShowsTopLevelOpenTasksInManualOrder() {
+        let d = sample()
+        let v = WorkspaceView(d)
+        var p = ListPrefs()
+        XCTAssertEqual(names(TaskList.shown(v, list: 111, prefs: p, me: 1, at: m)), ["Banner art", "Write the launch post", "Check pricing page copy"])
+        p.showClosed = true
+        XCTAssertEqual(names(TaskList.shown(v, list: 111, prefs: p, me: 1, at: m)), ["Banner art", "Ship it", "Write the launch post", "Check pricing page copy"])
+        // archived only, and only them, with Archived on (closed ones too)
+        p.filter.archived = true
+        XCTAssertEqual(names(TaskList.shown(v, list: 111, prefs: p, me: 1, at: m)), ["Old idea"])
+        // a search finds subtasks too, by name or tag
+        XCTAssertEqual(names(TaskList.shown(v, list: 111, prefs: ListPrefs(), look: .init(search: "banner"), me: 1, at: m)), ["Banner sub", "Banner art"])
+        XCTAssertEqual(names(TaskList.shown(v, list: 111, prefs: ListPrefs(), look: .init(search: "DESIGN"), me: 1, at: m)), ["Banner art"])
+        // only my tasks, and someone's
+        XCTAssertEqual(names(TaskList.shown(v, list: 111, prefs: ListPrefs(), look: .init(meMode: true), me: 1, at: m)), ["Write the launch post", "Check pricing page copy"])
+        XCTAssertEqual(names(TaskList.shown(v, list: 111, prefs: ListPrefs(), look: .init(assignee: 3), me: 1, at: m)), ["Banner art"])
+    }
+
+    func testConditionRowsGroupsAndJoins() {
+        let v = WorkspaceView(sample())
+        func shown(_ f: TaskFilter) -> [String] {
+            var p = ListPrefs()
+            p.filter = f
+            return names(TaskList.shown(v, list: 111, prefs: p, me: 1, at: m))
+        }
+        var f = TaskFilter()
+        f.rows = [FilterRow(field: .priority, values: ["1", "2"])]
+        XCTAssertEqual(shown(f), ["Write the launch post", "Check pricing page copy"])
+        f.rows[0].not = true
+        XCTAssertEqual(shown(f), ["Banner art"])
+        // an unfinished row doesn't count
+        f.rows = [FilterRow(field: .tags)]
+        XCTAssertEqual(f.conditions, 0)
+        XCTAssertEqual(shown(f).count, 3)
+        // Or at the top, and a group with its own And
+        f.rows = [FilterRow(field: .assignee, values: ["3"]), FilterRow(field: .dueDate, values: ["1"])]
+        f.join = .or
+        XCTAssertEqual(shown(f), ["Banner art", "Check pricing page copy"], "Sam's or overdue")
+        f.rows = [FilterRow(field: .assignee, values: ["2"])]
+        f.groups = [FilterGroup(rows: [FilterRow(field: .tags, values: ["launch"]), FilterRow(field: .startDate, values: ["2"])])]
+        XCTAssertEqual(shown(f), ["Banner art", "Check pricing page copy"], "Alex's, or tagged launch and starting today")
+        // the date choices: due today, this week (Sunday to Saturday), none
+        let one = { (field: FilterField, value: String) -> [String] in
+            var g = TaskFilter()
+            g.rows = [FilterRow(field: field, values: [value])]
+            return shown(g)
+        }
+        XCTAssertEqual(one(.dueDate, "2"), ["Write the launch post"])
+        XCTAssertEqual(one(.dueDate, "3"), ["Write the launch post", "Check pricing page copy"])
+        XCTAssertEqual(one(.dueDate, "5"), ["Banner art"])
+        XCTAssertEqual(one(.created, "3"), ["Banner art", "Write the launch post", "Check pricing page copy"], "made three days ago")
+        XCTAssertEqual(one(.created, "1"), [])
+        XCTAssertEqual(one(.updated, "2"), ["Banner art", "Write the launch post", "Check pricing page copy"], "changed yesterday")
+        XCTAssertEqual(one(.createdBy, "1").count, 3)
+        XCTAssertEqual(one(.hasSubtasks, "yes"), ["Banner art"])
+        XCTAssertEqual(one(.status, "in progress"), ["Write the launch post"])
+        // a week from Monday with the Labs option
+        XCTAssertEqual(ListMoment(now).weekStart, "2026-11-15")
+        XCTAssertEqual(ListMoment(now, mondayWeek: true).weekStart, "2026-11-16")
+    }
+
+    func testSortsAsTheMacDoes() {
+        let v = WorkspaceView(sample())
+        func sorted(_ by: SortBy, desc: Bool = false) -> [String] {
+            var p = ListPrefs()
+            p.sortBy = by
+            p.sortDesc = desc
+            return names(TaskList.shown(v, list: 111, prefs: p, me: 1, at: m))
+        }
+        XCTAssertEqual(sorted(.priority), ["Check pricing page copy", "Write the launch post", "Banner art"], "no priority last")
+        XCTAssertEqual(sorted(.dueDate), ["Check pricing page copy", "Write the launch post", "Banner art"], "no date last")
+        XCTAssertEqual(sorted(.name), ["Banner art", "Check pricing page copy", "Write the launch post"])
+        XCTAssertEqual(sorted(.name, desc: true), ["Write the launch post", "Check pricing page copy", "Banner art"])
+        XCTAssertEqual(sorted(.status), ["Banner art", "Check pricing page copy", "Write the launch post"], "to do before in progress, then manual order")
+        XCTAssertEqual(sorted(.assignee), ["Check pricing page copy", "Write the launch post", "Banner art"], "Alex (the first by name), Jamie, Sam")
+        XCTAssertEqual(sorted(.estimate).first, "Banner art", "a task with an estimate first")
+        XCTAssertEqual(sorted(.startDate).first, "Banner art")
+        XCTAssertEqual(sorted(.manual, desc: true), sorted(.manual), "Manual has no direction")
+    }
+
+    func testGroupsEveryWayTheMacDoes() {
+        let v = WorkspaceView(sample())
+        var p = ListPrefs()
+        p.showClosed = true
+        func groups(_ by: GroupBy) -> [TaskGroup] {
+            p.groupBy = by
+            return TaskList.groups(v, list: 111, tasks: TaskList.shown(v, list: 111, prefs: p, me: 1, at: m), prefs: p, at: m)
+        }
+        XCTAssertEqual(groups(.status).map(\.key), ["s:to do", "s:in progress", "s:complete"])
+        XCTAssertEqual(groups(.priority).map(\.key), ["p:1", "p:2", "p:3", "p:0"])
+        XCTAssertEqual(groups(.assignee).map(\.key), ["a:1", "a:2", "a:3", "a:none"])
+        XCTAssertEqual(groups(.assignee)[0].tasks, [201, 202])
+        XCTAssertEqual(groups(.dueDate).map(\.key), ["d:-1", "d:0", "d:null", "d:done"])
+        XCTAssertEqual(groups(.dueDate)[0].due, "2026-11-17", "put in Overdue: due yesterday")
+        XCTAssertEqual(groups(.tags).map(\.key), ["t:Design", "t:launch", "t:"], "a task with two tags is in both")
+        XCTAssertEqual(groups(.tags)[1].tasks, [208, 207, 201])
+        XCTAssertEqual(groups(.list).map(\.key), ["l:111"])
+        XCTAssertEqual(groups(.none).map(\.key), ["all"])
+        // closed groups go while closed tasks are hidden
+        p.showClosed = false
+        XCTAssertEqual(groups(.status).map(\.key), ["s:to do", "s:in progress"])
+        XCTAssertFalse(groups(.dueDate).map(\.key).contains("d:done"))
+        // days after tomorrow are weekdays until a week out
+        XCTAssertEqual(TaskList.dueKey(WorkspaceView(sample()).tasks.first { $0.id == 204 }!, v, m), "3")
+    }
+
+    func testPuttingATaskInAnotherGroupTakesItsValue() {
+        var d = sample()
+        let v = WorkspaceView(d)
+        var p = ListPrefs()
+        p.showClosed = true
+        func group(_ by: GroupBy, _ key: String) -> TaskGroup {
+            p.groupBy = by
+            return TaskList.groups(v, list: 111, tasks: TaskList.shown(v, list: 111, prefs: p, me: 1, at: m), prefs: p, at: m).first { $0.key == key }!
+        }
+        XCTAssertTrue(Edits.moveToGroup(&d, task: 208, group: group(.status, "s:in progress"), by: .status, me: 1, ts: 10, today: now))
+        XCTAssertEqual(task(d, 208)["status"], "in progress")
+        XCTAssertTrue(Edits.moveToGroup(&d, task: 208, group: group(.priority, "p:1"), by: .priority, me: 1, ts: 11))
+        XCTAssertEqual(task(d, 208)["priority"], 1)
+        XCTAssertTrue(Edits.moveToGroup(&d, task: 208, group: group(.assignee, "a:1"), by: .assignee, me: 1, ts: 12))
+        XCTAssertEqual(task(d, 208)["assignees"], [1], "the group's person in place of the others")
+        XCTAssertTrue(Edits.moveToGroup(&d, task: 208, group: group(.dueDate, "d:-1"), by: .dueDate, me: 1, ts: 13, today: now))
+        XCTAssertEqual(task(d, 208)["due"], "2026-11-17")
+        XCTAssertTrue(Edits.moveToGroup(&d, task: 201, group: group(.tags, "t:Design"), by: .tags, me: 1, ts: 14))
+        XCTAssertEqual(task(d, 201)["tags"], ["launch", "design"])
+        XCTAssertTrue(Edits.moveToGroup(&d, task: 201, group: group(.tags, "t:"), by: .tags, me: 1, ts: 15))
+        XCTAssertEqual(task(d, 201)["tags"], [], "No tags takes them all off")
+        XCTAssertFalse(Edits.moveToGroup(&d, task: 201, group: group(.none, "all"), by: .none, me: 1, ts: 16))
+        // a task added under a group has its value (App::add_from_group)
+        Edits.addTask(&d, in: group(.tags, "t:launch"), list: 111, name: "Tagged", me: 1, id: 950, ts: 17)
+        XCTAssertEqual(task(d, 950)["tags"], ["launch"])
+        XCTAssertEqual(task(d, 950)["priority"], 3, "Normal, as a new task")
+        XCTAssertEqual(task(d, 950)["assignees"], [], "nobody but the group's person")
+        Edits.addTask(&d, in: group(.priority, "p:0"), list: 111, name: "No priority", me: 1, id: 951, ts: 18)
+        XCTAssertEqual(task(d, 951)["priority"], 0)
+        Edits.addTask(&d, in: group(.assignee, "a:2"), list: 111, name: "Alex's", me: 1, id: 952, ts: 19)
+        XCTAssertEqual(task(d, 952)["assignees"], [2])
+        let lines = task(d, 208)["activity"]!.array!.map { $0["text"]!.string! }
+        XCTAssertTrue(lines.contains("assigned to Jamie Park"))
+        XCTAssertTrue(lines.contains("removed assignee Sam Lee"))
+    }
+
+    func testDraggingIntoAManualOrderReusesTheOrderValues() {
+        var d = sample()
+        // Website's top-level tasks by order: Banner art 30, Write 201, Check 202
+        XCTAssertTrue(Edits.reorderTask(&d, dragged: 202, target: 208, after: false, lists: [111], ts: 50))
+        let v = WorkspaceView(d)
+        XCTAssertEqual(names(TaskList.shown(v, list: 111, prefs: ListPrefs(), me: 1, at: m)), ["Check pricing page copy", "Banner art", "Write the launch post"])
+        // the moved block takes the values it already used (Ship it, 50, and
+        // the archived Old idea, 60, are in the same list and keep theirs)
+        XCTAssertEqual(task(d, 202)["order"], 30)
+        XCTAssertEqual(task(d, 208)["order"], 50)
+        XCTAssertEqual(task(d, 207)["order"], 60)
+        XCTAssertEqual(task(d, 202)["updated"], 50)
+        // a subtask moves only among its parent's subtasks
+        XCTAssertFalse(Edits.reorderTask(&d, dragged: 209, target: 201, after: true, lists: [111], ts: 51))
+        // equal values are pulled apart so the order is clear
+        var e = sample()
+        e.updateItem(at: "tasks", id: 201) { $0["order"] = 30 }
+        XCTAssertTrue(Edits.reorderTask(&e, dragged: 202, target: 208, after: true, lists: [111], ts: 52))
+        let orders = [201, 208, 202].map { task(e, UInt64($0))["order"]!.int! }
+        XCTAssertEqual(orders, orders.sorted())
+        XCTAssertEqual(Set(orders).count, 3)
+    }
+
+    func testBulkChanges() {
+        var d = sample()
+        let ids: [UInt64] = [201, 202, 208]
+        // Jamie is on 201 and 202 only: added to 208
+        XCTAssertTrue(Edits.bulkAssignee(&d, tasks: ids, member: 1, multiple: true, me: 1, ts: 10))
+        XCTAssertEqual(task(d, 208)["assignees"], [3, 1])
+        // now everyone has Jamie: taken off all
+        XCTAssertTrue(Edits.bulkAssignee(&d, tasks: ids, member: 1, multiple: true, me: 1, ts: 11))
+        XCTAssertEqual(task(d, 202)["assignees"], [2])
+        // one assignee each when the app allows only one
+        XCTAssertTrue(Edits.bulkAssignee(&d, tasks: ids, member: 3, multiple: false, me: 1, ts: 12))
+        XCTAssertEqual(task(d, 202)["assignees"], [3])
+        // tags: launch was on 201 and 208; ticking off launch, on ux
+        XCTAssertTrue(Edits.bulkTags(&d, tasks: [201, 208], common: ["launch"], to: ["ux"], me: 1, ts: 13))
+        XCTAssertEqual(task(d, 201)["tags"], ["ux"])
+        XCTAssertEqual(task(d, 208)["tags"], ["Design", "ux"])
+        // a status only where the list has it
+        XCTAssertTrue(Edits.bulkStatus(&d, tasks: ids, to: "review", me: 1, ts: 14, today: now))
+        XCTAssertEqual(ids.map { task(d, $0)["status"]!.string! }, ["review", "review", "review"])
+        XCTAssertFalse(Edits.bulkStatus(&d, tasks: ids, to: "nope", me: 1, ts: 15, today: now))
+    }
+
+    func testSavedFiltersStayMineAndKeepTheirShape() {
+        var d = sample()
+        var f = TaskFilter()
+        XCTAssertNil(SavedFilters.save(&d, name: "Empty", filter: f, id: 900), "a condition first")
+        f.rows = [FilterRow(field: .priority, values: ["1"])]
+        f.join = .or
+        XCTAssertEqual(SavedFilters.save(&d, name: " Urgent ", filter: f, id: 900), 900)
+        XCTAssertEqual(d.at("extra.saved_filters"), [["id": 900, "name": "Urgent", "join": "Or", "rows": [["field": "Priority", "not": false, "values": ["1"]]]]])
+        // the same name takes the new conditions and keeps its id and
+        // anything a newer Mac added
+        d.updateItem(at: "extra.saved_filters", id: 900) { $0["pinned"] = true }
+        f.join = .and
+        f.groups = [FilterGroup(rows: [FilterRow(field: .tags, values: ["launch"])])]
+        XCTAssertEqual(SavedFilters.save(&d, name: "Urgent", filter: f, id: 901), 900)
+        let saved = SavedFilters.all(d)
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertNil(d.at("extra.saved_filters")?[0]?["join"], "And is left out")
+        XCTAssertEqual(d.at("extra.saved_filters")?[0]?["pinned"], true)
+        XCTAssertTrue(saved[0].isShown(f))
+        var other = TaskFilter()
+        other.archived = true
+        saved[0].apply(to: &other)
+        XCTAssertEqual(other.rows, f.rows)
+        XCTAssertTrue(other.archived, "Archived stays as it was")
+        XCTAssertTrue(SavedFilters.rename(&d, id: 900, to: "Hot"))
+        XCTAssertEqual(SavedFilters.all(d)[0].name, "Hot")
+        // never sent to the team, and a teammate's copy doesn't replace them
+        XCTAssertNil(Sync.outgoing(d).at("extra.saved_filters"))
+        var theirs = SampleWorkspace.make(now: now)
+        theirs.set("extra.saved_filters", [["id": 5, "name": "Theirs"]])
+        Sync.merge(&d, [theirs])
+        XCTAssertEqual(SavedFilters.all(d).map(\.name), ["Hot"])
+        XCTAssertTrue(SavedFilters.delete(&d, id: 900))
+        XCTAssertEqual(SavedFilters.all(d).count, 0)
+    }
+
+    func testColumnsShowWhatTheMacsDo() {
+        var d = sample()
+        Edits.addComment(&d, task: 208, text: "Looks\ngreat", me: 2, ts: 100)
+        d.set("extra.fields", [["id": 9, "name": "Size", "kind": "text", "options": []]])
+        d.updateItem(at: "tasks", id: 208) { $0["custom"] = ["9": "L"] }
+        let v = WorkspaceView(d)
+        let t = v.tasks.first { $0.id == 208 }!
+        let at = Int64(now.timeIntervalSince1970)
+        XCTAssertEqual(ListColumns.value("Comments", t, v, now: at), .text("1"))
+        XCTAssertEqual(ListColumns.value("Latest comment", t, v, now: at), .text("Looks great"))
+        XCTAssertEqual(ListColumns.value("Created by", t, v, now: at), .text("Jamie Park"))
+        XCTAssertEqual(ListColumns.value("Subtasks", t, v, now: at), .text("1"))
+        XCTAssertEqual(ListColumns.value("Time estimate", t, v, now: at), .text("1h 30m"))
+        XCTAssertEqual(ListColumns.value("Start date", t, v, now: at), .day(dayString(now)))
+        XCTAssertEqual(ListColumns.value("Tags", t, v, now: at), .text("Design, launch"))
+        XCTAssertEqual(ListColumns.value(ListColumns.fieldKey(9), t, v, now: at), .text("L"))
+        XCTAssertEqual(ListColumns.value("Date closed", t, v, now: at), .none)
+        XCTAssertEqual(ListColumns.value("Time tracked", t, v, now: at), .none)
+    }
+
+    func testQuickDaysAreTheMacsDateMenu() {
+        // Wednesday: this weekend is Saturday, next week Monday
+        XCTAssertEqual(m.quickDays.map(\.day), ["2026-11-18", "2026-11-19", "2026-11-21", "2026-11-23", "2026-12-02", "2026-12-16", "2027-01-13"])
+    }
+}

@@ -193,6 +193,10 @@ public struct TaskView: Identifiable, Hashable, Sendable {
     public let custom: [UInt64: String]
     public let milestone: Bool
     public let attachments: [AttachmentView]
+    /// When it was last closed / marked done (seconds), as the List's Date
+    /// closed and Date done columns show (Task::closed_at, done_at).
+    public let closedAt: Int64?
+    public let doneAt: Int64?
 
     /// Task::watched_by in src/model/task.rs: whether `id` gets the task's
     /// comments and changes (assignees and the maker unless they turned
@@ -243,6 +247,8 @@ public struct TaskView: Identifiable, Hashable, Sendable {
         order = j["order"]?.int ?? 0
         archived = j["archived"]?.bool ?? false
         updated = j["updated"]?.int ?? 0
+        closedAt = j["closed_at"]?.int
+        doneAt = j["done_at"]?.int
     }
 }
 
@@ -701,7 +707,7 @@ public struct WorkspaceView: Sendable {
     let goalTaskClosed: [UInt64: Bool]
     /// Every task, archived ones too, one per entry of `tasks` in the JSON
     /// (kept to reuse on the next change).
-    let allTasks: [TaskView]
+    public let allTasks: [TaskView]
 
     // looked up by id instead of going through the lists
     let memberAt: [UInt64: Int]

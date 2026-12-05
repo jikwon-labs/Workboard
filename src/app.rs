@@ -759,7 +759,11 @@ pub struct App {
     /// List (it shows Group: None and Date created, as in the original).
     personal_saved: Option<(GroupBy, bool)>,
     timeline: timeline::TimelineState,
+    /// The open page is read (View), not written in (Edit).
     doc_preview: bool,
+    /// The doc (its top page) `doc_preview` was chosen for: opening another
+    /// doc starts it in View again (docs.rs `doc_body`).
+    doc_mode_for: Option<u64>,
     settings_tab: settings::SettingsTab,
     settings_state: Option<Modal>,
     /// The List's view settings shown now: grouping, sorting, columns and
@@ -1438,6 +1442,7 @@ impl App {
             personal_saved: None,
             timeline: Default::default(),
             doc_preview: false,
+            doc_mode_for: None,
             settings_tab: Default::default(),
             settings_state: None,
             view_prefs: if persist {

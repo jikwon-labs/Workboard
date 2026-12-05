@@ -39,8 +39,10 @@ pub(super) struct PopWin {
     ime: super::ime::ImeFix,
     /// To be brought to the front in the next frame.
     raise: bool,
-    /// The doc's Preview switch in this window.
+    /// The doc's Edit / View switch in this window, and the doc it was
+    /// chosen for (App's `doc_mode_for`).
     doc_preview: bool,
+    doc_mode_for: Option<u64>,
     /// The board's pick, drags and the like in this window.
     wb: more::WbMoment,
 }
@@ -139,12 +141,14 @@ impl App {
             ime: Default::default(),
             raise: false,
             doc_preview: false,
+            doc_mode_for: None,
             wb: Default::default(),
         };
         match what {
             Pop::Doc(id) => {
                 if self.doc_open == Some(id) {
                     w.doc_preview = self.doc_preview;
+                    w.doc_mode_for = self.doc_mode_for.take();
                     self.doc_open = None;
                     self.doc_preview = false;
                 }
@@ -180,6 +184,7 @@ impl App {
                 self.section = Section::Docs;
                 self.doc_open = Some(id);
                 self.doc_preview = w.doc_preview;
+                self.doc_mode_for = w.doc_mode_for;
             }
             Pop::Board(id) => {
                 self.section = Section::Whiteboards;
@@ -422,13 +427,15 @@ impl App {
                 }))
                 .show_inside(ui, |ui| match what {
                     Pop::Doc(id) => {
-                        let main = (self.doc_open, self.doc_preview);
+                        let main = (self.doc_open, self.doc_preview, self.doc_mode_for);
                         self.doc_open = Some(id);
                         self.doc_preview = w.doc_preview;
+                        self.doc_mode_for = w.doc_mode_for;
                         self.doc_editor(ui);
                         let now = self.doc_open;
                         w.doc_preview = self.doc_preview;
-                        (self.doc_open, self.doc_preview) = main;
+                        w.doc_mode_for = self.doc_mode_for;
+                        (self.doc_open, self.doc_preview, self.doc_mode_for) = main;
                         match now {
                             // another page of the doc picked in its Pages panel
                             Some(n) => w.what = Pop::Doc(n),

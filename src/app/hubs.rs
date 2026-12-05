@@ -454,6 +454,9 @@ impl App {
                     self.doc_editor(ui);
                     return;
                 }
+                // back on the list: the next doc opened, this one too,
+                // starts in View
+                self.doc_mode_for = None;
                 // a folder's page is titled by its name (not translated)
                 let folder = self.doc_folder_page();
                 let folder_name = folder.and_then(|f| self.doc_folder_name(f));

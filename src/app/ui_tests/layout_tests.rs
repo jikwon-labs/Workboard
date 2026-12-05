@@ -1471,6 +1471,9 @@ fn small_window_doc_header_and_toolbar_fit() {
         h.app.section = Section::Docs;
         h.app.doc_open = Some(doc);
         h.settle();
+        // it opens in View: Edit shows the formatting buttons
+        h.hover(pos2(600.0, 300.0));
+        h.click("Edit");
         let top = Rect::from_min_max(pos2(320.0, 40.0), pos2(h.size.x, 140.0));
         let over = overlapping(&h.texts_in(top, Seen::Visible));
         assert!(over.is_empty(), "{:?}: {:?}", lang, over);

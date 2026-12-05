@@ -301,6 +301,14 @@ impl App {
                 .layout(Layout::top_down(Align::Min)),
         );
         let ui = &mut mui;
+        // a doc opens to read, and Edit is a click away: clicking into a
+        // meeting's notes put the cursor in them. An empty page opens ready
+        // to write, and the doc's other pages keep the mode it is in
+        let root = self.doc_root(self.data.docs[idx].id);
+        if self.doc_mode_for != Some(root) {
+            self.doc_mode_for = Some(root);
+            self.doc_preview = !self.data.docs[idx].body.is_empty();
+        }
         // in a space shared with me to view or comment, the page only reads
         let level = self.doc_level(self.data.docs[idx].id);
         if level < crate::sync::Level::Edit {
@@ -496,10 +504,14 @@ impl App {
                 // wraps in a narrow window: on one row the buttons ran past
                 // the right edge
                 ui.horizontal_wrapped(|ui| {
-                    if ui.selectable_label(!self.doc_preview, tr("Edit")).clicked() {
+                    let er = ui.selectable_label(!self.doc_preview, tr("Edit"));
+                    name_it(&er, "Edit");
+                    if er.clicked() {
                         self.doc_preview = false;
                     }
-                    if ui.selectable_label(self.doc_preview, tr("View")).clicked() {
+                    let vr = ui.selectable_label(self.doc_preview, tr("View"));
+                    name_it(&vr, "View");
+                    if vr.clicked() {
                         self.doc_preview = true;
                     }
                     self.level_note(ui, &t, level);
@@ -748,10 +760,11 @@ impl App {
         }
         let d = &mut self.data.docs[idx];
         let title_id = egui::Id::new(("doc_title", d.id));
+        // in View the title reads like the rest of the page
         let r1 = ui.add(
             egui::TextEdit::singleline(&mut d.title)
                 .id(title_id)
-                .interactive(can_edit)
+                .interactive(can_edit && !self.doc_preview)
                 .font(FontId::proportional(
                     if self.tier == super::shell::Tier::Compact {
                         24.0

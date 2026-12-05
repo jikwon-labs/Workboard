@@ -251,6 +251,71 @@ fn doc_checkbox_toggles_and_new_page_opens_in_edit() {
     assert!(!h.app.doc_preview, "a new page opens in Edit");
 }
 
+/// A doc opens to read: clicking into a meeting's notes put the cursor in
+/// them and typing changed them. Edit is a click away, the doc's other
+/// pages keep it, and the doc opens in View again the next time. An empty
+/// page opens ready to write.
+#[test]
+fn a_doc_opens_to_read_and_edit_is_a_click_away() {
+    let mut h = Ui1::new();
+    h.app.new_doc(None);
+    let id = h.app.doc_open.unwrap();
+    let page = h.app.add_page(id);
+    let body = "## Summary\nWe met about the plan.\n- [ ] Write the plan";
+    for d in h.app.data.docs.iter_mut() {
+        if d.id == id {
+            d.title = "Notes: kickoff".into();
+            d.body = body.into();
+            d.meeting_note = true;
+        } else if d.id == page {
+            d.body = "More notes".into();
+        }
+    }
+    h.open_docs_list();
+    h.app.search.clear();
+    h.settle();
+    // the pointer is on the window, as it is for a person
+    h.hover(pos2(600.0, 400.0));
+    h.click("Doc Notes: kickoff");
+    assert_eq!(h.app.doc_open, Some(id));
+    assert!(h.app.doc_preview, "an existing doc opens in View");
+    assert!(!h.has("Doc body"), "no text field to type in");
+    assert!(!h.has("H1"), "no formatting buttons in View");
+    // clicking the words and typing changes nothing
+    let (words, _) = h.painted_text("We met about the plan.")[0];
+    h.click_at(words.center());
+    h.type_text("oops");
+    h.settle();
+    assert_eq!(h.doc_body(id), body);
+    let title = h
+        .app
+        .data
+        .docs
+        .iter()
+        .find(|d| d.id == id)
+        .unwrap()
+        .title
+        .clone();
+    assert_eq!(title, "Notes: kickoff", "the title reads in View too");
+    // Edit: the text field and the formatting buttons
+    h.click("Edit");
+    assert!(!h.app.doc_preview);
+    assert!(h.has("Doc body") && h.has("H1"));
+    // another page of the same doc keeps Edit
+    h.click("Page Page 1");
+    assert_eq!(h.app.doc_open, Some(page));
+    assert!(!h.app.doc_preview, "the doc's pages keep the mode");
+    // back to the list and in again: View
+    h.click("\u{2190}  All Docs");
+    h.click("Doc Notes: kickoff");
+    assert!(h.app.doc_preview, "the doc opens in View again");
+    // an empty doc opens ready to write
+    h.app.new_doc(None);
+    h.settle();
+    assert!(!h.app.doc_preview, "a new doc opens in Edit");
+    assert!(h.has("Doc body"));
+}
+
 #[test]
 fn doc_empty_page_add_subpage() {
     let mut h = Ui1::new();

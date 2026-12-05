@@ -940,7 +940,7 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
         "doc view mode",
         app(|a| {
             a.section = Section::Docs;
-            a.doc_open = a.data.docs.get(1).map(|d| d.id);
+            a.doc_open = a.data.docs.first().map(|d| d.id);
             a.doc_preview = true;
         }),
     );
@@ -948,7 +948,7 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
         "doc with sub pages",
         app(|a| {
             a.section = Section::Docs;
-            let d = a.data.docs.get(1).map(|d| d.id).unwrap_or(0);
+            let d = a.data.docs.first().map(|d| d.id).unwrap_or(0);
             a.add_page(d);
             a.add_page(d);
             a.doc_open = Some(d);

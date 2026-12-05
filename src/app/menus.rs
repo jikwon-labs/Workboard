@@ -2171,10 +2171,15 @@ impl App {
 
     pub(super) fn export_csv(&self) -> String {
         let out = self.csv_text();
-        let path = crate::os::home_dir()
-            .join("Downloads")
-            .join(format!("tasks-{}.csv", today()));
+        let dir = crate::os::downloads_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!("tasks-{}.csv", today()));
         match std::fs::write(&path, out) {
+            // iPad: the full path is the app's hidden container
+            Ok(_) if cfg!(target_os = "ios") => crate::trf!(
+                "Saved {} in Files",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
             Ok(_) => crate::trf!("Saved {}", path.display()),
             Err(e) => crate::trf!("Couldn't save: {}", e),
         }

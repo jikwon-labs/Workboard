@@ -131,6 +131,8 @@ pub const T: &[(&str, &str)] = &[
     ("File", "파일"),
     ("Click to save to Downloads", "클릭해서 다운로드 폴더에 저장"),
     ("Saved {} in Downloads", "다운로드 폴더에 {} 저장됨"),
+    ("Tap to save to Files", "탭해서 파일 앱에 저장"),
+    ("Saved {} in Files", "파일 앱에 {} 저장됨 (나의 iPad > Workboard Desk)"),
     ("Turned into tasks", "작업으로 만든 메시지"),
     ("Click to try again", "클릭해서 다시 시도"),
     ("This computer isn't signed in to the team server yet. The file goes up once it is.", "이 컴퓨터는 아직 팀 서버에 로그인하지 않았습니다. 로그인하면 파일이 올라갑니다."),

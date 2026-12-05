@@ -14,6 +14,17 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Where a saved file goes: ~/Downloads, or on iPad the app's Documents
+/// folder, which the Files app shows as On My iPad > Workboard Desk
+/// (Info.plist `UIFileSharingEnabled`); an iPad app can't write anywhere else.
+pub fn downloads_dir() -> PathBuf {
+    home_dir().join(if cfg!(target_os = "ios") {
+        "Documents"
+    } else {
+        "Downloads"
+    })
+}
+
 /// The folder the app keeps its own data in (data.json and the rest):
 /// ~/Library/Application Support/Workboard on macOS, %APPDATA%\Workboard on
 /// Windows, ~/.workboard elsewhere. On iPad $HOME is the app's own container,
@@ -1043,6 +1054,21 @@ pub fn follow_background() {
     ios::follow_background();
 }
 
+/// Whether a huddle is on (huddle.rs sets it every frame). On iPad the
+/// app then stays connected in the background, as a call does on the Mac
+/// when its window is hidden: iOS keeps it running for the call's sound
+/// (Info.plist `UIBackgroundModes` audio).
+static IN_CALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_in_call(on: bool) {
+    IN_CALL.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+fn in_call() -> bool {
+    IN_CALL.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// The app's window: for `adopt_scenes` on iPad, and on the Mac so a
 /// resize doesn't stretch the picture (`mac_window`).
 pub fn attach_window(cc: &eframe::CreationContext<'_>) {
@@ -1174,6 +1200,10 @@ mod ios {
                 ("UIApplicationWillEnterForegroundNotification", false),
             ] {
                 let block = ConcreteBlock::new(move |_note: *mut Object| {
+                    // in a huddle: stay, so the call and its channel go on
+                    if away && super::in_call() {
+                        return;
+                    }
                     wb_net::set_away(away);
                 })
                 .copy();

@@ -2754,8 +2754,12 @@ impl App {
             FontId::proportional(11.5),
             if bad { t.danger } else { t.text3 },
         );
-        resp.on_hover_text(tr("Click to save to Downloads"))
-            .clicked()
+        resp.on_hover_text(crate::os::mac_pc_or_ipad(
+            tr("Click to save to Downloads"),
+            tr("Click to save to Downloads"),
+            tr("Tap to save to Files"),
+        ))
+        .clicked()
     }
 
     /// Save a plain file to Downloads: now when it's here, else once it's
@@ -2795,12 +2799,17 @@ impl App {
 
     fn save_to_downloads(&mut self, path: &Path, name: &str) {
         match save_copy(path, name) {
-            Ok(dest) => self.toast(trf!(
-                "Saved {} in Downloads",
-                dest.file_name()
+            Ok(dest) => {
+                let name = dest
+                    .file_name()
                     .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            )),
+                    .unwrap_or_default();
+                self.toast(if cfg!(target_os = "ios") {
+                    trf!("Saved {} in Files", name)
+                } else {
+                    trf!("Saved {} in Downloads", name)
+                })
+            }
             Err(e) => self.toast = Some((trf!("Couldn't save: {}", e), now_ts())),
         }
     }
@@ -3126,7 +3135,12 @@ impl App {
                             }
                             // saved now when it's here, else once it has
                             // come (the button doesn't wait for the download)
-                            if b(ui, tr("Save to Downloads")).clicked() {
+                            let save = crate::os::mac_pc_or_ipad(
+                                tr("Save to Downloads"),
+                                tr("Save to Downloads"),
+                                tr("Save to Files"),
+                            );
+                            if b(ui, save).clicked() {
                                 self.save_file(&a);
                             }
                             if let Some(path) = &local {
@@ -3491,13 +3505,14 @@ fn play_badge(p: &egui::Painter, c: egui::Pos2, r: f32) {
     ));
 }
 
-/// Copy a file to ~/Downloads under its name, without overwriting.
+/// Copy a file to ~/Downloads (iPad: Files) under its name, without
+/// overwriting.
 fn save_copy(from: &Path, name: &str) -> Result<PathBuf, String> {
     // tests keep out of the real Downloads folder
     let dir = if cfg!(test) {
         std::env::temp_dir().join("workboard-test-downloads")
     } else {
-        crate::os::home_dir().join("Downloads")
+        crate::os::downloads_dir()
     };
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let p = Path::new(name);

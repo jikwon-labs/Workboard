@@ -621,6 +621,7 @@ impl App {
 
     /// Once per frame: start the call when the token is here, take in news.
     pub(super) fn huddle_tick(&mut self, ctx: Option<&egui::Context>) {
+        crate::os::set_in_call(self.huddle.call.is_some());
         if self.huddle.waiting
             && self
                 .huddle

@@ -104,8 +104,8 @@ iPhone 앱(`ios/`, SwiftUI)과는 별개다. 맥 앱(Rust + egui) 코드를 iOS 
 - [ ] HEIC 사진, 동영상 크기·길이·첫 장면, 앱 안 동영상·음성 재생, 음성 메시지 녹음(`src/media.rs` 의 mac 모듈을 iOS 로 넓히기).
 - [ ] 카메라(통화, 사진 찍기): nokhwa 의 AVFoundation 을 iOS 에도 켜기.
 - [ ] 화면 공유(RPScreenRecorder 로 앱 화면, 다음으로 방송 확장).
-- [ ] 통화 중 다른 앱으로 가면 끊긴다(`UIBackgroundModes` audio, AVAudioSession).
-- [ ] 다운로드 폴더에 저장·CSV 내보내기: iPad 에는 쓸 수 없는 곳이다. Documents 에 저장하고 파일 앱에 보이게(`UIFileSharingEnabled`), 내보내기는 공유 시트로.
+- [x] 허들 중 다른 앱으로 가도 통화와 서버 연결이 이어진다(`UIBackgroundModes` audio, 허들 중에는 `wb_net::set_away` 를 하지 않는다). 실기기 확인 전.
+- [x] "다운로드 폴더에 저장"·CSV 내보내기는 앱의 Documents 에 저장하고, 파일 앱의 "나의 iPad > Workboard Desk" 에 보인다(`os::downloads_dir`, `UIFileSharingEnabled`). 버튼과 알림도 "파일 앱에 저장".
 - [ ] 링크 미리 보기(Mac 은 curl 을 띄운다).
 - [ ] 앱 안 알림 소리.
 

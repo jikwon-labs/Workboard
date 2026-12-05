@@ -4,6 +4,12 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ko</string>
+	<!-- saved files go to Documents: the Files app shows it as
+	     On My iPad > Workboard Desk -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -35,6 +41,11 @@
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>17.0</string>
+	<!-- a huddle goes on while another app is in front, as a call does -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Video calls use the camera.</string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -245,6 +245,18 @@ extension Edits {
         return true
     }
 
+    /// The task menu's "Save as template" (src/app/parity/context_menus.rs):
+    /// its name, description, checklist, tags and priority.
+    @discardableResult
+    public static func saveTaskAsTemplate(_ data: inout JSON, task: UInt64, id: UInt64) -> Bool {
+        guard let t = WorkspaceView(data).allTasks.first(where: { $0.id == task }) else { return false }
+        var ts = data.at("extra.templates")?.array ?? []
+        ts.append(["id": .id(id), "name": .string(t.name), "task_name": .string(t.name), "description": .string(t.description),
+                   "checklist": .array(t.checklist.map { .string($0.text) }), "tags": .array(t.tags.map(JSON.string)), "priority": .int(Int64(t.priority))])
+        data.set("extra.templates", .array(ts))
+        return true
+    }
+
     /// save_doc_as_template: its title and text.
     @discardableResult
     public static func saveDocAsTemplate(_ data: inout JSON, doc: UInt64, id: UInt64) -> Bool {

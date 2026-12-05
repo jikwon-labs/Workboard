@@ -466,6 +466,15 @@ extension Edits {
         return changed
     }
 
+    /// list_keys' Up / Down: the row highlighted next among `order` (rows
+    /// as shown). Down with none goes to the first, Up with none to the
+    /// last; the ends stay put.
+    public static func stepRow<T: Equatable>(_ order: [T], from: T?, down: Bool) -> T? {
+        guard !order.isEmpty else { return nil }
+        guard let at = from.flatMap({ order.firstIndex(of: $0) }) else { return down ? order.first : order.last }
+        return order[down ? min(at + 1, order.count - 1) : max(at - 1, 0)]
+    }
+
     /// What dropping a dragged row did.
     public enum Drop: Equatable, Sendable {
         /// The order or the group's value changed.

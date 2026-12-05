@@ -286,6 +286,37 @@ final class TaskListTests: XCTestCase {
                                       manual: true, lists: [111], me: 1, ts: 27, today: now), .refused)
     }
 
+    func testArrowKeysStepThroughTheRowsAsOnTheMac() {
+        let rows = ["a", "b", "c"]
+        XCTAssertEqual(Edits.stepRow(rows, from: nil, down: true), "a")
+        XCTAssertEqual(Edits.stepRow(rows, from: nil, down: false), "c")
+        XCTAssertEqual(Edits.stepRow(rows, from: "a", down: true), "b")
+        XCTAssertEqual(Edits.stepRow(rows, from: "c", down: true), "c", "stays on the last")
+        XCTAssertEqual(Edits.stepRow(rows, from: "a", down: false), "a", "stays on the first")
+        XCTAssertEqual(Edits.stepRow(rows, from: "gone", down: true), "a", "a row no longer shown starts over")
+        XCTAssertNil(Edits.stepRow([String](), from: nil, down: true))
+    }
+
+    func testATaskSavedAsATemplateKeepsWhatTheMacKeeps() {
+        var d = sample()
+        d.updateItem(at: "tasks", id: 208) { j in
+            j["description"] = "Hero art"
+            j["checklist"] = [["text": "Sketch", "done": true], ["text": "Export", "done": false]]
+            j["priority"] = 2
+        }
+        XCTAssertTrue(Edits.saveTaskAsTemplate(&d, task: 208, id: 990))
+        let t = d.at("extra.templates")!.array!.last!
+        XCTAssertEqual(t["id"]?.uint, 990)
+        XCTAssertEqual(t["name"], "Banner art")
+        XCTAssertEqual(t["task_name"], "Banner art")
+        XCTAssertEqual(t["description"], "Hero art")
+        XCTAssertEqual(t["checklist"], ["Sketch", "Export"])
+        XCTAssertEqual(t["tags"], ["Design", "launch"])
+        XCTAssertEqual(t["priority"], 2)
+        XCTAssertNil(t["kind"], "a task template has no kind, as the Mac writes it")
+        XCTAssertFalse(Edits.saveTaskAsTemplate(&d, task: 4242, id: 991))
+    }
+
     func testColumnsFitTheRowAsOnTheMac() {
         let hidden = ListColumns.defaultHidden
         func keys(_ w: Double, hidden: Set<String> = ListColumns.defaultHidden, pr: Bool = true, fields: [UInt64] = []) -> [String] {

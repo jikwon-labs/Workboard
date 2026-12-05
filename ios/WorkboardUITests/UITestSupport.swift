@@ -53,6 +53,11 @@ func reveal(_ e: XCUIElement, in a: XCUIApplication, timeout: TimeInterval = 5) 
     return shown()
 }
 
+/// The hardware keyboard's Return key, for typeKey. XCTest on iOS 27 sends
+/// nothing at all for XCUIKeyboardKey.return ("\r"); "\n" reaches the app
+/// as the Return key a real keyboard sends (key code 40, characters "\r").
+let returnKey = "\n"
+
 /// A row of the menu that is open, by its identifier. iOS 27 drops the
 /// identifiers of the rows of a menu opened from the navigation bar (a
 /// toolbar Menu, and the menus inside it); a row there has none, so it is

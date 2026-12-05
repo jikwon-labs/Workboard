@@ -147,8 +147,12 @@ final class ListViewUITests: WorkboardUITestCase {
         a.typeKey(.downArrow, modifierFlags: [])
         a.typeKey(.downArrow, modifierFlags: [])
         a.typeKey(.upArrow, modifierFlags: [])
-        a.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(a.buttons["timerButton"].waitForExistence(timeout: 5), "the task opened")
+        a.typeKey(returnKey, modifierFlags: [])
+        // the highlighted one, the pricing page (the timer is far down the
+        // task's page, below the screen: its name is at the top)
+        let name = a.descendants(matching: .any)["taskName"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "the task opened")
+        XCTAssertEqual(name.value as? String, "Check pricing page copy")
     }
 
     func testATasksMenuMakesItASubtaskAndSavesATemplate() {

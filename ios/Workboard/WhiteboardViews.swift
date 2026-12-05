@@ -11,11 +11,17 @@ import WorkboardKit
 struct WhiteboardsView: View {
     @Environment(SyncClient.self) private var client
     @Environment(Nav.self) private var nav
+    /// The Mac library's All / My / Favorites, and its name search.
+    @State private var filter = BoardFilter.all
+    @State private var query = ""
 
     var body: some View {
-        let boards = client.data.map { client.view.whiteboards($0) } ?? []
+        let all = client.data.map { client.view.whiteboards($0) } ?? []
+        let starred = Set(client.data.map { Favorites.starred($0) } ?? [])
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        let boards = filter.shown(all, query: query, me: client.me ?? 0, starred: starred)
         List {
-            if client.canEdit {
+            if client.canEdit, !searching, filter == .all {
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: 12) {
@@ -33,7 +39,9 @@ struct WhiteboardsView: View {
             }
             Section {
                 if boards.isEmpty {
-                    EmptyNote(title: "No whiteboards yet", systemImage: "scribble").listRowBackground(Color.clear)
+                    EmptyNote(title: LocalizedStringKey(filter.emptyText(searching: searching)),
+                              systemImage: searching ? "magnifyingglass" : filter == .favorites ? "star" : "scribble")
+                        .listRowBackground(Color.clear)
                 }
                 ForEach(boards) { b in
                     NavigationLink(value: Nav.Route.whiteboard(b.id)) {
@@ -41,7 +49,15 @@ struct WhiteboardsView: View {
                             BoardThumbnail(board: b)
                                 .frame(width: 64, height: 44)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(b.name).fontWeight(.medium)
+                                HStack(spacing: 4) {
+                                    Text(b.name).fontWeight(.medium)
+                                    if starred.contains(BoardFilter.starKey(b.id)) {
+                                        Image(systemName: "star.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(.yellow)
+                                            .accessibilityLabel("Favorites")
+                                    }
+                                }
                                 Group {
                                     if b.shapeCount > 0 {
                                         Text("\(b.strokes.count) strokes · \(b.notes.count) notes · \(b.shapeCount) shapes")
@@ -57,17 +73,42 @@ struct WhiteboardsView: View {
                         client.edit { d, _ in Edits.deleteWhiteboard(&d, board: b.id) }
                         BoardHistory.shared.steps.forget(b.id)
                     }
-                    .contextMenu { ItemMenuItems(route: .whiteboard(b.id)) }
+                    .swipeActions(edge: .leading) {
+                        let on = starred.contains(BoardFilter.starKey(b.id))
+                        Button {
+                            client.editLocal { Favorites.toggleStar(&$0, BoardFilter.starKey(b.id)) }
+                        } label: {
+                            Label(on ? "Remove from Favorites" : "Add to Favorites", systemImage: on ? "star.slash" : "star")
+                        }
+                        .tint(.yellow)
+                    }
+                    .contextMenu {
+                        StarButton(key: BoardFilter.starKey(b.id))
+                        ItemMenuItems(route: .whiteboard(b.id))
+                    }
                     .windowDrag(.whiteboard(b.id))
                     .sidebarPicked(.whiteboard(b.id))
                     .accessibilityIdentifier("board-\(b.id)")
                 }
             } header: {
-                if client.canEdit { Text("Boards") }
+                if client.canEdit, !searching, filter == .all { Text("Boards") }
             }
         }
-        .navigationTitle("Whiteboards")
+        .navigationTitle(filter == .all ? "Whiteboards" : LocalizedStringKey(filter.title))
+        .searchable(text: $query, prompt: Text("Find a whiteboard"))
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Show", selection: $filter) {
+                        ForEach(BoardFilter.allCases, id: \.self) { f in
+                            Text(LocalizedStringKey(f.title)).tag(f)
+                        }
+                    }
+                } label: {
+                    Label("Filter", systemImage: filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                }
+                .accessibilityIdentifier("boardFilter")
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 AddButton("New whiteboard", id: "newBoardButton") {
                     let id = client.newId()

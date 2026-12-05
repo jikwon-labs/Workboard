@@ -304,6 +304,42 @@ final class MoreAppsUITests: WorkboardUITestCase {
         wait(for: [expectation(for: NSPredicate(format: "value == %@", "4 shapes, 3 lines"), evaluatedWith: canvas)], timeout: 5)
     }
 
+    /// Two boards made, one starred from its row's swipe, then found by
+    /// Favorites and by name, as in the Mac's whiteboard library.
+    func testWhiteboardsStarredShowInFavoritesAndSearchByName() {
+        let a = launch("whiteboards")
+        let new = a.buttons["newBoardButton"]
+        waitEnabled(new)
+        let rows = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'board-'"))
+        let before = rows.count
+        new.tap()
+        new.tap()
+        wait(for: [expectation(for: NSPredicate(format: "count == %d", before + 2), evaluatedWith: rows)], timeout: 5)
+        let first = rows.element(boundBy: before)
+        let second = rows.element(boundBy: before + 1)
+        let starredId = first.identifier
+        let secondName = second.label.components(separatedBy: ",").first ?? ""
+        first.swipeRight()
+        a.buttons["Add to Favorites"].tap()
+        // Favorites keeps only the starred one
+        a.buttons["boardFilter"].tap()
+        a.buttons["Favorites"].tap()
+        let shown = expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: rows)
+        wait(for: [shown], timeout: 5)
+        XCTAssertEqual(rows.firstMatch.identifier, starredId)
+        // All again, then the other one by part of its name, any case
+        a.buttons["boardFilter"].tap()
+        a.buttons["All Whiteboards"].tap()
+        let field = a.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(secondName.uppercased())
+        let found = NSPredicate(format: "identifier == %@", second.identifier)
+        XCTAssertTrue(rows.matching(found).firstMatch.waitForExistence(timeout: 5))
+        field.typeText("zzz")
+        XCTAssertTrue(a.staticTexts["No whiteboard has that name"].waitForExistence(timeout: 5))
+    }
+
     func testATaskTemplateMakesATaskWithItsChecklist() {
         let a = launch("templates")
         let tp = a.buttons["template-builtin:bug-report"]

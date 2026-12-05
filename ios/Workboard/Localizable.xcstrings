@@ -1406,6 +1406,17 @@
         }
       }
     },
+    "All Whiteboards": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 화이트보드"
+          }
+        }
+      }
+    },
     "Allow more than one choice": {
       "localizations": {
         "ko": {
@@ -4768,6 +4779,17 @@
         }
       }
     },
+    "Find a whiteboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화이트보드 찾기"
+          }
+        }
+      }
+    },
     "Find in conversation": {
       "extractionState": "manual",
       "localizations": {
@@ -6716,6 +6738,17 @@
         }
       }
     },
+    "My Whiteboards": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내 화이트보드"
+          }
+        }
+      }
+    },
     "Name (optional)": {
       "extractionState": "manual",
       "localizations": {
@@ -6822,6 +6855,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "태그 없음"
+          }
+        }
+      }
+    },
+    "No whiteboard has that name": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그런 이름의 화이트보드가 없습니다"
           }
         }
       }
@@ -7266,6 +7310,17 @@
         }
       }
     },
+    "Show": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보기"
+          }
+        }
+      }
+    },
     "Show %lld closed tasks": {
       "extractionState": "manual",
       "localizations": {
@@ -7383,6 +7438,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "정렬: %@"
+          }
+        }
+      }
+    },
+    "Star a whiteboard to see it here": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "별표한 화이트보드가 여기에 보입니다"
           }
         }
       }

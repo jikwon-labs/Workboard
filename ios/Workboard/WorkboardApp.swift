@@ -48,6 +48,7 @@ struct WorkboardApp: App {
             try? FileManager.default.removeItem(at: storage.folder)
             // unsent messages are kept apart from the saved copy
             ChatDrafts.removeAll()
+            ListPrefsStore.removeAll()
         }
         // the saved copy is read after the first frame (openSaved), except
         // when launch arguments change things that need it at once

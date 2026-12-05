@@ -20,6 +20,12 @@ enum ListPrefsStore {
     static func save(_ p: ListPrefs, list: UInt64) {
         UserDefaults.standard.set(p.json.serialized(), forKey: key(list))
     }
+
+    /// For -wbReset: every list back to grouped by status, sorted by hand.
+    static func removeAll() {
+        let d = UserDefaults.standard
+        for k in d.dictionaryRepresentation().keys where k.hasPrefix("listPrefs-") { d.removeObject(forKey: k) }
+    }
 }
 
 /// A row of the List: a task under a group (a task with several tags or

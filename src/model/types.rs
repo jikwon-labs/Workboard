@@ -377,6 +377,14 @@ pub struct Doc {
     /// The page this one sits under (sub pages), if any.
     #[serde(default)]
     pub parent: Option<u64>,
+    /// The Docs sidebar folder a top level doc is filed in
+    /// (`Extra::doc_folders`; read it with `folder_id`). Left out until
+    /// first filed; taking it out of its folder writes 0 rather than leaving
+    /// it out (as `wiki` does), so it never goes back to missing and needs
+    /// no wb-sync default rule. A folder since deleted counts as none, and
+    /// the doc is back in it when the folder is restored from Trash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<u64>,
     pub title: String,
     pub body: String,
     pub created: i64,
@@ -423,6 +431,11 @@ pub const DOC_VIEW_DAYS: i64 = 30;
 impl Doc {
     pub fn is_wiki(&self) -> bool {
         self.wiki == Some(true)
+    }
+
+    /// The folder it is filed in, if any (see `folder`).
+    pub fn folder_id(&self) -> Option<u64> {
+        self.folder.filter(|f| *f != 0)
     }
 
     /// Opens by everyone since `since`.

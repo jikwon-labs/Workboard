@@ -984,6 +984,7 @@ impl App {
                 views: vec![],
                 versions: vec![],
                 ai: "chat".into(),
+                folder: None,
                 parent: None,
                 title: if c.title.trim().is_empty() {
                     tr("Untitled").into()

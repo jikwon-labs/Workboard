@@ -93,7 +93,9 @@ fn the_heading_plus_makes_a_new_item_in_each_hub() {
     let mut h = Ui1::new();
     open_hub(&mut h, "Docs", Section::Docs);
     let docs = h.app.data.docs.len();
+    // Docs' + asks what to make: a doc or a folder (ui_tests/doc_folders.rs)
     h.click("Add a doc");
+    h.click("Doc");
     assert_eq!(h.app.data.docs.len(), docs + 1);
     let id = h.app.doc_open.expect("the new doc is open");
     let title = h

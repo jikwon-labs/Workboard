@@ -1007,6 +1007,53 @@ fn ai_skills_are_the_teams() {
     assert!(b["extra"]["ai_skills"].as_array().unwrap().is_empty());
 }
 
+/// The Docs sidebar's folders are the team's, and so is which folder a doc
+/// is filed in; an older app that knows neither takes nothing away.
+#[test]
+fn doc_folders_and_where_docs_are_filed_are_the_teams() {
+    let mut ma = SyncMeta::default();
+    let mut a = docs_ws(json!([doc("text", json!([]))]), &ma);
+    a["extra"]["doc_folders"] = json!([]);
+    save(&mut a, &mut ma, 10);
+    // an older app's copy as it read the workspace then: no folders list,
+    // no folder on the doc
+    let old = a.clone();
+    a["extra"]["doc_folders"] = json!([{"id": 8, "name": "Meeting notes", "by": 1, "created": 20}]);
+    a["docs"][0]["folder"] = json!(8);
+    save(&mut a, &mut ma, 20);
+    let mut b = docs_ws(json!([]), &SyncMeta::default());
+    b["extra"]["doc_folders"] = json!([]);
+    merge(&mut b, &[shareable(&a)]);
+    assert_eq!(b["extra"]["doc_folders"][0]["name"], "Meeting notes");
+    assert_eq!(b["docs"][0]["folder"], 8);
+    // the older app's copy, merged later, keeps both
+    let mut old = old;
+    old.as_object_mut()
+        .unwrap()
+        .get_mut("extra")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("doc_folders");
+    let mut mo = meta_of(&old);
+    old["docs"][0]["body"] = json!("edited in an older app");
+    save(&mut old, &mut mo, 30);
+    merge(&mut b, &[old]);
+    assert_eq!(b["docs"][0]["body"], "edited in an older app");
+    assert_eq!(b["docs"][0]["folder"], 8, "still filed");
+    assert_eq!(b["extra"]["doc_folders"].as_array().unwrap().len(), 1);
+    // taken out of the folder (written as 0), it is out there too
+    a["docs"][0]["folder"] = json!(0);
+    save(&mut a, &mut ma, 40);
+    merge(&mut b, &[shareable(&a)]);
+    assert_eq!(b["docs"][0]["folder"], 0);
+    // the folder deleted here goes there too
+    a["extra"]["doc_folders"] = json!([]);
+    save(&mut a, &mut ma, 50);
+    merge(&mut b, &[shareable(&a)]);
+    assert!(b["extra"]["doc_folders"].as_array().unwrap().is_empty());
+}
+
 #[test]
 fn copies_from_older_apps_are_told_apart() {
     let new = json!({"app": "0.1.7", "extra": {"sync": {"v": META_V}}});

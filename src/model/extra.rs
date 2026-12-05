@@ -672,6 +672,22 @@ pub struct AiSkill {
     pub created: i64,
 }
 
+/// A folder of the Docs sidebar, shared with the whole workspace: the top
+/// level docs filed in it (`Doc::folder`) are listed under it. Anyone who
+/// may make docs adds, renames or deletes one; deleting it sends it to
+/// Trash and leaves its docs where they were, out of any folder until it
+/// is restored.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DocFolder {
+    pub id: u64,
+    pub name: String,
+    /// who made it
+    #[serde(default)]
+    pub by: u64,
+    #[serde(default)]
+    pub created: i64,
+}
+
 impl AiChat {
     /// When it was last asked something (for the newest-first order).
     pub fn last_ts(&self) -> i64 {
@@ -950,6 +966,9 @@ pub struct Extra {
     /// Saved AI instructions (the Skills page), shared with the team.
     #[serde(default)]
     pub ai_skills: Vec<AiSkill>,
+    /// The Docs sidebar's folders, shared with the team.
+    #[serde(default)]
+    pub doc_folders: Vec<DocFolder>,
     pub dashboards: Vec<Dashboard>,
     pub notepad: String,
     pub apps: ClickApps,
@@ -1100,6 +1119,7 @@ impl Default for Extra {
             bookmarks_shared: true,
             ai_chats: vec![],
             ai_skills: vec![],
+            doc_folders: vec![],
             dashboards: vec![],
             notepad: String::new(),
             apps: ClickApps::default(),

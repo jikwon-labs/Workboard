@@ -4,6 +4,7 @@
 // (Forms has its own, in more/forms); Goals has a start page; Timesheets has
 // tabs (My timesheet, All timesheets) and editable hours.
 
+pub(crate) mod doc_folders;
 pub(crate) mod filter;
 pub(crate) mod side;
 
@@ -229,7 +230,13 @@ impl App {
             side_search(ui, &t, &mut q, s.find.1, s.find.0);
             clicked = app.side_filters(ui, s.filters, s.selected);
             side_rule(ui, &t);
-            add = side_heading(ui, &t, s.heading, s.add);
+            add = if s.id == "docs" {
+                // its + makes a doc or a folder (hubs/doc_folders.rs)
+                app.docs_side_heading(ui, &t, s.heading, s.add);
+                false
+            } else {
+                side_heading(ui, &t, s.heading, s.add)
+            };
             let ql = q.trim().to_lowercase();
             egui::ScrollArea::vertical()
                 .id_salt(("hub_side_list", s.id))
@@ -243,78 +250,6 @@ impl App {
             app.sweep.side_find.insert(s.id, q);
         });
         (clicked, add)
-    }
-
-    /// The Docs sidebar's list: every doc (not its sub pages), last edited
-    /// first, then the Popular Wikis.
-    fn docs_side_list(&mut self, ui: &mut Ui, t: &Theme, q: &str) {
-        let mut docs: Vec<(u64, String, bool, i64)> = self
-            .data
-            .docs
-            .iter()
-            .filter(|d| d.parent.is_none() && self.doc_shown(d))
-            .filter(|d| q.is_empty() || d.title.to_lowercase().contains(q))
-            .map(|d| (d.id, d.title.clone(), d.is_wiki(), d.updated))
-            .collect();
-        docs.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)));
-        if docs.is_empty() {
-            side_empty(
-                ui,
-                t,
-                if q.is_empty() {
-                    tr("No docs yet")
-                } else {
-                    tr("No doc has that name")
-                },
-            );
-        }
-        for (id, title, wiki, _) in docs {
-            let title = if title.is_empty() {
-                tr("Untitled").to_string()
-            } else {
-                title
-            };
-            let sel = self.doc_open == Some(id);
-            let (r, resp) = side_row(ui, t, &format!("Open doc {}", title), sel, 30.0);
-            line_icon(
-                ui.painter(),
-                if wiki { Icon::Notebook } else { Icon::Docs },
-                r.left_center() + vec2(16.0, 0.0),
-                t.text2,
-            );
-            side_row_text(ui, t, r, &title, sel, r.right() - 8.0);
-            if resp.clicked() {
-                self.doc_open = Some(id);
-            }
-        }
-        ui.add_space(10.0);
-        side_heading(ui, t, tr("Popular Wikis"), None);
-        let wikis = self.popular_wikis(now_ts());
-        if wikis.is_empty() {
-            side_empty(ui, t, tr("Most viewed and active Wikis appear here"));
-        }
-        for (wid, title, views) in wikis.into_iter().take(5) {
-            let sel = self.doc_open == Some(wid);
-            let (r, resp) = side_row(ui, t, &format!("Popular Wiki {}", title), sel, 30.0);
-            line_icon(
-                ui.painter(),
-                Icon::Notebook,
-                r.left_center() + vec2(16.0, 0.0),
-                t.text2,
-            );
-            side_row_text(ui, t, r, &title, sel, r.right() - 40.0);
-            ui.painter().text(
-                r.right_center() - vec2(10.0, 0.0),
-                Align2::RIGHT_CENTER,
-                views.to_string(),
-                FontId::proportional(12.0),
-                t.text3,
-            );
-            let resp = resp.on_hover_text(trf!("{} views in the last 30 days", views));
-            if resp.clicked() {
-                self.doc_open = Some(wid);
-            }
-        }
     }
 
     /// The Dashboards sidebar's list: every dashboard I can see.
@@ -398,6 +333,17 @@ impl App {
         title: &str,
         right: impl FnOnce(&mut Self, &mut Ui),
     ) {
+        self.page_bar_shown(ui, tr(title), right);
+    }
+
+    /// `page_bar` with its title as given (translated already, or a name
+    /// someone chose).
+    pub(super) fn page_bar_shown(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        right: impl FnOnce(&mut Self, &mut Ui),
+    ) {
         let t = self.t();
         egui::Frame::new()
             .inner_margin(egui::Margin {
@@ -409,7 +355,7 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_height(28.0);
-                    ui.label(RichText::new(tr(title)).size(15.5).color(t.text));
+                    ui.label(RichText::new(title).size(15.5).color(t.text));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| right(self, ui));
                 });
             });
@@ -469,7 +415,8 @@ impl App {
                 count: Some(self.docs_count(f)),
             })
             .collect();
-        let sel = self.doc_open.is_none().then_some(self.hub.docs.key());
+        let folder = self.doc_folder_page();
+        let sel = (self.doc_open.is_none() && folder.is_none()).then_some(self.hub.docs.key());
         if self.doc_open != self.doc_viewed {
             self.doc_viewed = self.doc_open;
             if let Some(id) = self.doc_open {
@@ -485,11 +432,12 @@ impl App {
                 filters: &filters,
                 selected: sel,
                 heading: tr("Docs"),
-                add: Some(("Add a doc", tr("New Doc"))),
+                add: Some(("Add a doc", tr("New Doc or folder"))),
             },
         );
         if let Some(i) = clicked {
             self.hub.docs = DocFilter::from_key(i);
+            self.hub.doc_folder = None;
             self.doc_open = None;
         }
         if plus {
@@ -506,14 +454,23 @@ impl App {
                     self.doc_editor(ui);
                     return;
                 }
-                let title = DOC_FILTERS
-                    .iter()
-                    .find(|f| f.0 == self.hub.docs)
-                    .map_or("All Docs", |f| f.2);
-                self.page_bar(ui, title, |s, ui| {
+                // a folder's page is titled by its name (not translated)
+                let folder = self.doc_folder_page();
+                let folder_name = folder.and_then(|f| self.doc_folder_name(f));
+                let title = folder_name.clone().unwrap_or_else(|| {
+                    tr(DOC_FILTERS
+                        .iter()
+                        .find(|f| f.0 == self.hub.docs)
+                        .map_or("All Docs", |f| f.2))
+                    .to_string()
+                });
+                self.page_bar_shown(ui, &title, |s, ui| {
                     let tt = s.t();
                     if primary_button(ui, &tt, tr("New Doc")).clicked() {
-                        s.new_doc(s.current_space());
+                        match folder {
+                            Some(f) => s.new_doc_in_folder(f),
+                            None => s.new_doc(s.current_space()),
+                        }
                     }
                     // no Import here: the only importer reads tasks from a CSV
                     // into a List, which is not what a Docs page promises
@@ -745,7 +702,15 @@ impl App {
                                             .docs
                                             .iter()
                                             .enumerate()
-                                            .filter(|(_, d)| self.doc_listed(d, filter))
+                                            .filter(|(_, d)| match folder {
+                                                // a folder's page: its docs
+                                                Some(f) => {
+                                                    d.parent.is_none()
+                                                        && self.doc_shown(d)
+                                                        && self.doc_folder_of(d) == Some(f)
+                                                }
+                                                None => self.doc_listed(d, filter),
+                                            })
                                             .filter(|(_, d)| {
                                                 q.is_empty() || d.title.to_lowercase().contains(&q)
                                             })

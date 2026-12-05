@@ -15,6 +15,7 @@ mod audit_sweep;
 mod channel_order;
 mod chat;
 mod comments;
+mod doc_folders;
 mod doc_versions;
 mod docs;
 mod empty_states;

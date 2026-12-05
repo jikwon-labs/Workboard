@@ -178,21 +178,32 @@ pub(crate) fn side_heading(
     heading: &str,
     add: Option<(&str, &str)>,
 ) -> bool {
-    let mut clicked = false;
-    ui.horizontal(|ui| {
+    side_heading_ex(ui, t, heading, add)
+        .1
+        .is_some_and(|r| r.clicked())
+}
+
+/// `side_heading` handing back the heading's row and its + (for a + that
+/// opens a menu).
+pub(crate) fn side_heading_ex(
+    ui: &mut Ui,
+    t: &Theme,
+    heading: &str,
+    add: Option<(&str, &str)>,
+) -> (Rect, Option<egui::Response>) {
+    let row = ui.horizontal(|ui| {
         // as tall with or without the +, so the rows under it don't move
         ui.set_min_height(crate::widgets::CONTROL_H);
         ui.add_space(8.0);
         ui.label(RichText::new(heading).size(12.0).strong().color(t.text2));
-        if let Some((name, tip)) = add {
+        add.map(|(name, tip)| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                clicked = icon_button(ui, t, Icon::Plus, "", name, false)
-                    .on_hover_text(tip)
-                    .clicked();
-            });
-        }
+                icon_button(ui, t, Icon::Plus, "", name, false).on_hover_text(tip)
+            })
+            .inner
+        })
     });
-    clicked
+    (row.response.rect, row.inner)
 }
 
 /// What a list says when it has nothing to show (translated), wrapped when

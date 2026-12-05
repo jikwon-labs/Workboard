@@ -37,6 +37,24 @@ pub const T: &[(&str, &str)] = &[
     ("Analytics", "분석"),
     // docs hub
     ("New Doc", "새 문서"),
+    // the Docs sidebar's folders (hubs/doc_folders.rs)
+    ("New Doc or folder", "새 문서 또는 폴더"),
+    ("New folder", "새 폴더"),
+    ("Folder name", "폴더 이름"),
+    ("For example: Meeting notes", "예: 회의록"),
+    ("Everyone in the workspace sees the folder.", "워크스페이스의 모든 사람에게 이 폴더가 보입니다."),
+    ("Create folder", "폴더 만들기"),
+    ("Delete folder", "폴더 삭제"),
+    ("Move to folder", "폴더로 이동"),
+    ("No folder", "폴더 없음"),
+    ("Drag docs here", "여기로 문서를 끌어 오세요"),
+    ("You can only view this doc", "이 문서는 보기만 할 수 있습니다"),
+    // what Trash calls a deleted one
+    ("Doc folder", "문서 폴더"),
+    (
+        "Delete the folder \"{}\" for everyone? It goes to Trash. Its docs stay, in no folder.",
+        "\"{}\" 폴더를 모두에게서 삭제할까요? 휴지통으로 갑니다. 안에 있던 문서는 폴더 밖에 그대로 남습니다.",
+    ),
     ("Project Overview", "프로젝트 개요"),
     ("Summarize goals, scope, and milestones", "목표, 범위, 마일스톤을 정리합니다"),
     ("Capture an agenda, notes, and action items", "안건, 메모, 실행 항목을 기록합니다"),

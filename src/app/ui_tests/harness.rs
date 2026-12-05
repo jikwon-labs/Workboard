@@ -704,6 +704,7 @@ impl Ui1 {
         self.app.section = Section::Docs;
         self.app.doc_open = None;
         self.app.hub.docs = DocFilter::All;
+        self.app.hub.doc_folder = None;
         self.settle();
     }
 

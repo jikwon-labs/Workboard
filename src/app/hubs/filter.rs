@@ -7,6 +7,9 @@
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct HubFilters {
     pub docs: DocFilter,
+    /// The Docs folder whose page shows (hubs/doc_folders.rs) in place of
+    /// the filter's; none while a filter's shows.
+    pub doc_folder: Option<u64>,
     pub dash: OwnFilter,
     pub wb: OwnFilter,
     pub forms: OwnFilter,

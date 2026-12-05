@@ -256,6 +256,7 @@ fn ai_artifacts(a: &mut App) {
             views: vec![],
             versions: vec![],
             ai: ai.into(),
+            folder: None,
             parent: None,
             title: title.into(),
             body: "요약".into(),
@@ -962,6 +963,87 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
             h.type_text("회의록 Meeting notes");
             h.settle();
             h.click("Doc options");
+        }),
+    );
+    // the Docs sidebar's folders (hubs/doc_folders.rs): a long Korean name,
+    // one folded, the docs in them indented
+    fn doc_folders(h: &mut Ui1) -> u64 {
+        let a = &mut h.app;
+        let long = a.new_doc_folder("2026년 하반기 제품 출시 준비 회의록 모음 폴더");
+        let short = a.new_doc_folder("레퍼런스");
+        let folded = a.new_doc_folder("보관");
+        let ids: Vec<u64> = a
+            .data
+            .docs
+            .iter()
+            .filter(|d| d.parent.is_none())
+            .map(|d| d.id)
+            .collect();
+        for (i, id) in ids.iter().enumerate() {
+            a.file_doc(*id, [Some(long), Some(short), Some(folded), None][i % 4]);
+        }
+        a.data
+            .extra
+            .folded_nav
+            .push(format!("doc_folder:{}", folded));
+        a.section = Section::Docs;
+        a.doc_open = None;
+        a.hub.docs = DocFilter::All;
+        h.settle();
+        long
+    }
+    x(
+        "docs folders",
+        Box::new(|h: &mut Ui1| {
+            doc_folders(h);
+        }),
+    );
+    x(
+        "docs folder page",
+        Box::new(|h: &mut Ui1| {
+            let f = doc_folders(h);
+            h.app.hub.doc_folder = Some(f);
+        }),
+    );
+    x(
+        "docs folder menu",
+        Box::new(|h: &mut Ui1| {
+            doc_folders(h);
+            h.right_click("Doc folder 레퍼런스", 60.0);
+        }),
+    );
+    x(
+        "docs folder hover",
+        Box::new(|h: &mut Ui1| {
+            doc_folders(h);
+            let r = h.rect("Doc folder 레퍼런스");
+            h.hover(r.center());
+        }),
+    );
+    x(
+        "docs plus menu",
+        Box::new(|h: &mut Ui1| {
+            doc_folders(h);
+            h.click("Add a doc");
+        }),
+    );
+    x(
+        "docs new folder dialog",
+        app(|a| {
+            a.modal = Some(Modal::NewDocFolder {
+                name: String::new(),
+                doc: None,
+            });
+        }),
+    );
+    x(
+        "docs move to folder menu",
+        Box::new(|h: &mut Ui1| {
+            doc_folders(h);
+            let d = h.app.data.docs.iter().find(|d| d.parent.is_none()).unwrap();
+            let name = format!("Open doc {}", d.title);
+            h.right_click(&name, 40.0);
+            h.hover(h.rect("Move to folder").center());
         }),
     );
     for (name, f) in [

@@ -25,6 +25,8 @@ pub const SHARED: &[&str] = &[
     "extra.ai_chats",
     // saved AI instructions (the Skills page), everyone's to run
     "extra.ai_skills",
+    // the Docs sidebar's folders (a doc says which one it is in)
+    "extra.doc_folders",
 ];
 
 /// Single settings that belong to the whole team (not lists of items): the

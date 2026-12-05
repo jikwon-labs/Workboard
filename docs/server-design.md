@@ -357,6 +357,16 @@ Claude Code 같은 AI 도구가 팀 서버의 `/mcp`(다른 워크스페이스�
 - **알려진 한계.** 버전이 없는 글을 두 사람이 동시에 고치기 시작하면 "바뀌기 전 글" 버전이 둘 생긴다(내용은 같음). 글자 단위 합치기(실시간 공동 편집)는 하지 않았다.
 - **검증:** 앱 모델 6개(`src/model/doc_versions.rs`), UI 클릭 3개(`src/app/ui_tests/doc_versions.rs`: 몇 분 간격 두 번 고치기 → 목록 두 줄 → 이전 버전 읽기 전용 → 되돌리기 → 다시 되돌리기, 버전 전에 쓴 글, View 권한 문서), 한국어 화면 검사 2개 화면, wb-sync 4개(두 사람 버전 모두 남음, 버전 없는 사본, 정리한 버전, 비공개 문서), 실제 서버 통합 `doc_versions_reach_everyone_and_keep_text_a_teammate_replaced`(Mac 두 대: 버전 전달, 덮어쓴 글 버전, 되돌리기 전달, 비공개 문서), iPhone 패키지 8개(`DocVersionTests`: 규칙, 합치기, 가짜 서버로 두 폰), 시뮬레이터 UI `DocVersionsUITests`.
 
+### 문서 폴더 (2026-12-05)
+
+문서 허브 사이드바에서 폴더를 만들어 문서를 나눠 둔다(`src/app/hubs/doc_folders.rs`). 폴더는 팀 공유 목록 `extra.doc_folders`(`id`, `name`, `by`, `created`)이고, 문서는 들어 있는 폴더를 `folder` 에 적는다. 한 단계뿐이고 맨 위 문서만 넣는다(하위 페이지는 부모를 따른다).
+
+- **어디에.** `wb_sync::SHARED` 와 iPhone `Sync.shared` 에 `extra.doc_folders` 를 더했다. 문서의 `folder` 는 처음 넣을 때까지 빠져 있고, 폴더에서 빼면 빠지는 대신 `0` 을 쓴다(`wiki` 와 같은 방식). 그래서 wb-sync 기본값 규칙(`DEFAULT_WHEN_MISSING`)과 `META_V` 를 바꾸지 않았다. 없는 폴더를 가리키는 문서는 폴더 밖에 보인다.
+- **지우기.** 폴더를 지우면 휴지통(종류 "Doc folder")으로 가고 문서는 건드리지 않는다. 문서는 폴더 밖에 보이다가 폴더를 복원하면 다시 그 안에 보인다.
+- **권한.** 폴더 목록은 누구나 만들고 고치고 지운다(`ADMIN_ITEMS` 아님). 문서를 폴더에 넣는 것은 문서를 고치는 일이라 고칠 수 없는 문서는 앱이 막는다(View·Comment 스페이스의 문서는 서버도 되돌린다, `server/src/spaces.rs`). 폴더는 무엇을 숨기지 않으므로 `may_hide`·`hidden_from` 은 그대로다.
+- **예전 앱.** 예전 Mac 앱은 `extra.doc_folders` 와 `folder` 를 모르는 필드로 읽어 버리지만, 사본에 목록이 없으면 합칠 때 그 목록의 출처로 치지 않고 모르는 필드는 다른 사본에서 이어받으므로 폴더도 문서의 자리도 지우지 않는다(wb-sync 테스트 `doc_folders_and_where_docs_are_filed_are_the_teams`). 폴더는 예전 앱과 iPhone 화면에 보이지 않을 뿐이다.
+- **검증:** wb-sync 1개, UI 클릭 8개(`src/app/ui_tests/doc_folders.rs`: + 메뉴로 만들기와 문서 메뉴로 넣고 빼기, 문서 메뉴의 새 폴더, 하위 페이지 메뉴, 끌어 넣고 빼기, 접기와 폴더 페이지, 이름 바꾸기·지우기·복원, 검색, 한국어).
+
 ### 채팅 음성 메시지와 투표 (2026-11-24)
 
 **음성 메시지.** 메시지 칸의 마이크 버튼으로 녹음해 보내고, 메시지 안에서 재생한다. 서버가 따로 하는 일은 없다. 녹음은 사진·파일과 같은 첨부(`attachments[]`)이고 `kind: "Audio"`, 이름 `Voice message <날짜 시각>.m4a`, `secs` 에 길이가 들어간다. 파일은 다른 첨부처럼 `files/` 에 sha256 이름으로 올라가고(Content-Type `audio/mp4`), 받는 쪽은 재생을 누를 때 내려받는다.

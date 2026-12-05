@@ -216,6 +216,7 @@ mod tests {
             views: vec![],
             versions: vec![],
             ai: String::new(),
+            folder: None,
         });
         (d, id)
     }

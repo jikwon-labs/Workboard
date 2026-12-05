@@ -1062,6 +1062,10 @@ impl App {
                 name
             ),
             "team" => trf!("Delete the team \"{}\"? It goes to Trash.", name),
+            "doc_folder" => trf!(
+                "Delete the folder \"{}\" for everyone? It goes to Trash. Its docs stay, in no folder.",
+                name
+            ),
             "invite" => trf!(
                 "Cancel the invite for {}? Their invite code stops working and they leave the list.",
                 name
@@ -1109,6 +1113,10 @@ impl App {
         if kind == "ai_skill" {
             // a few lines of instructions, written again easily
             self.delete_skill(id);
+            return;
+        }
+        if kind == "doc_folder" {
+            self.delete_doc_folder(id);
             return;
         }
         let x = &self.data.extra;

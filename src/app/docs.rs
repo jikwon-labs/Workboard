@@ -191,6 +191,7 @@ impl App {
             views: vec![],
             versions: vec![],
             ai: String::new(),
+            folder: None,
             parent: Some(parent),
             title: trf!("Page {}", n),
             body: String::new(),
@@ -2179,6 +2180,9 @@ impl App {
                 }
             }
         });
+        if d.parent.is_none() {
+            self.doc_folder_sub(ui, d);
+        }
         let meeting_label = tr(if d.meeting_note {
             "Unmark as Meeting Note"
         } else {

@@ -139,6 +139,11 @@ pub(super) enum Modal {
     NewDashboard {
         name: String,
     },
+    /// A new Docs folder (hubs/doc_folders.rs); `doc`: a doc to put in it.
+    NewDocFolder {
+        name: String,
+        doc: Option<u64>,
+    },
     /// Share the workspace through a folder, or join one.
     /// `path`: the shared folder typed in; `addr`: the server address typed in.
     /// `code`: an invite code typed in.
@@ -1161,6 +1166,7 @@ impl App {
                 views: vec![],
                 versions: vec![],
                 ai: String::new(),
+                folder: None,
                 parent: None,
                 title: tr("Untitled").into(),
                 body: String::new(),
@@ -1587,6 +1593,7 @@ impl App {
             Modal::SwitchUser => tr("Switch person").into(),
             Modal::Ai(d) => d.title.clone(),
             Modal::NewDashboard { .. } => tr("Create Dashboard").into(),
+            Modal::NewDocFolder { .. } => tr("New folder").into(),
             Modal::NewGoal(_) => tr("New goal").into(),
             Modal::GoalAchieved { .. } => tr("Goal achieved").into(),
             Modal::ShareGoal { .. } => tr("Share to team chat").into(),
@@ -1613,6 +1620,8 @@ impl App {
                 tr("Delete chat")
             } else if *kind == "ai_skill" {
                 tr("Delete skill")
+            } else if *kind == "doc_folder" {
+                tr("Delete folder")
             } else {
                 tr("Delete")
             }
@@ -1837,6 +1846,10 @@ impl App {
                 close = self.confirm_remove_body(ui, t, kind, *id, name)
             }
             Modal::NewDashboard { name } => close = self.new_dashboard_body(ui, t, name),
+            Modal::NewDocFolder { name, doc } => {
+                let doc = *doc;
+                close = self.new_doc_folder_body(ui, t, name, doc)
+            }
             Modal::NewGoal(d) => close = self.new_goal_body(ui, t, d),
             Modal::GoalAchieved { id } => {
                 let id = *id;
@@ -2363,6 +2376,7 @@ impl App {
                     self.data.extra.teams.push(tm);
                 }
             }
+            "Doc folder" => self.restore_doc_folder(&item.payload),
             _ => {}
         }
         self.dirty = true;

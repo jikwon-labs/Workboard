@@ -12,6 +12,7 @@ struct ToolsView: View {
         ("meetings", "Meetings", "person.3", 0x2F6FDB),
         ("reminders", "Reminders", "alarm", 0xB35A00),
         ("saved", "Saved", "bookmark", 0x5B49D6),
+        ("planner", "Planner", "calendar.day.timeline.left", 0x2F6FDB),
         ("posts", "Posts", "megaphone", 0xC2477A),
         ("notepad", "Notepad", "note.text", 0x8A5A00),
         ("forms", "Forms", "list.clipboard", 0x2C7A7B),
@@ -97,6 +98,7 @@ struct AppPage: View {
         case "whiteboards": WhiteboardsView()
         case "dashboards": DashboardsView()
         case "timesheets": TimesheetsView()
+        case "planner": PlannerView()
         case "templates": TemplatesView()
         case "teams": TeamsView()
         case "posts": MessageListView(title: "Posts", posts: true)

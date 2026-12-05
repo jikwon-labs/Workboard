@@ -27,6 +27,11 @@ use wb_net::{CommandInfo, HookInfo};
 const MAX_TEXT: usize = 40_000;
 /// At most this many webhooks and commands in one workspace.
 const MAX_HOOKS: usize = 100;
+/// The command the server answers itself when Figma is set up (figma.rs).
+pub const FIGMA_COMMAND: &str = "figma";
+/// What it does, in the "/" list (the apps say it in their language).
+pub const FIGMA_DESCRIPTION: &str =
+    "Post a Figma file's new comments in this channel: /figma subscribe <file address>";
 /// The command the server answers itself when GitHub is set up (github.rs).
 pub const GITHUB_COMMAND: &str = "github";
 /// What it does, in the "/" list (the apps say it in their language).
@@ -121,8 +126,8 @@ pub fn command_name(name: &str) -> Option<String> {
 
 impl Hub {
     /// The webhooks (for owners and admins) and slash commands `member`
-    /// gets: /github too when the server has GitHub set up (github.rs) and
-    /// no command of that name was added.
+    /// gets: /github and /figma too when the server has them set up
+    /// (github.rs, figma.rs) and no command of that name was added.
     pub(crate) fn integrations(&self, member: u64) -> (Vec<HookInfo>, Vec<CommandInfo>) {
         let g = self.state();
         let manages = g.saved.role_of(member).manages();
@@ -144,12 +149,17 @@ impl Hub {
                 ..c.info.clone()
             })
             .collect();
-        if self.github.is_some() && !commands.iter().any(|c| c.name == GITHUB_COMMAND) {
-            commands.push(CommandInfo {
-                name: GITHUB_COMMAND.into(),
-                description: GITHUB_DESCRIPTION.into(),
-                url: String::new(),
-            });
+        for (on, name, description) in [
+            (self.github.is_some(), GITHUB_COMMAND, GITHUB_DESCRIPTION),
+            (self.figma.is_some(), FIGMA_COMMAND, FIGMA_DESCRIPTION),
+        ] {
+            if on && !commands.iter().any(|c| c.name == name) {
+                commands.push(CommandInfo {
+                    name: name.into(),
+                    description: description.into(),
+                    url: String::new(),
+                });
+            }
         }
         (hooks, commands)
     }
@@ -436,11 +446,12 @@ impl Hub {
             .iter()
             .find(|c| wb_sync::json::u64_field(c, "id") == Some(channel))
             .is_some_and(|c| !wb_sync::closed_to(c, member));
-        let github = cmd.is_none()
-            && self.github.is_some()
-            && command_name(name).as_deref() == Some(GITHUB_COMMAND);
-        let Some(cmd) = cmd.filter(|_| !github) else {
-            if !github {
+        // the server's own commands, when no added command has their name
+        let named = command_name(name);
+        let github = self.github.is_some() && named.as_deref() == Some(GITHUB_COMMAND);
+        let figma = self.figma.is_some() && named.as_deref() == Some(FIGMA_COMMAND);
+        let Some(cmd) = cmd else {
+            if !github && !figma {
                 return Err(format!(
                     "There's no /{} command.",
                     name.trim_start_matches('/')
@@ -449,7 +460,11 @@ impl Hub {
             if !open {
                 return Err("That conversation isn't there for you.".into());
             }
-            return self.github_command(member, channel, parent, text, lang);
+            return if github {
+                self.github_command(member, channel, parent, text, lang)
+            } else {
+                self.figma_command(member, channel, parent, text, lang)
+            };
         };
         if !open {
             return Err("That conversation isn't there for you.".into());

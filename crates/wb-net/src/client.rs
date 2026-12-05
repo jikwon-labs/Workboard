@@ -120,6 +120,10 @@ pub enum Event {
     Github(GithubInfo),
     /// The GitHub page to connect accounts on (`Msg::GithubLink`).
     GithubLink(String),
+    /// Figma as the workspace has it (`Msg::Figma`).
+    Figma(FigmaInfo),
+    /// The Figma page to connect my account on (`Msg::FigmaLink`).
+    FigmaLink(String),
     /// My MCP keys, and the secret of one just made (`Msg::McpKeyList`).
     McpKeys {
         keys: Vec<McpKeyInfo>,
@@ -979,6 +983,8 @@ fn on_server_msg(
         Some(Msg::McpKeyList { keys, token }) => emit(Event::McpKeys { keys, token }),
         Some(Msg::Github { info }) => emit(Event::Github(info)),
         Some(Msg::GithubLink { url }) => emit(Event::GithubLink(url)),
+        Some(Msg::Figma { info }) => emit(Event::Figma(info)),
+        Some(Msg::FigmaLink { url }) => emit(Event::FigmaLink(url)),
         Some(Msg::AiReady { model }) => emit(Event::AiReady(model)),
         Some(Msg::AiOff) => emit(Event::AiOff),
         Some(Msg::AiKey { hint }) => emit(Event::AiKey(hint)),

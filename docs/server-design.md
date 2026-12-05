@@ -94,6 +94,7 @@
 | 앱 → 서버 | `ai` / `ai_stop` | `ai {id, ask, lang}`: 앱이 정한 번호와 할 일(`wb_net::AiAsk`: 대화·스레드 요약, 글쓰기, 하위 작업, 질문). `ai_stop {id}`: 창이 닫혀 답이 필요 없다 |
 | 서버 → 앱 | `ai_text` / `ai_done` | 답의 조각(80ms 마다 모아서)과 끝. `ai_done` 의 `error` 는 거절·실패 이유. 멈춘 요청에는 아무것도 보내지 않는다 |
 | 앱 → 서버 | `github_get` / `github_connect` / `github_unsubscribe` / `github_disconnect` | GitHub 연동([`docs/github.md`](github.md)). `github_get` 은 누구나, 나머지는 owner·admin. 서버가 `github{info}`(설정 여부, 연결된 계정, 볼 수 있는 채널의 구독)나 `github_link{url}`(GitHub 로그인 페이지)로 답한다. `/github ...` 명령은 `command` 로 오고, 앱 언어 `lang` 을 같이 보낸다. 예전 서버는 무시한다 |
+| 앱 → 서버 | `figma_get` / `figma_connect` / `figma_unsubscribe` / `figma_disconnect` | Figma 댓글 연동([`docs/figma.md`](figma.md)). `figma_get` 은 누구나, `figma_connect`·`figma_unsubscribe` 는 owner·admin, `figma_disconnect` 는 내 계정. 서버가 `figma{info}`(설정 여부, 계정을 연결한 사람, 볼 수 있는 채널의 구독)나 `figma_link{url}`(Figma 로그인 페이지)로 답한다. `/figma ...` 는 `command` 로 온다. 예전 서버는 무시한다 |
 | 양쪽 | `ping` / `pong` | 30초마다 |
 
 **필드 단위 합치기.** 같은 항목을 둘이 동시에 고쳐도 서로 다른 필드면 둘 다 남는다. 항목마다 필드별 변경 시각(`SyncMeta.fields`, 저장할 때 필드별 지문으로 알아낸다)을 두고, 같은 필드는 나중 변경이 이긴다. 반응은 (이모지, 사람)마다, 투표의 표는 사람마다(`votes/<사람>`), 실행 중인 타이머는 사람마다 합쳐서 동시에 눌러도 둘 다 남고, 지운 반응이나 멈춘 타이머는 돌아오지 않는다. 화이트보드 획과 메모는 id 를 가진다(전에 그린 것은 모양에서 모든 기기가 같은 id 를 계산한다). 필드별 시각이 없는 예전 사본은 모든 필드를 항목의 시각으로 본다. iPhone(`Sync.swift`)도 똑같이 합친다.

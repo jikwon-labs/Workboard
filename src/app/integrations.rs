@@ -92,11 +92,18 @@ impl App {
             .iter()
             .map(|(n, d)| (n.to_string(), tr(d).to_string()))
             .chain(self.server_commands().into_iter().map(|c| {
-                // the server's own /github says what it does in the app's language
-                if c.url.is_empty() && c.description == super::github::GITHUB_DESCRIPTION {
-                    (c.name, tr(super::github::GITHUB_DESCRIPTION).to_string())
-                } else {
-                    (c.name, c.description)
+                // the server's own /github and /figma say what they do in
+                // the app's language
+                let own = [
+                    super::github::GITHUB_DESCRIPTION,
+                    super::figma::FIGMA_DESCRIPTION,
+                ];
+                match own
+                    .iter()
+                    .find(|d| c.url.is_empty() && c.description == **d)
+                {
+                    Some(d) => (c.name, tr(d).to_string()),
+                    None => (c.name, c.description),
                 }
             }))
             .filter(|(n, _)| n.starts_with(&q))

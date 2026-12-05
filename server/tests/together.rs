@@ -69,6 +69,9 @@ struct App {
     github: Option<wb_net::GithubInfo>,
     /// the GitHub sign-in page from the last `github_link`
     github_link: Option<String>,
+    /// Figma as the workspace has it, and the last sign-in page
+    figma: Option<wb_net::FigmaInfo>,
+    figma_link: Option<String>,
     /// account email from the welcome, then from `account` answers
     email: Option<String>,
     /// (member, emailed to, mail error) for each invite answer
@@ -191,6 +194,8 @@ impl App {
             mcp: None,
             github: None,
             github_link: None,
+            figma: None,
+            figma_link: None,
             email: None,
             mailed: vec![],
             updates: vec![],
@@ -385,6 +390,8 @@ impl App {
                 Event::McpKeys { keys, token } => self.mcp = Some((keys, token)),
                 Event::Github(info) => self.github = Some(info),
                 Event::GithubLink(url) => self.github_link = Some(url),
+                Event::Figma(info) => self.figma = Some(info),
+                Event::FigmaLink(url) => self.figma_link = Some(url),
                 Event::AiReady(model) => self.ai_model = Some(model),
                 Event::AiOff => self.ai_model = None,
                 Event::AiKey(hint) => self.ai_key = Some(hint),
@@ -4266,6 +4273,307 @@ fn without_github_set_up_its_addresses_turn_everything_down() {
     a.client.send(Msg::GithubGet);
     a.until("GitHub off", |a| a.github.is_some());
     assert!(!a.github.as_ref().unwrap().ready);
+    server.stop();
+}
+
+/// Stands in for Figma: a code signs in "ann" (Figma user 7); she can open
+/// the files in `files` (key -> (name, can edit)); webhooks made and
+/// removed are noted.
+#[derive(Debug, Default)]
+struct FakeFigma {
+    files: std::sync::Mutex<std::collections::HashMap<String, (String, bool)>>,
+    made: std::sync::Mutex<Vec<(String, String, String)>>,
+    removed: std::sync::Mutex<Vec<String>>,
+}
+
+impl workboard_server::figma::FigmaApi for FakeFigma {
+    fn token(
+        &self,
+        _cfg: &workboard_server::figma::FigmaCfg,
+        code: &str,
+    ) -> Result<workboard_server::figma::Tokens, workboard_server::figma::FigmaErr> {
+        if code != "ann-code" {
+            return Err(workboard_server::figma::FigmaErr::Status(400));
+        }
+        Ok(workboard_server::figma::Tokens {
+            access: "ann-access".into(),
+            refresh: "ann-refresh".into(),
+            expires_in: 7_776_000,
+        })
+    }
+    fn refresh(
+        &self,
+        _cfg: &workboard_server::figma::FigmaCfg,
+        _refresh: &str,
+    ) -> Result<workboard_server::figma::Tokens, workboard_server::figma::FigmaErr> {
+        Err(workboard_server::figma::FigmaErr::Status(400))
+    }
+    fn me(&self, access: &str) -> Result<(String, String), workboard_server::figma::FigmaErr> {
+        assert_eq!(access, "ann-access");
+        Ok(("7".into(), "ann.figma".into()))
+    }
+    fn file_name(
+        &self,
+        _access: &str,
+        key: &str,
+    ) -> Result<String, workboard_server::figma::FigmaErr> {
+        self.files
+            .lock()
+            .unwrap()
+            .get(key)
+            .map(|f| f.0.clone())
+            .ok_or(workboard_server::figma::FigmaErr::Status(404))
+    }
+    fn add_webhook(
+        &self,
+        _access: &str,
+        key: &str,
+        endpoint: &str,
+        passcode: &str,
+    ) -> Result<String, workboard_server::figma::FigmaErr> {
+        if !self.files.lock().unwrap().get(key).is_some_and(|f| f.1) {
+            return Err(workboard_server::figma::FigmaErr::Status(403));
+        }
+        let mut made = self.made.lock().unwrap();
+        made.push((key.into(), endpoint.into(), passcode.into()));
+        Ok(format!("{}", 900 + made.len()))
+    }
+    fn remove_webhook(
+        &self,
+        _access: &str,
+        id: &str,
+    ) -> Result<(), workboard_server::figma::FigmaErr> {
+        self.removed.lock().unwrap().push(id.into());
+        Ok(())
+    }
+}
+
+fn figma_command(app: &mut App, text: &str, lang: &str) {
+    app.client.send(Msg::Command {
+        channel: 10,
+        parent: None,
+        name: "figma".into(),
+        text: text.into(),
+        lang: lang.into(),
+    });
+}
+
+/// A FILE_COMMENT as Figma sends it for webhook `id` with `passcode`.
+fn figma_comment(port: u16, id: &str, passcode: &str, text: &str, mention: bool) -> String {
+    let mut comment = vec![json!({"text": text})];
+    let mut mentions = vec![];
+    if mention {
+        comment.push(json!({"mention": "42"}));
+        mentions.push(json!({"id": "42", "handle": "bo.figma"}));
+    }
+    let body = json!({
+        "event_type": "FILE_COMMENT", "webhook_id": id, "passcode": passcode,
+        "file_key": "HomeFile1234567890", "file_name": "Home",
+        "comment": comment, "mentions": mentions, "comment_id": "5",
+        "triggered_by": {"id": "7", "handle": "ann.figma"}, "timestamp": "2026-12-05T00:00:00Z"
+    });
+    http_post(port, "/figma/events", &body.to_string()).0
+}
+
+/// Figma comments: an owner connects their Figma account, subscribes a
+/// channel to a file they can edit, and its new comments (or only the ones
+/// that mention someone) are posted there. Events without the webhook's
+/// passcode, files the account can't open or edit, and members get nothing.
+#[test]
+fn figma_subscriptions_post_new_comments_of_files_the_account_can_edit() {
+    let home = TempHome::new("figma");
+    let fake = Arc::new(FakeFigma::default());
+    fake.files
+        .lock()
+        .unwrap()
+        .insert("HomeFile1234567890".into(), ("Home".into(), true));
+    fake.files
+        .lock()
+        .unwrap()
+        .insert("ViewOnly1234567890".into(), ("Brand".into(), false));
+    let opts = workboard_server::Options {
+        figma: Some(Arc::new(workboard_server::figma::FigmaSetup {
+            cfg: serde_json::from_value(json!({
+                "client_id": "figma-client",
+                "client_secret": "figma-secret",
+                "server_url": "https://wb.example.com/",
+            }))
+            .unwrap(),
+            api: fake.clone(),
+        })),
+        ..Default::default()
+    };
+    let server = Server::start_with(&home, 0, opts);
+    let port = server.port;
+    let (mut a, mut b) = two_apps(port);
+
+    // no passcode, or a webhook nobody made
+    let (head, _) = http_post(port, "/figma/events", r#"{"event_type": "PING"}"#);
+    assert!(head.starts_with("HTTP/1.1 400"), "{}", head);
+    let head = figma_comment(port, "999", "guess", "hi", false);
+    assert!(head.starts_with("HTTP/1.1 400"), "{}", head);
+
+    // not before connecting; only an owner or admin connects
+    figma_command(
+        &mut a,
+        "subscribe https://www.figma.com/design/HomeFile1234567890/Home",
+        "",
+    );
+    a.until("not connected", |a| a.denied.len() == 1);
+    assert!(
+        a.denied[0].contains("Connect your Figma account"),
+        "{:?}",
+        a.denied
+    );
+    b.client.send(Msg::FigmaConnect);
+    b.until("turned down", |b| b.denied.len() == 1);
+    a.client.send(Msg::FigmaConnect);
+    a.until("the sign-in page", |a| a.figma_link.is_some());
+    let link = a.figma_link.clone().unwrap();
+    assert!(link.starts_with("https://www.figma.com/oauth?client_id=figma-client&redirect_uri=https%3A%2F%2Fwb.example.com%2Ffigma%2Fcallback&scope="), "{}", link);
+    let state = link
+        .rsplit_once("state=")
+        .unwrap()
+        .1
+        .split('&')
+        .next()
+        .unwrap()
+        .to_string();
+    let (_, page) = http_get(port, "/figma/callback?code=ann-code&state=made-up");
+    assert!(String::from_utf8_lossy(&page).contains("used already or is too old"));
+    let (_, page) = http_get(
+        port,
+        &format!("/figma/callback?code=ann-code&state={}", state),
+    );
+    let page = String::from_utf8_lossy(&page).to_string();
+    assert!(
+        page.contains("Connected your Figma account ann.figma to Team"),
+        "{}",
+        page
+    );
+    a.client.send(Msg::FigmaGet);
+    a.until("connected", |a| {
+        a.figma.as_ref().is_some_and(|f| !f.accounts.is_empty())
+    });
+    assert_eq!(a.figma.as_ref().unwrap().accounts[0].handle, "ann.figma");
+    assert_eq!(a.figma.as_ref().unwrap().accounts[0].member, 1);
+
+    // members can't subscribe; nor anyone to a file they can't open or edit
+    figma_command(&mut b, "subscribe HomeFile1234567890", "");
+    b.until("turned down", |b| b.denied.len() == 2);
+    figma_command(
+        &mut a,
+        "subscribe https://www.figma.com/file/NotMine123456789/x",
+        "",
+    );
+    a.until("can't open", |a| a.denied.len() == 2);
+    assert!(a.denied[1].contains("can't open"), "{:?}", a.denied);
+    figma_command(
+        &mut a,
+        "subscribe https://www.figma.com/design/ViewOnly1234567890/Brand",
+        "",
+    );
+    a.until("can't edit", |a| a.denied.len() == 3);
+    assert!(a.denied[2].contains("edit access"), "{:?}", a.denied);
+    assert!(fake.made.lock().unwrap().is_empty());
+
+    // subscribed: a webhook on the file with its own passcode
+    figma_command(
+        &mut a,
+        "subscribe https://www.figma.com/design/HomeFile1234567890/Home?node-id=1-2",
+        "ko",
+    );
+    b.wait("subscribed", |d| text_has(d, "Home을(를) 구독했습니다"));
+    let (key, endpoint, passcode) = fake.made.lock().unwrap()[0].clone();
+    assert_eq!(key, "HomeFile1234567890");
+    assert_eq!(endpoint, "https://wb.example.com/figma/events");
+    assert_eq!(passcode.len(), 48);
+    let head = figma_comment(port, "901", "wrong", "Sneaky", false);
+    assert!(head.starts_with("HTTP/1.1 400"), "{}", head);
+    let head = http_post(
+        port,
+        "/figma/events",
+        &json!({"event_type": "PING", "webhook_id": 901, "passcode": passcode}).to_string(),
+    )
+    .0;
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+    let head = figma_comment(port, "901", &passcode, "Can you check the header ", true);
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+    b.wait("the comment", |d| {
+        text_has(d, "ann.figma: Can you check the header @bo.figma")
+    });
+    assert!(text_has(&b.data, "**새 댓글** · Home"));
+    assert!(text_has(&b.data, "멘션: @bo.figma"));
+    assert!(!text_has(&b.data, "Sneaky"));
+    let m = b.data["channels"][0]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| {
+            m["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("check the header")
+        })
+        .unwrap()
+        .clone();
+    assert_eq!(m["bot"], "Figma");
+
+    // only mentions from now on (the same webhook)
+    figma_command(&mut a, "subscribe HomeFile1234567890 mentions", "");
+    a.wait("mentions only", |d| {
+        text_has(d, "comments that mention someone")
+    });
+    assert_eq!(fake.made.lock().unwrap().len(), 1, "no second webhook");
+    figma_comment(port, "901", &passcode, "No one named here", false);
+    figma_comment(port, "901", &passcode, "Look ", true);
+    a.wait("the mention", |d| text_has(d, "ann.figma: Look @bo.figma"));
+    assert!(!text_has(&a.data, "No one named here"));
+
+    // anyone lists; unsubscribing removes the webhook, and its events stop
+    figma_command(&mut b, "subscribe list", "");
+    a.wait("the list", |d| {
+        text_has(d, "This channel is subscribed to:\n- [Home]")
+    });
+    figma_command(
+        &mut a,
+        "unsubscribe https://www.figma.com/design/HomeFile1234567890/Home",
+        "",
+    );
+    a.wait("unsubscribed", |d| text_has(d, "Unsubscribed from Home."));
+    assert_eq!(*fake.removed.lock().unwrap(), ["901"]);
+    let head = figma_comment(port, "901", &passcode, "After", false);
+    assert!(
+        head.starts_with("HTTP/1.1 400"),
+        "Figma then stops it: {}",
+        head
+    );
+    // disconnecting forgets the account's tokens
+    a.client.send(Msg::FigmaDisconnect);
+    a.until("disconnected", |a| {
+        a.figma.as_ref().is_some_and(|f| f.accounts.is_empty())
+    });
+    server.stop();
+    let saved = std::fs::read_to_string(home.join("server.json")).unwrap();
+    assert!(!saved.contains("ann-access"));
+}
+
+/// A server without figma.json turns Figma's addresses down.
+#[test]
+fn without_figma_set_up_its_addresses_turn_everything_down() {
+    let home = TempHome::new("no-figma");
+    let server = Server::start_at(&home, 0);
+    let port = server.port;
+    let (mut a, _b) = two_apps(port);
+    let (head, _) = http_post(port, "/figma/events", r#"{"event_type": "PING"}"#);
+    assert!(head.starts_with("HTTP/1.1 503"), "{}", head);
+    let (_, page) = http_get(port, "/figma/callback?code=x&state=y");
+    assert!(String::from_utf8_lossy(&page).contains("set up on this server"));
+    figma_command(&mut a, "subscribe HomeFile1234567890", "");
+    a.until("no such command", |a| a.denied.len() == 1);
+    a.client.send(Msg::FigmaGet);
+    a.until("Figma off", |a| a.figma.is_some());
+    assert!(!a.figma.as_ref().unwrap().ready);
     server.stop();
 }
 

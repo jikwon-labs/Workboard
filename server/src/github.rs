@@ -390,7 +390,7 @@ pub fn say(lang: &str, en: &str) -> String {
     .to_string()
 }
 
-fn fill(pattern: &str, values: &[&str]) -> String {
+pub(crate) fn fill(pattern: &str, values: &[&str]) -> String {
     let mut out = pattern.to_string();
     for v in values {
         out = out.replacen("{}", v, 1);
@@ -849,7 +849,7 @@ impl Hub {
 }
 
 /// Whether `member` can see channel `ch` (a channel, not a DM they're out of).
-fn sees_channel(canon: Option<&Value>, ch: u64, member: u64) -> bool {
+pub(crate) fn sees_channel(canon: Option<&Value>, ch: u64, member: u64) -> bool {
     canon.is_some_and(|c| {
         wb_sync::json::array_at(c, "channels")
             .iter()
@@ -1022,6 +1022,12 @@ fn callback(r: &registry::Registry, q: &HashMap<String, String>) -> String {
 
 /// A plain page saying `text`, with a button to `link` when given.
 fn page(text: &str, link: Option<(&str, &str)>) -> String {
+    service_page("GitHub", text, link)
+}
+
+/// A plain page about connecting `service`, saying `text`, with a button
+/// to `link` when given.
+pub(crate) fn service_page(service: &str, text: &str, link: Option<(&str, &str)>) -> String {
     let button = link
         .map(|(href, label)| {
             format!(
@@ -1032,7 +1038,9 @@ fn page(text: &str, link: Option<(&str, &str)>) -> String {
         })
         .unwrap_or_default();
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Workboard and GitHub</title><style>body{{font:16px -apple-system,system-ui,sans-serif;max-width:560px;margin:60px auto;padding:0 16px;color:#222;background:#fff}}.b{{display:inline-block;padding:10px 16px;border-radius:8px;background:#222;color:#fff;text-decoration:none}}@media (prefers-color-scheme: dark){{body{{color:#eee;background:#1b1b1b}}.b{{background:#eee;color:#111}}}}</style></head><body><h1>Workboard and GitHub</h1><p>{}</p>{}</body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Workboard and {}</title><style>body{{font:16px -apple-system,system-ui,sans-serif;max-width:560px;margin:60px auto;padding:0 16px;color:#222;background:#fff}}.b{{display:inline-block;padding:10px 16px;border-radius:8px;background:#222;color:#fff;text-decoration:none}}@media (prefers-color-scheme: dark){{body{{color:#eee;background:#1b1b1b}}.b{{background:#eee;color:#111}}}}</style></head><body><h1>Workboard and {}</h1><p>{}</p>{}</body></html>",
+        routes::html_escape(service),
+        routes::html_escape(service),
         routes::html_escape(text),
         button
     )

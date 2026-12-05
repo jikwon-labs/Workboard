@@ -5,7 +5,7 @@
 // An app here is one of what the server already runs (integrations.rs,
 // mcp_keys.rs, github.rs): a channel's incoming or outgoing webhook, a
 // slash command, one of my MCP keys, or a service the server connects to
-// (GitHub). There is no app store: each kind leads to the window it is
+// (GitHub, Figma). There is no app store: each kind leads to the window it is
 // made in.
 
 use super::icons::line_icon;
@@ -20,6 +20,8 @@ pub(super) enum AppKind {
     Mcp,
     /// GitHub's subscriptions (github.rs)
     Github,
+    /// Figma files' comments (figma.rs)
+    Figma,
 }
 
 impl AppKind {
@@ -29,6 +31,7 @@ impl AppKind {
             AppKind::Command => Icon::Bolt,
             AppKind::Mcp => Icon::Link,
             AppKind::Github => Icon::Connector,
+            AppKind::Figma => Icon::Shapes,
         }
     }
 }
@@ -47,12 +50,18 @@ pub(super) struct SideApp {
 }
 
 /// The kinds Add apps offers: (name, what it does, only owners and admins).
-/// Services the server connects to itself (GitHub) come first.
-const ADD_APPS: [(AppKind, &str, &str, bool); 5] = [
+/// Services the server connects to itself (GitHub, Figma) come first.
+const ADD_APPS: [(AppKind, &str, &str, bool); 6] = [
     (
         AppKind::Github,
         "GitHub",
         "Pull requests from your repositories in a channel",
+        false,
+    ),
+    (
+        AppKind::Figma,
+        "Figma",
+        "New comments on your Figma files in a channel",
         false,
     ),
     (
@@ -129,7 +138,23 @@ impl App {
             .collect();
         keys.sort_by_key(|a| a.name.to_lowercase());
         out.extend(keys);
-        // GitHub once something of it is set up in the workspace
+        // Figma, then GitHub, once something of them is set up in the workspace
+        if self
+            .sync_rt
+            .figma
+            .as_ref()
+            .is_some_and(|f| !f.accounts.is_empty() || !f.subs.is_empty())
+        {
+            out.insert(
+                0,
+                SideApp {
+                    kind: AppKind::Figma,
+                    name: "Figma".into(),
+                    sub: None,
+                    channel: None,
+                },
+            );
+        }
         if self
             .sync_rt
             .github
@@ -187,6 +212,7 @@ impl App {
         match app.kind {
             AppKind::Mcp => self.open_settings("MCP connections"),
             AppKind::Github => self.open_github(),
+            AppKind::Figma => self.open_figma(),
             _ => {
                 if let Some(ch) = app.channel.or_else(|| self.default_app_channel()) {
                     self.open_integrations(ch);
@@ -300,6 +326,7 @@ impl App {
                 return true;
             }
             Some(AppKind::Github) => self.open_github(),
+            Some(AppKind::Figma) => self.open_figma(),
             Some(_) => match self.default_app_channel() {
                 Some(ch) => self.open_integrations(ch),
                 None => self.toast(tr("Make a channel first.")),

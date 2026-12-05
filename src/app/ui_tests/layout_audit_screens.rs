@@ -1554,6 +1554,25 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
             });
             Modal::Github
         }),
+        ("figma", |a| {
+            on_server(a);
+            let general = a.data.channels.first().map(|c| c.id).unwrap_or(0);
+            let me = a.data.me;
+            a.sync_rt.figma = Some(wb_net::FigmaInfo {
+                ready: true,
+                accounts: vec![wb_net::FigmaAccount {
+                    member: me,
+                    handle: "jikwon".into(),
+                }],
+                subs: vec![wb_net::FigmaSub {
+                    channel: general,
+                    file_key: "AbCdEf1234567890".into(),
+                    file_name: "Home screen".into(),
+                    features: vec!["mentions".into()],
+                }],
+            });
+            Modal::Figma
+        }),
         ("new goal", |a| {
             a.open_new_goal(None);
             a.modal.take().unwrap()

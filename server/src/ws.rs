@@ -643,6 +643,21 @@ impl Conn {
         .to_json()
     }
 
+    fn figma(&self, hub: &Arc<Hub>, member: u64) -> String {
+        Msg::Figma {
+            info: hub.figma_info(member),
+        }
+        .to_json()
+    }
+
+    /// The `figma` answer after a change, or why it was refused.
+    fn figma_after(&self, hub: &Arc<Hub>, member: u64, r: Result<(), String>) -> String {
+        match r {
+            Ok(()) => self.figma(hub, member),
+            Err(why) => denied(&why),
+        }
+    }
+
     /// The `github` answer after a change, or why it was refused.
     fn github_after(&self, hub: &Arc<Hub>, member: u64, r: Result<(), String>) -> String {
         match r {
@@ -755,6 +770,22 @@ impl Conn {
             }
             Some(Msg::GithubDisconnect { id }) => {
                 Some(self.github_after(hub, member, hub.github_disconnect(member, id)))
+            }
+            Some(Msg::FigmaGet) => Some(self.figma(hub, member)),
+            Some(Msg::FigmaConnect) => Some(match hub.figma_connect(member) {
+                Ok(url) => Msg::FigmaLink { url }.to_json(),
+                Err(why) => denied(&why),
+            }),
+            Some(Msg::FigmaUnsubscribe { channel, file_key }) => Some(
+                self.figma_after(
+                    hub,
+                    member,
+                    hub.figma_unsubscribe(member, channel, &file_key)
+                        .map(|_| ()),
+                ),
+            ),
+            Some(Msg::FigmaDisconnect) => {
+                Some(self.figma_after(hub, member, hub.figma_disconnect(member)))
             }
             Some(Msg::ScheduledList) => Some(
                 Msg::Scheduled {

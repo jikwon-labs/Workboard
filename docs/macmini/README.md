@@ -17,6 +17,10 @@
   - 시스템 설정 > 일반 > Time Machine > 백업 디스크 추가 → 그 디스크 선택 → **백업 암호화** 켜기(이 Mac mini 는 FileVault 를 켜 두므로 백업도 암호화한다). 디스크를 지워도 된다고 물으면 그 디스크가 비어 있는지 먼저 확인한다.
   - 옵션에서 `~/Library` 가 제외 목록에 없는지 본다(기본값은 포함). 서버 데이터 `~/Library/Application Support/WorkboardServer/` 가 여기 있다.
   - 확인: `tmutil destinationinfo` 에 디스크가 보이고, `tmutil startbackup --block` 뒤 `tmutil latestbackup` 이 오늘 날짜 경로를 찍으면 끝. 그 뒤로는 매시간 저절로 돈다.
+- [ ] **Figma 댓글 연동 켜기** (2026-12-05 추가, 서버 코드는 자동 업데이트로 들어간다): 채널의 `/figma subscribe <파일 주소>` 로 Figma 파일의 새 댓글·멘션을 받는다. 순서와 값은 `docs/figma.md` "주인이 할 설정". Figma 무료(Starter) 플랜이면 파일 웹훅이 안 될 수 있다.
+  - [ ] figma.com/developers/apps 에서 OAuth 앱을 만들고(Redirect `https://wb.wlrnjs.xyz/figma/callback`, scope `current_user:read`, `file_metadata:read`, `webhooks:write`) Private 으로 게시한다.
+  - [ ] 데이터 폴더에 `figma.json`(client_id, client_secret, server_url)을 권한 600 으로 두고 서버를 kickstart 한다. 로그에 `Figma on (events at ...)` 이 나오는지 본다.
+  - [ ] 새 앱에서 앱 추가 > Figma > Figma 연결, 채널에서 `/figma subscribe <편집 권한이 있는 파일 주소>`, 그 파일에 댓글을 달아 채널에 올라오는지 본다(앱 새 버전 배포가 먼저다).
 - [ ] **GitHub 연동 켜기** (2026-12-05 추가, 서버 코드는 자동 업데이트로 들어간다): 채널의 `/github subscribe owner/repo` 로 PR 알림을 받는다. 순서와 값은 `docs/github.md` "주인이 할 설정".
   - [ ] GitHub 에서 chagok-teams 소유 GitHub App 을 만들고(Callback `https://wb.wlrnjs.xyz/github/callback`, Webhook `https://wb.wlrnjs.xyz/github/events`, Pull requests 읽기, Pull request 이벤트) 조직에 설치한다.
   - [ ] 데이터 폴더에 `github.json`(app_slug, client_id, client_secret, webhook_secret)을 권한 600 으로 두고 서버를 kickstart 한다. 로그에 `GitHub on (app ...)` 이 나오는지, App 의 Recent Deliveries 에서 ping 재전송이 200 인지 본다.

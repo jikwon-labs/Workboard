@@ -106,6 +106,10 @@ pub struct Saved {
     /// subscriptions to repositories (github.rs).
     #[serde(skip_serializing_if = "crate::github::GithubSaved::is_empty")]
     pub github: crate::github::GithubSaved,
+    /// Figma accounts members connected (with their tokens, never sent to
+    /// apps) and the channels' subscriptions to files' comments (figma.rs).
+    #[serde(skip_serializing_if = "crate::figma::FigmaSaved::is_empty")]
+    pub figma: crate::figma::FigmaSaved,
     /// Each person's MCP keys (mcp.rs): tokens an AI tool reaches the
     /// workspace with as them, at /mcp.
     #[serde(skip_serializing_if = "Vec::is_empty")]

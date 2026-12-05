@@ -205,8 +205,11 @@ struct DocDetailView: View {
             }
             .onAppear {
                 // a doc just made with the New button opens for writing
-                if nav.newDoc == d.id {
-                    nav.newDoc = nil
+                // and an empty page too, as on the Mac (one with pages of
+                // its own still reads, to list them)
+                let empty = d.body.isEmpty && client.canEdit && !client.view.docs.contains { $0.parent == d.id }
+                if nav.newDoc == d.id || (empty && !editing) {
+                    if nav.newDoc == d.id { nav.newDoc = nil }
                     title = d.title
                     draft = d.body
                     editing = true
@@ -243,35 +246,47 @@ struct DocDetailView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Button {
-                                let id = client.newId()
-                                if client.edit({ data, me in Edits.addPage(&data, parent: d.id, me: me, id: id, ts: nowTs()) }) {
-                                    nav.newDoc = id
-                                    path(append: id)
-                                }
-                            } label: { Label("Add sub page", systemImage: "doc.badge.plus") }
-                                .accessibilityIdentifier("addPageButton")
-                            if d.owner == client.me {
+                            Section {
+                                Button { copyLink(d) } label: { Label("Copy link", systemImage: "link") }
+                                    .accessibilityIdentifier("copyDocLinkButton")
+                                Button { export(d) } label: { Label("Export as Markdown", systemImage: "square.and.arrow.up") }
+                                    .accessibilityIdentifier("exportDocButton")
+                                Button { showVersions = true } label: { Label("Version history", systemImage: "clock.arrow.circlepath") }
+                                    .accessibilityIdentifier("docVersionsButton")
+                            }
+                            Section {
                                 Button {
-                                    client.edit { data, _ in Edits.setDocPrivate(&data, doc: d.id, !d.isPrivate, ts: nowTs()) }
-                                } label: { Label(d.isPrivate ? "Share with everyone" : "Make private", systemImage: d.isPrivate ? "lock.open" : "lock") }
-                                    .accessibilityIdentifier("docPrivateButton")
+                                    let id = client.newId()
+                                    if client.edit({ data, me in Edits.addPage(&data, parent: d.id, me: me, id: id, ts: nowTs()) }) {
+                                        nav.newDoc = id
+                                        path(append: id)
+                                    }
+                                } label: { Label("Add sub page", systemImage: "doc.badge.plus") }
+                                    .accessibilityIdentifier("addPageButton")
+                                Button { duplicate(d) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                                    .accessibilityIdentifier("duplicateDocButton")
+                                if d.parent == nil {
+                                    MoveToFolderMenu(doc: d, prompt: $folderPrompt)
+                                }
+                                Button {
+                                    let id = client.newId()
+                                    client.edit { data, _ in Edits.saveDocAsTemplate(&data, doc: d.id, id: id) }
+                                } label: { Label("Save as template", systemImage: "square.on.square") }
+                                if d.owner == client.me {
+                                    Button {
+                                        client.edit { data, _ in Edits.setDocPrivate(&data, doc: d.id, !d.isPrivate, ts: nowTs()) }
+                                    } label: { Label(d.isPrivate ? "Share with everyone" : "Make private", systemImage: d.isPrivate ? "lock.open" : "lock") }
+                                        .accessibilityIdentifier("docPrivateButton")
+                                }
                             }
-                            Button { showVersions = true } label: { Label("Version history", systemImage: "clock.arrow.circlepath") }
-                                .accessibilityIdentifier("docVersionsButton")
-                            if d.parent == nil {
-                                MoveToFolderMenu(doc: d, prompt: $folderPrompt)
+                            Section {
+                                Button {
+                                    if client.edit({ data, _ in Edits.setDocArchived(&data, doc: d.id, true, ts: nowTs()) }) { dismiss() }
+                                } label: { Label("Archive", systemImage: "archivebox") }
+                                    .accessibilityIdentifier("archiveDocButton")
+                                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete doc", systemImage: "trash") }
+                                    .accessibilityIdentifier("deleteDocButton")
                             }
-                            Button {
-                                let id = client.newId()
-                                client.edit { data, _ in Edits.saveDocAsTemplate(&data, doc: d.id, id: id) }
-                            } label: { Label("Save as template", systemImage: "square.on.square") }
-                            Button {
-                                if client.edit({ data, _ in Edits.setDocArchived(&data, doc: d.id, true, ts: nowTs()) }) { dismiss() }
-                            } label: { Label("Archive", systemImage: "archivebox") }
-                                .accessibilityIdentifier("archiveDocButton")
-                            Button(role: .destructive) { confirmDelete = true } label: { Label("Delete doc", systemImage: "trash") }
-                                .accessibilityIdentifier("deleteDocButton")
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
@@ -301,6 +316,43 @@ struct DocDetailView: View {
     /// Opens a page on top of this doc.
     func path(append id: UInt64) {
         nav.path.append(.doc(id))
+    }
+
+    /// The doc's workboard:// link, which opens it here and on the Mac.
+    func copyLink(_ d: DocView) {
+        UIPasteboard.general.string = ItemLink.doc(d.id).url
+        client.showNotice(String(localized: "Link copied"))
+    }
+
+    /// The doc and its pages as one Markdown file, the Mac's export, handed
+    /// to the share sheet (Save to Files, AirDrop, Mail...).
+    func export(_ d: DocView) {
+        let v = client.view
+        guard let text = v.docMarkdown(d.id), let name = v.docExportName(d.id) else { return }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Docs export", isDirectory: true)
+        let file = dir.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file, options: .atomic)
+        } catch {
+            client.showNotice(String(localized: "Couldn't save the file"))
+            return
+        }
+        shareFile(file)
+    }
+
+    /// A copy of the doc with its pages, right after it, opened in its place.
+    func duplicate(_ d: DocView) {
+        let ids = client.view.docSubtree(d.id).map { _ in client.newId() }
+        var copy: UInt64?
+        client.edit { data, me in copy = Edits.duplicateDoc(&data, doc: d.id, newIds: ids, me: me, ts: nowTs()) }
+        guard let copy else { return }
+        client.showNotice(String(localized: "Doc duplicated"))
+        if nav.path.last == .doc(d.id) {
+            nav.path[nav.path.count - 1] = .doc(copy)
+        } else {
+            nav.path.append(.doc(copy))
+        }
     }
 
     func save(_ d: DocView) {
@@ -478,4 +530,20 @@ struct MarkdownBody: View {
             }
         }
     }
+}
+
+/// The share sheet for a file (Save to Files, AirDrop, Mail...), over
+/// whatever shows now.
+@MainActor
+func shareFile(_ url: URL) {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    guard var top = scene?.keyWindow?.rootViewController else { return }
+    while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    // on an iPad it is a popover from the middle of the screen
+    sheet.popoverPresentationController?.sourceView = top.view
+    sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+    sheet.popoverPresentationController?.permittedArrowDirections = []
+    top.present(sheet, animated: true)
 }

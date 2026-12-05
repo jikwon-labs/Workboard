@@ -11,7 +11,7 @@
 //                        thread:CHANNEL:MESSAGE, list:SPACE:LIST, app:NAME,
 //                        goal:ID, meeting:ID, whiteboard:ID, docfolder:ID, settings
 //   -wbOpenURL URL       open a link at launch, as if tapped (workboard://join?...,
-//                        workboard://whiteboard/ID)
+//                        workboard://whiteboard/ID, workboard://doc/ID)
 //   -wbNoPasswordAutoFill YES  no saved or strong passwords offered in the
 //                        sign-in fields (UI tests type passwords themselves)
 //   -wbAskTimeout 2      seconds to wait for the server's answer to an access
@@ -220,6 +220,7 @@ final class Nav {
     static func path(to link: ItemLink) -> [Route] {
         switch link {
         case .whiteboard(let id): return [.place(.tools), .app("whiteboards"), .whiteboard(id)]
+        case .doc(let id): return [.place(.docs), .doc(id)]
         }
     }
 

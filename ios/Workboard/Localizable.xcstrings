@@ -2034,6 +2034,16 @@
         }
       }
     },
+    "Couldn't save the file": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "파일을 저장하지 못했습니다"
+          }
+        }
+      }
+    },
     "Couldn't save: %@": {
       "localizations": {
         "ko": {
@@ -2458,6 +2468,16 @@
         }
       }
     },
+    "Doc duplicated": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "문서를 복제했습니다"
+          }
+        }
+      }
+    },
     "Doc folder": {
       "localizations": {
         "ko": {
@@ -2871,6 +2891,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "모든 곳"
+          }
+        }
+      }
+    },
+    "Export as Markdown": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마크다운으로 내보내기"
           }
         }
       }

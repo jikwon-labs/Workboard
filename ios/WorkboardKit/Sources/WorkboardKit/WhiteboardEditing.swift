@@ -52,6 +52,16 @@ extension BoardShape {
     }
 }
 
+extension BoardLine {
+    /// The same line with loose end `side` (0 `a`, 1 `b`) at `p`, while a
+    /// finger moves it.
+    public func withEnd(_ side: Int, at p: CGPoint) -> BoardLine {
+        var l = self
+        if side == 0 { l.a = [p.x, p.y] } else { l.b = [p.x, p.y] }
+        return l
+    }
+}
+
 extension StickyView {
     public var rect: CGRect { CGRect(x: pos[0], y: pos[1], width: size[0], height: size[1]) }
 }

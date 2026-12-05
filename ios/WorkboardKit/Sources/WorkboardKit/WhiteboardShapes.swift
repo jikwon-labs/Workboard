@@ -65,8 +65,8 @@ public struct BoardLine: Identifiable, Hashable, Sendable {
     /// The shapes its ends are tied to (0: loose, at `a` / `b`).
     public let from: UInt64
     public let to: UInt64
-    public let a: [Double]
-    public let b: [Double]
+    public internal(set) var a: [Double]
+    public internal(set) var b: [Double]
     public let color: [Int]
     public let elbow: Bool
     public let dashed: Bool

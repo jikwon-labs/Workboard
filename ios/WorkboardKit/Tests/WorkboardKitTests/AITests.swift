@@ -207,8 +207,13 @@ final class AITests: FakeServerTestCase {
         v.read[1] = 10
         v.settings["muted_until"] = 0
         v.aiChats = Dictionary(uniqueKeysWithValues: (0..<20).map { (UInt64($0), chat(UInt64($0), [long])) })
-        let state = Mine.collect(v, known: ["replies_seen": 0], now: 1000)
+        let kept = Mine.collect(v, known: ["replies_seen": 0], now: 1000)
+        // what stays on the device never goes
+        let state = Mine.sendable(kept)
+        XCTAssertNil(state["collected"])
+        XCTAssertEqual(Mine.split(kept, max: 1 << 20), [state])
         XCTAssertEqual(Mine.split(state, max: 1 << 20), [state])
+        XCTAssertEqual(Mine.split(["collected": ["starred"]], max: 1 << 20), [])
         let pieces = Mine.split(state, max: 2000)
         XCTAssertGreaterThan(pieces.count, 3)
         XCTAssertNil(pieces[0]["ai_chats"])

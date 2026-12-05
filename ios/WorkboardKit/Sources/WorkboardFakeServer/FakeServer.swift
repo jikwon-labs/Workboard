@@ -498,8 +498,10 @@ public final class FakeServer: @unchecked Sendable {
             typing(ch, thread: thread, from: p)
         case let .here(page, at, say):
             here(page, at: at, say: say, from: p)
-        case let .mine(data):
+        case let .mine(sent):
             // Hub::take_mine: merged, and to all of this person's connections
+            // (what stays on a device, `collected`, isn't kept)
+            let data = Mine.sendable(sent)
             let who = p.member ?? 0
             var kept = mines[who] ?? [:]
             if Mine.merge(&kept, data) {

@@ -1,5 +1,5 @@
-// My own reading state and notification choices, kept in step with my other
-// devices (my Mac) through the team server: wb_sync::mine in
+// My own reading state, notification choices and favorites, kept in step
+// with my other devices (my Mac) through the team server: wb_sync::mine in
 // crates/wb-sync/src/mine.rs, which explains the rules. Same shapes, same
 // results:
 //
@@ -14,11 +14,22 @@
 //                 shared) one stays as gone, so a device that still has it
 //                 doesn't bring it back. The part is there only once either
 //                 side has any.
+//   favorites     {"<Location as compact JSON>": {on, at}}   my sidebar
+//                 favorites ({"Space":5}, "Home"): newest change per item
+//   starred       {"task:5" | "doc:7"...: {on, at}}   my starred items:
+//                 newest change per item. New ones of both go at the end, in
+//                 the order they were starred.
+//   collected     ["favorites", "starred"]: only in this device's own
+//                 `extra.mine_sync`, never sent (`sendable`)
 //
 // `extra.mine_sync` (never shared) is what this iPhone and the server last
 // agreed on, so a change made here is told from one made elsewhere. Before
 // anything is agreed, what this iPhone has is stamped 0 (it never undoes a
-// change made elsewhere since). Parts a newer app adds pass along untouched.
+// change made elsewhere since). The same goes for favorites until this
+// device has collected them itself once (`collected`): until then its
+// mine_sync may hold only what an older version passed along, so nothing it
+// lacks counts as un-starred, and updating never wipes another device's
+// favorites. Parts a newer app adds pass along untouched.
 
 import Foundation
 
@@ -35,6 +46,12 @@ public struct MineView: Equatable, Sendable {
     /// `personal`), as the workspace copy has it. Nil while this device
     /// doesn't know who I am: then it neither sends nor takes any.
     public var aiChats: [UInt64: JSON]? = [:]
+    /// My sidebar favorites (top-level `favorites`), each as `Mine.favKey`,
+    /// in this device's order.
+    public var favorites: [String] = []
+    /// My starred items (`extra.starred`: "task:5", "doc:7"...), in this
+    /// device's order.
+    public var starred: [String] = []
 
     public init() {}
 }
@@ -45,6 +62,15 @@ public enum Mine {
     public static let settingKeys = ["notify", "muted_until", "channel_groups"]
     /// Fields of notify each device keeps for itself.
     public static let notifyLocal = ["fired"]
+    /// The favorites kept in step item by item (wb_sync::mine::MINE_LISTS).
+    public static let lists = ["favorites", "starred"]
+    /// Only in this device's own copy of the state, never sent: the parts
+    /// of `lists` it has collected itself (COLLECTED).
+    public static let collectedKey = "collected"
+
+    /// A sidebar favorite (a Location as the Mac's serde writes it) as its
+    /// key in `favorites`: compact JSON, `{"Space":5}`, `"Home"` (fav_key).
+    public static func favKey(_ j: JSON) -> String { j.serialized() }
 
     /// Whether AI chat `c` is one of `me`'s that only they can see
     /// (wb_sync::mine::is_my_own_chat).
@@ -69,6 +95,8 @@ public enum Mine {
             if let id = c["id"]?.uint, let r = c["last_read"]?.int, r > 0 { v.read[id] = r }
         }
         func list(_ k: String) -> Set<String> { Set((data.at("extra.\(k)")?.array ?? []).compactMap(\.string)) }
+        v.favorites = (data["favorites"]?.array ?? []).map(favKey)
+        v.starred = (data.at("extra.starred")?.array ?? []).compactMap(\.string)
         v.inboxCleared = list("inbox_cleared")
         v.inboxLater = list("inbox_later")
         v.repliesRead = list("replies_read")
@@ -89,7 +117,7 @@ public enum Mine {
     static func at(_ e: JSON?) -> Int64 { e?["at"]?.int ?? 0 }
     static func ts(_ e: JSON?) -> Int64 { e?["ts"]?.int ?? 0 }
     /// The parts this version knows; others (from a newer app) pass along.
-    static let parts: Set<String> = ["read", "replies_seen", "inbox", "replies_read", "set", "ai_chats"]
+    static let parts: Set<String> = ["read", "replies_seen", "inbox", "replies_read", "set", "ai_chats", "favorites", "starred", collectedKey]
     /// The most one `mine` message should carry (bytes of JSON; MAX_SEND):
     /// `split` cuts a bigger one, such as one with many long AI chats.
     public static let maxSend = 1024 * 1024
@@ -133,7 +161,24 @@ public enum Mine {
                 aiChats[k] = here.map { ["chat": $0, "at": .int(now)] } ?? ["gone": true, "at": .int(now)]
             }
         }
+        // favorites, item by item; until this device has collected a part
+        // itself, what it has counts as old and nothing it lacks as taken away
+        var collected = Set((known[collectedKey]?.array ?? []).compactMap(\.string))
         var out = known.object ?? [:]
+        for (part, have) in [("favorites", view.favorites), ("starred", view.starred)] {
+            let ours = collected.contains(part)
+            let stamp = ours ? now : 0
+            let knownL = known[part]?.object ?? [:]
+            let here = Set(have)
+            var l = knownL
+            for k in (ours ? Set(knownL.keys) : []).union(here) {
+                let isOn = here.contains(k)
+                if isOn != (knownL[k]?["on"]?.bool ?? false) { l[k] = ["on": .bool(isOn), "at": .int(stamp)] }
+            }
+            out[part] = .object(l)
+            collected.insert(part)
+        }
+        out[collectedKey] = .array(collected.sorted().map(JSON.string))
         out["read"] = .object(read)
         out["replies_seen"] = .int(seen)
         out["inbox"] = .object(inbox)
@@ -147,8 +192,12 @@ public enum Mine {
     /// `part` as messages of at most about `max` bytes each (wb_sync::mine::split):
     /// everything but the AI chats in the first, then the AI chats a few at
     /// a time. Merging them one after another is the same as merging `part`.
-    public static func split(_ part: JSON, max: Int = maxSend) -> [JSON] {
+    /// What stays on this device (`collected`) never goes; nothing left:
+    /// nothing to send.
+    public static func split(_ whole: JSON, max: Int = maxSend) -> [JSON] {
         func size(_ v: JSON) -> Int { v.serialized().utf8.count }
+        let part = sendable(whole)
+        if part.object?.isEmpty == true { return [] }
         guard let chats = part["ai_chats"]?.object, size(part) > max else { return [part] }
         var rest = part.object ?? [:]
         rest["ai_chats"] = nil
@@ -171,6 +220,13 @@ public enum Mine {
         return out
     }
 
+    /// `state` as it may leave the device: without `collected` (sendable).
+    public static func sendable(_ state: JSON) -> JSON {
+        guard case .object(var o) = state else { return state }
+        o[collectedKey] = nil
+        return .object(o)
+    }
+
     /// Put `other` into `base`; on a tie `base` keeps its own. True when it changed.
     @discardableResult
     public static func merge(_ base: inout JSON, _ other: JSON) -> Bool {
@@ -183,7 +239,12 @@ public enum Mine {
         b["read"] = .object(read)
         for (k, v) in other.object ?? [:] where !parts.contains(k) && b[k] == nil { b[k] = v }
         b["replies_seen"] = .int(max(b["replies_seen"]?.int ?? 0, other["replies_seen"]?.int ?? 0))
-        for part in ["inbox", "replies_read", "set", "ai_chats"] {
+        // the parts this device collected itself: all either copy says
+        if let theirs = other[collectedKey]?.array {
+            let all = Set(theirs.compactMap(\.string)).union((b[collectedKey]?.array ?? []).compactMap(\.string))
+            b[collectedKey] = .array(all.sorted().map(JSON.string))
+        }
+        for part in ["inbox", "replies_read", "set", "ai_chats", "favorites", "starred"] {
             // no AI chats on either side: none in the shape either
             if part == "ai_chats", b[part] == nil, (other[part]?.object ?? [:]).isEmpty { continue }
             var mine = b[part]?.object ?? [:]
@@ -219,7 +280,30 @@ public enum Mine {
             if let id = UInt64(k), let c = e["chat"] { chats[id] = c }
         }
         v.aiChats = chats
+        v.favorites = onInOrder(mine, "favorites")
+        v.starred = onInOrder(mine, "starred")
         return v
+    }
+
+    /// The favorites in `part` that are on, in the order they were starred
+    /// (at the same moment, by key).
+    static func onInOrder(_ mine: JSON, _ part: String) -> [String] {
+        (mine[part]?.object ?? [:])
+            .filter { $0.value["on"]?.bool == true }
+            .map { (at: at($0.value), key: $0.key) }
+            // keys by their bytes, as Rust orders strings
+            .sorted { $0.at != $1.at ? $0.at < $1.at : $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
+            .map(\.key)
+    }
+
+    /// `want` in the order of the app's list `order`: the ones still in it
+    /// in their order, then the new ones in `want`'s order (in_order).
+    static func inOrder(_ order: [String], _ want: [String]) -> [String] {
+        let keep = Set(want)
+        var had = Set<String>()
+        var out: [String] = []
+        for k in order.filter({ keep.contains($0) }) + want where had.insert(k).inserted { out.append(k) }
+        return out
     }
 
     /// `want` in the order of `order` (wb_sync::mine::keep_order).
@@ -231,8 +315,8 @@ public enum Mine {
     }
 
     /// Take a merged view into a workspace copy: later read positions,
-    /// Inbox rows, replies read and the settings (notify keeps this
-    /// device's own fields). True when anything changed.
+    /// Inbox rows, replies read, the settings (notify keeps this device's
+    /// own fields), my AI chats and my favorites. True when anything changed.
     @discardableResult
     public static func apply(_ v: MineView, to data: inout JSON, me: UInt64? = nil) -> Bool {
         let before = data
@@ -256,7 +340,27 @@ public enum Mine {
         if let m = v.settings["muted_until"], data.at("extra.muted_until") != m { data.set("extra.muted_until", m) }
         if let g = v.settings["channel_groups"], g.array != nil, data.at("extra.channel_groups") != g { data.set("extra.channel_groups", g) }
         if let me, let want = v.aiChats { applyAiChats(want, me: me, to: &data) }
+        applyFavorites(v, to: &data)
         return data != before
+    }
+
+    /// My favorites as my devices agreed on them: the ones here keep their
+    /// order (and their JSON as it is), new ones go at the end.
+    static func applyFavorites(_ v: MineView, to data: inout JSON) {
+        let have = data["favorites"]?.array ?? []
+        let haveKeys = have.map(favKey)
+        if haveKeys != v.favorites {
+            let favorites: [JSON] = inOrder(haveKeys, v.favorites).compactMap { k in
+                if let i = haveKeys.firstIndex(of: k) { return have[i] }
+                return try? JSON(parsing: k)
+            }
+            if favorites != have { data["favorites"] = .array(favorites) }
+        }
+        let starred = (data.at("extra.starred")?.array ?? []).compactMap(\.string)
+        if starred != v.starred {
+            let want = inOrder(starred, v.starred)
+            if want != starred { data.set("extra.starred", .array(want.map(JSON.string))) }
+        }
     }
 
     /// My AI chats as my devices agreed on them (apply_my_ai_chats on the
@@ -336,7 +440,8 @@ extension SyncClient {
         d.set("extra.mine_sync", merged)
         let changed = d != data
         if changed { data = d; refresh() }
-        if merged != theirs, let ws = socket { for p in Mine.split(merged) { send(.mine(data: p), on: ws) } }
+        // what the server lacks (what stays here, `collected`, aside)
+        if Mine.sendable(merged) != theirs, let ws = socket { for p in Mine.split(merged) { send(.mine(data: p), on: ws) } }
         // read or cleared elsewhere: the icon's number and the choices follow
         if changed { onUpdate() }
     }

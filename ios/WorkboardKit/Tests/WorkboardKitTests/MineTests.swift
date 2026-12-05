@@ -18,6 +18,8 @@ final class MineTests: FakeServerTestCase {
         v.inboxLater = ["b"]
         v.repliesRead = ["r"]
         v.settings["muted_until"] = 9
+        v.favorites = [Mine.favKey(["Space": 5]), Mine.favKey("Home")]
+        v.starred = ["task:3"]
         var got = Mine.collect(v, known: ["replies_seen": 0], now: 1000)
         XCTAssertEqual(got, [
             "read": ["10": ["ts": 500, "at": 1000]],
@@ -25,7 +27,14 @@ final class MineTests: FakeServerTestCase {
             "inbox": ["a": ["tab": "cleared", "at": 1000], "b": ["tab": "later", "at": 1000]],
             "replies_read": ["r": ["on": true, "at": 1000]],
             "set": ["muted_until": ["value": 9, "at": 1000]],
+            // never collected here before: stamped 0
+            "favorites": ["{\"Space\":5}": ["on": true, "at": 0], "\"Home\"": ["on": true, "at": 0]],
+            "starred": ["task:3": ["on": true, "at": 0]],
+            "collected": ["favorites", "starred"],
         ])
+        // collected once: a change is stamped with its time
+        v.starred = []
+        XCTAssertEqual(Mine.collect(v, known: got, now: 1500).at("starred.task:3"), ["on": false, "at": 1500])
         Mine.merge(&got, ["inbox": ["a": ["tab": "", "at": 2000]], "read": ["10": ["ts": 400, "at": 900], "11": ["ts": 3, "at": 900]]])
         let r = Mine.resolve(got)
         XCTAssertEqual(r.inboxCleared, [])
@@ -56,8 +65,137 @@ final class MineTests: FakeServerTestCase {
         Mine.merge(&s2, ["read": [:], "pins": ["a": 1]])
         XCTAssertEqual(s2["pins"], ["a": 1])
         let back = Mine.collect(Mine.resolve(s2), known: s2, now: 9000)
-        XCTAssertEqual(back, s2)
-        XCTAssertFalse(Mine.merge(&s2, back))
+        XCTAssertEqual(Mine.sendable(back), s2)
+        for p in Mine.split(back) { XCTAssertFalse(Mine.merge(&s2, p)) }
+    }
+
+    // MARK: favorites (the same cases as crates/wb-sync/src/mine.rs)
+
+    func testFavoritesStarredOnTwoDevicesBothStayAndUnStarringHolds() {
+        func fav(_ id: UInt64) -> String { Mine.favKey(["List": .id(id)]) }
+        let agreed = Mine.collect(MineView(), known: ["replies_seen": 0], now: 1)
+        var mac = MineView(); mac.favorites = [fav(7)]; mac.starred = ["task:5"]
+        let macKnown = Mine.collect(mac, known: agreed, now: 1000)
+        var phone = MineView(); phone.favorites = [fav(9)]; phone.starred = ["doc:3"]
+        var phoneKnown = Mine.collect(phone, known: agreed, now: 1001)
+        var server: JSON = [:]
+        Mine.merge(&server, Mine.sendable(macKnown))
+        Mine.merge(&server, Mine.sendable(phoneKnown))
+        XCTAssertEqual(Mine.resolve(server).favorites, [fav(7), fav(9)], "in the order starred")
+        XCTAssertEqual(Mine.resolve(server).starred, ["task:5", "doc:3"])
+        // the phone takes it in
+        Mine.merge(&phoneKnown, server)
+        phone = Mine.resolve(phoneKnown)
+        XCTAssertEqual(phone.favorites, [fav(7), fav(9)])
+        // un-starred on the Mac later: gone, also for the phone that still has it
+        mac.favorites = []
+        let sent = Mine.collect(mac, known: macKnown, now: 2000)
+        XCTAssertEqual(sent["favorites"]?[fav(7)], ["on": false, "at": 2000])
+        Mine.merge(&server, Mine.sendable(sent))
+        Mine.merge(&server, Mine.sendable(Mine.collect(phone, known: phoneKnown, now: 2500)))
+        XCTAssertEqual(Mine.resolve(server).favorites, [fav(9)], "un-starring holds")
+        // starred again later: back, at the end
+        mac.favorites = [fav(7)]
+        Mine.merge(&server, Mine.collect(mac, known: sent, now: 3000))
+        XCTAssertEqual(Mine.resolve(server).favorites, [fav(9), fav(7)])
+    }
+
+    func testUpdatingADeviceNeverWipesAnotherDevicesFavorites() {
+        var mac = MineView()
+        mac.favorites = ["\"Home\"", "{\"Space\":1}"]
+        mac.starred = ["task:1", "doc:2"]
+        let first = Mine.collect(mac, known: ["replies_seen": 0], now: 1000)
+        XCTAssertEqual(first.at("favorites.\"Home\".at"), 0, "had before")
+        var server: JSON = [:]
+        Mine.merge(&server, Mine.sendable(first))
+        mac.starred = ["task:1"]
+        Mine.merge(&server, Mine.sendable(Mine.collect(mac, known: first, now: 2000)))
+        // the phone, still on the older version, kept what the server passed along
+        var oldKnown: JSON = ["replies_seen": 0]
+        oldKnown["favorites"] = server["favorites"]
+        oldKnown["starred"] = server["starred"]
+        var phone = MineView()
+        phone.starred = ["doc:2", "wb:4"]
+        // updated: what it has is stamped 0, what it lacks isn't taken away
+        let sent = Mine.collect(phone, known: oldKnown, now: 3000)
+        XCTAssertEqual(sent["starred"]?["wb:4"], ["on": true, "at": 0])
+        XCTAssertEqual(sent["starred"]?["task:1"], server["starred"]?["task:1"])
+        XCTAssertEqual(sent["favorites"]?["\"Home\""]?["on"], true)
+        Mine.merge(&server, Mine.sendable(sent))
+        XCTAssertEqual(Mine.resolve(server).favorites, ["\"Home\"", "{\"Space\":1}"], "the Mac's stay")
+        XCTAssertEqual(Mine.resolve(server).starred, ["task:1", "wb:4"], "un-starred on the Mac holds")
+        // from then on its own changes count
+        var taken = sent
+        Mine.merge(&taken, server)
+        var later = Mine.resolve(taken)
+        later.starred.removeAll { $0 == "task:1" }
+        XCTAssertEqual(Mine.collect(later, known: taken, now: 4000)["starred"]?["task:1"], ["on": false, "at": 4000])
+    }
+
+    func testFavoritesOfAWorkspaceCopyAndTakenBackInOrder() {
+        let data: JSON = ["favorites": ["Home", ["List": 7]], "extra": ["starred": ["form:2", "task:1"]]]
+        let v = Mine.view(of: data)
+        XCTAssertEqual(v.favorites, ["\"Home\"", "{\"List\":7}"])
+        XCTAssertEqual(v.starred, ["form:2", "task:1"])
+        XCTAssertEqual(Mine.inOrder(["c", "a", "b"], ["d", "b", "c", "e"]), ["c", "b", "d", "e"])
+        // taken in: the ones here keep their order, new ones at the end,
+        // one un-starred elsewhere goes
+        var d = data
+        var want = v
+        want.favorites = ["{\"Space\":3}", "{\"List\":7}", "\"Home\""]
+        want.starred = ["task:1", "doc:9"]
+        Mine.apply(want, to: &d)
+        XCTAssertEqual(d["favorites"], ["Home", ["List": 7], ["Space": 3]])
+        XCTAssertEqual(Favorites.places(d), [.list(7), .space(3)])
+        XCTAssertEqual(d.at("extra.starred"), ["task:1", "doc:9"])
+    }
+
+    /// My favorites never go to the team: the copy sent up leaves them out,
+    /// and a fresh copy doesn't take whoever's the server has.
+    func testFavoritesStayOutOfTheTeamsCopy() {
+        var d = SampleWorkspace.make()
+        Favorites.toggle(&d, .list(7))
+        Favorites.toggleStar(&d, "task:1")
+        let out = Sync.outgoing(d)
+        XCTAssertEqual(out["favorites"], [])
+        XCTAssertNil(out.at("extra.starred"))
+    }
+
+    /// Starred on the phone: on my iPad too; un-starred on the iPad: off on
+    /// the phone, and nobody else's favorites change.
+    func testMyFavoritesGoBetweenMyDevices() async throws {
+        var snap = SampleWorkspace.make()
+        snap["favorites"] = [["Space": 999]]
+        let server = FakeServer(snapshot: snap, requireSignIn: true)
+        let url = try await start(server)
+        defer { server.stop() }
+        let phone = device(url)
+        await until("sign-in screen") { phone.needsSignIn }
+        phone.signIn(.invite(code: server.invite(member: 1), email: nil, newPassword: nil))
+        let ipad = device(url)
+        await until("sign-in screen") { ipad.needsSignIn }
+        ipad.signIn(.invite(code: server.invite(member: 1), email: nil, newPassword: nil))
+        await until("both signed in as me") { phone.canEdit && ipad.canEdit && phone.mineOK && ipad.mineOK }
+        XCTAssertEqual(phone.data?["favorites"], [], "not whoever's copy the server has")
+
+        let list: UInt64 = 111 // Website
+        phone.editLocal { d in
+            Favorites.toggle(&d, .list(list))
+            Favorites.toggleStar(&d, Favorites.taskKey(5))
+        }
+        await until("the iPad takes them") {
+            ipad.data.map { Favorites.places($0) == [.list(list)] && Favorites.starred($0) == ["task:5"] } == true
+        }
+        ipad.editLocal { d in
+            Favorites.toggle(&d, .list(list))
+            Favorites.toggleStar(&d, Favorites.docKey(3))
+        }
+        await until("the phone takes them back") {
+            phone.data.map { Favorites.places($0).isEmpty && Favorites.starred($0) == ["task:5", "doc:3"] } == true
+        }
+        // never part of the team's copy
+        XCTAssertEqual(Sync.outgoing(phone.data!)["favorites"], [])
+        XCTAssertNil(Sync.outgoing(phone.data!).at("extra.starred"))
     }
 
     func testChangesOnBothDevicesBothStayAndTiesKeepTheFirst() {

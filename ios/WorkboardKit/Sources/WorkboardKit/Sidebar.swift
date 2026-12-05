@@ -2,10 +2,13 @@
 //
 //   favorites       top-level `favorites`: Locations as serde writes them
 //                   ({"Space": 5}, {"Folder": 6}, {"List": 7}, "Home"...).
-//                   Each device's own (not in wb_sync SHARED), as on the Mac.
+//                   Each person's own (not in wb_sync SHARED, left empty in
+//                   the team's copy), kept in step with my other devices
+//                   through `mine` (Mine.swift, item by item).
 //   extra.starred   "task:<id>", "doc:<id>", "dash:<id>", "wb:<id>",
 //                   "form:<id>": starred items, each person's own
-//                   (PERSONAL_EXTRA).
+//                   (PERSONAL_EXTRA), kept in step with my other devices
+//                   through `mine` too.
 //   extra.bookmarks {id, title, url, personal?, channel?}: shared with the
 //                   team (wb_sync SHARED); `channel` set: shown over that
 //                   conversation's messages, none: the Overview's.

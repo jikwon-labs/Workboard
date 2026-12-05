@@ -101,6 +101,57 @@ final class ListViewUITests: WorkboardUITestCase {
         option(a, "groupMenu", "Status")
     }
 
+    func testDraggingATaskOntoAnotherGroupTakesItsStatus() {
+        let a = openList()
+        let row = a.buttons["task-202"], header = a.buttons["group-s:in progress"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(header.exists)
+        row.press(forDuration: 1.0, thenDragTo: header)
+        // it now heads the In progress group, above the launch post
+        option(a, "groupMenu", "None")
+        option(a, "groupMenu", "Status")
+        let moved = a.buttons["task-202"], launch = a.buttons["task-201"]
+        XCTAssertTrue(moved.waitForExistence(timeout: 5))
+        XCTAssertLessThan(moved.frame.minY, launch.frame.minY)
+        XCTAssertGreaterThan(moved.frame.minY, a.buttons["group-s:in progress"].frame.minY, "under the In progress header")
+        // put it back
+        a.buttons["task-202"].press(forDuration: 1.0, thenDragTo: a.buttons["group-s:to do"])
+    }
+
+    func testATasksMenuRenamesItAndAddsASubtask() {
+        let a = openList()
+        let row = a.buttons["task-201"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1.0)
+        a.buttons["Add subtask"].tap()
+        let field = a.textFields["newSubtaskField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        type(field, "Proofread\n")
+        XCTAssertTrue(a.buttons.matching(NSPredicate(format: "label CONTAINS 'Proofread'")).firstMatch.waitForExistence(timeout: 5))
+        a.buttons["task-201"].press(forDuration: 1.0)
+        a.buttons["Rename"].tap()
+        let name = a.textFields["renameTaskField"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30) + "Launch post")
+        a.alerts.buttons["Save"].tap()
+        waitLabel(a.buttons["task-201"], contains: "Launch post")
+    }
+
+    func testAWideListShowsTheFieldsAsColumns() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "columns need the width of an iPad")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let a = openList()
+        XCTAssertTrue(a.otherElements["listColumnsHeader"].waitForExistence(timeout: 5) || a.staticTexts["Name"].exists)
+        let status = a.buttons["cell-Status-202"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        status.tap()
+        a.buttons["IN PROGRESS"].tap()
+        waitLabel(a.buttons["cell-Status-202"], contains: "IN PROGRESS")
+        a.buttons["cell-Status-202"].tap()
+        a.buttons["TO DO"].tap()
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     func testDeletingSelectedTasksCanBeUndone() {
         let a = openList()
         option(a, "selectTasks")

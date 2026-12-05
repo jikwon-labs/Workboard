@@ -57,6 +57,17 @@ struct TaskListBody: View {
     @FocusState private var newFocused: Bool
     @State private var sheet: ListSheet?
     @State private var bulk = BulkState()
+    /// The list's width: columns from listColumnsWidth on.
+    @State private var width: CGFloat = 0
+    /// Renaming a task from its menu.
+    @State private var renaming: TaskView?
+    @State private var renameText = ""
+    /// The new subtask field under this task (the Mac's "Add subtask").
+    @State private var subAdding: UInt64?
+    @State private var subName = ""
+    @FocusState private var subFocused: Bool
+    /// A short note at the bottom ("Sort by Manual to drag...").
+    @State private var note: String?
 
     var editing: Bool { editMode.isEditing }
 
@@ -73,6 +84,8 @@ struct TaskListBody: View {
         let all = v.tasks(inList: listId)
         let top = all.filter { $0.parent == nil }
         let space = v.space(ofList: listId)
+        // a row is the list less its inset card and the row's own padding
+        let columns: [ListColumns.Placed]? = width >= listColumnsWidth ? ListColumns.placed(width: width - 72, prefs: prefs, v: v) : nil
         // closed tasks the List hides now (the Mac's "Show N closed tasks")
         let hiddenClosed: Int = {
             guard !prefs.showClosed, !prefs.filter.archived else { return 0 }
@@ -97,11 +110,8 @@ struct TaskListBody: View {
                     .buttonStyle(.borderless)
                 }
             }
-            if editing && prefs.sortBy != .manual {
-                Section {
-                    Label("Sort by Manual to drag tasks into your own order", systemImage: "hand.draw")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+            if let columns, !tasks.isEmpty {
+                Section { ListColumnsHeader(columns: columns).listRowBackground(Color.clear) }
             }
             if adding == "" {
                 Section {
@@ -120,8 +130,11 @@ struct TaskListBody: View {
                             if let t = byId[r.task] ?? v.allTasks.first(where: { $0.id == r.task }) {
                                 ListTaskRow(task: t, subtask: r.parent != nil, prefs: prefs, editing: editing,
                                             subtasks: r.parent == nil ? v.subtasks(of: t.id).filter { byId[$0.id] == nil }.count : 0,
-                                            open: prefs.subtasksOpen || expanded.contains(t.id)) {
+                                            open: prefs.subtasksOpen || expanded.contains(t.id),
+                                            columns: columns, can: can, sheet: $sheet) {
                                     if expanded.contains(t.id) { expanded.remove(t.id) } else { expanded.insert(t.id) }
+                                } menu: {
+                                    taskMenu(t, row: r, groups: groups, v: v, can: can)
                                 }
                                 .tag(r.id)
                                 .swipeActions(edge: .leading) {
@@ -133,39 +146,42 @@ struct TaskListBody: View {
                                         .tint(closed ? .gray : .green)
                                     }
                                 }
-                                .contextMenu {
-                                    if !editing {
-                                        Button {
-                                            selection = [r.id]
-                                            withAnimation { editMode = .active }
-                                        } label: { Label("Select", systemImage: "checkmark.circle") }
-                                        if can {
-                                            if prefs.groupBy != .none && r.parent == nil && groups.count > 1 {
-                                                Menu {
-                                                    ForEach(groups.filter { !$0.tasks.contains(t.id) }) { other in
-                                                        Button(groupTitle(other, v)) {
-                                                            client.edit { d, me in Edits.moveToGroup(&d, task: t.id, group: other, by: prefs.groupBy, me: me, ts: nowTs()) }
-                                                        }
-                                                    }
-                                                } label: { Label("Move to group", systemImage: "rectangle.stack") }
-                                            }
-                                            BulkMenuItems(ids: [t.id], state: $bulk, sheet: $sheet)
-                                        }
-                                    }
+                                .contextMenu { if !editing { taskMenu(t, row: r, groups: groups, v: v, can: can) } }
+                                .modifier(RowDrag(task: t.id, enabled: can) { payload, after in
+                                    drop(payload, onto: r.task, in: g, after: after)
+                                })
+                                // after the task's last subtask shown
+                                if let p = subAdding, r.id == rows.last(where: { $0.task == p || $0.parent == p })?.id,
+                                   let t = v.allTasks.first(where: { $0.id == p }) {
+                                    TextField("Add subtask", text: $subName)
+                                        .focused($subFocused)
+                                        .submitLabel(.done)
+                                        .onSubmit { addSubtask(t) }
+                                        .padding(.leading, 64)
+                                        .accessibilityIdentifier("newSubtaskField")
                                 }
                             }
                         }
-                        .onMove(perform: editing && can && prefs.sortBy == .manual ? { from, to in move(rows, from: from, to: to) } : nil)
                         if adding == g.key {
                             TextField("Task Name", text: $newName)
                                 .focused($newFocused)
                                 .submitLabel(.done)
                                 .onSubmit { addIn(g) }
                                 .accessibilityIdentifier("groupNewTaskField")
+                        } else if can && !editing && adding == nil {
+                            // the Mac's "+ Add task" row under each group
+                            Button { groupAction(.add, g, groups) } label: {
+                                Label("Add task", systemImage: "plus")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("addTaskIn-\(g.key)")
                         }
                     }
                 } header: {
-                    GroupHeader(listId: listId, group: g, title: groupTitle(g, v), collapsed: collapsed.contains(g.key), canAdd: can) { action in
+                    GroupHeader(listId: listId, group: g, title: groupTitle(g, v), collapsed: collapsed.contains(g.key), canAdd: can,
+                                onDrop: can && prefs.groupBy != .none ? { payload in drop(payload, onto: nil, in: g, after: false) } : nil) { action in
                         groupAction(action, g, groups)
                     }
                 }
@@ -189,6 +205,7 @@ struct TaskListBody: View {
             }
         }
         .calmList()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.editMode, $editMode)
         .searchable(text: $search, prompt: Text("Search tasks..."))
         .floatingAdd("New task", id: "addTaskButton", allowed: level >= .edit && !editing) {
@@ -216,6 +233,7 @@ struct TaskListBody: View {
                     Button(allPicked ? String(localized: "Deselect all") : String(localized: "Select all")) {
                         selection = allPicked ? [] : Set(shownRows)
                     }
+                    .keyboardShortcut("a", modifiers: .command)
                     .accessibilityIdentifier("selectAll")
                     Spacer()
                     let n = pickedIds.count
@@ -235,6 +253,44 @@ struct TaskListBody: View {
         }
         .bulkSheets(state: $bulk, sheet: $sheet, prefs: $prefs, meMode: $meMode, assignee: $assignee, listId: listId) { endSelecting() }
         .overlay(alignment: .bottom) { UndoDeleteBar(state: $bulk) }
+        .overlay(alignment: .bottom) {
+            if let note {
+                Text(note)
+                    .font(.footnote)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 96)
+                    .padding(.horizontal, 20)
+                    .onTapGesture { self.note = nil }
+                    .accessibilityIdentifier("listNote")
+                    .task(id: note) {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        if self.note == note { self.note = nil }
+                    }
+            }
+        }
+        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Task name", text: $renameText).accessibilityIdentifier("renameTaskField")
+            Button("Cancel", role: .cancel) { renaming = nil }
+            Button("Save") {
+                if let t = renaming, !renameText.isBlank {
+                    client.edit { d, me in Edits.rename(&d, task: t.id, to: renameText.trimmed, me: me, ts: nowTs()) }
+                }
+                renaming = nil
+            }
+        }
+        .background {
+            // Delete deletes the selection after asking, as the Mac's List
+            if editing && can && !pickedIds.isEmpty && client.view.allTasks.filter({ pickedIds.contains($0.id) }).allSatisfy({ client.canDelete(task: $0) }) {
+                Button("Delete") {
+                    bulk.deleting = pickedIds
+                    bulk.confirmDelete = true
+                }
+                .keyboardShortcut(.delete, modifiers: [])
+                .hidden()
+            }
+        }
         .onAppear {
             guard !loaded else { return }
             prefs = ListPrefsStore.load(listId)
@@ -282,20 +338,77 @@ struct TaskListBody: View {
         return out
     }
 
-    /// A row dragged to another place in its group (App::drop_row): it goes
-    /// before the row it lands on, or after the one above, whichever has
-    /// the same parent; a subtask stays under its parent.
-    func move(_ rows: [ListRow], from: IndexSet, to: Int) {
-        guard let i = from.first, from.count == 1, to != i, to != i + 1 else { return }
-        let dragged = rows[i]
-        var target: (UInt64, Bool)?
-        if let below = rows[safe: to], below.parent == dragged.parent, below.task != dragged.task {
-            target = (below.task, false)
-        } else if let above = rows[safe: to - 1], above.parent == dragged.parent, above.task != dragged.task {
-            target = (above.task, true)
+    /// A task row dropped on a row of group `g` (before or after it), or on
+    /// the group's header (`target` nil), as App::drop_row: a new place with
+    /// Sort: Manual, and the group's value when it comes from another group.
+    @discardableResult
+    func drop(_ payload: String, onto target: UInt64?, in g: TaskGroup, after: Bool) -> Bool {
+        guard let id = RowDrag.taskId(payload) else { return false }
+        var out = Edits.Drop.refused
+        client.edit { d, me in
+            out = Edits.dropTask(&d, dragged: id, onto: target, after: after, group: g, by: prefs.groupBy,
+                                 manual: prefs.sortBy == .manual, lists: [listId], me: me, ts: nowTs())
         }
-        guard let (t, after) = target else { return }
-        client.edit { d, _ in Edits.reorderTask(&d, dragged: dragged.task, target: t, after: after, lists: [listId], ts: nowTs()) }
+        if out == .needsManual { note = String(localized: "Sort by Manual to drag tasks into your own order") }
+        return out == .moved
+    }
+
+    /// A task's menu (long press, or "..." on a wide row): the Mac's task
+    /// menu and bulk actions for this one task.
+    @ViewBuilder func taskMenu(_ t: TaskView, row r: ListRow, groups: [TaskGroup], v: WorkspaceView, can: Bool) -> some View {
+        ItemMenuItems(route: .task(t.id))
+        Button { UIPasteboard.general.string = "\(t.id)" } label: { Label("Copy ID", systemImage: "number") }
+        Button {
+            selection = [r.id]
+            withAnimation { editMode = .active }
+        } label: { Label("Select", systemImage: "checkmark.circle") }
+        if can {
+            Section {
+                Button {
+                    renameText = t.name
+                    renaming = t
+                } label: { Label("Rename", systemImage: "pencil") }
+                if t.parent == nil {
+                    Button {
+                        expanded.insert(t.id)
+                        subName = ""
+                        subAdding = t.id
+                        subFocused = true
+                    } label: { Label("Add subtask", systemImage: "arrow.turn.down.right") }
+                } else {
+                    Button {
+                        client.edit { d, me in Edits.setParent(&d, task: t.id, to: nil, me: me, ts: nowTs()) }
+                    } label: { Label("Make top-level task", systemImage: "arrow.turn.left.up") }
+                }
+                let mine = t.timers.contains { $0.member == client.me }
+                Button {
+                    client.edit { d, me in
+                        if mine { Edits.stopTimer(&d, task: t.id, me: me, ts: nowTs()) } else { Edits.startTimer(&d, task: t.id, me: me, ts: nowTs()) }
+                    }
+                } label: { Label(mine ? "Stop timer" : "Start timer", systemImage: mine ? "stop.circle" : "play.circle") }
+                if prefs.groupBy != .none && r.parent == nil && groups.count > 1 {
+                    Menu {
+                        ForEach(groups.filter { !$0.tasks.contains(t.id) }) { other in
+                            Button(groupTitle(other, v)) {
+                                client.edit { d, me in Edits.moveToGroup(&d, task: t.id, group: other, by: prefs.groupBy, me: me, ts: nowTs()) }
+                            }
+                        }
+                    } label: { Label("Move to group", systemImage: "rectangle.stack") }
+                }
+            }
+            Section { BulkMenuItems(ids: [t.id], state: $bulk, sheet: $sheet) }
+        }
+    }
+
+    /// Like the Mac's "Add subtask" from a row: under it, in its list; the
+    /// field stays for the next one.
+    func addSubtask(_ t: TaskView) {
+        let n = subName.trimmed
+        guard !n.isEmpty else { subAdding = nil; return }
+        if client.edit({ d, me in Edits.addTask(&d, list: t.listId, name: n, assignees: [], parent: t.id, me: me, id: client.newId(), ts: nowTs()) }) {
+            subName = ""
+            subFocused = true
+        }
     }
 
     func groupTitle(_ g: TaskGroup, _ v: WorkspaceView) -> String {
@@ -478,9 +591,23 @@ struct GroupHeader: View {
     let title: String
     let collapsed: Bool
     let canAdd: Bool
+    /// A task dragged onto the header: into this group (nil: no drops).
+    var onDrop: ((String) -> Bool)?
     let act: (Action) -> Void
+    @State private var targeted = false
 
     var body: some View {
+        if let onDrop {
+            header
+                .padding(.vertical, 2)
+                .background(targeted ? Color.wbAccent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .dropDestination(for: String.self) { items, _ in items.first.map(onDrop) ?? false } isTargeted: { targeted = $0 }
+        } else {
+            header
+        }
+    }
+
+    var header: some View {
         HStack(spacing: 6) {
             Button { act(.toggle) } label: {
                 HStack(spacing: 6) {
@@ -537,9 +664,10 @@ struct GroupHeader: View {
     }
 }
 
-/// A task in the List: tick box, name, the fields chosen, and a count of
-/// its subtasks that opens them.
-struct ListTaskRow: View {
+/// A task in the List: tick box, name with its tags and checklist count,
+/// and the fields chosen: in columns where the width allows (`columns`),
+/// otherwise in a line under the name. A count of its subtasks opens them.
+struct ListTaskRow<Menu: View>: View {
     @Environment(SyncClient.self) private var client
     let task: TaskView
     let subtask: Bool
@@ -548,80 +676,207 @@ struct ListTaskRow: View {
     /// Subtasks to open under it (0: none, or it is a subtask).
     let subtasks: Int
     let open: Bool
+    /// The columns of a wide list, nil on a narrow one.
+    let columns: [ListColumns.Placed]?
+    let can: Bool
+    @Binding var sheet: ListSheet?
     let toggle: () -> Void
+    @ViewBuilder let menu: () -> Menu
 
     var body: some View {
         let v = client.view
         let st = v.status(of: task)
         let closed = st.isClosed
-        // Labs > Compact list rows (Mac row height 30 instead of 36)
-        let compact = Lab.isOn(client.data, .compact)
-        HStack(spacing: 10) {
-            if subtask { Color.clear.frame(width: 14) }
-            if !editing { TaskCheck(task: task) }
-            NavigationLink(value: Nav.Route.task(task.id)) {
-                HStack(spacing: 8) {
+        if let columns {
+            HStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    lead
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(task.name)
-                            .font(.system(size: subtask || compact ? 15 : 17))
-                            .strikethrough(closed)
-                            .foregroundStyle(closed ? .secondary : .primary)
-                            .lineLimit(compact ? 1 : 2)
-                        if let meta = meta(v, st) {
-                            Text(meta).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    if prefs.shows("Priority") && v.apps.priorities && (task.priority == 1 || task.priority == 2) {
-                        Image(systemName: "flag.fill")
-                            .font(.caption)
-                            .foregroundStyle(task.priority == 1 ? .red : .orange)
-                            .accessibilityLabel(task.priority == 1 ? "Urgent" : "High")
-                    }
-                    if prefs.shows("Due date") && !closed, let tag = DueTag(task, style: .full) { TagChip(tag: tag) }
-                    if prefs.shows("Assignee") && !task.assignees.isEmpty {
-                        HStack(spacing: -6) {
-                            ForEach(task.assignees.prefix(3), id: \.self) { id in
-                                Avatar(member: v.member(id), size: 22)
-                                    .overlay(Circle().stroke(Calm.card, lineWidth: 1.5))
+                        HStack(spacing: 6) {
+                            // the name first; its tags in what is left (the
+                            // first ones, then "+N"), as the Mac's row
+                            name(closed).layoutPriority(1)
+                            if hasChips(v) {
+                                ViewThatFits(in: .horizontal) {
+                                    chips(v, max: 3)
+                                    chips(v, max: 2)
+                                    chips(v, max: 1)
+                                    chips(v, max: 0)
+                                }
                             }
+                            checklist
+                            subtaskButton
+                        }
+                        // fields chosen that did not fit a column
+                        if let meta = meta(v, st, except: Set(columns.map(\.key))) {
+                            Text(meta).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
-                    // the subtasks open under it (src/app/listview/row.rs's triangle)
-                    if subtasks > 0 && !prefs.subtasksOpen {
-                        Button(action: toggle) {
-                            HStack(spacing: 2) {
-                                Image(systemName: open ? "chevron.down" : "arrow.turn.down.right")
-                                Text("\(subtasks)")
-                            }
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .frame(minWidth: 32, minHeight: 32)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(open ? Text("Hide subtasks") : Text("Show \(subtasks) subtasks"))
-                        .accessibilityIdentifier("subtasks-\(task.id)")
-                    }
+                    Spacer(minLength: 8)
                 }
-                .padding(.vertical, compact ? 0 : 4)
+                ForEach(columns, id: \.key) { c in
+                    ListCell(key: c.key, task: task, can: can && !editing, sheet: $sheet)
+                        .frame(width: CGFloat(c.width), alignment: .leading)
+                }
+                SwiftUI.Menu { menu() } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: listRowMenuWidth, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("Task options \(task.name)"))
+                .accessibilityIdentifier("taskMenu-\(task.id)")
             }
+            .padding(.vertical, compact ? 0 : 6)
+            .background { NavigationLink(value: Nav.Route.task(task.id)) { EmptyView() }.opacity(0) }
             .accessibilityIdentifier("task-\(task.id)")
+            .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + (subtask ? 64 : 40) }
+            .listRowInsets(compact ? EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16) : nil)
+        } else {
+            HStack(spacing: 10) {
+                lead
+                NavigationLink(value: Nav.Route.task(task.id)) {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            name(closed)
+                            let meta = meta(v, st, except: [])
+                            if meta != nil || hasChips(v) || !task.checklist.isEmpty {
+                                HStack(spacing: 6) {
+                                    chips(v, max: 2)
+                                    checklist
+                                    if let meta { Text(meta).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1) }
+                                }
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if prefs.shows("Priority") && v.apps.priorities && (task.priority == 1 || task.priority == 2) {
+                            Image(systemName: "flag.fill")
+                                .font(.caption)
+                                .foregroundStyle(task.priority == 1 ? .red : .orange)
+                                .accessibilityLabel(task.priority == 1 ? "Urgent" : "High")
+                        }
+                        if prefs.shows("Due date") && !closed, let tag = DueTag(task, style: .full) { TagChip(tag: tag) }
+                        if prefs.shows("Assignee") && !task.assignees.isEmpty {
+                            HStack(spacing: -6) {
+                                ForEach(task.assignees.prefix(3), id: \.self) { id in
+                                    Avatar(member: v.member(id), size: 22)
+                                        .overlay(Circle().stroke(Calm.card, lineWidth: 1.5))
+                                }
+                            }
+                        }
+                        subtaskButton
+                    }
+                    .padding(.vertical, compact ? 0 : 4)
+                }
+                .accessibilityIdentifier("task-\(task.id)")
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + (subtask ? 64 : 40) }
+            .listRowInsets(compact ? EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16) : nil)
         }
-        .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + (subtask ? 64 : 40) }
-        .listRowInsets(compact ? EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16) : nil)
+    }
+
+    @ViewBuilder var lead: some View {
+        if subtask { Color.clear.frame(width: 14) }
+        if !editing { TaskCheck(task: task) }
+    }
+
+    /// Labs > Compact list rows (Mac row height 30 instead of 36).
+    var compact: Bool { Lab.isOn(client.data, .compact) }
+
+    func name(_ closed: Bool) -> some View {
+        Text(task.name)
+            .font(.system(size: subtask || compact ? 15 : 17))
+            .strikethrough(closed)
+            .foregroundStyle(closed ? .secondary : .primary)
+            .lineLimit(columns == nil && !compact ? 2 : 1)
+    }
+
+    /// The subtasks open under it (src/app/listview/row.rs's triangle).
+    @ViewBuilder var subtaskButton: some View {
+        if subtasks > 0 && !prefs.subtasksOpen {
+            Button(action: toggle) {
+                HStack(spacing: 2) {
+                    Image(systemName: open ? "chevron.down" : "arrow.turn.down.right")
+                    Text("\(subtasks)")
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 32, minHeight: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(open ? Text("Hide subtasks") : Text("Show \(subtasks) subtasks"))
+            .accessibilityIdentifier("subtasks-\(task.id)")
+        }
+    }
+
+    func hasChips(_ v: WorkspaceView) -> Bool { v.apps.tags && !task.tags.isEmpty && prefs.groupBy != .tags }
+
+    /// The task's tags after its name, as the Mac's row: the first few, then "+N".
+    @ViewBuilder func chips(_ v: WorkspaceView, max: Int) -> some View {
+        if hasChips(v) {
+            HStack(spacing: 4) {
+                ForEach(task.tags.prefix(max), id: \.self) { tag in
+                    let c = Color(rgb: Edits.tagColor(tag))
+                    Text(verbatim: tag)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .foregroundStyle(c)
+                        .background(c.opacity(0.16), in: Capsule())
+                }
+                if task.tags.count > max {
+                    Text(verbatim: "+\(task.tags.count - max)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .foregroundStyle(.secondary)
+                        .background(Color(.tertiarySystemFill), in: Capsule())
+                }
+            }
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: task.tags.joined(separator: ", ")))
+        }
+    }
+
+    /// "2/5": the checklist items done (the Mac's count after the name).
+    @ViewBuilder var checklist: some View {
+        if !task.checklist.isEmpty {
+            HStack(spacing: 2) {
+                Image(systemName: "checklist")
+                Text(verbatim: "\(task.checklist.filter(\.done).count)/\(task.checklist.count)")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .fixedSize()
+        }
     }
 
     /// The other fields turned on, in a line under the name: the status
-    /// (when not grouped by it), comments, dates, properties, custom fields.
-    func meta(_ v: WorkspaceView, _ st: StatusView) -> String? {
+    /// (when not grouped by it), comments, dates, properties, custom fields;
+    /// on a wide list only those that did not fit a column.
+    func meta(_ v: WorkspaceView, _ st: StatusView, except placed: Set<String>) -> String? {
+        let wide = columns != nil
         var parts: [String] = []
-        if prefs.shows("Status") && prefs.groupBy != .status { parts.append(st.name) }
+        if prefs.shows("Status") && (wide || prefs.groupBy != .status) && !placed.contains("Status") { parts.append(st.name) }
+        if wide {
+            if prefs.shows("Assignee") && !placed.contains("Assignee"), !task.assignees.isEmpty {
+                parts.append(task.assignees.compactMap { v.member($0)?.name }.joined(separator: ", "))
+            }
+            if prefs.shows("Due date") && !placed.contains("Due date"), let d = task.due { parts.append(Fmt.due(d)) }
+            if prefs.shows("Priority") && v.apps.priorities && !placed.contains("Priority") && task.priority > 0 {
+                parts.append(String(localized: String.LocalizationValue(Edits.priorityLabels[task.priority])))
+            }
+        }
         let now = nowTs()
         let cols = ["Comments", "Date created"] + ListColumns.properties + (v.apps.customFields ? v.fields.map { ListColumns.fieldKey($0.id) } : [])
-        for c in cols where prefs.shows(c) {
-            // tags in the group's name already say it
-            if c == "Tags" && prefs.groupBy == .tags { continue }
+        for c in cols where prefs.shows(c) && !placed.contains(c) {
+            // tags in the group's name or the chips already say it
+            if c == "Tags" && (prefs.groupBy == .tags || hasChips(v)) { continue }
             let label: String
             if c.hasPrefix("field:") {
                 label = v.fields.first { ListColumns.fieldKey($0.id) == c }?.name ?? ""
@@ -637,5 +892,40 @@ struct ListTaskRow: View {
             }
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// Dragging a List row and dropping one on it (src/app/listview.rs's row
+/// drag): the payload names the task; a drop on the lower half of a row
+/// goes after it. The row is outlined while something is over it.
+struct RowDrag: ViewModifier {
+    let task: UInt64
+    let enabled: Bool
+    let perform: (String, Bool) -> Bool
+    @State private var height: CGFloat = 44
+    @State private var targeted = false
+
+    static func payload(_ id: UInt64) -> String { "workboard-task:\(id)" }
+    static func taskId(_ payload: String) -> UInt64? {
+        payload.hasPrefix("workboard-task:") ? UInt64(payload.dropFirst("workboard-task:".count)) : nil
+    }
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .draggable(Self.payload(task))
+                .dropDestination(for: String.self) { items, at in
+                    guard let s = items.first else { return false }
+                    return perform(s, at.y > height / 2)
+                } isTargeted: { targeted = $0 }
+                .overlay {
+                    if targeted {
+                        RoundedRectangle(cornerRadius: 8).stroke(Color.wbAccent, lineWidth: 2).padding(-6)
+                    }
+                }
+        } else {
+            content
+        }
     }
 }

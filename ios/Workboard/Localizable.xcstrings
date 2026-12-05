@@ -7871,6 +7871,17 @@
         }
       }
     },
+    "Task options %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 옵션 %@"
+          }
+        }
+      }
+    },
     "The 1 task here is archived": {
       "extractionState": "manual",
       "localizations": {

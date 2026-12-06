@@ -27,6 +27,10 @@ const MAX_ZOOM: f32 = 3.0;
 const ROW_H: f32 = 26.0;
 /// Width of the downloads card.
 const TRAY_W: f32 = 320.0;
+/// Files closed lately kept read (and their PDF pages drawn).
+const KEPT_VIEWS: usize = 4;
+/// Files up to this size are fetched when hovered.
+const PREFETCH_MAX: u64 = 50 << 20;
 
 /// What the worker sends back.
 enum Msg {
@@ -52,14 +56,39 @@ impl Worker {
                 // trips over it says so instead of taking the app down
                 let loaded = std::panic::catch_unwind(|| preview::load(&path, kind))
                     .unwrap_or_else(|_| Err("Can't preview this file.".into()));
+                let ok = loaded.is_ok();
                 let _ = tx.send(Msg::Loaded(loaded));
                 ctx.request_repaint();
-                while let Ok((i, w)) = asked.recv() {
-                    let img = std::panic::catch_unwind(|| preview::pdf_page(&path, i, w))
-                        .ok()
-                        .flatten();
+                if kind != Kind::Pdf || !ok {
+                    return;
+                }
+                // the PDF stays open while pages are asked for
+                let Ok(doc) = preview::PdfDoc::open(&path) else {
+                    return;
+                };
+                // pages wanted, the latest asked last: those are the ones in
+                // view now, so they're drawn first
+                let mut wanted: Vec<(usize, u32)> = vec![];
+                loop {
+                    if wanted.is_empty() {
+                        match asked.recv() {
+                            Ok(p) => wanted.push(p),
+                            Err(_) => return,
+                        }
+                    }
+                    while let Ok(p) = asked.try_recv() {
+                        wanted.retain(|w| w.0 != p.0);
+                        wanted.push(p);
+                    }
+                    let Some((i, w)) = wanted.pop() else {
+                        continue;
+                    };
+                    let img =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| doc.page(i, w)))
+                            .ok()
+                            .flatten();
                     if tx.send(Msg::Page(i, w, img)).is_err() {
-                        break;
+                        return;
                     }
                     ctx.request_repaint();
                 }
@@ -87,6 +116,8 @@ pub(super) struct FileView {
     pub sheet: usize,
     /// Each sheet's column widths, measured once.
     widths: HashMap<usize, Vec<f32>>,
+    /// The file in the cache under its ending, once it's there.
+    path: Option<PathBuf>,
 }
 
 impl FileView {
@@ -102,6 +133,7 @@ impl FileView {
             zoom: 1.0,
             sheet: 0,
             widths: HashMap::new(),
+            path: None,
         }
     }
 
@@ -252,7 +284,25 @@ impl App {
         if self.files.local(&a.file).is_none() {
             self.files.fetch(a);
         }
-        self.file_view = Some(FileView::new(a.clone(), kind));
+        // opened again: as it was left (read, pages drawn, sheet, ticks)
+        let kept = self
+            .file_view_kept
+            .iter()
+            .position(|v| v.att.file == a.file && v.att.name == a.name)
+            .map(|i| self.file_view_kept.remove(i));
+        self.file_view = Some(kept.unwrap_or_else(|| FileView::new(a.clone(), kind)));
+    }
+
+    /// A file hovered in a message: fetched now so a click shows it at once.
+    pub(super) fn prefetch_file(&self, a: &Attachment) {
+        if a.bytes <= PREFETCH_MAX
+            && preview::kind_of(&a.name).is_some()
+            && self.files.local(&a.file).is_none()
+            && self.files.state(&a.file).is_none()
+            && !self.files.on_its_way(&a.file)
+        {
+            self.files.fetch(a);
+        }
     }
 
     /// The open file, over everything.
@@ -261,8 +311,13 @@ impl App {
             return;
         };
         let t = self.t();
-        let local = self.files.named(&v.att);
-        if v.worker.is_none() {
+        // looked up until it's there, then kept (no file system work each frame)
+        if v.path.is_none() {
+            v.path = self.files.named(&v.att);
+        }
+        let local = v.path.clone();
+        // a file read before needs the worker again only for PDF pages
+        if v.worker.is_none() && (v.content.is_none() || v.kind == Kind::Pdf) {
             if let Some(path) = &local {
                 v.worker = Some(Worker::start(path.clone(), v.kind, ctx.clone()));
             } else {
@@ -435,7 +490,14 @@ impl App {
             let a = v.att.clone();
             self.save_file(&a);
         }
-        if !close {
+        if close {
+            // kept a while, so opening it again is instant
+            v.worker = None;
+            v.asked.clear();
+            self.file_view_kept.retain(|k| k.att.file != v.att.file);
+            self.file_view_kept.insert(0, v);
+            self.file_view_kept.truncate(KEPT_VIEWS);
+        } else {
             self.file_view = Some(v);
         }
     }
@@ -501,7 +563,12 @@ impl App {
                     .show(ui, |ui| {
                         reading_column(ui, body, |ui| {
                             if markdown {
-                                docs::draw_markdown(ui, &t, &text, None, None);
+                                // a checklist can be ticked here: the
+                                // preview's copy changes, not the file
+                                let clicks = docs::draw_markdown(ui, &t, &text, None, None);
+                                if let Some(Ok(Content::Text { text, .. })) = &mut v.content {
+                                    docs::apply_checks(text, &clicks);
+                                }
                             } else {
                                 ui.add(
                                     egui::Label::new(
@@ -617,6 +684,18 @@ impl App {
             });
     }
 
+    /// A message box was drawn from `top` to the cursor: the downloads card
+    /// stays above it rather than over its Send button.
+    pub(super) fn note_message_box(&mut self, ui: &Ui, top: f32) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        let r = Rect::from_min_max(
+            pos2(ui.max_rect().left(), top),
+            pos2(ui.max_rect().right(), ui.cursor().top()),
+        );
+        self.message_boxes.retain(|(p, _)| *p == pass);
+        self.message_boxes.push((pass, r));
+    }
+
     /// The downloads card at the bottom right.
     pub(super) fn downloads_ui(&mut self, ctx: &egui::Context) {
         let open = self.downloads.open && !self.downloads.items.is_empty();
@@ -631,10 +710,29 @@ impl App {
         let mut close = false;
         let mut reveal: Option<PathBuf> = None;
         let items = self.downloads.items.clone();
-        let w = TRAY_W.min(ctx.screen_rect().width() - 32.0);
+        let screen = ctx.screen_rect();
+        let w = TRAY_W.min(screen.width() - 32.0);
+        // above a message box drawn under where the card goes (no preview
+        // over it): its Send button stays in reach
+        let pass = ctx.cumulative_pass_nr();
+        let left = screen.right() - 16.0 - w;
+        let lift = if self.file_view.is_some() {
+            0.0
+        } else {
+            self.message_boxes
+                .iter()
+                .filter(|(p, r)| {
+                    *p == pass && r.right() > left && r.bottom() > screen.bottom() - 240.0
+                })
+                .map(|(_, r)| screen.bottom() - r.top() - 4.0)
+                .fold(0.0_f32, f32::max)
+        };
         egui::Area::new(egui::Id::new("downloads_tray_area"))
             .order(egui::Order::Foreground)
-            .anchor(Align2::RIGHT_BOTTOM, [-16.0, -16.0 + (1.0 - shown) * 40.0])
+            .anchor(
+                Align2::RIGHT_BOTTOM,
+                [-16.0, -16.0 - lift + (1.0 - shown) * 40.0],
+            )
             .show(ctx, |ui| {
                 ui.set_opacity(shown);
                 egui::Frame::new()

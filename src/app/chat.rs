@@ -3553,6 +3553,7 @@ impl App {
                 Rect::from_x_y_ranges(r.left() + 12.0..=r.right() - 4.0, composer_top..=composer_top),
             ));
             composer_took(ui, ("chat_composer_h", cid), composer_top);
+            self.note_message_box(ui, composer_top);
         });
         // only the part they will go to lights up: the thread beside the
         // conversation is a box of its own (a task open over the chat takes
@@ -3873,6 +3874,7 @@ impl App {
         );
         name_it(&also, "Also send to the channel");
         composer_took(ui, ("thread_composer_h", tid), composer_top);
+        self.note_message_box(ui, composer_top);
     }
 
     /// The thread moved out to its own window: a separate window of the

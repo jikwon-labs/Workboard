@@ -314,3 +314,69 @@ fn a_file_on_a_task_opens_over_the_task_and_esc_closes_only_the_file() {
     assert!(h.app.file_view.is_none(), "the file closes");
     assert_eq!(h.app.open_task, Some(id), "the task stays open");
 }
+
+#[test]
+fn a_markdown_checklist_ticks_in_the_preview_and_a_file_opens_again_at_once() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let d = files_dir("md-check");
+    std::fs::write(d.join("ui-todo.md"), "# Todo\n- [ ] ship it\n").unwrap();
+    send(&mut h, d.join("ui-todo.md"));
+    open(&mut h, "ui-todo.md");
+    let text = |h: &Ui1| match &h.app.file_view.as_ref().unwrap().content {
+        Some(Ok(crate::preview::Content::Text { text, .. })) => text.clone(),
+        c => panic!("{:?}", c),
+    };
+    // the box sits just left of its words
+    let words = h.painted_text("ship it")[0].0;
+    let at = pos2(words.left() - 14.0, words.center().y);
+    h.hover(at);
+    h.click_at(at);
+    h.settle();
+    assert_eq!(text(&h), "# Todo\n- [x] ship it\n", "ticked");
+    h.click_at(at);
+    h.settle();
+    assert_eq!(text(&h), "# Todo\n- [ ] ship it\n", "and unticked");
+    h.click_at(at);
+    h.settle();
+
+    // closed and opened again: read already, as it was left
+    h.key(egui::Key::Escape);
+    assert!(h.app.file_view.is_none());
+    h.click("File ui-todo.md");
+    h.app.apply_actions();
+    assert!(
+        h.app
+            .file_view
+            .as_ref()
+            .is_some_and(|v| v.content.is_some()),
+        "no reading again"
+    );
+    h.settle();
+    assert_eq!(text(&h), "# Todo\n- [x] ship it\n");
+}
+
+#[test]
+fn the_downloads_card_stays_above_the_message_box() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let d = files_dir("lift");
+    std::fs::write(d.join("ui-lift.zip"), b"PK\x05\x06 lift").unwrap();
+    send(&mut h, d.join("ui-lift.zip"));
+    let saved = downloaded("ui-lift.zip");
+    h.scroll_into_view("File ui-lift.zip");
+    h.click("File ui-lift.zip");
+    h.app.apply_actions();
+    h.until("saved", |_| saved.is_file());
+    h.settle();
+    h.settle();
+    let card = h.rect("Show ui-lift.zip in Finder");
+    let message_box = h.rect("Message composer");
+    assert!(
+        card.bottom() < message_box.top(),
+        "the card {:?} clear of the message box {:?}",
+        card,
+        message_box
+    );
+    let _ = std::fs::remove_file(&saved);
+}

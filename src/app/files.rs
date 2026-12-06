@@ -2755,6 +2755,9 @@ impl App {
             FontId::proportional(11.5),
             if bad { t.danger } else { t.text3 },
         );
+        if resp.hovered() {
+            self.prefetch_file(a);
+        }
         resp.on_hover_text(if crate::preview::kind_of(&a.name).is_some() {
             crate::os::mac_pc_or_ipad(tr("Click to open"), tr("Click to open"), tr("Tap to open"))
         } else {

@@ -1109,38 +1109,13 @@ impl App {
                 .map(|t| t.name.clone())
                 .unwrap_or_else(|| tr("missing task").into())
         };
-        let MdClicks {
-            toggle,
-            old_toggle,
-            open_task,
-        } = draw_markdown(ui, &t, &body, jump, Some(&task_name));
-        if let Some(start) = toggle {
-            let d = &mut self.data.docs[idx];
-            toggle_check_at(&mut d.body, start);
+        let clicks = draw_markdown(ui, &t, &body, jump, Some(&task_name));
+        let d = &mut self.data.docs[idx];
+        if apply_checks(&mut d.body, &clicks) {
             d.updated = now_ts();
             self.dirty = true;
         }
-        if let Some(ln) = old_toggle {
-            let d = &mut self.data.docs[idx];
-            let lines: Vec<String> = d
-                .body
-                .split('\n')
-                .enumerate()
-                .map(|(i, l)| {
-                    if i != ln {
-                        l.to_string()
-                    } else if l.starts_with("[ ] ") {
-                        l.replacen("[ ] ", "[x] ", 1)
-                    } else {
-                        format!("[ ] {}", &l[4..])
-                    }
-                })
-                .collect();
-            d.body = lines.join("\n");
-            d.updated = now_ts();
-            self.dirty = true;
-        }
-        if let Some(id) = open_task {
+        if let Some(id) = clicks.open_task {
             if self.task(id).is_some() {
                 self.actions.push(Action::Open(id));
             }
@@ -1155,6 +1130,32 @@ pub(super) struct MdClicks {
     pub toggle: Option<usize>,
     pub old_toggle: Option<usize>,
     pub open_task: Option<u64>,
+}
+
+/// Ticks or unticks the checklist line a click asked for. True when one changed.
+pub(super) fn apply_checks(body: &mut String, clicks: &MdClicks) -> bool {
+    if let Some(start) = clicks.toggle {
+        toggle_check_at(body, start);
+        return true;
+    }
+    if let Some(ln) = clicks.old_toggle {
+        let lines: Vec<String> = body
+            .split('\n')
+            .enumerate()
+            .map(|(i, l)| {
+                if i != ln {
+                    l.to_string()
+                } else if l.starts_with("[ ] ") {
+                    l.replacen("[ ] ", "[x] ", 1)
+                } else {
+                    format!("[ ] {}", &l[4..])
+                }
+            })
+            .collect();
+        *body = lines.join("\n");
+        return true;
+    }
+    false
 }
 
 /// Draws Markdown: headings, lists (indented too), checklists, quotes, code,

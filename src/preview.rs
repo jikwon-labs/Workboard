@@ -112,7 +112,7 @@ pub fn load(path: &Path, kind: Kind) -> Result<Content, String> {
         return Err("This file is too large to preview.".into());
     }
     match kind {
-        Kind::Pdf => pdf::pages(path).map(|pages| Content::Pdf { pages }),
+        Kind::Pdf => pdf::open(path)?.sizes().map(|pages| Content::Pdf { pages }),
         Kind::Markdown | Kind::Text => {
             let (text, cut) = read_text(path)?;
             Ok(Content::Text { text, cut })
@@ -130,9 +130,25 @@ pub fn load(path: &Path, kind: Kind) -> Result<Content, String> {
     }
 }
 
+/// An open PDF, for drawing one page after another without opening the
+/// file each time (the preview's worker keeps one).
+pub struct PdfDoc(pdf::Doc);
+
+impl PdfDoc {
+    pub fn open(path: &Path) -> Result<PdfDoc, String> {
+        pdf::open(path).map(PdfDoc)
+    }
+
+    /// Page `index` drawn `width` pixels wide on white.
+    pub fn page(&self, index: usize, width: u32) -> Option<Rgba> {
+        self.0.render(index, width.clamp(16, 4096))
+    }
+}
+
 /// One PDF page drawn `width` pixels wide on white.
+#[cfg(test)]
 pub fn pdf_page(path: &Path, index: usize, width: u32) -> Option<Rgba> {
-    pdf::page(path, index, width.clamp(16, 4096))
+    PdfDoc::open(path).ok()?.page(index, width)
 }
 
 // ------------------------------------------------------------------ text
@@ -940,9 +956,25 @@ fn word_blocks(xml: &str, headings: &HashMap<String, u8>) -> Vec<Block> {
     let mut style: Option<u8> = None;
     let mut list: Option<u8> = None;
     let mut in_t = false;
+    // how the paragraph's text looks: its largest size (half points) and
+    // whether all of it is bold, for documents that make headings that way
+    // instead of with heading styles
+    let (mut run_sz, mut run_bold, mut in_rpr) = (0u32, false, false);
+    let (mut para_sz, mut para_bold) = (0u32, true);
+    // each plain paragraph's place in `out` with its (size, bold)
+    let mut looks: Vec<(usize, u32, bool)> = vec![];
     for t in &toks {
         match t {
             Tok::Open { name, attrs, end } => match local(name) {
+                "r" if !end => {
+                    run_sz = 0;
+                    run_bold = false;
+                }
+                "rPr" if !end => in_rpr = true,
+                "b" if in_rpr => run_bold = !matches!(attr(attrs, "val"), Some("0" | "false")),
+                "sz" if in_rpr => {
+                    run_sz = attr(attrs, "val").and_then(|v| v.parse().ok()).unwrap_or(0)
+                }
                 "tbl" if !end => {
                     depth += 1;
                     if depth == 1 {
@@ -955,6 +987,8 @@ fn word_blocks(xml: &str, headings: &HashMap<String, u8>) -> Vec<Block> {
                     text.clear();
                     style = None;
                     list = None;
+                    para_sz = 0;
+                    para_bold = true;
                 }
                 // an empty paragraph: a gap
                 "p" if depth == 0 => out.push(Block::Para(String::new())),
@@ -968,6 +1002,7 @@ fn word_blocks(xml: &str, headings: &HashMap<String, u8>) -> Vec<Block> {
             },
             Tok::Close(name) => match local(name) {
                 "t" => in_t = false,
+                "rPr" => in_rpr = false,
                 "p" => {
                     let s = text.trim_end().to_string();
                     if depth > 0 {
@@ -979,7 +1014,13 @@ fn word_blocks(xml: &str, headings: &HashMap<String, u8>) -> Vec<Block> {
                         out.push(Block::Heading(l, s));
                     } else if let Some(l) = list.filter(|_| !s.is_empty()) {
                         out.push(Block::Bullet(l.min(6), s));
+                    } else if let Some(item) = typed_bullet(&s) {
+                        // "\t•\tText": a list typed out (or saved so by an app)
+                        out.push(Block::Bullet(0, item.to_string()));
                     } else {
+                        if !s.trim().is_empty() {
+                            looks.push((out.len(), para_sz, para_bold));
+                        }
                         out.push(Block::Para(s));
                     }
                     text.clear();
@@ -997,10 +1038,17 @@ fn word_blocks(xml: &str, headings: &HashMap<String, u8>) -> Vec<Block> {
                 }
                 _ => {}
             },
-            Tok::Text(s) if in_t => text.push_str(s),
+            Tok::Text(s) if in_t => {
+                if !s.trim().is_empty() {
+                    para_sz = para_sz.max(run_sz);
+                    para_bold &= run_bold;
+                }
+                text.push_str(s)
+            }
             _ => {}
         }
     }
+    looks_like_headings(&mut out, &looks);
     // runs of empty paragraphs are one gap
     let mut blocks: Vec<Block> = vec![];
     for b in out {
@@ -1015,6 +1063,56 @@ fn word_blocks(xml: &str, headings: &HashMap<String, u8>) -> Vec<Block> {
         blocks.pop();
     }
     blocks
+}
+
+/// The text of a typed list item ("\t•\tMilk", "◦ Eggs"), None otherwise.
+fn typed_bullet(s: &str) -> Option<&str> {
+    let t = s.trim_start();
+    let rest = t.strip_prefix(['•', '◦', '▪', '·'])?;
+    rest.starts_with([' ', '\t'])
+        .then(|| rest.trim_start())
+        .filter(|r| !r.is_empty())
+}
+
+/// Plain paragraphs set much larger than the text around them, or bold and
+/// larger, and short, become headings: many documents (and apps that save
+/// Word files) make headings that way rather than with heading styles.
+fn looks_like_headings(out: &mut [Block], looks: &[(usize, u32, bool)]) {
+    // the body text's size: the size most of the text is in
+    let mut counts: HashMap<u32, usize> = HashMap::new();
+    for (i, sz, _) in looks {
+        if let Block::Para(s) = &out[*i] {
+            *counts.entry(*sz).or_default() += s.chars().count();
+        }
+    }
+    let Some(body) = counts
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map(|(sz, _)| sz)
+        .filter(|sz| *sz > 0)
+    else {
+        return;
+    };
+    for (i, sz, bold) in looks {
+        let Block::Para(s) = &out[*i] else {
+            continue;
+        };
+        let ratio = *sz as f32 / body as f32;
+        if s.chars().count() > 120
+            || s.contains('\n')
+            || !(ratio >= 1.4 || (*bold && ratio >= 1.15))
+        {
+            continue;
+        }
+        let level = if ratio >= 1.7 {
+            1
+        } else if ratio >= 1.35 {
+            2
+        } else {
+            3
+        };
+        out[*i] = Block::Heading(level, s.trim().to_string());
+    }
 }
 
 // ---------------------------------------------------------------- PowerPoint
@@ -1181,7 +1279,7 @@ mod pdf {
     }
 
     /// An open PDF, closed when dropped.
-    struct Doc(CFRef);
+    pub struct Doc(CFRef);
 
     impl Drop for Doc {
         fn drop(&mut self) {
@@ -1189,7 +1287,7 @@ mod pdf {
         }
     }
 
-    fn open(path: &Path) -> Result<Doc, String> {
+    pub fn open(path: &Path) -> Result<Doc, String> {
         use std::os::unix::ffi::OsStrExt;
         let bytes = path.as_os_str().as_bytes();
         unsafe {
@@ -1226,84 +1324,86 @@ mod pdf {
         }
     }
 
-    pub fn pages(path: &Path) -> Result<Vec<(f32, f32)>, String> {
-        let doc = open(path)?;
-        unsafe {
-            let n = CGPDFDocumentGetNumberOfPages(doc.0);
-            if n == 0 {
-                return Err("This PDF has no pages.".into());
+    impl Doc {
+        pub fn sizes(&self) -> Result<Vec<(f32, f32)>, String> {
+            let doc = self;
+            unsafe {
+                let n = CGPDFDocumentGetNumberOfPages(doc.0);
+                if n == 0 {
+                    return Err("This PDF has no pages.".into());
+                }
+                Ok((1..=n)
+                    .map(|i| {
+                        let page = CGPDFDocumentGetPage(doc.0, i);
+                        if page.is_null() {
+                            (612.0, 792.0)
+                        } else {
+                            let (w, h) = size(page);
+                            (w.max(1.0) as f32, h.max(1.0) as f32)
+                        }
+                    })
+                    .collect())
             }
-            Ok((1..=n)
-                .map(|i| {
-                    let page = CGPDFDocumentGetPage(doc.0, i);
-                    if page.is_null() {
-                        (612.0, 792.0)
-                    } else {
-                        let (w, h) = size(page);
-                        (w.max(1.0) as f32, h.max(1.0) as f32)
-                    }
-                })
-                .collect())
         }
-    }
 
-    pub fn page(path: &Path, index: usize, width: u32) -> Option<Rgba> {
-        let doc = open(path).ok()?;
-        unsafe {
-            let page = CGPDFDocumentGetPage(doc.0, index + 1);
-            if page.is_null() {
-                return None;
-            }
-            let (pw, ph) = size(page);
-            if pw < 1.0 || ph < 1.0 {
-                return None;
-            }
-            let scale = width as f64 / pw;
-            let (w, h) = (
-                width as usize,
-                ((ph * scale).round() as usize).clamp(1, 8192),
-            );
-            let mut px = vec![0u8; w * h * 4];
-            let space = CGColorSpaceCreateDeviceRGB();
-            // kCGImageAlphaPremultipliedLast: R G B A
-            let ctx =
-                CGBitmapContextCreate(px.as_mut_ptr() as *mut c_void, w, h, 8, w * 4, space, 1);
-            CFRelease(space);
-            if ctx.is_null() {
-                return None;
-            }
-            CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
-            CGContextFillRect(
-                ctx,
-                CGRect {
-                    origin: CGPoint::default(),
-                    size: CGSize {
-                        w: w as f64,
-                        h: h as f64,
+        pub fn render(&self, index: usize, width: u32) -> Option<Rgba> {
+            let doc = self;
+            unsafe {
+                let page = CGPDFDocumentGetPage(doc.0, index + 1);
+                if page.is_null() {
+                    return None;
+                }
+                let (pw, ph) = size(page);
+                if pw < 1.0 || ph < 1.0 {
+                    return None;
+                }
+                let scale = width as f64 / pw;
+                let (w, h) = (
+                    width as usize,
+                    ((ph * scale).round() as usize).clamp(1, 8192),
+                );
+                let mut px = vec![0u8; w * h * 4];
+                let space = CGColorSpaceCreateDeviceRGB();
+                // kCGImageAlphaPremultipliedLast: R G B A
+                let ctx =
+                    CGBitmapContextCreate(px.as_mut_ptr() as *mut c_void, w, h, 8, w * 4, space, 1);
+                CFRelease(space);
+                if ctx.is_null() {
+                    return None;
+                }
+                CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+                CGContextFillRect(
+                    ctx,
+                    CGRect {
+                        origin: CGPoint::default(),
+                        size: CGSize {
+                            w: w as f64,
+                            h: h as f64,
+                        },
                     },
-                },
-            );
-            // the drawing transform turns and moves the page into a box of
-            // its own size (it never scales up): the scale comes first
-            CGContextScaleCTM(ctx, scale, scale);
-            let t = CGPDFPageGetDrawingTransform(
-                page,
-                CROP_BOX,
-                CGRect {
-                    origin: CGPoint::default(),
-                    size: CGSize { w: pw, h: ph },
-                },
-                0,
-                true,
-            );
-            CGContextConcatCTM(ctx, t);
-            CGContextDrawPDFPage(ctx, page);
-            CFRelease(ctx);
-            Some(Rgba {
-                w: w as u32,
-                h: h as u32,
-                px,
-            })
+                );
+                // the drawing transform turns and moves the page into a box of
+                // its own size (it never scales up): the scale comes first
+                CGContextScaleCTM(ctx, scale, scale);
+                let t = CGPDFPageGetDrawingTransform(
+                    page,
+                    CROP_BOX,
+                    CGRect {
+                        origin: CGPoint::default(),
+                        size: CGSize { w: pw, h: ph },
+                    },
+                    0,
+                    true,
+                );
+                CGContextConcatCTM(ctx, t);
+                CGContextDrawPDFPage(ctx, page);
+                CFRelease(ctx);
+                Some(Rgba {
+                    w: w as u32,
+                    h: h as u32,
+                    px,
+                })
+            }
         }
     }
 }
@@ -1319,7 +1419,10 @@ mod pdf {
 
     pub const SUPPORTED: bool = true;
 
-    fn open(path: &Path) -> Result<PdfDocument, String> {
+    /// An open PDF.
+    pub struct Doc(PdfDocument);
+
+    pub fn open(path: &Path) -> Result<Doc, String> {
         // the worker thread talks to Windows Runtime objects
         unsafe {
             let _ = windows::Win32::System::WinRT::RoInitialize(
@@ -1331,6 +1434,7 @@ mod pdf {
             .map_err(|_| "Can't read this file.".to_string())?;
         PdfDocument::LoadFromFileAsync(&file)
             .and_then(|op| op.get())
+            .map(Doc)
             .map_err(|e| {
                 // HRESULT_FROM_WIN32(ERROR_WRONG_PASSWORD)
                 if e.code().0 as u32 == 0x8007_052B {
@@ -1341,56 +1445,57 @@ mod pdf {
             })
     }
 
-    pub fn pages(path: &Path) -> Result<Vec<(f32, f32)>, String> {
-        let doc = open(path)?;
-        let n = doc.PageCount().unwrap_or(0);
-        if n == 0 {
-            return Err("This PDF has no pages.".into());
+    impl Doc {
+        pub fn sizes(&self) -> Result<Vec<(f32, f32)>, String> {
+            let doc = &self.0;
+            let n = doc.PageCount().unwrap_or(0);
+            if n == 0 {
+                return Err("This PDF has no pages.".into());
+            }
+            Ok((0..n)
+                .map(|i| {
+                    doc.GetPage(i)
+                        .and_then(|p| p.Size())
+                        // Windows gives the size in 1/96 inch; PDF points are 1/72
+                        .map(|s| (s.Width.max(1.0) * 0.75, s.Height.max(1.0) * 0.75))
+                        .unwrap_or((612.0, 792.0))
+                })
+                .collect())
         }
-        Ok((0..n)
-            .map(|i| {
-                doc.GetPage(i)
-                    .and_then(|p| p.Size())
-                    // Windows gives the size in 1/96 inch; PDF points are 1/72
-                    .map(|s| (s.Width.max(1.0) * 0.75, s.Height.max(1.0) * 0.75))
-                    .unwrap_or((612.0, 792.0))
-            })
-            .collect())
-    }
 
-    pub fn page(path: &Path, index: usize, width: u32) -> Option<Rgba> {
-        let doc = open(path).ok()?;
-        let page = doc.GetPage(index as u32).ok()?;
-        let size = page.Size().ok()?;
-        let height = ((size.Height / size.Width.max(1.0)) * width as f32).round() as u32;
-        let opts = PdfPageRenderOptions::new().ok()?;
-        opts.SetDestinationWidth(width).ok()?;
-        opts.SetDestinationHeight(height.clamp(1, 8192)).ok()?;
-        let stream = InMemoryRandomAccessStream::new().ok()?;
-        page.RenderWithOptionsToStreamAsync(&stream, &opts)
-            .ok()?
-            .get()
-            .ok()?;
-        let len = stream.Size().ok()? as u32;
-        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
-        reader.LoadAsync(len).ok()?.get().ok()?;
-        let mut png = vec![0u8; len as usize];
-        reader.ReadBytes(&mut png).ok()?;
-        let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
-            .ok()?
-            .to_rgba8();
-        let (w, h) = img.dimensions();
-        let mut px = img.into_raw();
-        // premultiplied, as every Rgba is (pages are opaque, but to be sure)
-        for p in px.chunks_exact_mut(4) {
-            let a = p[3] as u16;
-            if a < 255 {
-                for c in &mut p[..3] {
-                    *c = (*c as u16 * a / 255) as u8;
+        pub fn render(&self, index: usize, width: u32) -> Option<Rgba> {
+            let page = self.0.GetPage(index as u32).ok()?;
+            let size = page.Size().ok()?;
+            let height = ((size.Height / size.Width.max(1.0)) * width as f32).round() as u32;
+            let opts = PdfPageRenderOptions::new().ok()?;
+            opts.SetDestinationWidth(width).ok()?;
+            opts.SetDestinationHeight(height.clamp(1, 8192)).ok()?;
+            let stream = InMemoryRandomAccessStream::new().ok()?;
+            page.RenderWithOptionsToStreamAsync(&stream, &opts)
+                .ok()?
+                .get()
+                .ok()?;
+            let len = stream.Size().ok()? as u32;
+            let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+            reader.LoadAsync(len).ok()?.get().ok()?;
+            let mut png = vec![0u8; len as usize];
+            reader.ReadBytes(&mut png).ok()?;
+            let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+                .ok()?
+                .to_rgba8();
+            let (w, h) = img.dimensions();
+            let mut px = img.into_raw();
+            // premultiplied, as every Rgba is (pages are opaque, but to be sure)
+            for p in px.chunks_exact_mut(4) {
+                let a = p[3] as u16;
+                if a < 255 {
+                    for c in &mut p[..3] {
+                        *c = (*c as u16 * a / 255) as u8;
+                    }
                 }
             }
+            Some(Rgba { w, h, px })
         }
-        Some(Rgba { w, h, px })
     }
 }
 
@@ -1401,12 +1506,20 @@ mod pdf {
 
     pub const SUPPORTED: bool = false;
 
-    pub fn pages(_: &Path) -> Result<Vec<(f32, f32)>, String> {
+    pub struct Doc;
+
+    pub fn open(_: &Path) -> Result<Doc, String> {
         Err("PDFs can't be previewed on this system.".into())
     }
 
-    pub fn page(_: &Path, _: usize, _: u32) -> Option<Rgba> {
-        None
+    impl Doc {
+        pub fn sizes(&self) -> Result<Vec<(f32, f32)>, String> {
+            Err("PDFs can't be previewed on this system.".into())
+        }
+
+        pub fn render(&self, _: usize, _: u32) -> Option<Rgba> {
+            None
+        }
     }
 }
 
@@ -1640,6 +1753,40 @@ pub(crate) mod tests {
                 Block::Bullet(1, "Point".into()),
                 Block::Table(vec![vec!["A".into(), "B\nC".into()]]),
             ])
+        );
+    }
+
+    #[test]
+    fn large_bold_lines_and_typed_bullets_read_as_headings_and_lists() {
+        let run = |sz: u32, bold: bool, t: &str| {
+            format!(
+                "<w:p><w:r><w:rPr><w:sz w:val=\"{}\"/>{}</w:rPr><w:t>{}</w:t></w:r></w:p>",
+                sz,
+                if bold { "<w:b/>" } else { "" },
+                t
+            )
+        };
+        let xml = format!(
+            "<w:document><w:body>{}{}{}{}{}</w:body></w:document>",
+            run(64, true, "Report"),
+            run(
+                34,
+                false,
+                "Sales went up this quarter, more than the last one."
+            ),
+            run(52, true, "Summary"),
+            run(34, false, "\t•\tNew customers 1,240"),
+            run(34, true, "A bold sentence of body size."),
+        );
+        assert_eq!(
+            word_blocks(&xml, &HashMap::new()),
+            vec![
+                Block::Heading(1, "Report".into()),
+                Block::Para("Sales went up this quarter, more than the last one.".into()),
+                Block::Heading(2, "Summary".into()),
+                Block::Bullet(0, "New customers 1,240".into()),
+                Block::Para("A bold sentence of body size.".into()),
+            ]
         );
     }
 

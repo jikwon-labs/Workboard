@@ -743,6 +743,11 @@ pub struct App {
     viewer: Option<files::Viewer>,
     /// A file (PDF, Markdown, Excel...) opened over the window.
     file_view: Option<file_view::FileView>,
+    /// Files closed lately, kept read so they open again at once.
+    file_view_kept: Vec<file_view::FileView>,
+    /// The message boxes drawn this frame (pass, rect): the downloads card
+    /// keeps clear of them.
+    message_boxes: Vec<(u64, Rect)>,
     /// The files saved to Downloads, shown at the bottom right.
     downloads: file_view::Downloads,
     /// The saved file last asked to be shown in Finder (for the tests).
@@ -1427,6 +1432,8 @@ impl App {
             }),
             viewer: None,
             file_view: None,
+            file_view_kept: vec![],
+            message_boxes: vec![],
             downloads: Default::default(),
             downloads_revealed: None,
             file_saves: vec![],

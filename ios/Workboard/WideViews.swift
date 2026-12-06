@@ -27,19 +27,32 @@ final class Windows {
     @ObservationIgnored var wired = false
     /// The launch arguments' Nav, for the first window.
     @ObservationIgnored private var first: Nav?
+    /// Started from nothing (-wbReset, the UI tests): one window, whatever
+    /// iPadOS kept from the last run.
+    @ObservationIgnored private let fresh: Bool
     /// The window used last.
     var key: Nav
     /// The huddle has a window of its own open: no panel beside the work.
     var huddleWindowOpen = false
 
-    init(first: Nav) {
+    init(first: Nav, fresh: Bool = false) {
         self.first = first
+        self.fresh = fresh
         key = first
     }
 
+    /// The next window is a fresh start's first: it closes the others.
+    var nextIsOnly: Bool { fresh && first != nil }
+
     /// A new window's Nav: the launch arguments' for the first, one thing
-    /// alone for a window opened for it, Home for the rest.
+    /// alone for a window opened for it, Home for the rest. In a fresh
+    /// start the first window to show gets the launch arguments' even when
+    /// it is one iPadOS brought back from a window opened for one thing.
     func makeNav(open: String?) -> Nav {
+        if fresh, let f = first {
+            first = nil
+            return f
+        }
         if let open {
             let nav = Nav(open: open)
             if nav.path.last?.windowKey != nil { nav.columns = .detailOnly }
@@ -79,6 +92,24 @@ extension Nav.Route {
     }
 }
 
+/// iPadOS brings back the windows of the last run. A fresh start closes
+/// them all but the one it shows, or a window a test opened (a doc of its
+/// own) would come up in front in the next test.
+private struct OnlyWindow: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { Probe() }
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    final class Probe: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let mine = window?.windowScene?.session else { return }
+            for s in UIApplication.shared.openSessions where s != mine {
+                UIApplication.shared.requestSceneSessionDestruction(s, options: nil)
+            }
+        }
+    }
+}
+
 /// One window: its own Nav over the app.
 struct WindowRoot: View {
     @Environment(Windows.self) private var windows
@@ -86,6 +117,8 @@ struct WindowRoot: View {
     /// Nav(open:)'s words for a window opened for one thing.
     var open: String?
     @State private var nav: Nav?
+    /// A fresh start's window, which closes the ones iPadOS brought back.
+    @State private var only = false
 
     var body: some View {
         if let nav {
@@ -102,9 +135,13 @@ struct WindowRoot: View {
                     nav.path = opened.path
                     nav.columns = .detailOnly
                 }
+                .background { if only { OnlyWindow().frame(width: 0, height: 0) } }
         } else {
             Color(.systemBackground).ignoresSafeArea()
-                .onAppear { nav = windows.makeNav(open: open) }
+                .onAppear {
+                    only = windows.nextIsOnly
+                    nav = windows.makeNav(open: open)
+                }
         }
     }
 }

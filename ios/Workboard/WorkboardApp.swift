@@ -71,7 +71,7 @@ struct WorkboardApp: App {
         }
         let nav = Nav(open: args.string(forKey: "wbOpen"))
         if let u = args.string(forKey: "wbOpenURL") { nav.openURL(u) }
-        _windows = State(initialValue: Windows(first: nav))
+        _windows = State(initialValue: Windows(first: nav, fresh: args.bool(forKey: "wbReset")))
     }
 
     @Environment(\.scenePhase) private var scenePhase

@@ -1281,7 +1281,8 @@ mod tests {
     // the notes are on the way, for the person who pressed Record and marked
     // for the apps to show it turning; when they are written that same
     // message links them, still the bot's, and is no longer marked. No livekit-server: the recording
-    // is a file made here.
+    // is a file made here. The stand-in whisper is a shell script, so this runs on Unix only.
+    #[cfg(unix)]
     #[test]
     fn the_notes_are_said_to_be_on_the_way_until_they_are_in() {
         let home = crate::testing::TempHome::new("ontheway");

@@ -212,7 +212,8 @@ extension XCTestCase {
 /// doesn't wait for idle (the steps there find the menu's rows with
 /// waitForExistence as everywhere else). The first tap after it, the one
 /// that picks a row and closes the menu, waits for idle again once it is
-/// done, so what follows sees the screen the row's action left.
+/// done, so what follows sees the screen the row's action left. A tap on a
+/// row that opens a menu of its own (a ">" at its end) leaves a menu open.
 enum IdleWait {
     private enum State { case normal, pressing, menuOpen, tapping }
     nonisolated(unsafe) private static var state = State.normal
@@ -279,7 +280,15 @@ enum IdleWait {
             typealias F = @convention(c) (AnyObject, Selector) -> Void
             let orig = unsafeBitCast(method_getImplementation(m), to: F.self)
             let b: @convention(block) (AnyObject) -> Void = { me in
-                if state == .menuOpen { state = .tapping }
+                if state == .menuOpen {
+                    // a row with a ">" (Priority, Status) opens its own
+                    // menu in place: still a menu after the tap
+                    if (me as? XCUIElement)?.images["chevron.forward"].exists == true {
+                        openSince = Date()
+                    } else {
+                        state = .tapping
+                    }
+                }
                 orig(me, tap)
                 if state == .tapping { state = .normal }
             }

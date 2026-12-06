@@ -79,7 +79,18 @@ final class IPadUITests: WorkboardUITestCase {
         XCTAssertTrue(a.descendants(matching: .any)["nothingOpen"].waitForExistence(timeout: 5))
         row.press(forDuration: 1)
         a.buttons["Copy link"].tap()
-        XCTAssertEqual(UIPasteboard.general.string, "workboard://task/202")
+        // iOS 27 doesn't let the test read what the app copied ("Operation
+        // not authorized"): the app pastes it into its own search field
+        a.buttons["quickFind"].tap()
+        let field = a.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.press(forDuration: 1.2)
+        let paste = a.menuItems["Paste"].exists ? a.menuItems["Paste"] : a.buttons["Paste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "edit menu")
+        paste.tap()
+        let pasted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "workboard://task/202"), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [pasted], timeout: 5), .completed, "copied \(field.value ?? "nil")")
     }
 
     func testConversationRowMenu() {

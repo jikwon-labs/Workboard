@@ -137,8 +137,11 @@ final class IPadUITests: WorkboardUITestCase {
         _ = huddle.waitForExistence(timeout: 5)
         huddle.tap()
         XCTAssertTrue(a.descendants(matching: .any)["callFailed"].waitForExistence(timeout: 30))
-        // the work stays usable beside it
-        XCTAssertTrue(a.buttons["place-chats"].isHittable)
+        // the work stays usable beside it: the list and the conversation (the
+        // panel leaves less than all three columns need, so the sidebar is
+        // a tap away as in portrait)
+        XCTAssertTrue(a.buttons["channel-302"].isHittable)
+        XCTAssertTrue(a.textViews["composer"].exists || a.textFields["composer"].exists)
         XCTAssertTrue(a.buttons["huddleNewWindow"].exists, "it can have a window of its own")
         a.buttons["callClose"].tap()
     }

@@ -59,6 +59,9 @@ struct CallView: View {
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("callClose")
                 }
+                // one element holding the rest: iOS 27 would put "callFailed"
+                // on the Close button too, in place of its own identifier
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("callFailed")
                 Spacer()
             case .inCall:

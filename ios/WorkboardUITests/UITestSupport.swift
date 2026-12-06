@@ -2,6 +2,7 @@
 // arguments, a base class that launches the app and waits for controls, and
 // helpers for the test-only admin HTTP and the sign-in screens.
 
+import ObjectiveC
 import XCTest
 
 /// The fake servers from docs/ios-design.md (start them from ios/WorkboardKit).
@@ -204,6 +205,89 @@ extension XCTestCase {
 }
 
 /// A test that stops at its first failure, with helpers to launch the app.
+/// iOS 27 never reports the app idle while a long-press menu is open on a
+/// row that can be dragged (List rows, Planner chips, chat rows), and XCTest
+/// waits up to 60 seconds for idle before and after every step: one menu
+/// test took 11 minutes. So while the menu a long press opened is up, XCTest
+/// doesn't wait for idle (the steps there find the menu's rows with
+/// waitForExistence as everywhere else). The first tap after it, the one
+/// that picks a row and closes the menu, waits for idle again once it is
+/// done, so what follows sees the screen the row's action left.
+enum IdleWait {
+    private enum State { case normal, pressing, menuOpen, tapping }
+    nonisolated(unsafe) private static var state = State.normal
+    /// A menu left open (the test moved on another way) stops counting then.
+    nonisolated(unsafe) private static var openSince = Date.distantPast
+    nonisolated(unsafe) private static var done = false
+
+    /// Whether XCTest's wait for idle before (pre) or after an event is skipped.
+    private static func skip(pre: Bool) -> Bool {
+        if state != .normal && Date().timeIntervalSince(openSince) > 30 { state = .normal }
+        switch state {
+        case .normal: return false
+        case .pressing: return true
+        case .menuOpen: return true
+        case .tapping:
+            if pre { return true }
+            state = .normal
+            return false
+        }
+    }
+
+    static func install() {
+        guard !done else { return }
+        done = true
+        // XCTest's own wait for idle (private, so looked up by name: if a
+        // newer Xcode renames it nothing changes and the waits stay)
+        if let cls = NSClassFromString("XCUIApplicationProcess") {
+            let one = NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:")
+            if let m = class_getInstanceMethod(cls, one) {
+                typealias F = @convention(c) (AnyObject, Selector, Bool) -> Void
+                let orig = unsafeBitCast(method_getImplementation(m), to: F.self)
+                let b: @convention(block) (AnyObject, Bool) -> Void = { me, anim in
+                    if !skip(pre: false) { orig(me, one, anim) }
+                }
+                method_setImplementation(m, imp_implementationWithBlock(b))
+            }
+            let two = NSSelectorFromString("waitForQuiescenceIncludingAnimationsIdle:isPreEvent:")
+            if let m = class_getInstanceMethod(cls, two) {
+                typealias F = @convention(c) (AnyObject, Selector, Bool, Bool) -> Void
+                let orig = unsafeBitCast(method_getImplementation(m), to: F.self)
+                let b: @convention(block) (AnyObject, Bool, Bool) -> Void = { me, anim, pre in
+                    if !skip(pre: pre) { orig(me, two, anim, pre) }
+                }
+                method_setImplementation(m, imp_implementationWithBlock(b))
+            }
+        }
+        // a long press (one that only presses, not one that drags) opens a menu
+        let press = #selector(XCUIElement.press(forDuration:))
+        if let m = class_getInstanceMethod(XCUIElement.self, press) {
+            typealias F = @convention(c) (AnyObject, Selector, TimeInterval) -> Void
+            let orig = unsafeBitCast(method_getImplementation(m), to: F.self)
+            let b: @convention(block) (AnyObject, TimeInterval) -> Void = { me, d in
+                guard d >= 0.8 else { return orig(me, press, d) }
+                state = .pressing
+                openSince = Date()
+                orig(me, press, d)
+                state = .menuOpen
+            }
+            method_setImplementation(m, imp_implementationWithBlock(b))
+        }
+        // the tap that picks a row closes the menu
+        let tap = NSSelectorFromString("tap")
+        if let m = class_getInstanceMethod(XCUIElement.self, tap) {
+            typealias F = @convention(c) (AnyObject, Selector) -> Void
+            let orig = unsafeBitCast(method_getImplementation(m), to: F.self)
+            let b: @convention(block) (AnyObject) -> Void = { me in
+                if state == .menuOpen { state = .tapping }
+                orig(me, tap)
+                if state == .tapping { state = .normal }
+            }
+            method_setImplementation(m, imp_implementationWithBlock(b))
+        }
+    }
+}
+
 class WorkboardUITestCase: XCTestCase {
     /// Back to Home, one "<" at a time.
     func goHome(_ a: XCUIApplication) {
@@ -235,7 +319,10 @@ class WorkboardUITestCase: XCTestCase {
         return XCTWaiter().wait(for: [done], timeout: 5) == .completed
     }
 
-    override func setUp() { continueAfterFailure = false }
+    override func setUp() {
+        continueAfterFailure = false
+        IdleWait.install()
+    }
 
     /// Launches the app with these arguments (and `testArgs`).
     func launchApp(_ args: [String]) -> XCUIApplication {

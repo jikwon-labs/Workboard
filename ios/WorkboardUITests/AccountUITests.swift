@@ -115,7 +115,7 @@ final class AccountUITests: WorkboardUITestCase {
         let code = admin("invite?member=2")["code"] as! String
         let a = launchApp(["-wbReset", "YES"])
         XCTAssertTrue(a.textFields["serverField"].waitForExistence(timeout: 10), "first launch, no server yet")
-        a.open(URL(string: "workboard://join?server=127.0.0.1%3A18788&code=\(code)&email=alex%40example.test")!)
+        a.open(URL(string: "workboard://join?server=127.0.0.1%3A\(signInPort)&code=\(code)&email=alex%40example.test")!)
         let field = a.textFields["inviteField"]
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the link set the server and opened the invite form")
         XCTAssertEqual(field.value as? String, code)
@@ -168,7 +168,7 @@ final class AccountUITests: WorkboardUITestCase {
         a.buttons["scanCancelButton"].tap()
         // what the Camera app opens after reading the QR code
         let code = admin("link-code?member=2")["code"] as! String
-        a.open(URL(string: "workboard://link?server=ws%3A%2F%2F127.0.0.1%3A18788&code=\(code)")!)
+        a.open(URL(string: "workboard://link?server=ws%3A%2F%2F127.0.0.1%3A\(signInPort)&code=\(code)")!)
         XCTAssertTrue(a.buttons["quickFind"].waitForExistence(timeout: 10), "the link set the server and signed in with no form")
     }
 

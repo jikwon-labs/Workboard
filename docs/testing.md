@@ -27,7 +27,7 @@
 
 필요할 때 직접 돌린다. `scripts/wt ship` 은 부르지 않으므로 push 에 테스트가 필요하지 않다. 바뀐 파일을 보고 돌릴 테스트를 고른다.
 
-- `ios/` 아래: `swift test`. `WB_IOS_UI=1` 이면 시뮬레이터 UI 테스트까지(`WB_IOS_SIM` 으로 시뮬레이터 이름을 바꾼다. 기본 `iPhone 17`. `WB_UI_PORT` 를 주면 가짜 서버 셋을 그 포트부터 띄우고 그 시뮬레이터만 닫으므로, 시뮬레이터와 포트를 달리하면 두 실행이 동시에 돈다. 기본 18787). 이 맥의 기본 Xcode 가 16.4 면 UI 테스트 실행기가 시작하지 않으니 `DEVELOPER_DIR=/Applications/Xcode-27.app/Contents/Developer` 를 붙인다.
+- `ios/` 아래: `swift test`. `WB_IOS_UI=1` 이면 시뮬레이터 UI 테스트까지(`WB_IOS_SIM` 으로 시뮬레이터 이름을 바꾼다. 기본 `iPhone 17`. `WB_UI_PORT` 를 주면 가짜 서버 셋을 그 포트부터 띄우고 그 시뮬레이터만 닫으므로, 시뮬레이터와 포트를 달리하면 두 실행이 동시에 돈다. 기본 18787). 이 맥의 기본 Xcode 가 16.4 면 UI 테스트 실행기가 시작하지 않으니 `DEVELOPER_DIR=/Applications/Xcode-27.app/Contents/Developer` 를 붙인다. iOS 27 은 끌 수 있는 행의 길게 누르기 메뉴가 떠 있는 동안 앱이 바쁘다고 알려 XCTest 가 단계마다 60초씩 기다리므로, `UITestSupport.swift` 의 `IdleWait` 가 그 메뉴가 떠 있는 동안만 기다리지 않게 한다(메뉴 테스트 하나가 11분에서 1분으로).
 - 문서(`*.md`, `docs/`)만: 아무것도 돌리지 않는다.
 - Rust: 먼저 `cargo fmt --all --check` 로 rustfmt 정리를 확인한다. 정리가 안 돼 있으면 `cargo fmt --all` 을 돌려 커밋하고 다시 검증한다. 그다음 바뀐 곳에 따라 패키지를 고른다.
   - `src/`, `tests/`, `examples/`, `build.rs`, `Resources/`: 앱(`-p workboard`)만. 워크스페이스의 다른 crate 는 앱을 쓰지 않는다.

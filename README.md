@@ -3,9 +3,16 @@
 A desktop work hub for small teams: spaces, lists and tasks (list, board,
 calendar, Gantt, timeline and table views), chat channels and direct messages, docs,
 whiteboards, forms, goals, dashboards, timesheets, meetings, reminders and
-more. Built with Rust and egui for the Mac. Your data lives on your own
+more. Built with Rust and egui for the Mac, with a Windows build and the
+same app on iPad ("Workboard Desk"). Your data lives on your own
 computer, and a team server of your own (or a shared folder) lets the team
 work on it together. An iPhone app (`ios/`) connects to the same team server.
+
+Workboard was built by reverse engineering the ClickUp desktop app: the
+installed app was run with its debugging port open, its screens were
+measured and its cached code was read, and the layout and rules were rebuilt
+from scratch in Rust. `MECHANICS.md` records what was measured and which
+rules were taken from it. No ClickUp code or online service is used.
 
 In a workspace on a team server whose owner has added an Anthropic API key
 (Settings > AI, see `deploy/README.md` "AI"), AI tools show up: the AI page answers
@@ -18,6 +25,27 @@ The interface is in English or Korean (Settings > Language; by default it
 follows the system). Notifications for messages, mentions, assignments,
 due tasks and meetings show as banners and a Dock badge (Settings >
 Notifications).
+
+## Tech stack
+
+- **Desktop app** (`src/`): Rust, egui and eframe (wgpu on Windows and
+  iPad, OpenGL on the Mac), AccessKit for VoiceOver, Sparkle for Mac
+  updates.
+- **Team server** (`server/`, `workboard-server`): Rust, tokio and axum,
+  JSON over WebSocket, workspaces saved as JSON files, lettre for invite
+  mail, Apple push notifications for iPhones, whisper.cpp for huddle
+  meeting notes.
+- **Sync** (`crates/wb-sync`): every copy is merged item by item and field
+  by field, the latest change winning, the same way with a server or a
+  shared folder. `crates/wb-net` is the app's side of the server
+  connection.
+- **Huddles** (`crates/wb-voice`): LiveKit (WebRTC) for voice, video and
+  screen sharing.
+- **iPhone app** (`ios/`): Swift and SwiftUI, with the rules in the
+  `WorkboardKit` package.
+- **AI**: Claude through the Anthropic API, with the workspace owner's key.
+- **Tests**: Rust unit, click-through and real-server integration tests,
+  XCTest and XCUITest for iPhone, GitHub Actions for the Windows build.
 
 ## Run
 
@@ -77,6 +105,8 @@ Mac: `docs/testing.md`.
 - `docs/server-design.md`: the team server's design, current state, what is
   left, and how each stage was built
 - `docs/ios-design.md`: the iPhone app's design, build and tests
+- `docs/ipad.md`: the desktop app on iPad (Workboard Desk)
+- `docs/mcp.md`: connecting Claude Code to a workspace over MCP
 - `deploy/README.md`: running the server on the Mac mini (auto start, power,
   voice, email, push, admin commands, checking after a restart)
 - `docs/release/README.md`: building, notarizing and publishing app updates

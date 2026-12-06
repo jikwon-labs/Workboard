@@ -4252,6 +4252,9 @@ fn github_subscriptions_post_pull_requests_from_connected_installations() {
     a.wait("the list", |d| {
         text_has(d, "This channel is subscribed to:")
     });
+    // (A's last view is from before B subscribed: wait for the answer to
+    // this, so the next event comes after the server took it)
+    a.github = None;
     a.client.send(Msg::GithubUnsubscribe {
         channel: 10,
         repo: "chagok-teams/web".into(),
@@ -4942,10 +4945,14 @@ fn a_following_watcher_keeps_the_teams_copy_and_the_workspace_opens_from_it() {
     let first = w.copy_rev().unwrap();
 
     // a message to everyone, a private channel without Cy, and a DM to Cy
+    // (each waits for the one before: changes not sent yet go together,
+    // which would make fewer revisions)
     b.change(in_general("hi everyone", 30, 2));
+    a.wait("hi everyone at A", |d| text_has(d, "hi everyone"));
     a.change(|d| {
         d["channels"].as_array_mut().unwrap().push(json!({"id": 40, "name": "plans", "kind": "Channel", "topic": "", "private": true, "members": [1, 2], "messages": [{"id": 41, "author": 1, "text": "secret plans", "ts": now() / 1000}], "last_read": 0}));
     });
+    b.wait("the plans at B", |d| channel(d, 40).is_some());
     a.change(|d| {
         d["channels"].as_array_mut().unwrap().push(json!({"id": 20, "name": "", "kind": "Direct", "topic": "", "members": [1, 3], "messages": [{"id": 21, "author": 1, "text": "lunch?", "ts": now() / 1000}], "last_read": 0}));
     });

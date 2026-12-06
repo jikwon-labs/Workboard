@@ -3206,6 +3206,7 @@ impl App {
             && self.palette.is_none()
             && self.open_task.is_none()
             && self.viewer.is_none()
+            && self.file_view.is_none()
             && self.quick_add.is_none()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F))
         {
@@ -3661,6 +3662,7 @@ impl App {
             && self.chat.edit.is_none()
             && self.modal.is_none()
             && self.viewer.is_none()
+            && self.file_view.is_none()
             && self.open_task.is_none()
             && self.palette.is_none()
             && self.quick_add.is_none()
@@ -6222,9 +6224,10 @@ impl App {
                         })
                         .and_then(|m| m.attachments.get(index))
                         .cloned();
-                    // a plain file isn't opened large: it's saved to Downloads
+                    // a plain file opens in the file preview (or is saved
+                    // to Downloads when the app can't show it)
                     if let Some(a) = file.as_ref().filter(|a| !a.kind.is_visual()) {
-                        self.save_file(a);
+                        self.open_file(a);
                     } else {
                         if let Some(f) = file.map(|a| a.file).filter(|f| {
                             matches!(self.files.state(f), Some(super::files::Transfer::Failed(_)))

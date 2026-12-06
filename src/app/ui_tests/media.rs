@@ -174,7 +174,8 @@ fn drop_a_picture_send_it_and_open_it_large() {
         (MediaKind::File, 17)
     );
     h.settle();
-    // clicking it saves it to Downloads instead of opening it large
+    // clicking it opens it in the file preview, not the picture viewer;
+    // its Download button saves it (file_preview.rs has the rest)
     let saved = std::env::temp_dir()
         .join("workboard-test-downloads")
         .join("ui-notes.md");
@@ -183,15 +184,14 @@ fn drop_a_picture_send_it_and_open_it_large() {
     h.app.apply_actions();
     h.settle();
     assert!(h.app.viewer.is_none(), "not opened large");
+    assert!(h.app.file_view.is_some(), "opened in the app");
+    h.click("Download");
+    h.settle();
     assert_eq!(
         std::fs::read_to_string(&saved).unwrap(),
         "# Plan\n- ship it\n"
     );
-    assert!(h
-        .app
-        .toast
-        .as_ref()
-        .is_some_and(|(t, _)| t.contains("ui-notes.md")));
+    assert!(h.has("Show ui-notes.md in Finder"), "the downloads card");
     let _ = std::fs::remove_file(&saved);
 }
 
@@ -560,7 +560,7 @@ fn pictures_dropped_on_a_task_attach_and_can_be_removed() {
 }
 
 #[test]
-fn a_pdf_dropped_on_a_task_attaches_and_a_click_saves_it() {
+fn a_broken_pdf_dropped_on_a_task_attaches_and_can_still_be_saved() {
     let mut h = Ui1::new();
     let id = open_design_task(&mut h);
     let dir = temp_home("ui-task-pdf");
@@ -584,6 +584,25 @@ fn a_pdf_dropped_on_a_task_attaches_and_a_click_saves_it() {
     let _ = std::fs::remove_file(&saved);
     h.click("Attachment ui-brief.pdf");
     h.settle();
+    if crate::preview::kind_of("ui-brief.pdf").is_some() {
+        // the preview opens and says it can't read it; Download still saves it
+        h.until("the preview to try the file", |h| {
+            h.app
+                .file_view
+                .as_ref()
+                .is_some_and(|v| v.content.is_some())
+        });
+        h.settle();
+        assert!(matches!(
+            h.app.file_view.as_ref().unwrap().content,
+            Some(Err(_))
+        ));
+        assert!(!h
+            .painted_text("This PDF is damaged or isn't a PDF.\nYou can still download it.")
+            .is_empty());
+        h.click("Download");
+        h.settle();
+    }
     assert_eq!(std::fs::read(&saved).unwrap(), b"%PDF-1.4 brief");
     let _ = std::fs::remove_file(&saved);
 }

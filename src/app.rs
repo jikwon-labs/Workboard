@@ -27,6 +27,7 @@ mod doc_versions;
 mod docs;
 #[cfg(test)]
 mod due_time_tests;
+mod file_view;
 mod files;
 mod hubs;
 mod huddle;
@@ -740,6 +741,12 @@ pub struct App {
     files: files::Files,
     /// A picture or video opened large.
     viewer: Option<files::Viewer>,
+    /// A file (PDF, Markdown, Excel...) opened over the window.
+    file_view: Option<file_view::FileView>,
+    /// The files saved to Downloads, shown at the bottom right.
+    downloads: file_view::Downloads,
+    /// The saved file last asked to be shown in Finder (for the tests).
+    downloads_revealed: Option<PathBuf>,
     /// plain files someone clicked to save, waiting to be fetched
     file_saves: Vec<Attachment>,
     /// What the iPad's on-screen keyboard covered last frame (files.rs)
@@ -1419,6 +1426,9 @@ impl App {
                 std::env::temp_dir().join(format!("wb-files-{:x}", wb_sync::random_u64()))
             }),
             viewer: None,
+            file_view: None,
+            downloads: Default::default(),
+            downloads_revealed: None,
             file_saves: vec![],
             keyboard_cover: 0.0,
             ime: Default::default(),
@@ -5927,10 +5937,12 @@ impl App {
             self.dialogs(ctx);
             self.modals(ctx);
             self.media_viewer(ctx);
+            self.file_view_ui(ctx);
             self.notepad(ctx);
             self.new_message_window(ctx);
             self.bulk_bar(ctx);
             self.live_tick(ctx);
+            self.downloads_ui(ctx);
         }
         self.toast_ui(ctx);
         // an invite link opened in a browser or mail

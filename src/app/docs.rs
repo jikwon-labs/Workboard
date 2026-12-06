@@ -1099,143 +1099,21 @@ impl App {
         }
     }
 
-    /// Draws the Doc's Markdown: headings, lists (indented too), checklists
-    /// (clickable), quotes, code, dividers, inline styles, links and task
-    /// links. `jump` is a line to scroll to (from "On this page").
+    /// Draws the Doc's Markdown (see `draw_markdown`); a checklist click
+    /// ticks the line and a task link opens the task.
     fn render_markdown(&mut self, ui: &mut Ui, idx: usize, jump: Option<usize>) {
         let t = self.t();
         let body = self.data.docs[idx].body.clone();
-        let mut toggle: Option<usize> = None;
-        let mut old_toggle: Option<usize> = None;
-        let mut open_task: Option<u64> = None;
-        let kinds = line_kinds(&body);
-        for (ln, line) in body.split('\n').enumerate() {
-            let (kind, start, pre) = kinds[ln];
-            let top = ui.cursor().top();
-            match kind {
-                LineKind::Fence => continue,
-                LineKind::Code => {
-                    egui::Frame::new()
-                        .fill(t.column_bg)
-                        .inner_margin(egui::Margin::symmetric(8, 2))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(RichText::new(line).monospace());
-                        });
-                }
-                LineKind::Divider => {
-                    ui.separator();
-                }
-                LineKind::Table => {
-                    // the whole run of table lines is drawn at its first line
-                    if ln > 0 && kinds[ln - 1].0 == LineKind::Table {
-                        continue;
-                    }
-                    let run: Vec<&str> = body
-                        .split('\n')
-                        .skip(ln)
-                        .zip(&kinds[ln..])
-                        .take_while(|(_, k)| k.0 == LineKind::Table)
-                        .map(|(l, _)| l)
-                        .collect();
-                    draw_table(ui, &t, &run);
-                }
-                _ if line.trim().is_empty() => {
-                    ui.add_space(8.0);
-                }
-                _ => {
-                    let (size, strong) = match kind {
-                        LineKind::Heading(1) => (28.0, true),
-                        LineKind::Heading(2) => (22.0, true),
-                        LineKind::Heading(3) => (18.0, true),
-                        _ => (16.0, false),
-                    };
-                    let text = &line[byte_at(line, pre)..];
-                    ui.horizontal_wrapped(|ui| {
-                        // runs of text sit right next to each other
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        let mut rest = text;
-                        match kind {
-                            LineKind::Check(done) => {
-                                ui.add_space(indent_of(line) as f32 * 8.0);
-                                let mut on = done;
-                                if check(ui, &mut on, "").clicked() {
-                                    toggle = Some(start);
-                                }
-                                ui.add_space(4.0);
-                            }
-                            LineKind::Bullet => {
-                                ui.add_space(indent_of(line) as f32 * 8.0);
-                                ui.label(RichText::new("  \u{2022}  ").size(size));
-                            }
-                            LineKind::Numbered => {
-                                ui.add_space(indent_of(line) as f32 * 8.0);
-                                let num: String = line
-                                    .trim_start()
-                                    .chars()
-                                    .take_while(|c| c.is_ascii_digit())
-                                    .collect();
-                                ui.label(RichText::new(format!("  {}.  ", num)).size(size));
-                            }
-                            LineKind::Quote => {
-                                let (bar, _) =
-                                    ui.allocate_exact_size(vec2(3.0, size + 4.0), Sense::hover());
-                                ui.painter().rect_filled(bar, 1.0, t.border);
-                                ui.add_space(8.0);
-                            }
-                            _ => {
-                                // checklist lines from older Meeting Notes ("[ ] " with no dash)
-                                for (mark, on) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)]
-                                {
-                                    if let Some(r) = rest.strip_prefix(mark) {
-                                        let mut on = on;
-                                        if check(ui, &mut on, "").clicked() {
-                                            old_toggle = Some(ln);
-                                        }
-                                        ui.add_space(4.0);
-                                        rest = r;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        // inline: [task:ID], then styles and links
-                        let mut s = rest;
-                        while !s.is_empty() {
-                            if let Some(i) = s.find("[task:") {
-                                if let Some(j) = s[i..].find(']') {
-                                    inline(ui, &s[..i], size, strong);
-                                    let id: u64 = s[i + 6..i + j].parse().unwrap_or(0);
-                                    let name = self
-                                        .task(id)
-                                        .map(|t| t.name.clone())
-                                        .unwrap_or_else(|| tr("missing task").into());
-                                    if ui
-                                        .link(
-                                            RichText::new(format!("\u{2611} {}", name)).size(size),
-                                        )
-                                        .clicked()
-                                    {
-                                        open_task = Some(id);
-                                    }
-                                    s = &s[i + j + 1..];
-                                    continue;
-                                }
-                            }
-                            inline(ui, s, size, strong);
-                            break;
-                        }
-                    });
-                }
-            }
-            if jump == Some(ln) {
-                let r = Rect::from_min_max(
-                    pos2(ui.min_rect().left(), top),
-                    pos2(ui.min_rect().right(), ui.cursor().top().max(top + 20.0)),
-                );
-                ui.scroll_to_rect(r, Some(Align::TOP));
-            }
-        }
+        let task_name = |id: u64| {
+            self.task(id)
+                .map(|t| t.name.clone())
+                .unwrap_or_else(|| tr("missing task").into())
+        };
+        let MdClicks {
+            toggle,
+            old_toggle,
+            open_task,
+        } = draw_markdown(ui, &t, &body, jump, Some(&task_name));
         if let Some(start) = toggle {
             let d = &mut self.data.docs[idx];
             toggle_check_at(&mut d.body, start);
@@ -1267,6 +1145,158 @@ impl App {
                 self.actions.push(Action::Open(id));
             }
         }
+    }
+}
+
+/// What a click in drawn Markdown asks for: a checklist line ticked (by
+/// where it starts, or by line for an older "[ ] " one) or a task opened.
+#[derive(Default)]
+pub(super) struct MdClicks {
+    pub toggle: Option<usize>,
+    pub old_toggle: Option<usize>,
+    pub open_task: Option<u64>,
+}
+
+/// Draws Markdown: headings, lists (indented too), checklists, quotes, code,
+/// dividers, tables, inline styles, links and, with `task_name`, task links
+/// (without it "[task:ID]" stays text). `jump` is a line to scroll to (from
+/// "On this page").
+pub(super) fn draw_markdown(
+    ui: &mut Ui,
+    t: &Theme,
+    body: &str,
+    jump: Option<usize>,
+    task_name: Option<&dyn Fn(u64) -> String>,
+) -> MdClicks {
+    let mut toggle: Option<usize> = None;
+    let mut old_toggle: Option<usize> = None;
+    let mut open_task: Option<u64> = None;
+    let kinds = line_kinds(body);
+    for (ln, line) in body.split('\n').enumerate() {
+        let (kind, start, pre) = kinds[ln];
+        let top = ui.cursor().top();
+        match kind {
+            LineKind::Fence => continue,
+            LineKind::Code => {
+                egui::Frame::new()
+                    .fill(t.column_bg)
+                    .inner_margin(egui::Margin::symmetric(8, 2))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(line).monospace());
+                    });
+            }
+            LineKind::Divider => {
+                ui.separator();
+            }
+            LineKind::Table => {
+                // the whole run of table lines is drawn at its first line
+                if ln > 0 && kinds[ln - 1].0 == LineKind::Table {
+                    continue;
+                }
+                let run: Vec<&str> = body
+                    .split('\n')
+                    .skip(ln)
+                    .zip(&kinds[ln..])
+                    .take_while(|(_, k)| k.0 == LineKind::Table)
+                    .map(|(l, _)| l)
+                    .collect();
+                draw_table(ui, t, &run);
+            }
+            _ if line.trim().is_empty() => {
+                ui.add_space(8.0);
+            }
+            _ => {
+                let (size, strong) = match kind {
+                    LineKind::Heading(1) => (28.0, true),
+                    LineKind::Heading(2) => (22.0, true),
+                    LineKind::Heading(3) => (18.0, true),
+                    _ => (16.0, false),
+                };
+                let text = &line[byte_at(line, pre)..];
+                ui.horizontal_wrapped(|ui| {
+                    // runs of text sit right next to each other
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let mut rest = text;
+                    match kind {
+                        LineKind::Check(done) => {
+                            ui.add_space(indent_of(line) as f32 * 8.0);
+                            let mut on = done;
+                            if check(ui, &mut on, "").clicked() {
+                                toggle = Some(start);
+                            }
+                            ui.add_space(4.0);
+                        }
+                        LineKind::Bullet => {
+                            ui.add_space(indent_of(line) as f32 * 8.0);
+                            ui.label(RichText::new("  \u{2022}  ").size(size));
+                        }
+                        LineKind::Numbered => {
+                            ui.add_space(indent_of(line) as f32 * 8.0);
+                            let num: String = line
+                                .trim_start()
+                                .chars()
+                                .take_while(|c| c.is_ascii_digit())
+                                .collect();
+                            ui.label(RichText::new(format!("  {}.  ", num)).size(size));
+                        }
+                        LineKind::Quote => {
+                            let (bar, _) =
+                                ui.allocate_exact_size(vec2(3.0, size + 4.0), Sense::hover());
+                            ui.painter().rect_filled(bar, 1.0, t.border);
+                            ui.add_space(8.0);
+                        }
+                        _ => {
+                            // checklist lines from older Meeting Notes ("[ ] " with no dash)
+                            for (mark, on) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
+                                if let Some(r) = rest.strip_prefix(mark) {
+                                    let mut on = on;
+                                    if check(ui, &mut on, "").clicked() {
+                                        old_toggle = Some(ln);
+                                    }
+                                    ui.add_space(4.0);
+                                    rest = r;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    // inline: [task:ID], then styles and links
+                    let mut s = rest;
+                    while !s.is_empty() {
+                        if let (Some(i), Some(task_name)) = (s.find("[task:"), task_name) {
+                            if let Some(j) = s[i..].find(']') {
+                                inline(ui, &s[..i], size, strong);
+                                let id: u64 = s[i + 6..i + j].parse().unwrap_or(0);
+                                let name = task_name(id);
+                                if ui
+                                    .link(RichText::new(format!("\u{2611} {}", name)).size(size))
+                                    .clicked()
+                                {
+                                    open_task = Some(id);
+                                }
+                                s = &s[i + j + 1..];
+                                continue;
+                            }
+                        }
+                        inline(ui, s, size, strong);
+                        break;
+                    }
+                });
+            }
+        }
+        if jump == Some(ln) {
+            let r = Rect::from_min_max(
+                pos2(ui.min_rect().left(), top),
+                pos2(ui.min_rect().right(), ui.cursor().top().max(top + 20.0)),
+            );
+            ui.scroll_to_rect(r, Some(Align::TOP));
+        }
+    }
+    MdClicks {
+        toggle,
+        old_toggle,
+        open_task,
     }
 }
 

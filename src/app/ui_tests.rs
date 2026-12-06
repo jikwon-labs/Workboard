@@ -19,6 +19,7 @@ mod doc_folders;
 mod doc_versions;
 mod docs;
 mod empty_states;
+mod file_preview;
 mod forms;
 mod goals;
 mod harness;

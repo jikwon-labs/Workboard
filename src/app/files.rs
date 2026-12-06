@@ -758,6 +758,13 @@ impl Files {
         Some(with_ext(&self.dir, &a.file, &ext_of(&a.name)))
     }
 
+    /// The cached file under a name with its ending (a link beside it), for
+    /// readers that go by the ending: the file preview.
+    pub fn named(&self, a: &Attachment) -> Option<PathBuf> {
+        touch(&self.local(&a.file)?);
+        Some(with_ext(&self.dir, &a.file, &ext_of(&a.name)))
+    }
+
     /// How many pictures have been loaded (or found broken): a row's
     /// height may have changed when this did.
     pub fn loaded(&self) -> usize {
@@ -2697,7 +2704,8 @@ impl App {
     }
 
     /// A plain file in a message: its kind, name and size, or how its
-    /// download is going. True when clicked (to save it).
+    /// download is going. True when clicked (to open it in the app, or save
+    /// it when it can't be shown).
     pub(super) fn file_card(&self, ui: &mut Ui, a: &Attachment, avail: f32) -> bool {
         let t = self.t();
         let size = vec2(260.0_f32.min(avail).max(160.0), 52.0);
@@ -2718,18 +2726,7 @@ impl App {
             egui::StrokeKind::Inside,
         );
         let icon = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(36.0, 36.0));
-        painter.rect_filled(icon, 6.0, t.accent_bg);
-        painter.text(
-            icon.center(),
-            Align2::CENTER_CENTER,
-            ext_label(&a.name),
-            FontId::proportional(if ext_label(&a.name).len() > 3 {
-                9.5
-            } else {
-                11.0
-            }),
-            t.accent_text,
-        );
+        super::file_view::paint_badge(&painter, icon, &a.name, &t);
         let left = icon.right() + 10.0;
         let room = ((rect.right() - left - 8.0) / 6.5).max(4.0) as usize;
         painter.text(
@@ -2758,11 +2755,15 @@ impl App {
             FontId::proportional(11.5),
             if bad { t.danger } else { t.text3 },
         );
-        resp.on_hover_text(crate::os::mac_pc_or_ipad(
-            tr("Click to save to Downloads"),
-            tr("Click to save to Downloads"),
-            tr("Tap to save to Files"),
-        ))
+        resp.on_hover_text(if crate::preview::kind_of(&a.name).is_some() {
+            crate::os::mac_pc_or_ipad(tr("Click to open"), tr("Click to open"), tr("Tap to open"))
+        } else {
+            crate::os::mac_pc_or_ipad(
+                tr("Click to save to Downloads"),
+                tr("Click to save to Downloads"),
+                tr("Tap to save to Files"),
+            )
+        })
         .clicked()
     }
 
@@ -2803,17 +2804,8 @@ impl App {
 
     fn save_to_downloads(&mut self, path: &Path, name: &str) {
         match save_copy(path, name) {
-            Ok(dest) => {
-                let name = dest
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                self.toast(if cfg!(target_os = "ios") {
-                    trf!("Saved {} in Files", name)
-                } else {
-                    trf!("Saved {} in Downloads", name)
-                })
-            }
+            // the downloads card at the bottom right says so
+            Ok(dest) => self.downloads.add(dest),
             Err(e) => self.toast = Some((trf!("Couldn't save: {}", e), now_ts())),
         }
     }

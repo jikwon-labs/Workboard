@@ -1554,9 +1554,11 @@ impl App {
     fn task_window_keys(&mut self, ctx: &egui::Context, task: &mut Task) -> bool {
         let mut close = false;
         // Escape in a text field (subtask, checklist, comment) only leaves the field
+        // (a file opened from the task closes first)
         if ctx.input(|i| i.key_pressed(egui::Key::Escape))
             && !self.menu_was_open
             && !self.typing_was_on
+            && self.file_view.is_none()
         {
             close = true;
         }

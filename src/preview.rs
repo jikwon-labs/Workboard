@@ -1411,7 +1411,7 @@ mod pdf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
 
@@ -1684,23 +1684,44 @@ mod tests {
         assert!(load(&p2, Kind::Pdf).is_err());
     }
 
-    /// A one-page PDF, 200 x 100 points, with a black square at its left.
-    pub(crate) const TINY_PDF: &str = "%PDF-1.4
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >> endobj
-4 0 obj << /Length 25 >> stream
-0 0 0 rg 0 0 50 100 re f
-endstream endobj
-trailer << /Root 1 0 R >>
-%%EOF";
+    /// A one-page PDF, 200 x 100 points, with a black square at its left
+    /// (with the cross-reference table CoreGraphics wants, so it needn't
+    /// repair it and say so).
+    pub(crate) fn tiny_pdf() -> Vec<u8> {
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>",
+            "<< /Length 24 >>\nstream\n0 0 0 rg 0 0 50 100 re f\nendstream",
+        ];
+        let mut out = String::from("%PDF-1.4\n");
+        let mut at = vec![];
+        for (i, o) in objs.iter().enumerate() {
+            at.push(out.len());
+            out.push_str(&format!("{} 0 obj\n{}\nendobj\n", i + 1, o));
+        }
+        let xref = out.len();
+        out.push_str(&format!(
+            "xref\n0 {}\n0000000000 65535 f \n",
+            objs.len() + 1
+        ));
+        for a in at {
+            out.push_str(&format!("{:010} 00000 n \n", a));
+        }
+        out.push_str(&format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+            objs.len() + 1,
+            xref
+        ));
+        out.into_bytes()
+    }
 
     #[test]
     #[cfg_attr(not(target_os = "macos"), ignore = "draws PDFs with CoreGraphics")]
     fn pdf_pages_are_drawn_on_white() {
         let d = dir();
         let p = d.join("tiny.pdf");
-        std::fs::write(&p, TINY_PDF).unwrap();
+        std::fs::write(&p, tiny_pdf()).unwrap();
         assert_eq!(
             load(&p, Kind::Pdf).unwrap(),
             Content::Pdf {

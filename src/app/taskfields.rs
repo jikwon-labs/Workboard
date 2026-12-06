@@ -1287,9 +1287,11 @@ impl App {
             .as_ref()
             .filter(|a| !files::opens_as_media(a) || !a.kind.is_visual())
         {
-            // a plain file is saved to Downloads, never opened from here (it
-            // may be a program, even one marked as a picture)
-            self.save_file(a);
+            // a plain file opens in the app's own preview when it can be
+            // shown there, else it's saved to Downloads: never opened with
+            // another program from here (it may be a program, even one
+            // marked as a picture)
+            self.open_file(a);
         } else if let Some(a) = open {
             // the picture or video opens in the system's own viewer
             if let Some(p) = self.files.playable(&a) {

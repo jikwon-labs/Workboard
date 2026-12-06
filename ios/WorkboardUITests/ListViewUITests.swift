@@ -252,11 +252,16 @@ final class ListViewUITests: WorkboardUITestCase {
         XCTAssertTrue(a.otherElements["listColumnsHeader"].waitForExistence(timeout: 5) || a.staticTexts["Name"].exists)
         let status = a.buttons["cell-Status-202"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
+        // the menu's row, not the other task's cell saying the same
+        func row(_ label: String) -> XCUIElement {
+            a.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'cell-')", label)).firstMatch
+        }
         status.tap()
-        a.buttons["IN PROGRESS"].tap()
+        row("IN PROGRESS").tap()
         waitLabel(a.buttons["cell-Status-202"], contains: "IN PROGRESS")
         a.buttons["cell-Status-202"].tap()
-        a.buttons["TO DO"].tap()
+        row("TO DO").tap()
+        waitLabel(a.buttons["cell-Status-202"], contains: "TO DO")
         XCUIDevice.shared.orientation = .portrait
     }
 

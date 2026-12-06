@@ -242,38 +242,43 @@ struct WideScreen: View {
     var body: some View {
         @Bindable var nav = nav
         let (list, detail) = Nav.split.split(nav.path)
-        NavigationSplitView(columnVisibility: $nav.columns) {
-            HomeView()
-                .environment(\.navColumn, .sidebar)
-                .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
-        } content: {
-            NavigationStack(path: Binding(
-                get: { Array(Nav.split.split(nav.path).list.dropFirst()) },
-                set: { nav.path = Nav.split.settingContent($0, in: nav.path) }
-            )) {
-                RouteView(route: list[0]).wbDestinations()
-            }
-            .id(list[0])
-            .environment(\.navColumn, .content)
-            .navigationSplitViewColumnWidth(min: 320, ideal: 400, max: 520)
-        } detail: {
-            // what was opened from the list is the column's first screen
-            // (no "<" to an empty column), what was opened from it goes on top
-            NavigationStack(path: Binding(
-                get: { Array(Nav.split.split(nav.path).detail.dropFirst()) },
-                set: { tail in
-                    let first = Nav.split.split(nav.path).detail.prefix(1)
-                    nav.path = Nav.split.settingDetail(first + tail, in: nav.path)
+        Group {
+            if detail.isEmpty, case .list? = list.last {
+                // a task list with nothing open from it takes the room of
+                // the right column too, as the Mac's list fills its window:
+                // wide enough for its fields as columns (TaskListColumns).
+                // Opening a task brings the right column back.
+                NavigationSplitView(columnVisibility: listAloneColumns) {
+                    sidebar
+                } detail: {
+                    lists(list)
                 }
-            )) {
-                if let first = detail.first, exists(first) {
-                    RouteView(route: first).wbDestinations()
-                } else {
-                    NothingOpen().wbDestinations()
+            } else {
+                NavigationSplitView(columnVisibility: $nav.columns) {
+                    sidebar
+                } content: {
+                    lists(list)
+                        .navigationSplitViewColumnWidth(min: 320, ideal: 400, max: 520)
+                } detail: {
+                    // what was opened from the list is the column's first screen
+                    // (no "<" to an empty column), what was opened from it goes on top
+                    NavigationStack(path: Binding(
+                        get: { Array(Nav.split.split(nav.path).detail.dropFirst()) },
+                        set: { tail in
+                            let first = Nav.split.split(nav.path).detail.prefix(1)
+                            nav.path = Nav.split.settingDetail(first + tail, in: nav.path)
+                        }
+                    )) {
+                        if let first = detail.first, exists(first) {
+                            RouteView(route: first).wbDestinations()
+                        } else {
+                            NothingOpen().wbDestinations()
+                        }
+                    }
+                    .id(detail.first)
+                    .environment(\.navColumn, .detail)
                 }
             }
-            .id(detail.first)
-            .environment(\.navColumn, .detail)
         }
         .navigationSplitViewStyle(.balanced)
         // a task opened alone (a reminder, a link) shows its list beside it
@@ -298,6 +303,40 @@ struct WideScreen: View {
 
     /// Wide enough for the sidebar, the list and something open beside them.
     static let allColumns: CGFloat = 1100
+
+    /// Home's places and spaces.
+    var sidebar: some View {
+        HomeView()
+            .environment(\.navColumn, .sidebar)
+            .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
+    }
+
+    /// The middle column's stack: the lists at the start of the path.
+    func lists(_ list: [Nav.Route]) -> some View {
+        NavigationStack(path: Binding(
+            get: { Array(Nav.split.split(nav.path).list.dropFirst()) },
+            set: { nav.path = Nav.split.settingContent($0, in: nav.path) }
+        )) {
+            RouteView(route: list[0]).wbDestinations()
+        }
+        .id(list[0])
+        .environment(\.navColumn, .content)
+    }
+
+    /// The columns while a task list is alone beside the sidebar: the
+    /// sidebar where all three columns would show, the list alone where
+    /// the sidebar would be hidden. Hiding or showing the sidebar here
+    /// carries over to the three columns.
+    var listAloneColumns: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { nav.columns == .all ? .all : .detailOnly },
+            set: { v in
+                let now: NavigationSplitViewVisibility = nav.columns == .all ? .all : .detailOnly
+                guard v != now else { return }
+                nav.columns = v == .detailOnly ? .doubleColumn : .all
+            }
+        )
+    }
 
     /// A deleted task, doc or conversation leaves the right column empty
     /// (its screen's own "close after delete" has no stack to leave).

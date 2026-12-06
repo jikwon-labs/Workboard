@@ -50,6 +50,21 @@ final class IPadUITests: WorkboardUITestCase {
         XCTAssertTrue(a.buttons["statusMenu"].exists, "the task on the right")
     }
 
+    func testAListAloneHasTheRoomUntilATaskOpens() {
+        let a = launchFresh(["-wbOpen", "list:100:111"])
+        // nothing open from it: the list takes the right column's room too,
+        // wide enough for its fields as columns, the sidebar beside it
+        XCTAssertTrue(a.buttons["cell-Status-202"].waitForExistence(timeout: 10))
+        XCTAssertFalse(a.descendants(matching: .any)["nothingOpen"].exists)
+        XCTAssertTrue(a.buttons["place-chats"].isHittable)
+        a.buttons["task-202"].tap()
+        // a task opened from it: three columns again, the list in the middle
+        XCTAssertTrue(a.buttons["statusMenu"].waitForExistence(timeout: 5), "the task on the right")
+        XCTAssertTrue(a.buttons["task-201"].isHittable, "its list beside it")
+        XCTAssertTrue(a.buttons["place-chats"].isHittable, "and the sidebar")
+        XCTAssertFalse(a.buttons["cell-Status-202"].exists, "the middle column is too narrow for columns")
+    }
+
     func testTaskRowMenuChangesItWithoutOpeningIt() {
         let a = launchFresh(["-wbOpen", "today"])
         let row = a.buttons["task-202"]

@@ -786,6 +786,9 @@ struct ListTaskRow<Menu: View>: View {
                             // the name first; its tags in what is left (the
                             // first ones, then "+N"), as the Mac's row
                             name(closed).layoutPriority(1)
+                                // the row's button (the link behind the row opens it)
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityIdentifier("task-\(task.id)")
                             if hasChips(v) {
                                 ViewThatFits(in: .horizontal) {
                                     chips(v, max: 3)
@@ -821,7 +824,9 @@ struct ListTaskRow<Menu: View>: View {
             }
             .padding(.vertical, compact ? 0 : 6)
             .background { NavigationLink(value: Nav.Route.task(task.id)) { EmptyView() }.opacity(0) }
-            .accessibilityIdentifier("task-\(task.id)")
+            // the cells keep their own identifiers: iOS 27 puts a row's
+            // identifier on every control in it (the name has it instead)
+            .accessibilityElement(children: .contain)
             .alignmentGuide(.listRowSeparatorLeading) { d in d[.leading] + (subtask ? 64 : 40) }
             .listRowInsets(compact ? EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16) : nil)
         } else {

@@ -364,6 +364,9 @@ fn side_name_look(h: &Ui1, name: &str) -> (Color32, bool) {
 fn read_conversations_are_dimmer_and_unread_ones_bold_in_the_sidebar() {
     let mut h = Ui1::real(1440.0, 900.0, Data::seed());
     let t = h.app.t();
+    // unread names are bold only where there is a bold face (not on Windows)
+    let fam = egui::FontFamily::Name(crate::app::BOLD_FAMILY.into());
+    let bold = h.ctx.fonts(|f| f.families().contains(&fam));
     let me = h.app.data.me;
     let (ch, name) = h
         .app
@@ -397,8 +400,8 @@ fn read_conversations_are_dimmer_and_unread_ones_bold_in_the_sidebar() {
     let c = h.app.data.channels.iter_mut().find(|c| c.id == ch).unwrap();
     c.messages.push(m);
     h.settle();
-    assert_eq!(side_name_look(&h, &name), (t.text, true), "unread channel");
-    assert_eq!(side_name_look(&h, &dm), (t.text, true), "unread DM");
+    assert_eq!(side_name_look(&h, &name), (t.text, bold), "unread channel");
+    assert_eq!(side_name_look(&h, &dm), (t.text, bold), "unread DM");
 
     // a channel set to notify about nothing stays dimmest, not bold
     h.app.data.extra.notify.set_channel_mode(ch, "nothing");

@@ -2898,59 +2898,7 @@ pub fn notepad_line(l: &str) -> (Option<bool>, &str) {
     }
 }
 
-/// Splits CSV text into rows of fields. A quoted field may hold commas, line
-/// breaks and doubled quotes (""); unquoted fields are trimmed.
-pub(super) fn parse_csv(text: &str) -> Vec<Vec<String>> {
-    let mut rows: Vec<Vec<String>> = vec![];
-    let mut row: Vec<String> = vec![];
-    let mut field = String::new();
-    let (mut quoted, mut was_quoted) = (false, false);
-    let finish = |field: &mut String, was_quoted: &mut bool, row: &mut Vec<String>| {
-        row.push(if *was_quoted {
-            std::mem::take(field)
-        } else {
-            std::mem::take(field).trim().to_string()
-        });
-        *was_quoted = false;
-    };
-    let mut it = text.chars().peekable();
-    while let Some(c) = it.next() {
-        if quoted {
-            if c == '"' {
-                if it.peek() == Some(&'"') {
-                    it.next();
-                    field.push('"');
-                } else {
-                    quoted = false;
-                }
-            } else {
-                field.push(c);
-            }
-            continue;
-        }
-        match c {
-            ',' => finish(&mut field, &mut was_quoted, &mut row),
-            '\n' => {
-                finish(&mut field, &mut was_quoted, &mut row);
-                rows.push(std::mem::take(&mut row));
-            }
-            '\r' => {}
-            '"' if !was_quoted && field.trim().is_empty() => {
-                field.clear();
-                quoted = true;
-                was_quoted = true;
-            }
-            // anything after a closing quote, before the comma, is dropped
-            _ if was_quoted => {}
-            _ => field.push(c),
-        }
-    }
-    if !field.is_empty() || was_quoted || !row.is_empty() {
-        finish(&mut field, &mut was_quoted, &mut row);
-        rows.push(row);
-    }
-    rows
-}
+pub(super) use crate::preview::parse_csv;
 
 /// The email addresses in what was typed, split at commas and spaces.
 fn emails_in(s: &str) -> Vec<String> {

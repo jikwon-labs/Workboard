@@ -14,6 +14,7 @@ mod model;
 mod motion;
 mod notifier;
 mod os;
+mod preview;
 mod scrub;
 mod single;
 mod startup;

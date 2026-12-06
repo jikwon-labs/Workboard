@@ -38,6 +38,9 @@ qrcode = { version = "0.14", default-features = false }
 # the system fonts, mapped into memory instead of read (setup_fonts); the
 # version winit already uses on Linux
 memmap2 = "0.9"
+# text files previewed in the app that aren't UTF-8: the Korean Windows code
+# page Excel saves CSV files in (src/preview.rs)
+encoding_rs = "0.8"
 
 [dev-dependencies]
 # tests run the real server; it is not part of the app build
@@ -62,6 +65,7 @@ rfd = { version = "0.15", default-features = false }
 # copy (src/notifier.rs, src/single.rs); the version eframe already pulls in
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
+    "Data_Pdf",
     "Data_Xml_Dom",
     "Foundation",
     "UI_Notifications",
@@ -75,6 +79,9 @@ windows = { version = "0.58", features = [
     "Win32_System_WinRT",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    # PDF pages drawn for the file preview (src/preview.rs)
+    "Storage",
+    "Storage_Streams",
 ] }
 raw-window-handle = "0.6"
 # Windows draws the window with wgpu (Direct3D 12) instead of OpenGL:

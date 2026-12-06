@@ -341,7 +341,12 @@ struct ChannelCategorySections: View {
             if let c = byId[id] {
                 NavigationLink(value: Nav.Route.channel(c.id)) { ChannelRow(channel: c) }
                     .accessibilityIdentifier("channel-\(c.id)")
-                    .contextMenu { menu(c.id, ids: ids, group: group, owner: owner) }
+                    .sidebarPicked(.channel(c.id))
+                    .contextMenu {
+                        // Open in New Window (iPad) and Mark as read, as the other conversation rows
+                        Section { ChannelMenuItems(channel: c) }
+                        menu(c.id, ids: ids, group: group, owner: owner)
+                    }
             }
         }
         .onMove(perform: owner ? { from, to in

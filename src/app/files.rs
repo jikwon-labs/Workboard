@@ -296,7 +296,11 @@ pub(super) struct Files {
     small: Sender<Job>,
     /// moving videos
     net: Sender<Job>,
+    /// checking and copying files for the message boxes
     work: Sender<Job>,
+    /// decoding pictures to show (DECODERS threads of their own, so a big
+    /// video getting ready never holds up the pictures on screen)
+    decode: Sender<Job>,
     done: Receiver<Done>,
     states: Arc<Mutex<HashMap<String, Transfer>>>,
     /// files a message on screen wants (asked while drawing)
@@ -343,6 +347,7 @@ impl Files {
         let (small, small_rx) = mpsc::channel::<Job>();
         let cancelled: Arc<Mutex<HashSet<String>>> = Default::default();
         let (work, work_rx) = mpsc::channel::<Job>();
+        let (decode, decode_rx) = mpsc::channel::<Job>();
         let (done_tx, done) = mpsc::channel::<Done>();
         let states: Arc<Mutex<HashMap<String, Transfer>>> = Default::default();
         let ctx: Arc<Mutex<Option<egui::Context>>> = Default::default();
@@ -378,50 +383,63 @@ impl Files {
             }
         }
         {
-            let (dir, done_tx) = (dir.clone(), done_tx);
+            let (dir, done_tx, wake) = (dir.clone(), done_tx.clone(), wake.clone());
             let _ = std::thread::Builder::new()
                 .name("workboard-media".into())
                 .spawn(move || {
                     for job in work_rx {
-                        let out = match job {
-                            Job::Prepare {
-                                local,
-                                path,
-                                png,
-                                name,
-                                folder,
-                            } => Done::Prepared {
-                                local,
-                                result: prepare(
-                                    &dir,
-                                    path.as_deref(),
-                                    png,
-                                    &name,
-                                    folder.as_deref(),
-                                ),
-                            },
-                            Job::Decode {
-                                key,
-                                sha,
-                                ext,
-                                kind,
-                                max,
-                            } => {
-                                touch(&dir.join(&sha));
-                                Done::Decoded {
-                                    key,
-                                    img: media::thumbnail(&with_ext(&dir, &sha, &ext), kind, max),
-                                }
-                            }
-                            _ => continue,
+                        let Job::Prepare {
+                            local,
+                            path,
+                            png,
+                            name,
+                            folder,
+                        } = job
+                        else {
+                            continue;
                         };
-                        if done_tx.send(out).is_err() {
+                        let result = prepare(&dir, path.as_deref(), png, &name, folder.as_deref());
+                        if done_tx.send(Done::Prepared { local, result }).is_err() {
                             return;
                         }
                         wake();
                     }
                 });
         }
+        let decode_rx = Arc::new(Mutex::new(decode_rx));
+        for _ in 0..DECODERS {
+            let (dir, done_tx, wake, rx) = (
+                dir.clone(),
+                done_tx.clone(),
+                wake.clone(),
+                decode_rx.clone(),
+            );
+            let _ = std::thread::Builder::new()
+                .name("workboard-decode".into())
+                .spawn(move || loop {
+                    let job = rx.lock().unwrap().recv();
+                    let Ok(job) = job else {
+                        return;
+                    };
+                    let Job::Decode {
+                        key,
+                        sha,
+                        ext,
+                        kind,
+                        max,
+                    } = job
+                    else {
+                        continue;
+                    };
+                    touch(&dir.join(&sha));
+                    let img = media::thumbnail(&with_ext(&dir, &sha, &ext), kind, max);
+                    if done_tx.send(Done::Decoded { key, img }).is_err() {
+                        return;
+                    }
+                    wake();
+                });
+        }
+        drop(done_tx);
         let background = load_backlog(&dir)
             .into_iter()
             .map(|w| {
@@ -443,6 +461,7 @@ impl Files {
             small,
             net,
             work,
+            decode,
             done,
             states,
             wants: Default::default(),
@@ -894,7 +913,7 @@ impl Files {
             if self.local(&sha).is_some() {
                 self.fetches.remove(&sha);
                 self.asked.insert(k.clone());
-                let _ = self.work.send(Job::Decode {
+                let _ = self.decode.send(Job::Decode {
                     key: k,
                     sha,
                     ext,
@@ -1316,6 +1335,8 @@ pub(super) fn with_ext(dir: &Path, sha: &str, ext: &str) -> PathBuf {
     named
 }
 
+/// Threads decoding pictures to show.
+const DECODERS: usize = 2;
 /// Pictures kept loaded at most (besides those shown lately).
 const TEXTURES_KEPT: usize = 150;
 /// How long a picture not shown is kept before it may be let go.

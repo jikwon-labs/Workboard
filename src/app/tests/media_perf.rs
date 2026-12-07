@@ -453,7 +453,7 @@ fn perf_camera_preview_frames() {
     }
     let start = Instant::now();
     // frames and new pictures drawn over `secs`
-    let mut run = |a: &mut App, secs: f64| -> (u32, u32) {
+    let run = |a: &mut App, secs: f64| -> (u32, u32) {
         let end = Instant::now() + Duration::from_secs_f64(secs);
         let (mut frames, mut pictures) = (0, 0);
         *due.lock().unwrap() = Some(Instant::now());

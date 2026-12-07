@@ -1224,7 +1224,10 @@ impl App {
     pub(super) fn read_mark_due(&self, c: &Channel) -> bool {
         self.conversation(c).iter().any(|d| {
             self.unread_here(d) > 0
-                || d.messages.iter().map(|m| m.ts).max().unwrap_or(0) > d.last_read
+                || self
+                    .kept_newest_msg_ts(d)
+                    .unwrap_or_else(|| d.messages.iter().map(|m| m.ts).max().unwrap_or(0))
+                    > d.last_read
                 || !self.data.extra.chat_seen.contains_key(&d.id)
         })
     }
@@ -1312,7 +1315,7 @@ impl App {
     pub(super) fn conversation_newest_ts(&self, c: &Channel) -> i64 {
         self.conversation(c)
             .iter()
-            .map(|d| newest_ts(d))
+            .map(|d| self.kept_newest_ts(d).unwrap_or_else(|| newest_ts(d)))
             .max()
             .unwrap_or(0)
     }

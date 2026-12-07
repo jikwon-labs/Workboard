@@ -29,6 +29,10 @@ pub(super) struct ChatIndex {
     primary: HashMap<u64, u64>,
     /// Messages from others not seen, by channel (`App::unread_here`).
     unread: HashMap<u64, usize>,
+    /// The newest message or reply, by channel (`chat::newest_ts`).
+    newest: HashMap<u64, i64>,
+    /// The newest message (replies left out), by channel.
+    newest_msg: HashMap<u64, i64>,
 }
 
 /// A message's text worked out for showing (`App::message_text`): its
@@ -199,6 +203,9 @@ impl App {
                 c.id,
                 c.messages.iter().filter(|m| self.is_unread(c, m)).count(),
             );
+            ix.newest.insert(c.id, chat::newest_ts(c));
+            ix.newest_msg
+                .insert(c.id, c.messages.iter().map(|m| m.ts).max().unwrap_or(0));
             if c.kind == ChannelKind::Direct {
                 groups.entry(people(c)).or_default().push(i);
             }
@@ -241,6 +248,17 @@ impl App {
     /// `unread_here` from the index; none when it can't say.
     pub(super) fn kept_unread_here(&self, c: &Channel) -> Option<usize> {
         self.indexed(c)?.unread.get(&c.id).copied()
+    }
+
+    /// `chat::newest_ts` from the index; none when it can't say.
+    pub(super) fn kept_newest_ts(&self, c: &Channel) -> Option<i64> {
+        self.indexed(c)?.newest.get(&c.id).copied()
+    }
+
+    /// The time of the newest message in `c` (replies left out, 0 with
+    /// none) from the index; none when it can't say.
+    pub(super) fn kept_newest_msg_ts(&self, c: &Channel) -> Option<i64> {
+        self.indexed(c)?.newest_msg.get(&c.id).copied()
     }
 
     /// `dm_duplicate` from the index; none when it can't say.

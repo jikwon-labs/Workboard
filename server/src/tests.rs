@@ -2586,3 +2586,52 @@ fn perf_backup_check_in_a_big_workspace() {
     );
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// How long a push that changes nothing takes in a big workspace (the
+/// same rename sent again, as an app does when it sends what the server
+/// already has), while a connection still holds the team's copy, as one
+/// does until the next update. Timing only, run by hand:
+/// `cargo test -p workboard-server --release perf_ -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn perf_push_that_changes_nothing() {
+    let n = 50;
+    let canon = crate::testing::perf_workspace(5_000, 20, 2_000);
+    let task = canon["tasks"][0].clone();
+    let id = task["id"].as_u64().unwrap();
+    let home = crate::testing::temp_home("perf-noop-push");
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let hub = Arc::new(test_hub(&home, Some(canon), saved));
+    let stamp = 1_795_000_000_000;
+    let mut t = task.clone();
+    t["name"] = json!("perf again");
+    let mut meta = wb_sync::SyncMeta {
+        v: wb_sync::META_V,
+        ..Default::default()
+    };
+    meta.stamps.insert(id, stamp);
+    meta.fields
+        .entry(id)
+        .or_default()
+        .insert("name".into(), stamp);
+    let part = json!({"tasks": [t], "extra": {"sync": meta}});
+    hub.push(1, "dev", part.clone());
+    let rev = hub.state().saved.rev;
+    let mut times = vec![];
+    for _ in 0..n {
+        // a connection holding this revision of the team's copy
+        let held = hub.state().canon.clone();
+        let p = part.clone();
+        let t = std::time::Instant::now();
+        hub.push(1, "dev", p);
+        times.push(t.elapsed());
+        drop(held);
+    }
+    assert_eq!(hub.state().saved.rev, rev, "nothing new to send");
+    eprintln!(
+        "PERF push that changes nothing, copy held: {n} pushes {}",
+        perf_spread(&mut times)
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}

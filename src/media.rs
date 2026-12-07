@@ -52,6 +52,12 @@ impl Rgba {
         egui::ColorImage::from_rgba_premultiplied([self.w as usize, self.h as usize], &self.px)
     }
 
+    /// `to_color_image` for pixels that aren't needed after.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn into_color_image(self) -> egui::ColorImage {
+        self.to_color_image()
+    }
+
     /// The pixels moved as a video's turn says, `[a, b, c, d]` of its
     /// transform (each -1, 0 or 1): a source pixel (x, y) lands at
     /// (a·x + c·y, b·x + d·y), shifted back into the picture. A quarter turn

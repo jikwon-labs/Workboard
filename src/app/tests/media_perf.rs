@@ -430,3 +430,117 @@ fn perf_pasting_a_tiff_picture() {
         );
     }
 }
+
+/// How often the window draws while the Take a photo window shows the
+/// camera's picture (a test pattern here, 15 pictures a second), run the
+/// way eframe runs it: a frame whenever one was asked for and is due.
+#[test]
+#[ignore]
+fn perf_camera_preview_frames() {
+    use std::sync::{Arc, Mutex};
+    let mut a = app();
+    // no notices on the wall clock (see Ui1::build)
+    a.notify_rt.last_clock = i64::MAX;
+    let ctx = egui::Context::default();
+    let due: Arc<Mutex<Option<Instant>>> = Default::default();
+    {
+        let due = due.clone();
+        ctx.set_request_repaint_callback(move |info| {
+            let at = Instant::now() + info.delay;
+            let mut d = due.lock().unwrap();
+            *d = Some(d.map_or(at, |x| x.min(at)));
+        });
+    }
+    let start = Instant::now();
+    // frames and new pictures drawn over `secs`
+    let mut run = |a: &mut App, secs: f64| -> (u32, u32) {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        let (mut frames, mut pictures) = (0, 0);
+        *due.lock().unwrap() = Some(Instant::now());
+        while Instant::now() < end {
+            let now = Instant::now();
+            let go = {
+                let mut d = due.lock().unwrap();
+                match *d {
+                    Some(at) if at <= now => {
+                        *d = None;
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if !go {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+            let shown = a.photo.shown.as_ref().map(|p| Arc::as_ptr(p) as usize);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(1440.0, 900.0),
+                )),
+                time: Some(start.elapsed().as_secs_f64()),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| a.ui_frame(ctx));
+            frames += 1;
+            if a.photo.shown.as_ref().map(|p| Arc::as_ptr(p) as usize) != shown {
+                pictures += 1;
+            }
+            if let Some(v) = out.viewport_output.get(&egui::ViewportId::ROOT) {
+                if v.repaint_delay < Duration::MAX {
+                    let at = Instant::now() + v.repaint_delay;
+                    let mut d = due.lock().unwrap();
+                    *d = Some(d.map_or(at, |x| x.min(at)));
+                }
+            }
+        }
+        (frames, pictures)
+    };
+    let secs = 3.0;
+    let (idle, _) = run(&mut a, secs);
+    a.open_camera(false);
+    let (frames, pictures) = run(&mut a, secs);
+    a.stop_camera();
+    eprintln!(
+        "PERF camera_preview: {:.1} frames a second for {:.1} new pictures a second (idle window: {:.1} frames a second)",
+        frames as f64 / secs,
+        pictures as f64 / secs,
+        idle as f64 / secs
+    );
+}
+
+/// How long a video frame from the in-app player (1280x720) takes to
+/// become the player's texture on the screen's thread.
+#[test]
+#[ignore]
+fn perf_video_frame_to_texture() {
+    let ctx = egui::Context::default();
+    let (w, h) = (1280u32, 720u32);
+    let frame = |n: u8| crate::media::Rgba {
+        w,
+        h,
+        px: vec![n; (w * h * 4) as usize],
+    };
+    let mut tex = ctx.load_texture(
+        "perf-player",
+        frame(0).into_color_image(),
+        egui::TextureOptions::LINEAR,
+    );
+    let mut times = vec![];
+    for i in 0..120 {
+        let f = frame(i as u8);
+        let t = Instant::now();
+        tex.set(f.into_color_image(), egui::TextureOptions::LINEAR);
+        times.push(t.elapsed());
+    }
+    times.sort();
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    eprintln!(
+        "PERF video_frame_to_texture: p50 {:.3} ms, max {:.3} ms ({}x{})",
+        ms(times[times.len() / 2]),
+        ms(times[times.len() - 1]),
+        w,
+        h
+    );
+}

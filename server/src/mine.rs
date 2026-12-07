@@ -27,7 +27,7 @@ impl Hub {
     /// app that takes parts (`parts`), the entries it sent that the server
     /// has newer.
     pub(crate) fn take_mine(&self, member: u64, data: &Value, parts: bool) -> Option<String> {
-        if !data.is_object() || serde_json::to_string(data).map_or(true, |s| s.len() > MAX_MINE) {
+        if !data.is_object() || !json_fits(data, MAX_MINE) {
             return None;
         }
         // what stays on a device (the apps never send it) isn't kept
@@ -78,6 +78,25 @@ impl Hub {
         let _ = self.mines.send((member, merged, Some(Arc::new(part))));
         None
     }
+}
+
+/// Whether `data` written as JSON takes at most `max` bytes: counted
+/// without writing it anywhere, and given up as soon as it is over.
+pub(crate) fn json_fits(data: &Value, max: usize) -> bool {
+    struct Count(usize, usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            if self.0 > self.1 {
+                return Err(std::io::Error::other("too big"));
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Count(0, max), data).is_ok()
 }
 
 /// The parts and entries of `state` that `sent` has (a state, whole or

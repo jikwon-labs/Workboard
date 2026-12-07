@@ -2431,6 +2431,21 @@ fn welcomes_write_the_copy_once_for_each_view_until_it_changes() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The size check for someone's reading state counts what writing it
+/// would take, exactly.
+#[test]
+fn reading_state_size_is_counted_like_writing_it() {
+    for v in [
+        json!({}),
+        json!({"read": {"10": 5, "11": "x\"y"}, "ai_chats": [1, 2.5, null, true]}),
+        json!({"long": "ü".repeat(5000)}),
+    ] {
+        let n = serde_json::to_string(&v).unwrap().len();
+        assert!(mine::json_fits(&v, n));
+        assert!(!mine::json_fits(&v, n - 1));
+    }
+}
+
 /// p50, p99 and the longest of `times`, in milliseconds.
 pub(crate) fn perf_spread(times: &mut [Duration]) -> String {
     times.sort();

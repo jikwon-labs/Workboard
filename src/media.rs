@@ -415,6 +415,8 @@ thread_local! {
 pub fn pick_picture(_message: &str) -> Option<PathBuf> {
     PICKED_PICTURE.with(|p| p.borrow_mut().take())
 }
+#[cfg(target_os = "macos")]
+pub use mac::clipboard_tiff;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 pub use mac::pasteboard;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1381,27 +1383,48 @@ mod mac {
             if !out.files.is_empty() {
                 return out;
             }
-            let mut data: *mut Object = msg_send![pb, dataForType: NSPasteboardTypePNG];
-            if data.is_null() {
+            let data: *mut Object = msg_send![pb, dataForType: NSPasteboardTypePNG];
+            if !data.is_null() {
+                out.png = data_bytes(data);
+            } else {
                 let tiff: *mut Object = msg_send![pb, dataForType: NSPasteboardTypeTIFF];
                 if !tiff.is_null() {
-                    let rep: *mut Object =
-                        msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
-                    if !rep.is_null() {
-                        // NSBitmapImageFileTypePNG
-                        data =
-                            msg_send![rep, representationUsingType: 4usize properties: dict(&[])];
-                    }
-                }
-            }
-            if !data.is_null() {
-                let len: usize = msg_send![data, length];
-                let bytes: *const u8 = msg_send![data, bytes];
-                if len > 0 && !bytes.is_null() {
-                    out.png = Some(std::slice::from_raw_parts(bytes, len).to_vec());
+                    out.png = data_bytes(tiff).and_then(clipboard_tiff);
                 }
             }
             out
+        })
+    }
+
+    /// An NSData's bytes; None when it's empty.
+    #[cfg(target_os = "macos")]
+    unsafe fn data_bytes(data: *mut Object) -> Option<Vec<u8>> {
+        let len: usize = msg_send![data, length];
+        let bytes: *const u8 = msg_send![data, bytes];
+        (len > 0 && !bytes.is_null()).then(|| std::slice::from_raw_parts(bytes, len).to_vec())
+    }
+
+    /// What a paste hands the message box for a TIFF picture on the
+    /// clipboard (some apps copy only that): the picture as a PNG.
+    #[cfg(target_os = "macos")]
+    pub fn clipboard_tiff(tiff: Vec<u8>) -> Option<Vec<u8>> {
+        autoreleasepool(|| unsafe {
+            let data: *mut Object =
+                msg_send![class!(NSData), dataWithBytes: tiff.as_ptr() length: tiff.len()];
+            if data.is_null() {
+                return None;
+            }
+            let rep: *mut Object = msg_send![class!(NSBitmapImageRep), imageRepWithData: data];
+            if rep.is_null() {
+                return None;
+            }
+            // NSBitmapImageFileTypePNG
+            let png: *mut Object =
+                msg_send![rep, representationUsingType: 4usize properties: dict(&[])];
+            if png.is_null() {
+                return None;
+            }
+            data_bytes(png)
         })
     }
 

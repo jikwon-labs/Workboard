@@ -11,6 +11,7 @@ mod attachments;
 mod chat;
 mod comments;
 mod filters;
+mod media_perf;
 mod server_sync;
 mod slack;
 

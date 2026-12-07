@@ -729,7 +729,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
             canon: canon.map(Arc::new),
             saved,
             dirty: false,
-            mine_dirty: false,
+            mine_due: None,
             canon_due: None,
             resets: Default::default(),
             mailed: Default::default(),
@@ -790,7 +790,7 @@ fn wrong_tries_are_forgotten_and_never_pile_up() {
         canon: None,
         saved: Saved::default(),
         dirty: false,
-        mine_dirty: false,
+        mine_due: None,
         canon_due: None,
         resets: Default::default(),
         mailed: Default::default(),
@@ -2072,7 +2072,19 @@ fn reading_state_is_written_on_its_own_and_moved_out_of_an_older_server_json() {
     std::thread::sleep(Duration::from_millis(20));
     let newer = json!({"read": {"10": {"ts": 9, "at": 200}}});
     assert_eq!(hub.take_mine(1, &newer, false), None);
+    // not at once: in a moment (MINE_WAIT), or when the server stops
     hub.save_tick();
+    assert_eq!(*load_saved(&home).unwrap().mine[&1], old_mine);
+    hub.flush();
+    // and on a save tick once its time comes
+    let newest = json!({"read": {"12": {"ts": 10, "at": 210}}});
+    assert_eq!(hub.take_mine(1, &newest, false), None);
+    hub.state().mine_due = Some(std::time::Instant::now());
+    hub.save_tick();
+    assert_eq!(
+        load_saved(&home).unwrap().mine[&1]["read"]["12"],
+        newest["read"]["12"]
+    );
     assert_eq!(
         std::fs::metadata(home.join(STATE_FILE))
             .unwrap()

@@ -164,9 +164,10 @@ struct Inner {
     canon: Option<Arc<Value>>,
     saved: Saved,
     dirty: bool,
-    /// Only someone's own reading state changed (mine.rs): server.json is
-    /// written on the next save tick, the team's copy keeps its own pace.
-    mine_dirty: bool,
+    /// Someone's own reading state changed (mine.rs): mine.json is written
+    /// once this time comes (MINE_WAIT after the first change not written),
+    /// server.json and the team's copy keep their own pace.
+    mine_due: Option<std::time::Instant>,
     /// The team's copy changed and isn't on disk yet: when the first and the
     /// latest of those changes were made (see `Hub::save`).
     canon_due: Option<(std::time::Instant, std::time::Instant)>,
@@ -388,6 +389,11 @@ enum Reply {
     To(Msg),
     Denied(String),
 }
+
+/// Someone's reading state is written this long after it first changed
+/// (mine.json), not every second while people read: a crash loses at most
+/// this much of it, and their apps keep theirs and send it again.
+const MINE_WAIT: Duration = Duration::from_secs(10);
 
 /// The team's copy is written once its changes stop for this long...
 const SAVE_QUIET: Duration = Duration::from_secs(3);
@@ -763,7 +769,7 @@ impl Hub {
                 canon: canon.map(Arc::new),
                 saved,
                 dirty: moved || upgraded,
-                mine_dirty: moved,
+                mine_due: moved.then(std::time::Instant::now),
                 canon_due: None,
                 resets: Default::default(),
                 mailed: Default::default(),
@@ -885,14 +891,15 @@ impl Hub {
 
     /// Write what changed, each file on its own: server.json when people,
     /// devices or settings changed (`dirty`), at once; mine.json when only
-    /// someone's reading state did (`mine_dirty`); the team's copy once its
+    /// someone's reading state did, MINE_WAIT after it first did
+    /// (`mine_due`); the team's copy once its
     /// changes settle. Those come several a second while people work and
     /// each write is the whole copy, so it waits until they stop for
     /// SAVE_QUIET (or SAVE_AT_MOST after the first one), unless `now`; the
     /// very first copy goes at once. server.json goes with it, for its
     /// revision number. Apps keep their own copy, so changes a crash loses
     /// meanwhile come back with their next push. The files are made after
-    /// the lock is let go (but for server.json, which is small).
+    /// the lock is let go.
     fn save(&self, now: bool) {
         let _persistence = self.persistence.locked();
         if *self.closed.borrow() {
@@ -905,14 +912,20 @@ impl Hub {
                 now || first_copy || last.elapsed() >= SAVE_QUIET || first.elapsed() >= SAVE_AT_MOST
             });
             let canon_too = settled || (g.dirty && first_copy);
-            if !g.dirty && !canon_too && !g.mine_dirty {
+            let mine_too = g
+                .mine_due
+                .is_some_and(|due| now || std::time::Instant::now() >= due);
+            if !g.dirty && !canon_too && !mine_too {
                 return;
             }
-            let saved =
-                (g.dirty || canon_too).then(|| serde_json::to_string(&g.saved).unwrap_or_default());
-            let mine = g.mine_dirty.then(|| g.saved.mine.clone());
+            // (written out after the lock is let go: it keeps a year of
+            // deleted messages' marks)
+            let saved = (g.dirty || canon_too).then(|| g.saved.clone());
+            let mine = mine_too.then(|| g.saved.mine.clone());
             g.dirty = false;
-            g.mine_dirty = false;
+            if mine_too {
+                g.mine_due = None;
+            }
             let canon = if canon_too {
                 g.canon_due.take().map(|due| (g.canon.clone(), due))
             } else {
@@ -937,13 +950,19 @@ impl Hub {
             }
         }
         if let Some(saved) = saved {
-            if !write(STATE_FILE, &saved) {
+            if !write(
+                STATE_FILE,
+                &serde_json::to_string(&saved).unwrap_or_default(),
+            ) {
                 self.state().dirty = true;
             }
         }
         if let Some(mine) = mine {
             if !write(MINE_FILE, &mine_file_json(&mine)) {
-                self.state().mine_dirty = true;
+                // tried again on the next tick
+                self.state()
+                    .mine_due
+                    .get_or_insert_with(std::time::Instant::now);
             }
         }
     }

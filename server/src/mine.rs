@@ -60,7 +60,8 @@ impl Hub {
             }
             let part = wb_sync::mine::changes(&entries_of(kept, data), &before);
             let merged = kept.clone();
-            g.mine_dirty = true;
+            g.mine_due
+                .get_or_insert_with(|| std::time::Instant::now() + MINE_WAIT);
             (merged, part)
         };
         // their phones that aren't connected hear of it in a moment (not of

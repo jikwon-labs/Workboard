@@ -1047,6 +1047,19 @@ public final class SyncClient {
         handle(m, ws)
     }
 
+    /// Tests: handle a message as the connection does, with what is worked
+    /// out off the main thread done first; returns the seconds spent on the
+    /// main thread handling it.
+    func receiveTimedForTests(_ m: ServerMessage) async -> Double {
+        if let whole = m.wholeCopy {
+            premerged = await Self.premerge(data, syncMeta, whole, revision: dataRevision)
+        }
+        let t = Date()
+        receiveForTests(m)
+        premerged = nil
+        return Date().timeIntervalSince(t)
+    }
+
     /// Drop the waiting marks the server has now shown back (or overtaken).
     private func clearWaiting(seenIn s: SyncMeta) {
         let before = (settings.waitingStamps, settings.waitingTombs)

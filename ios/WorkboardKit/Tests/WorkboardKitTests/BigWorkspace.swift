@@ -19,8 +19,9 @@ let oddTexts = ["plain", "quote \" and \\ slash", "line\nbreak\ttab\r", "ctl \u{
 
 /// `tasks` tasks in 3 spaces of 4 lists, `channels` channels of `messages`
 /// messages each (every 5th with replies, every 7th with reactions), and
-/// a few docs. Stamped once, so it is a copy as a phone keeps it.
-func bigWorkspace(tasks: Int, channels: Int, messages: Int, seed: UInt64 = 1) -> JSON {
+/// `docs` docs (5 by default) and `members` people (3 by default). Stamped
+/// once, so it is a copy as a phone keeps it.
+func bigWorkspace(tasks: Int, channels: Int, messages: Int, docs docCount: Int = 5, members memberCount: Int = 3, seed: UInt64 = 1) -> JSON {
     var r = Rand(s: seed)
     var nextId: Int64 = 1_000
     func id() -> Int64 { nextId += 1; return nextId }
@@ -63,10 +64,19 @@ func bigWorkspace(tasks: Int, channels: Int, messages: Int, seed: UInt64 = 1) ->
         }
         chs.append(["id": .int(id()), "name": .string("channel-\(c)"), "kind": "Channel", "topic": "", "members": [1, 2, 3], "messages": .array(ms), "last_read": .int(clock)])
     }
-    let docs: [JSON] = (0..<5).map { d in ["id": .int(id()), "title": .string("Doc \(d)"), "body": .string(oddTexts[d % oddTexts.count]), "parent": .null] }
+    let docs: [JSON] = (0..<docCount).map { d in
+        // past the first 5, docs with a body of a few lines, as people write
+        let body = d < 5 ? oddTexts[d % oddTexts.count] : String(repeating: "# Notes \(d)\n- a point with **bold** and a [link](https://example.com)\n", count: 1 + d % 30)
+        var o: JSON = ["id": .int(id()), "title": .string("Doc \(d)"), "body": .string(body), "parent": .null]
+        if d >= 5 { o["updated"] = .int(Int64(1_700_000_000 + d)) }
+        return o
+    }
+    let people: [JSON] = memberCount <= 3
+        ? [["id": 1, "name": "Ann"], ["id": 2, "name": "Bo"], ["id": 3, "name": "Cy"]]
+        : (1...memberCount).map { m in ["id": .int(Int64(m)), "name": .string("Person \(m)"), "email": .string("p\(m)@example.com"), "status": "", "title": "Engineer"] }
     var w: JSON = [
         "workspace": "Big", "spaces": .array(spaces), "tasks": .array(ts), "channels": .array(chs), "docs": .array(docs),
-        "members": [["id": 1, "name": "Ann"], ["id": 2, "name": "Bo"], ["id": 3, "name": "Cy"]], "me": 1, "next_id": .int(nextId + 1),
+        "members": .array(people), "me": 1, "next_id": .int(nextId + 1),
         "favorites": [], "extra": ["sync": SyncMeta().json, "slack_map": ["U1": 1, "U2": 2], "workspace_color": "#336699"],
     ]
     var meta = SyncMeta()

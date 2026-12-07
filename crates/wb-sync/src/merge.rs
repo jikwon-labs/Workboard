@@ -209,9 +209,10 @@ impl Look<'_> {
     /// in (`merge_fields` and `merge_arr` would rebuild it field by field
     /// into the same thing). `only_here` says whether an item inside it is
     /// only here too (no other copy has it). Anything a merge could
-    /// reorder or tidy (reactions, running timers, time entries, items out
-    /// of time order, entries without an id among the items, field stamps a
-    /// merge would leave out) takes the long way.
+    /// reorder or tidy (reactions, time entries or running timers not as a
+    /// merge writes them, items out of time order, entries without an id
+    /// among the items, field stamps a merge would leave out) takes the
+    /// long way.
     fn untouched(&self, id: u64, x: &Value, only_here: &dyn Fn(u64) -> bool) -> bool {
         #[cfg(test)]
         if LONG_WAY.with(|l| l.get()) {
@@ -224,7 +225,16 @@ impl Look<'_> {
             return false;
         };
         let nonempty = |k: &str| obj.get(k).is_some_and(|v| v.is_array() && !is_empty_arr(v));
-        if nonempty("time_entries") || !timer_list(obj).is_empty() {
+        // time entries and running timers as `put_time_entries` and
+        // `put_timers` write them
+        let entries = match obj.get("time_entries") {
+            Some(v) if nonempty("time_entries") => match entry_parts(v) {
+                Some(parts) if entries_in_order(&parts) => Some(parts),
+                _ => return false,
+            },
+            _ => None,
+        };
+        if !timers_as_merged(obj) {
             return false;
         }
         let listed = self.fields.get(&id);
@@ -264,6 +274,13 @@ impl Look<'_> {
                     Some(("reactions", pair)) => pairs
                         .iter()
                         .any(|(e, u)| pair.rsplit_once('/') == Some((e.as_str(), &u.to_string()))),
+                    Some(("time_entries", _)) => match (&entries, obj.get("time_entries")) {
+                        (Some(parts), _) => parts.iter().any(|(p, _)| p == k),
+                        // (an empty list or none: no entry there)
+                        (None, None) => false,
+                        (None, Some(v)) if is_empty_arr(v) => false,
+                        _ => return false,
+                    },
                     Some(_) => return false,
                     None => match obj.get(k.as_str()) {
                         None => false,
@@ -330,6 +347,42 @@ impl Look<'_> {
         }
         true
     }
+}
+
+/// Whether a task's time entries (their parts, `entry_parts`) are in the
+/// order `put_time_entries` puts them in: by start, then whose, then part.
+fn entries_in_order(parts: &[(String, std::borrow::Cow<'_, Value>)]) -> bool {
+    let key = |(p, v): &(String, std::borrow::Cow<'_, Value>)| {
+        (
+            v.get("start").and_then(|s| s.as_i64()).unwrap_or(0),
+            v.get("member").and_then(|m| m.as_u64()).unwrap_or(0),
+            p.clone(),
+        )
+    };
+    parts.windows(2).all(|w| key(&w[0]) <= key(&w[1]))
+}
+
+/// Whether a task's running timers are as `put_timers` writes them (or
+/// none run): the first by (whose, start) in the field older apps read,
+/// the rest in `timers`, nothing else in those fields.
+fn timers_as_merged(obj: &Map<String, Value>) -> bool {
+    let mut timers: Vec<(u64, i64)> = timer_list(obj).into_iter().map(|t| (t.0, t.1)).collect();
+    if timers.is_empty() {
+        return true;
+    }
+    timers.sort_by_key(|(m, st)| (*m != 0, *st, *m));
+    let (m, st) = timers[0];
+    let rest: Vec<Value> = timers[1..]
+        .iter()
+        .map(|(m, st)| serde_json::json!({"member": m, "start": st}))
+        .collect();
+    obj.get("timer_started") == Some(&Value::from(st))
+        && obj.get("timer_by") == (m != 0).then(|| Value::from(m)).as_ref()
+        && match obj.get("timers") {
+            None => rest.is_empty(),
+            Some(Value::Array(a)) => !rest.is_empty() && *a == rest,
+            Some(_) => false,
+        }
 }
 
 /// Whether an item's reactions (`v`, of which `pairs`) are already as

@@ -1508,6 +1508,13 @@ fn prepare(
             } else {
                 bytes
             };
+            // so is a picture the clipboard had only as pixels
+            // (media::clipboard_pixels, outside macOS)
+            let bytes = if ext == "png" && media::is_pixels(&bytes) {
+                media::png_from_pixels(&bytes).ok_or_else(|| format!("{} can't be read.", name))?
+            } else {
+                bytes
+            };
             let t = dir.join(format!(".paste-{:x}.{}", wb_sync::random_u64(), ext));
             std::fs::write(&t, bytes).map_err(|e| e.to_string())?;
             (t.clone(), Some(t))

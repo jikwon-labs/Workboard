@@ -308,6 +308,58 @@ pub fn silent_wav(secs: f32) -> Vec<u8> {
     out
 }
 
+/// Marks a picture the clipboard had only as pixels (`clipboard_pixels`).
+const PIXELS: &[u8; 8] = b"\0WBRGBA\0";
+
+/// What a paste hands the message box for a picture the clipboard has only
+/// as straight RGBA pixels (outside macOS, through arboard): the pixels as
+/// they are, marked with their size. They are made a PNG when the
+/// attachment is prepared (`png_from_pixels`), on the media thread: a big
+/// one took a moment, and the window froze. None when the pixels don't
+/// fill the size.
+#[cfg_attr(any(target_os = "macos", target_os = "ios"), allow(dead_code))]
+pub fn clipboard_pixels(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    let n = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    let rgba = rgba.get(..n)?;
+    let mut out = Vec::with_capacity(PIXELS.len() + 8 + n);
+    out.extend_from_slice(PIXELS);
+    out.extend_from_slice(&w.to_le_bytes());
+    out.extend_from_slice(&h.to_le_bytes());
+    out.extend_from_slice(rgba);
+    Some(out)
+}
+
+/// Whether `bytes` are pixels from `clipboard_pixels`.
+pub fn is_pixels(bytes: &[u8]) -> bool {
+    bytes.starts_with(PIXELS)
+}
+
+/// Pixels from `clipboard_pixels` as a PNG file's bytes. Any thread.
+pub fn png_from_pixels(bytes: &[u8]) -> Option<Vec<u8>> {
+    let rest = bytes.strip_prefix(PIXELS)?;
+    let w = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?);
+    let h = u32::from_le_bytes(rest.get(4..8)?.try_into().ok()?);
+    png_of(w, h, &rest[8..])
+}
+
+/// Straight RGBA pixels as a PNG file's bytes.
+fn png_of(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    let n = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    if w == 0 || h == 0 || rgba.len() < n {
+        return None;
+    }
+    let mut out = vec![];
+    image::ImageEncoder::write_image(
+        image::codecs::png::PngEncoder::new(&mut out),
+        &rgba[..n],
+        w,
+        h,
+        image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
+    Some(out)
+}
+
 /// The name a voice message recorded now goes by ("Voice message
 /// 2026-11-24 15.04.09.m4a"): what apps that can't play it show and save.
 pub fn voice_name(ext: &str) -> String {
@@ -632,17 +684,10 @@ mod other {
             return out;
         }
         if let Ok(img) = cb.get_image() {
-            out.png = png_of(img.width as u32, img.height as u32, img.bytes.into_owned());
+            // made a PNG on the media thread (clipboard_pixels)
+            out.png = clipboard_pixels(img.width as u32, img.height as u32, &img.bytes);
         }
         out
-    }
-
-    /// Straight RGBA pixels as a PNG file's bytes.
-    pub(super) fn png_of(w: u32, h: u32, rgba: Vec<u8>) -> Option<Vec<u8>> {
-        let img = image::RgbaImage::from_raw(w, h, rgba)?;
-        let mut out = std::io::Cursor::new(vec![]);
-        img.write_to(&mut out, image::ImageFormat::Png).ok()?;
-        Some(out.into_inner())
     }
 
     /// Nothing plays inside the app here: the viewer offers the system's

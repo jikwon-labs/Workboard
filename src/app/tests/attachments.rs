@@ -1396,6 +1396,31 @@ fn a_pasted_tiff_goes_as_a_png() {
 }
 
 #[test]
+fn a_picture_pasted_as_pixels_goes_as_a_png() {
+    // outside macOS the clipboard gives a picture as pixels: the paste
+    // hands them on as they are, and they're made a PNG while they get ready
+    let (w, h) = (64u32, 48u32);
+    let rgba: Vec<u8> = (0..w * h)
+        .flat_map(|i| [(i % 251) as u8, (i / 7 % 256) as u8, 90, 255])
+        .collect();
+    let bytes = crate::media::clipboard_pixels(w, h, &rgba);
+    assert!(bytes.as_deref().is_some_and(crate::media::is_pixels));
+    assert!(crate::media::clipboard_pixels(w, h, &rgba[1..]).is_none());
+    let mut a = app();
+    a.add_media(false, None, bytes);
+    let files = until_ready(&mut a, false);
+    let att = &files[0];
+    assert_eq!(
+        (att.name.as_str(), att.kind, att.w, att.h),
+        ("Pasted image.png", MediaKind::Image, w, h)
+    );
+    let kept = std::fs::read(a.files.local(&att.file).unwrap()).unwrap();
+    assert!(kept.starts_with(b"\x89PNG"), "kept as a PNG");
+    let back = image::load_from_memory(&kept).unwrap().to_rgba8();
+    assert_eq!(back.into_raw(), rgba, "the same picture");
+}
+
+#[test]
 fn pictures_past_the_memory_limit_go_the_least_lately_shown_first() {
     use crate::app::files::THUMB;
     use std::time::Duration;

@@ -977,6 +977,14 @@ struct ChatUi {
     /// While the open conversation's list is drawn: the words its find box
     /// lights up, in which messages, and the match it is at.
     find_lit: Option<chat::FindLit>,
+    /// The Files panel's files for what the list found (`chat::Found`) in
+    /// the language they were named in: worked out once for it.
+    #[allow(clippy::type_complexity)]
+    gallery: Option<(
+        std::rc::Rc<chat::Found>,
+        crate::i18n::Lang,
+        std::rc::Rc<Vec<chat_gallery::SentFile>>,
+    )>,
     /// Whose profile shows at the right of Chat and the Posts page (in the
     /// thread's place), opened from a name or avatar.
     profile: Option<u64>,

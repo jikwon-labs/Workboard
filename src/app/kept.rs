@@ -79,6 +79,8 @@ pub(super) struct Kept {
     /// Inside a pass of `ui_frame`: its number plus one; 0 outside, when
     /// nothing is remembered from one call to the next.
     pass: Cell<u64>,
+    /// Texts worked out now are not kept (`App::without_keeping`).
+    no_keep: Cell<bool>,
     seen: Cell<Option<(u64, u64, SeenKey)>>,
     chat: RefCell<Option<(nav::InboxKey, SeenKey, Rc<ChatIndex>)>>,
     /// The names an @ can stand for (`App::mention_names`).
@@ -367,12 +369,25 @@ impl App {
             cut_chars,
             named_at,
         });
-        self.kept
-            .texts
-            .borrow_mut()
-            .1
-            .insert(src.to_string(), s.clone());
+        if !self.kept.no_keep.get() {
+            self.kept
+                .texts
+                .borrow_mut()
+                .1
+                .insert(src.to_string(), s.clone());
+        }
         s
+    }
+
+    /// Runs `f` with the message texts it works out (`shown_text`) left
+    /// out of what is kept: for texts asked for once (every message a find
+    /// box looks in, an answer still coming in), which would otherwise fill
+    /// the room and push out the ones on screen.
+    pub(super) fn without_keeping<R>(&self, f: impl FnOnce() -> R) -> R {
+        let was = self.kept.no_keep.replace(true);
+        let r = f();
+        self.kept.no_keep.set(was);
+        r
     }
 
     /// Where the open conversation's messages are (`copies` are their

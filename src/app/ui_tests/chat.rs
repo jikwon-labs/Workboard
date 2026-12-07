@@ -4408,6 +4408,43 @@ fn files_shows_the_conversations_files_in_one_place() {
     assert!(shown(&h, "Lunch at noon"));
 }
 
+/// The Files panel keeps its files from frame to frame and takes in a file
+/// sent while it is open, and one taken away.
+#[test]
+fn files_panel_follows_files_sent_while_it_is_open() {
+    let mut h = Ui1::new();
+    let (cid, _) = files_and_links_channel(&mut h);
+    panel_row(&mut h, "Files");
+    h.click("Other files  2");
+    assert!(!h.has("File later.pdf"));
+    let me = h.app.data.me;
+    let mut m =
+        crate::app::slack::new_message(h.app.data.new_id(), me, "Later".into(), now_ts() + 10);
+    m.attachments.push(att("later.pdf", MediaKind::File));
+    let ch = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    ch.messages.push(m);
+    h.app.data_changed();
+    h.settle();
+    assert!(h.has("File later.pdf"), "a file sent meanwhile");
+    let ch = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    ch.messages.last_mut().unwrap().attachments.clear();
+    h.app.data_changed();
+    h.settle();
+    assert!(!h.has("File later.pdf"), "and gone again");
+}
+
 /// Links shows the messages with a web address, and the ones whose thread
 /// has one; clicking the row again shows them all.
 #[test]

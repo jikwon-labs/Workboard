@@ -101,6 +101,8 @@ pub(super) struct Found {
     /// the words found in it (its post title's first, then its text's;
     /// always 0 when only `has:` or `from:` was typed).
     pub hits: Vec<(u64, usize)>,
+    /// The messages in `hits`, each once.
+    pub hit_ids: std::rc::Rc<std::collections::HashSet<u64>>,
 }
 
 /// What the find box lights up in the open conversation's list.
@@ -109,8 +111,8 @@ pub(super) struct FindLit {
     /// The words looked for, lowercased (empty with only `has:` or
     /// `from:`: the matching message is lit up instead).
     pub q: String,
-    /// The messages that match.
-    pub ids: std::collections::HashSet<u64>,
+    /// The messages that match (`Found::hit_ids`).
+    pub ids: std::rc::Rc<std::collections::HashSet<u64>>,
     /// The match the box is at.
     pub at: Option<(u64, usize)>,
 }
@@ -1612,7 +1614,9 @@ impl App {
         super::chatfmt::parts(src)
             .iter()
             .flat_map(|p| p.texts())
-            .map(|s| find_spans(&self.shown_text(s).r.text, q).len())
+            // (every message with the words is looked at: their texts aren't
+            // kept, so they don't push out the ones the list shows)
+            .map(|s| self.without_keeping(|| find_spans(&self.shown_text(s).r.text, q).len()))
             .sum()
     }
 
@@ -1630,7 +1634,7 @@ impl App {
         let text = shown_text(m);
         // only a text that has the words is laid out as shown to count them
         // (most don't, and every message is looked in)
-        let body = if text.to_lowercase().contains(q) {
+        let body = if super::msgquery::contains_lower(&text, q) {
             self.found_in_text(&text, q)
         } else {
             0
@@ -3271,7 +3275,8 @@ impl App {
                 } else {
                     vec![]
                 };
-                let v = std::rc::Rc::new(Found { places, hits });
+                let hit_ids = std::rc::Rc::new(hits.iter().map(|h: &(u64, usize)| h.0).collect());
+                let v = std::rc::Rc::new(Found { places, hits, hit_ids });
                 if let Some(k) = key {
                     *self.kept.matching.borrow_mut() = Some((k, cid, find_text.clone(), panel, v.clone()));
                 }
@@ -3298,7 +3303,7 @@ impl App {
                 self.chat.jump_to = Some(h.0);
             }
             self.chat.find_at = find_at.map(|h| (cid, find_text.clone(), h));
-            self.chat.find_lit = finding.then(|| FindLit { cid, q: q.clone(), ids: hits.iter().map(|h| h.0).collect(), at: find_at });
+            self.chat.find_lit = finding.then(|| FindLit { cid, q: q.clone(), ids: found.hit_ids.clone(), at: find_at });
             // a gap and a hairline under the chips, so a message scrolled up
             // under them reads as cut off by the list, not covered by a chip
             ui.add_space(4.0);
@@ -3306,11 +3311,12 @@ impl App {
             ui.painter().hline(line.left() + 14.0..=line.right() - 14.0, line.top(), Stroke::new(0.5_f32, t.border));
             ui.add_space(2.0);
             let composer_h = (140.0_f32 + if self.chat.channel.files.is_empty() { 0.0 } else { 76.0 }).max(composer_seen(ui, ("chat_composer_h", cid)));
-            let matching: Vec<((usize, usize), &Message)> = found
-                .places
-                .iter()
-                .filter_map(|&(c, m)| Some(((c, m), self.data.channels.get(c)?.messages.get(m)?)))
-                .collect();
+            // the messages shown are `found.places` (each one there: they were
+            // looked up when found, and kept only while nothing changed)
+            fn msg_at<'a>(d: &'a Data, &(c, m): &(usize, usize)) -> Option<&'a Message> {
+                d.channels.get(c)?.messages.get(m)
+            }
+            let matching = &found.places;
             // the newest messages; earlier ones a page at a time on asking
             let mut limit = match self.chat.window {
                 Some((c, n)) if c == cid => n,
@@ -3318,7 +3324,7 @@ impl App {
             };
             // a message to go to is shown, however far back it is
             if let Some(id) = self.chat.jump_to {
-                match matching.iter().position(|(_, m)| m.id == id) {
+                match matching.iter().position(|p| msg_at(&self.data, p).is_some_and(|m| m.id == id)) {
                     Some(i) if matching.len() - i > limit => {
                         limit = matching.len() - i;
                         self.chat.window = Some((cid, limit));
@@ -3338,22 +3344,33 @@ impl App {
             let going = self.chat.jump_to.is_some() || self.chat.flash.is_some_and(|(c, _, _)| c == cid) || find_at.is_some();
             // Files: the files themselves in place of their messages
             // (there the find box narrows them: no words to light up)
+            // (worked out once for what was found: kept with it)
+            let lang = crate::i18n::lang();
+            let kept_files = match &self.chat.gallery {
+                Some((f, l, files)) if std::rc::Rc::ptr_eq(f, &found) && *l == lang => Some(files.clone()),
+                _ => None,
+            };
             let gallery = (panel == ChannelPanel::Files).then(|| {
-                let ids: std::collections::HashSet<u64> = match &self.chat.find_lit {
-                    Some(l) => l.ids.clone(),
-                    None => matching.iter().map(|(_, m)| m.id).collect(),
-                };
-                let msgs = at.iter().filter_map(|&(c, m)| {
-                    let ch = self.data.channels.get(c)?;
-                    Some((ch.id, ch.messages.get(m)?)).filter(|(_, m)| ids.contains(&m.id))
-                });
-                self.sent_files(msgs, |m| has_files(m) && find.fits(m, &self.data))
+                kept_files.unwrap_or_else(|| {
+                    let ids: std::collections::HashSet<u64> = match &self.chat.find_lit {
+                        Some(l) => (*l.ids).clone(),
+                        None => matching.iter().filter_map(|p| msg_at(&self.data, p)).map(|m| m.id).collect(),
+                    };
+                    let msgs = at.iter().filter_map(|&(c, m)| {
+                        let ch = self.data.channels.get(c)?;
+                        Some((ch.id, ch.messages.get(m)?)).filter(|(_, m)| ids.contains(&m.id))
+                    });
+                    std::rc::Rc::new(self.sent_files(msgs, |m| has_files(m) && find.fits(m, &self.data)))
+                })
             });
+            if let Some(files) = &gallery {
+                self.chat.gallery = Some((found.clone(), lang, files.clone()));
+            }
             let links_none = panel == ChannelPanel::Links && matching.is_empty();
             let earlier = if gallery.is_some() { 0 } else { matching.len().saturating_sub(limit) };
             // where the rows to draw are; each is copied only when drawn (rows
             // scrolled out of sight aren't, see below)
-            let shown: Vec<((usize, usize), u64, i64, u64, bool)> = if gallery.is_some() { vec![] } else { matching[earlier..].iter().map(|&(at, m)| (at, m.id, m.ts, run_key(m), m.post_title.is_none() && m.call.is_none())).collect() };
+            let shown: Vec<((usize, usize), u64, i64, u64, bool)> = if gallery.is_some() { vec![] } else { matching[earlier..].iter().filter_map(|at| Some((*at, msg_at(&self.data, at)?))).map(|(at, m)| (at, m.id, m.ts, run_key(m), m.post_title.is_none() && m.call.is_none())).collect() };
             // what a row's remembered height depends on besides its message
             let row_key = (self.data_gen.get(), self.files.loaded(), ui.ctx().pixels_per_point().to_bits());
             let list = egui::ScrollArea::vertical().id_salt(("chat_scroll", cid, gallery.is_some())).max_height(ui.available_height() - composer_h).auto_shrink([false, false]).stick_to_bottom(!going && gallery.is_none()).show(ui, |ui| {

@@ -479,3 +479,79 @@ pub fn parents_of(data: &Value) -> BTreeMap<u64, u64> {
     }
     out
 }
+
+/// Whether two items' own fields (what `own_hash` and `parts_of` read)
+/// are the same.
+fn own_eq(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    enum Own<'a> {
+        Field(&'a Value),
+        Loose(Vec<&'a Value>),
+    }
+    impl PartialEq for Own<'_> {
+        fn eq(&self, other: &Self) -> bool {
+            match (self, other) {
+                (Own::Field(a), Own::Field(b)) => a == b,
+                (Own::Loose(a), Own::Loose(b)) => a == b,
+                _ => false,
+            }
+        }
+    }
+    fn own(m: &Map<String, Value>) -> impl Iterator<Item = (&String, Own<'_>)> {
+        m.iter()
+            .filter(|(k, v)| !LOCAL_KEYS.contains(&k.as_str()) && !is_empty_arr(v))
+            .filter_map(|(k, v)| {
+                if !is_id_array(v) {
+                    return Some((k, Own::Field(v)));
+                }
+                let loose: Vec<&Value> = v
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|x| id_of(x).is_none())
+                    .collect();
+                (!loose.is_empty()).then_some((k, Own::Loose(loose)))
+            })
+    }
+    own(a).eq(own(b))
+}
+
+/// The fingerprints of a copy (`now`) from those of an earlier version of
+/// it (`before`, which `meta`'s `hashes` and `field_hashes` are exactly
+/// what `fingerprints` and `part_hashes` give): items with the same own
+/// fields in the same place in both keep theirs, the others are
+/// fingerprinted again, and items no longer there are left out. The same
+/// as `fingerprints` and `part_hashes` of `now`, without fingerprinting the
+/// items that didn't change. `parents` stays as it is.
+pub fn rehash_from(meta: &mut SyncMeta, before: &Value, now: &Value) {
+    let mut was: HashMap<u64, (Option<u64>, &Map<String, Value>)> = HashMap::new();
+    visit(before, &mut |id, parent, obj| {
+        was.insert(id, (parent, obj));
+    });
+    let mut seen = std::collections::HashSet::new();
+    visit(now, &mut |id, parent, obj| {
+        seen.insert(id);
+        let same = was
+            .get(&id)
+            .is_some_and(|(p, o)| *p == parent && own_eq(o, obj))
+            && meta.hashes.contains_key(&id)
+            && meta.field_hashes.contains_key(&id);
+        if same {
+            return;
+        }
+        let h = own_hash(obj);
+        let h = match parent {
+            Some(p) => fnv(format!("{}/{}", h, p).as_bytes()),
+            None => h,
+        };
+        meta.hashes.insert(id, h);
+        meta.field_hashes.insert(
+            id,
+            parts_of(obj)
+                .into_iter()
+                .map(|(p, v)| (p, part_hash(&v)))
+                .collect(),
+        );
+    });
+    meta.hashes.retain(|id, _| seen.contains(id));
+    meta.field_hashes.retain(|id, _| seen.contains(id));
+}

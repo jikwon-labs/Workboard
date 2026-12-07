@@ -2551,6 +2551,44 @@ fn stamping_says_whether_its_fingerprints_are_the_copys() {
     assert!(!current && !hashes_current(&meta, &v));
 }
 
+/// Fingerprinting a copy again from an earlier version of it gives what
+/// fingerprinting it whole gives: changed, moved, new and gone items and
+/// items whose entries without an id changed.
+#[test]
+fn rehashing_from_an_earlier_version_is_fingerprinting_it_whole() {
+    let before = json!({"spaces": [
+        {"id": 1, "name": "s", "lists": [{"id": 2, "name": "l"}, {"id": 3, "name": "m"}]},
+        {"id": 4, "name": "t", "lists": [{"id": 5, "name": "n"}]}
+    ], "tasks": [
+        {"id": 10, "name": "a", "saved": true, "strokes": [{"id": 11}, {"x": 1}]},
+        {"id": 12, "name": "b", "reactions": [{"emoji": "x", "users": [1]}]},
+        {"id": 13, "name": "c"}
+    ]});
+    let mut now = before.clone();
+    now["spaces"][0]["lists"][1]["name"] = json!("changed");
+    let moved = now["spaces"][0]["lists"].as_array_mut().unwrap().remove(0);
+    now["spaces"][1]["lists"]
+        .as_array_mut()
+        .unwrap()
+        .push(moved);
+    now["tasks"][0]["saved"] = json!(false);
+    now["tasks"][0]["strokes"][1]["x"] = json!(2);
+    now["tasks"][1]["reactions"][0]["users"] = json!([1, 2]);
+    now["tasks"].as_array_mut().unwrap().remove(2);
+    now["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": 14, "name": "d"}));
+    let mut meta = SyncMeta {
+        hashes: fingerprints(&before),
+        field_hashes: part_hashes(&before),
+        ..Default::default()
+    };
+    rehash_from(&mut meta, &before, &now);
+    assert_eq!(meta.hashes, fingerprints(&now));
+    assert_eq!(meta.field_hashes, part_hashes(&now));
+}
+
 /// A big shared copy for `delta_perf`: `WB_PERF_SCALE` (default 1) times
 /// 4000 tasks, 20 channels of 400 messages and 200 docs, stamped.
 fn big_copy() -> Value {

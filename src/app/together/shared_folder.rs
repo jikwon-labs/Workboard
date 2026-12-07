@@ -322,9 +322,12 @@ impl App {
                 // little from what came in (fields an older app left out)
                 let mine = self.data_value_bare();
                 // hidden items were taken out after the merge fingerprinted them
-                if !gone.is_empty() || !same_but_sync(&mine, &v) {
+                if !gone.is_empty() {
                     self.data.extra.sync.hashes = sync::fingerprints(&mine);
                     self.data.extra.sync.field_hashes = sync::part_hashes(&mine);
+                } else if !same_but_sync(&mine, &v) {
+                    // only the items that came out differently
+                    sync::rehash_from(&mut self.data.extra.sync, &v, &mine);
                 }
                 // the bookkeeping matches the workspace as it is now
                 self.sync_rt.stamped_gen = Some(self.data_gen.get());

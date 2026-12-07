@@ -2421,3 +2421,198 @@ fn a_poll_takes_votes_from_two_computers_at_once() {
     assert!(m.poll.unwrap().closed.is_some());
     assert_eq!(poll_at(&a).unwrap().poll_counts(), vec![1, 0, 1]);
 }
+
+/// A big synced workspace for `sync_perf`: the demo grown to about
+/// `WB_PERF_SCALE` (default 1) times 4000 tasks, 20 channels of 400
+/// messages and 200 docs, shared on a server.
+fn big_synced_app() -> App {
+    let scale: u64 = std::env::var("WB_PERF_SCALE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+    let mut a = app();
+    let mut v = serde_json::to_value(&a.data).unwrap();
+    let mut id = 50_000_000u64;
+    let mut nid = || {
+        id += 1;
+        id
+    };
+    let task = v["tasks"][0].clone();
+    let doc = v["docs"][0].clone();
+    let chan = v["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "Channel" && !c["messages"].as_array().unwrap().is_empty())
+        .unwrap()
+        .clone();
+    let msg = chan["messages"][0].clone();
+    for i in 0..4000 * scale {
+        let mut t = task.clone();
+        t["id"] = nid().into();
+        t["name"] = format!("Task number {i} with a longish name").into();
+        t["description"] = "lorem ipsum dolor ".repeat(20).into();
+        v["tasks"].as_array_mut().unwrap().push(t);
+    }
+    for c in 0..20 * scale {
+        let mut ch = chan.clone();
+        ch["id"] = nid().into();
+        ch["name"] = format!("channel-{c}").into();
+        ch["messages"] = (0..400)
+            .map(|m| {
+                let mut x = msg.clone();
+                x["id"] = nid().into();
+                x["text"] =
+                    format!("message {m} in channel {c}: {}", "lorem ipsum ".repeat(8)).into();
+                x["ts"] = (1_700_000_000 + m as i64).into();
+                x["replies"] = serde_json::json!([]);
+                x["reactions"] = serde_json::json!([]);
+                x
+            })
+            .collect::<Vec<_>>()
+            .into();
+        v["channels"].as_array_mut().unwrap().push(ch);
+    }
+    for i in 0..200 * scale {
+        let mut d = doc.clone();
+        d["id"] = nid().into();
+        d["title"] = format!("Doc {i}").into();
+        d["body"] = "doc body text ".repeat(400).into();
+        v["docs"].as_array_mut().unwrap().push(d);
+    }
+    a.data = serde_json::from_value(v).unwrap();
+    a.data_changed();
+    a.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "d".into(),
+        tag: 1,
+        server: Some("127.0.0.1:1".into()),
+    });
+    a.sync_note_change();
+    a
+}
+
+/// How long the screen's thread spends on a big synced workspace's merges,
+/// sends and saves, and how long opening it takes. Not a check: run by hand,
+/// `cargo test --release -p workboard sync_perf -- --ignored --nocapture`
+/// (`WB_PERF_SCALE=8` for a workspace eight times as big).
+#[test]
+#[ignore = "benchmark, run by hand"]
+fn sync_perf() {
+    use std::time::Instant;
+    let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = temp_home("home-sync-perf");
+    std::fs::create_dir_all(&home).unwrap();
+    super::point_home(&home);
+    let mut a = big_synced_app();
+    a.persist = true;
+    a.sync_rt.net = Some(wb_net::Client::start(
+        "127.0.0.1:1",
+        Default::default(),
+        std::sync::Arc::new(|| {}),
+    ));
+    let size = serde_json::to_vec(&a.data).unwrap().len();
+    eprintln!("PERF workspace: {:.1} MB", size as f64 / 1e6);
+    const N: u32 = 5;
+    let ms = |t: std::time::Duration| t.as_secs_f64() * 1000.0 / N as f64;
+    let report = |name: &str, t: std::time::Duration| eprintln!("PERF {name}: {:.2} ms", ms(t));
+
+    // a teammate's new message arriving as a delta, as from a server
+    let mut team = serde_json::to_value(&a.data).unwrap();
+    crate::sync::make_shareable(&mut team);
+    let mut team_meta = a.data.extra.sync.clone();
+    let mut summary = crate::sync::Summary::of(&team);
+    let ch = a.data.channels.last().unwrap().id;
+    let ci = team["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c["id"] == ch)
+        .unwrap();
+    let (mut merge, mut follow) = Default::default();
+    let mut pending_after = 0;
+    for k in 0..N as u64 {
+        let mut m = team["channels"][ci]["messages"][0].clone();
+        m["id"] = (60_000_000 + k).into();
+        m["text"] = format!("hello {k}").into();
+        m["ts"] = (1_800_000_000 + k as i64).into();
+        team["channels"][ci]["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(m);
+        let at = chrono::Utc::now().timestamp_millis() + 1000;
+        crate::sync::stamp(&team, &mut team_meta, at);
+        crate::sync::json::set_meta(&mut team, &team_meta);
+        crate::sync::make_shareable(&mut team);
+        let (part, _) = crate::sync::delta_advance(&mut summary, &team);
+        let part = part.unwrap();
+        let t = Instant::now();
+        assert!(a.merge_in(&[part], &[]));
+        merge += t.elapsed();
+        pending_after += a.sync_rt.pending as u32;
+        // the next sync tick, 1.5 s later
+        let t = Instant::now();
+        if a.sync_rt.pending {
+            a.write_shared();
+        }
+        follow += t.elapsed();
+    }
+    report("merge_in (a teammate's message)", merge);
+    report("write_shared after it (next tick)", follow);
+    eprintln!("PERF pending after a teammate-only merge: {pending_after}/{N}");
+
+    // my own edits going out
+    let mut write = std::time::Duration::ZERO;
+    for k in 0..N as usize {
+        a.data.tasks[k].name = format!("Edited {k}");
+        a.data_changed();
+        a.sync_mark_change();
+        let t = Instant::now();
+        a.write_shared();
+        write += t.elapsed();
+    }
+    report("write_shared after an edit", write);
+
+    // saving: the screen's thread hands it over, the writer writes it
+    let (mut ui, mut disk) = Default::default();
+    for k in 0..N as usize {
+        a.data.tasks[k].name = format!("Edited again {k}");
+        a.data_changed();
+        a.sync_mark_change();
+        let past = Instant::now() - std::time::Duration::from_secs(60);
+        a.save_due.set(Some((past, past)));
+        let t = Instant::now();
+        a.save_tick(None);
+        ui += t.elapsed();
+        let t = Instant::now();
+        Data::finish_saving();
+        disk += t.elapsed();
+    }
+    report("save_tick (screen's thread)", ui);
+    report("save writer (background)", disk);
+    let mut now = std::time::Duration::ZERO;
+    for k in 0..N as usize {
+        a.data.tasks[k].name = format!("Edited once more {k}");
+        a.data_changed();
+        a.sync_mark_change();
+        let t = Instant::now();
+        a.save_now();
+        now += t.elapsed();
+    }
+    report("save_now", now);
+
+    // opening it again
+    let (mut load, mut baseline) = Default::default();
+    for _ in 0..N {
+        let t = Instant::now();
+        let mut d = Data::load();
+        load += t.elapsed();
+        let t = Instant::now();
+        together::fill_sync_baseline(&mut d);
+        baseline += t.elapsed();
+        assert_eq!(d.tasks.len(), a.data.tasks.len());
+    }
+    report("Data::load", load);
+    report("fill_sync_baseline", baseline);
+    let _ = std::fs::remove_dir_all(&home);
+}

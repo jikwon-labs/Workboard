@@ -168,7 +168,7 @@ pub struct SyncRt {
     last_poll: f64,
     seen: Vec<(PathBuf, SystemTime)>,
     last_write: f64,
-    pending: bool,
+    pub(super) pending: bool,
     /// Changes not stamped yet (`stamp_now`), and when the last of them was
     /// made (milliseconds). Stamping fingerprints the whole workspace, so
     /// it waits until the copy goes out, is merged with the team's or is

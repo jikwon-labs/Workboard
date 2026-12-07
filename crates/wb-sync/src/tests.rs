@@ -2526,3 +2526,99 @@ fn an_app_from_before_polls_cannot_take_votes_away() {
     merge(&mut b, &[old]);
     assert_eq!(votes_of(&b), json!({"2": [1]}));
 }
+
+/// A big shared copy for `delta_perf`: `WB_PERF_SCALE` (default 1) times
+/// 4000 tasks, 20 channels of 400 messages and 200 docs, stamped.
+fn big_copy() -> Value {
+    let scale: u64 = std::env::var("WB_PERF_SCALE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+    let mut id = 1000u64;
+    let mut nid = || {
+        id += 1;
+        id
+    };
+    let tasks: Vec<Value> = (0..4000 * scale)
+        .map(|i| json!({"id": nid(), "list": 1, "name": format!("Task number {i} with a longish name"), "status": "todo", "description": "lorem ipsum dolor ".repeat(20), "assignees": [1, 2], "tags": ["a", "b"], "comments": [], "priority": 2}))
+        .collect();
+    let channels: Vec<Value> = (0..20 * scale)
+        .map(|c| {
+            let cid = nid();
+            let ms: Vec<Value> = (0..400)
+                .map(|m| json!({"id": nid(), "author": 1 + m % 5, "text": format!("message {m} in channel {c}: {}", "lorem ipsum ".repeat(8)), "ts": 1_700_000_000 + m as i64, "reactions": [], "replies": []}))
+                .collect();
+            json!({"id": cid, "name": format!("ch{c}"), "kind": "Channel", "topic": "", "members": [], "messages": ms})
+        })
+        .collect();
+    let docs: Vec<Value> = (0..200 * scale)
+        .map(|i| json!({"id": nid(), "title": format!("Doc {i}"), "body": "doc body text ".repeat(400), "owner": 1}))
+        .collect();
+    let members: Vec<Value> = (1..=10)
+        .map(|i| json!({"id": i, "name": format!("M{i}"), "email": ""}))
+        .collect();
+    let mut v = json!({"workspace": "W", "spaces": [], "tasks": tasks, "members": members, "docs": docs, "channels": channels, "extra": {}});
+    let mut meta = SyncMeta::default();
+    stamp(&v, &mut meta, 1);
+    json::set_meta(&mut v, &meta);
+    make_shareable(&mut v);
+    v
+}
+
+/// How long the network thread spends working out what to send for each
+/// copy the app hands it (`delta`), and merging a teammate's one-message
+/// delta. Not a check: run by hand,
+/// `cargo test --release -p wb-sync delta_perf -- --ignored --nocapture`.
+#[test]
+#[ignore = "benchmark, run by hand"]
+fn delta_perf() {
+    use std::time::Instant;
+    const N: u32 = 5;
+    let report = |name: &str, t: std::time::Duration| {
+        eprintln!("PERF {name}: {:.2} ms", t.as_secs_f64() * 1000.0 / N as f64)
+    };
+    let mut v = big_copy();
+    eprintln!(
+        "PERF copy: {:.1} MB",
+        serde_json::to_vec(&v).unwrap().len() as f64 / 1e6
+    );
+    let mut meta = json::meta_of(&v);
+    let mut summary = Summary::of(&v);
+    let t = Instant::now();
+    for _ in 0..N {
+        assert!(delta(&summary, &v).is_none());
+    }
+    report("delta, nothing changed", t.elapsed());
+    let mut changed = std::time::Duration::ZERO;
+    for k in 0..N as usize {
+        v["tasks"][k]["name"] = format!("Edited {k}").into();
+        stamp(&v, &mut meta, 10 + k as i64);
+        json::set_meta(&mut v, &meta);
+        make_shareable(&mut v);
+        let t = Instant::now();
+        let part = delta(&summary, &v).unwrap();
+        summary.absorb(&part);
+        changed += t.elapsed();
+    }
+    report("delta + absorb, one task edited", changed);
+    // a teammate's message merged into this copy
+    let mut other = v.clone();
+    other["channels"][0]["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": 9_999_999, "author": 2, "text": "hi", "ts": 1_800_000_000, "reactions": [], "replies": []}));
+    let mut om = meta.clone();
+    stamp(&other, &mut om, 100);
+    json::set_meta(&mut other, &om);
+    make_shareable(&mut other);
+    let part = delta(&Summary::of(&v), &other).unwrap();
+    let local = v.clone();
+    let mut lm = meta.clone();
+    stamp(&local, &mut lm, 50);
+    let t = Instant::now();
+    for _ in 0..N {
+        let (mut l, mut m) = (local.clone(), lm.clone());
+        merge_apart(&mut l, &mut m, std::slice::from_ref(&part), true);
+    }
+    report("merge_apart one-message delta (with clone)", t.elapsed());
+}

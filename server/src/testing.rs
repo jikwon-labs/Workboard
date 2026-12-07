@@ -479,6 +479,8 @@ pub fn ai_setup(ai: Arc<FakeClaude>, per_hour: u32) -> AiSetup {
 /// stamped as an app would and made shareable like the server's copy.
 pub fn perf_workspace(tasks: usize, channels: usize, messages: usize) -> Value {
     use serde_json::json;
+    #[cfg(test)]
+    crate::CHECK_QUICK_UPDATES.store(false, std::sync::atomic::Ordering::Relaxed);
     let members: Vec<Value> = (1..=10u64)
         .map(|m| {
             let role = if m == 1 { "Owner" } else { "Member" };

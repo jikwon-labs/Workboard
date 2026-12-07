@@ -744,6 +744,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
             links: Default::default(),
             link_fails: (0, 0),
             backed_up: None,
+            merged: None,
         }),
         updates: broadcast::channel(64).0,
         kicks: broadcast::channel(16).0,
@@ -803,6 +804,7 @@ fn wrong_tries_are_forgotten_and_never_pile_up() {
         links: Default::default(),
         link_fails: (0, 0),
         backed_up: None,
+        merged: None,
     };
     let now = now_ms();
     // old tries no longer count and go

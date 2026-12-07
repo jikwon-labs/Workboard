@@ -45,6 +45,10 @@ impl Hub {
             None => spaces::PutBack::default(),
         };
         let claimer = g.saved.devices.contains_key(device);
+        // the copy this push is merged into, to count what the merge
+        // changes on top of the merges before it (`MergedSince`)
+        let base = g.canon.as_ref().map(Arc::as_ptr);
+        let mut touched = None;
         let changed = match g.canon.as_mut().map(Arc::make_mut) {
             // the workspace comes from the computer that claimed the server
             // (a claim taken over after claim_wait no longer counts)
@@ -72,10 +76,12 @@ impl Hub {
                     wb_sync::json::meta_of(&data).tombs.into_keys().collect();
                 let written = spaces::written_marks_within(c, &deletes);
                 // (the server keeps no fingerprints: make_shareable empties them)
-                let changed = wb_sync::merge_unhashed(c, &[data]);
+                let (changed, t) = wb_sync::merge_unhashed_noting(c, &[data]);
                 if changed {
                     wb_sync::make_shareable(c);
                 }
+                // (what goes back to the sender changes more than the merge)
+                touched = t.filter(|_| fix.is_empty());
                 // what was turned down goes back to its sender with everyone's update
                 spaces::put_back(c, &fix);
                 if changed {
@@ -98,6 +104,17 @@ impl Hub {
                 }
                 changed || !fix.is_empty()
             }
+        };
+        // what this merge changed counts on top of the merges since the
+        // last revision when it started from where they left off
+        let now = g.canon.as_ref().map(Arc::downgrade);
+        g.merged = match (g.merged.take(), touched, base, now) {
+            (Some(mut m), Some(t), Some(base), Some(now)) if m.now.as_ptr() == base => {
+                m.touched.add(&t);
+                m.now = now;
+                Some(m)
+            }
+            _ => None,
         };
         if changed {
             if let (Some(before), Some(canon)) = (&before, &g.canon) {

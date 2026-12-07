@@ -186,6 +186,25 @@ struct Inner {
     /// the revision and hour of the last backup check (`backup_now`), which
     /// found the backups up to date
     backed_up: Option<(u64, String)>,
+    /// what the pushes merged since the last revision changed in the
+    /// team's copy, while they can tell (`MergedSince`)
+    merged: Option<MergedSince>,
+}
+
+/// What the pushes merged into the team's copy since a revision changed
+/// (`wb_sync::Touched`), for making that revision's successor's update
+/// from those items only (`Order::send`). Copies are told apart by their
+/// `Arc`: every change to the team's copy goes through `Arc::make_mut` or
+/// a new `Arc`, which, with these (weak) handles on it, gives it a new
+/// place. Anything changed some other way breaks the chain and the update
+/// is made from the whole copy, as always.
+struct MergedSince {
+    /// the copy of the revision
+    sent: std::sync::Weak<Value>,
+    /// the copy after the last merge counted here
+    now: std::sync::Weak<Value>,
+    /// what those merges changed
+    touched: wb_sync::Touched,
 }
 
 /// The updates the connections are sent, made one revision after another
@@ -197,9 +216,18 @@ struct Order {
     /// what the team's copy held at the last broadcast, to send apps only
     /// what changed since (`wb_sync::delta`)
     summary: Option<wb_sync::Summary>,
+    /// that copy (to tell whether `NewRevision::merged` is about it)
+    last: std::sync::Weak<Value>,
     /// what the recent revisions changed, for apps that reconnect
     catchup: Catchup,
 }
+
+/// In tests, every update made from what merges touched is checked
+/// against the one made from the whole copy (`Order::send`), except in the
+/// timing tests (`testing::perf_workspace`), where it would be timed too.
+#[cfg(test)]
+static CHECK_QUICK_UPDATES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
 
 /// A new revision of the team's copy whose update isn't made yet
 /// (`Hub::next_revision`, `Order::send`).
@@ -211,6 +239,9 @@ struct NewRevision {
     whole: bool,
     /// owners and admins then
     managers: Vec<u64>,
+    /// what it changed since the copy of an earlier revision, when only
+    /// merges did (`MergedSince`)
+    merged: Option<(std::sync::Weak<Value>, wb_sync::Touched)>,
 }
 
 impl Order {
@@ -223,7 +254,27 @@ impl Order {
         };
         let (delta, changes) = match self.summary.as_mut() {
             Some(s) if !new.whole => {
-                let (d, ch) = wb_sync::delta_advance(s, &c);
+                // from what the merges since the last update touched, when
+                // that update was of the copy they started from
+                let quick = match &new.merged {
+                    Some((sent, t)) if sent.ptr_eq(&self.last) => {
+                        #[cfg(test)]
+                        let before = s.clone();
+                        let quick = wb_sync::delta_advance_touched(s, &c, t);
+                        // (in tests, always checked against the whole way)
+                        #[cfg(test)]
+                        if let Some(q) = quick.as_ref().filter(|_| {
+                            CHECK_QUICK_UPDATES.load(std::sync::atomic::Ordering::Relaxed)
+                        }) {
+                            let mut whole = before;
+                            assert_eq!(wb_sync::delta_advance(&mut whole, &c), *q);
+                            assert!(whole == *s);
+                        }
+                        quick
+                    }
+                    _ => None,
+                };
+                let (d, ch) = quick.unwrap_or_else(|| wb_sync::delta_advance(s, &c));
                 (Some(d.unwrap_or_else(|| serde_json::json!({}))), Some(ch))
             }
             _ => {
@@ -231,6 +282,7 @@ impl Order {
                 (None, None)
             }
         };
+        self.last = Arc::downgrade(&c);
         self.catchup.note(new.rev, changes);
         let _ = updates.send(Arc::new(Canon::new(c, new.rev, delta, new.managers)));
     }
@@ -817,9 +869,11 @@ impl Hub {
                 links: Default::default(),
                 link_fails: (0, 0),
                 backed_up: None,
+                merged: None,
             }),
             order: Mutex::new(Order {
                 summary: None,
+                last: Default::default(),
                 catchup: Catchup {
                     from: Some(rev),
                     ..Default::default()
@@ -1137,7 +1191,19 @@ impl Hub {
         let now = std::time::Instant::now();
         let first = g.canon_due.map_or(now, |(first, _)| first);
         g.canon_due = Some((first, now));
+        // what merges changed since the last revision, if that's all that
+        // changed; this revision starts the next count
+        let merged = g.merged.take().and_then(|m| {
+            let now = g.canon.as_ref()?;
+            (m.now.as_ptr() == Arc::as_ptr(now)).then_some((m.sent, m.touched))
+        });
+        g.merged = g.canon.as_ref().map(|c| MergedSince {
+            sent: Arc::downgrade(c),
+            now: Arc::downgrade(c),
+            touched: Default::default(),
+        });
         NewRevision {
+            merged,
             rev: g.saved.rev,
             data: g.canon.clone(),
             whole,

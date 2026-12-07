@@ -3012,11 +3012,11 @@ impl App {
             if let Some((_, p)) = v.player.as_mut() {
                 if let Some(f) = p.frame() {
                     match v.frame.as_mut() {
-                        Some(tex) => tex.set(f.to_color_image(), egui::TextureOptions::LINEAR),
+                        Some(tex) => tex.set(f.into_color_image(), egui::TextureOptions::LINEAR),
                         None => {
                             v.frame = Some(ctx.load_texture(
                                 "media-player",
-                                f.to_color_image(),
+                                f.into_color_image(),
                                 egui::TextureOptions::LINEAR,
                             ))
                         }

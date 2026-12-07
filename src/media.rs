@@ -52,10 +52,21 @@ impl Rgba {
         egui::ColorImage::from_rgba_premultiplied([self.w as usize, self.h as usize], &self.px)
     }
 
-    /// `to_color_image` for pixels that aren't needed after.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// `to_color_image` for pixels that aren't needed after: the same
+    /// bytes become the image's pixels, nothing copied (a video frame at
+    /// 1280 px was 3.7 MB copied on the screen's thread every frame).
     pub fn into_color_image(self) -> egui::ColorImage {
-        self.to_color_image()
+        let size = [self.w as usize, self.h as usize];
+        if self.px.len() != size[0] * size[1] * 4 {
+            return self.to_color_image();
+        }
+        // a pixel is 4 bytes (premultiplied RGBA, as here) with no
+        // alignment of its own: only a buffer whose capacity isn't a whole
+        // number of pixels has to be copied
+        match bytemuck::allocation::try_cast_vec::<u8, egui::Color32>(self.px) {
+            Ok(pixels) => egui::ColorImage { size, pixels },
+            Err((_, px)) => egui::ColorImage::from_rgba_premultiplied(size, &px),
+        }
     }
 
     /// The pixels moved as a video's turn says, `[a, b, c, d]` of its
@@ -1624,6 +1635,24 @@ mod mac {
             }
         }
     }
+}
+
+/// A frame handed over without copying is the same picture as a copy of
+/// it, also when its buffer has room past the pixels.
+#[cfg(test)]
+#[test]
+fn a_frame_handed_over_is_the_same_picture() {
+    let px: Vec<u8> = (0..3 * 2 * 4).map(|i| (i * 7) as u8).collect();
+    let frame = Rgba { w: 3, h: 2, px };
+    let want = frame.to_color_image();
+    let ptr = frame.px.as_ptr();
+    let got = frame.into_color_image();
+    assert_eq!(got, want);
+    assert_eq!(got.pixels.as_ptr() as *const u8, ptr, "nothing copied");
+    // capacity not a whole number of pixels: copied, still the same
+    let mut px = Vec::with_capacity(3 * 2 * 4 + 1);
+    px.extend((0..3 * 2 * 4).map(|i| (i * 7) as u8));
+    assert_eq!(Rgba { w: 3, h: 2, px }.into_color_image(), want);
 }
 
 /// A video frame stored turned comes out upright, for each turn a phone or

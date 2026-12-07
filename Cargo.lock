@@ -6314,6 +6314,7 @@ dependencies = [
  "accesskit",
  "arboard",
  "block",
+ "bytemuck",
  "chrono",
  "eframe",
  "egui",

@@ -41,6 +41,9 @@ memmap2 = "0.9"
 # text files previewed in the app that aren't UTF-8: the Korean Windows code
 # page Excel saves CSV files in (src/preview.rs)
 encoding_rs = "0.8"
+# video frames handed to egui as they are (media::Rgba::into_color_image);
+# egui's Color32 is bytemuck's Pod through wb-voice's epaint feature
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 
 [dev-dependencies]
 # tests run the real server; it is not part of the app build

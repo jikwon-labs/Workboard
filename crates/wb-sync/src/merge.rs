@@ -6,8 +6,8 @@ pub(crate) type Cands<'a> = HashMap<u64, Vec<(usize, Option<u64>, &'a Value)>>;
 
 pub(crate) struct Ctx<'a> {
     stamps: Vec<&'a BTreeMap<u64, i64>>,
-    tombs: BTreeMap<u64, i64>,
-    revived: BTreeMap<u64, i64>,
+    tombs: &'a BTreeMap<u64, i64>,
+    revived: &'a BTreeMap<u64, i64>,
     out: BTreeMap<u64, i64>,
     /// id -> every copy of the item, in every source and every place.
     cands: HashMap<u64, Vec<(usize, &'a Value)>>,
@@ -32,6 +32,10 @@ pub(crate) struct Ctx<'a> {
     top: Option<(usize, HashMap<u64, usize>)>,
     /// (collection, place in this copy's list) of each stand-in
     slots: Vec<(usize, usize)>,
+    /// Whether a top-level collection is put in time order when all its
+    /// items have one (`merge_scoped` does that itself, over the whole
+    /// collection, after merging only part of it).
+    sort_top: bool,
 }
 
 #[cfg(test)]
@@ -64,8 +68,8 @@ impl<'a> Ctx<'a> {
         stamps: Vec<&'a BTreeMap<u64, i64>>,
         fields: Vec<&'a BTreeMap<u64, BTreeMap<String, i64>>>,
         moved: Vec<Option<&'a BTreeMap<u64, i64>>>,
-        tombs: BTreeMap<u64, i64>,
-        revived: BTreeMap<u64, i64>,
+        tombs: &'a BTreeMap<u64, i64>,
+        revived: &'a BTreeMap<u64, i64>,
         all: Cands<'a>,
     ) -> Self {
         let omits_defaults: Vec<bool> = moved.iter().map(|m| m.is_some()).collect();
@@ -124,27 +128,96 @@ impl<'a> Ctx<'a> {
             kept: Default::default(),
             top: None,
             slots: vec![],
+            sort_top: true,
         }
     }
 
     /// Whether merging the item `id` gives back exactly this copy's version
     /// of it, with everything inside it, and its bookkeeping as it is: it
     /// is only here (no other copy has it or anything inside it), alive, and
-    /// already in the shape a merge leaves it in (`merge_fields` and
-    /// `merge_arr` would rebuild it field by field into the same thing).
-    /// Such an item is copied as it is, which is much quicker. Anything a
-    /// merge could reorder or tidy (reactions, running timers, time
-    /// entries, items out of time order, entries without an id among the
-    /// items, field stamps a merge would leave out) takes the long way.
+    /// already in the shape a merge leaves it in (see `Look::untouched`).
+    /// Such an item is copied as it is, which is much quicker.
     fn untouched(&self, id: u64) -> bool {
+        let Some([(0, x)]) = self.cands.get(&id).map(|l| l.as_slice()) else {
+            return false;
+        };
+        let look = Look {
+            stamps: self.stamps[0],
+            fields: self.fields[0],
+            tombs: self.tombs,
+            revived: self.revived,
+        };
+        let only_here = |c: u64| matches!(self.cands.get(&c).map(|l| l.as_slice()), Some([(0, _)]));
+        look.untouched(id, x, &only_here)
+    }
+
+    /// An item `untouched` said comes out as it is, with everything
+    /// inside it: its bookkeeping as merging it would note it.
+    fn keep_untouched(&mut self, x: &'a Value) {
+        fn go(cx: &mut Ctx, x: &Value) {
+            let (Some(id), Some(obj)) = (id_of(x), x.as_object()) else {
+                return;
+            };
+            cx.out
+                .insert(id, cx.stamps[0].get(&id).copied().unwrap_or(0));
+            if let Some(m) = cx.home_moved.get(&id).filter(|m| **m > 0) {
+                cx.out_moved.insert(id, *m);
+            }
+            if let Some(e) = cx.fields[0].get(&id) {
+                cx.out_fields.insert(id, e.clone());
+            }
+            for (_, child) in obj {
+                if is_id_array(child) {
+                    for c in child.as_array().unwrap() {
+                        go(cx, c);
+                    }
+                }
+            }
+        }
+        if let Some(id) = id_of(x) {
+            self.kept.insert(id);
+        }
+        go(self, x);
+    }
+
+    fn alive(&self, id: u64) -> bool {
+        alive_in(self.tombs, self.revived, id)
+    }
+}
+
+/// What `Look::untouched` reads of this copy: its stamps and field stamps,
+/// and every copy's deletes and restores.
+struct Look<'a> {
+    stamps: &'a BTreeMap<u64, i64>,
+    fields: &'a BTreeMap<u64, BTreeMap<String, i64>>,
+    tombs: &'a BTreeMap<u64, i64>,
+    revived: &'a BTreeMap<u64, i64>,
+}
+
+/// Whether `id` is there: never deleted, or restored after its delete.
+fn alive_in(tombs: &BTreeMap<u64, i64>, revived: &BTreeMap<u64, i64>, id: u64) -> bool {
+    match tombs.get(&id) {
+        None => true,
+        Some(t) => revived.get(&id).map_or(false, |r| r > t),
+    }
+}
+
+impl Look<'_> {
+    /// Whether merging `x`, this copy's item `id`, gives back exactly `x`,
+    /// with everything inside it, and its bookkeeping as it is, when it is
+    /// only in this copy: alive and already in the shape a merge leaves it
+    /// in (`merge_fields` and `merge_arr` would rebuild it field by field
+    /// into the same thing). `only_here` says whether an item inside it is
+    /// only here too (no other copy has it). Anything a merge could
+    /// reorder or tidy (reactions, running timers, time entries, items out
+    /// of time order, entries without an id among the items, field stamps a
+    /// merge would leave out) takes the long way.
+    fn untouched(&self, id: u64, x: &Value, only_here: &dyn Fn(u64) -> bool) -> bool {
         #[cfg(test)]
         if LONG_WAY.with(|l| l.get()) {
             return false;
         }
-        let Some([(0, x)]) = self.cands.get(&id).map(|l| l.as_slice()) else {
-            return false;
-        };
-        if !self.alive(id) {
+        if !alive_in(self.tombs, self.revived, id) {
             return false;
         }
         let Some(obj) = x.as_object() else {
@@ -154,8 +227,8 @@ impl<'a> Ctx<'a> {
         if nonempty("time_entries") || !timer_list(obj).is_empty() {
             return false;
         }
-        let listed = self.fields[0].get(&id);
-        let stamp = self.stamps[0].get(&id).copied().unwrap_or(0);
+        let listed = self.fields.get(&id);
+        let stamp = self.stamps.get(&id).copied().unwrap_or(0);
         let base = listed.and_then(|e| e.get("")).copied().unwrap_or(stamp);
         // reactions are put back in the order they were added
         let pairs = match obj.get("reactions") {
@@ -232,7 +305,7 @@ impl<'a> Ctx<'a> {
                     return false;
                 }
                 for c in items {
-                    if !id_of(c).is_some_and(|c| self.untouched(c)) {
+                    if !id_of(c).is_some_and(|i| only_here(i) && self.untouched(i, c, only_here)) {
                         return false;
                     }
                 }
@@ -256,42 +329,6 @@ impl<'a> Ctx<'a> {
             }
         }
         true
-    }
-
-    /// An item `untouched` said comes out as it is, with everything
-    /// inside it: its bookkeeping as merging it would note it.
-    fn keep_untouched(&mut self, x: &'a Value) {
-        fn go(cx: &mut Ctx, x: &Value) {
-            let (Some(id), Some(obj)) = (id_of(x), x.as_object()) else {
-                return;
-            };
-            cx.out
-                .insert(id, cx.stamps[0].get(&id).copied().unwrap_or(0));
-            if let Some(m) = cx.home_moved.get(&id).filter(|m| **m > 0) {
-                cx.out_moved.insert(id, *m);
-            }
-            if let Some(e) = cx.fields[0].get(&id) {
-                cx.out_fields.insert(id, e.clone());
-            }
-            for (_, child) in obj {
-                if is_id_array(child) {
-                    for c in child.as_array().unwrap() {
-                        go(cx, c);
-                    }
-                }
-            }
-        }
-        if let Some(id) = id_of(x) {
-            self.kept.insert(id);
-        }
-        go(self, x);
-    }
-
-    fn alive(&self, id: u64) -> bool {
-        match self.tombs.get(&id) {
-            None => true,
-            Some(t) => self.revived.get(&id).map_or(false, |r| r > t),
-        }
     }
 }
 
@@ -851,6 +888,7 @@ pub(crate) fn merge_arr<'a>(
     }
     // messages and replies read in time order
     if !out.is_empty()
+        && (parent.is_some() || cx.sort_top)
         && out
             .iter()
             .all(|x| x.get("ts").map_or(false, |t| t.is_i64()))
@@ -928,26 +966,70 @@ fn merge_with(
         })
         .collect();
     let others = &filled[..];
-    // this copy's items, taken out while the merged ones are made (and
+    let metas: Vec<SyncMeta> = others.iter().map(stamps_of).collect();
+    // every copy's deletes and restores, the newest of each
+    for m in &metas {
+        for (k, v) in &m.tombs {
+            let e = meta.tombs.entry(*k).or_insert(*v);
+            *e = (*e).max(*v);
+        }
+        for (k, v) in &m.revived {
+            let e = meta.revived.entry(*k).or_insert(*v);
+            *e = (*e).max(*v);
+        }
+    }
+    let cx = Prepared {
+        others,
+        metas: &metas,
+        current,
+        hashes,
+    };
+    if let Some(changed) = merge_scoped(local, meta, &cx) {
+        return changed;
+    }
+    merge_whole(local, meta, &cx)
+}
+
+/// The other copies of a merge, ready (ids filled in, bookkeeping read),
+/// and how this copy's fingerprints are kept (see `merge_with`).
+struct Prepared<'a> {
+    others: &'a [Value],
+    metas: &'a [SyncMeta],
+    current: bool,
+    hashes: bool,
+}
+
+/// This copy's and the others' (`metas`) bookkeeping, one per source as
+/// `Ctx::new` takes it, this copy's first.
+fn sources_meta<'a>(
+    lmeta: &'a SyncMeta,
+    metas: &'a [SyncMeta],
+) -> (
+    Vec<&'a BTreeMap<u64, i64>>,
+    Vec<&'a BTreeMap<u64, BTreeMap<String, i64>>>,
+    Vec<Option<&'a BTreeMap<u64, i64>>>,
+) {
+    let mut stamps: Vec<&BTreeMap<u64, i64>> = vec![&lmeta.stamps];
+    stamps.extend(metas.iter().map(|m| &m.stamps));
+    let mut fields: Vec<&BTreeMap<u64, BTreeMap<String, i64>>> = vec![&lmeta.fields];
+    fields.extend(metas.iter().map(|m| &m.fields));
+    let keeps = |m: &SyncMeta| m.v >= 2;
+    let mut moved: Vec<Option<&BTreeMap<u64, i64>>> = vec![keeps(lmeta).then_some(&lmeta.moved)];
+    moved.extend(metas.iter().map(|m| keeps(m).then_some(&m.moved)));
+    (stamps, fields, moved)
+}
+
+/// The merge of every item of this copy with the others (`merge_with`,
+/// its deletes and restores already taken in): the reference way, which
+/// `merge_scoped` gives the same result as.
+fn merge_whole(local: &mut Value, lmeta: &mut SyncMeta, p: &Prepared) -> bool {
+    let others = p.others;
+    // this computer's items, taken out while the merged ones are made (and
     // compared with them after)
     let mut before: Vec<Option<Value>> = SHARED
         .iter()
         .map(|p| get_path_mut(local, p).map(std::mem::take))
         .collect();
-    let lmeta = meta;
-    let metas: Vec<SyncMeta> = others.iter().map(stamps_of).collect();
-    let mut tombs = lmeta.tombs.clone();
-    let mut revived = lmeta.revived.clone();
-    for m in &metas {
-        for (k, v) in &m.tombs {
-            let e = tombs.entry(*k).or_insert(*v);
-            *e = (*e).max(*v);
-        }
-        for (k, v) in &m.revived {
-            let e = revived.entry(*k).or_insert(*v);
-            *e = (*e).max(*v);
-        }
-    }
     let empty = vec![];
     let mut merged: Vec<(String, Value)>;
     let out_stamps;
@@ -956,14 +1038,7 @@ fn merge_with(
     let kept;
     let slots;
     {
-        let mut stamps: Vec<&BTreeMap<u64, i64>> = vec![&lmeta.stamps];
-        stamps.extend(metas.iter().map(|m| &m.stamps));
-        let mut fields: Vec<&BTreeMap<u64, BTreeMap<String, i64>>> = vec![&lmeta.fields];
-        fields.extend(metas.iter().map(|m| &m.fields));
-        let keeps = |m: &SyncMeta| m.v >= 2;
-        let mut moved: Vec<Option<&BTreeMap<u64, i64>>> =
-            vec![keeps(lmeta).then_some(&lmeta.moved)];
-        moved.extend(metas.iter().map(|m| keeps(m).then_some(&m.moved)));
+        let (stamps, fields, moved) = sources_meta(lmeta, p.metas);
         let mut all: Vec<Vec<(usize, &Vec<Value>)>> = vec![];
         let mut cands = HashMap::new();
         for (path, mine) in SHARED.iter().zip(&before) {
@@ -981,7 +1056,7 @@ fn merge_with(
             }
             all.push(sources);
         }
-        let mut cx = Ctx::new(stamps, fields, moved, tombs.clone(), revived.clone(), cands);
+        let mut cx = Ctx::new(stamps, fields, moved, &lmeta.tombs, &lmeta.revived, cands);
         let mut res = vec![];
         for (n, (path, sources)) in SHARED.iter().zip(&all).enumerate() {
             let places: HashMap<u64, usize> = sources[0]
@@ -1009,11 +1084,50 @@ fn merge_with(
         changed |= put_back(v, mine, n, &slots);
         set_path(local, path, std::mem::take(v));
     }
+    changed |= merge_settings(local, lmeta, others, p.metas);
+    lmeta.stamps = out_stamps;
+    lmeta.moved = out_moved;
+    shrink_moved(&mut lmeta.moved, local);
+    lmeta.fields = out_fields;
+    if !p.hashes {
+        clear_hashes(lmeta);
+    } else {
+        if p.current {
+            rehash_changed(local, lmeta, &kept);
+        } else {
+            let all = hash_all(local);
+            lmeta.hashes = all.hashes;
+            lmeta.field_hashes = all.parts;
+            lmeta.parents = all.parents;
+        }
+        lmeta.value_hashes = value_hashes(local);
+    }
+    lmeta.v = META_V;
+    changed
+}
+
+/// The server's way: no fingerprints kept (`merge_unhashed`).
+fn clear_hashes(lmeta: &mut SyncMeta) {
+    lmeta.hashes = BTreeMap::new();
+    lmeta.field_hashes = BTreeMap::new();
+    lmeta.parents = BTreeMap::new();
+    lmeta.value_hashes = BTreeMap::new();
+}
+
+/// Shared settings and maps merged into `local` (`SHARED_VALUES`,
+/// `SHARED_MAPS`). True when any of them changed.
+fn merge_settings(
+    local: &mut Value,
+    lmeta: &mut SyncMeta,
+    others: &[Value],
+    metas: &[SyncMeta],
+) -> bool {
+    let mut changed = false;
     // shared settings: the newest change wins; on a tie this computer's stays
     for path in SHARED_VALUES {
         let mut best: Option<&Value> = None;
         let mut best_stamp = lmeta.values.get(*path).copied().unwrap_or(0);
-        for (o, m) in others.iter().zip(&metas) {
+        for (o, m) in others.iter().zip(metas) {
             let s = m.values.get(*path).copied().unwrap_or(0);
             if s > best_stamp {
                 if let Some(v) = get_path(o, path) {
@@ -1035,25 +1149,470 @@ fn merge_with(
         .iter()
         .map(|p| get_path(local, p).cloned())
         .collect();
-    merge_maps(local, lmeta, others, &metas);
+    merge_maps(local, lmeta, others, metas);
     for (p, was) in SHARED_MAPS.iter().zip(&maps_before) {
         changed |= get_path(local, p) != was.as_ref();
     }
-    lmeta.tombs = tombs;
-    lmeta.revived = revived;
-    lmeta.stamps = out_stamps;
-    lmeta.moved = out_moved;
-    shrink_moved(&mut lmeta.moved, local);
-    lmeta.fields = out_fields;
-    if !hashes {
-        lmeta.hashes = BTreeMap::new();
-        lmeta.field_hashes = BTreeMap::new();
-        lmeta.parents = BTreeMap::new();
-        lmeta.value_hashes = BTreeMap::new();
+    changed
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: merge every item of this copy (no `merge_scoped`).
+    pub(crate) static WHOLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: how many merges `merge_scoped` made.
+    pub(crate) static SCOPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A set of ids, hashed quickly (ids are spread out already).
+pub(crate) type IdSet = std::collections::HashSet<u64, std::hash::BuildHasherDefault<IdHasher>>;
+/// A map by id, hashed like `IdSet`.
+pub(crate) type IdMap<V> = HashMap<u64, V, std::hash::BuildHasherDefault<IdHasher>>;
+
+/// The hasher of `IdSet`: an id mixed (splitmix64's last step), which is
+/// all a set of numbers needs and much quicker than the default.
+#[derive(Default)]
+pub(crate) struct IdHasher(u64);
+
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 ^ *b as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+}
+
+/// Every id in `arr` (a list of items) and inside its items, into `out`.
+fn ids_into(arr: &[Value], out: &mut IdSet) {
+    for item in arr {
+        if let (Some(id), Some(obj)) = (id_of(item), item.as_object()) {
+            out.insert(id);
+            for (_, child) in obj {
+                if is_id_array(child) {
+                    ids_into(child.as_array().unwrap(), out);
+                }
+            }
+        }
+    }
+}
+
+/// The ids of `item` (the top-level item number `root`) and of everything
+/// inside it into `seen`, with `root`; whether any is in `want` into
+/// `hit`. An id in `seen` already (there twice) adds the item it was in
+/// first to `twice`, and this one too.
+fn note_ids(
+    item: &Value,
+    root: u32,
+    seen: &mut IdMap<u32>,
+    want: &IdSet,
+    hit: &mut bool,
+    twice: &mut Vec<u32>,
+) {
+    let (Some(id), Some(obj)) = (id_of(item), item.as_object()) else {
+        return;
+    };
+    if let Some(first) = seen.insert(id, root) {
+        twice.push(first);
+        twice.push(root);
+    }
+    *hit |= want.contains(&id);
+    for (_, child) in obj {
+        if is_id_array(child) {
+            for c in child.as_array().unwrap() {
+                note_ids(c, root, seen, want, hit, twice);
+            }
+        }
+    }
+}
+
+/// The ids inside the items of `arr` (not theirs): what `shrink_moved`
+/// keeps move times of when `arr` is the spaces.
+fn inner_ids(arr: &[Value], out: &mut IdSet) {
+    for item in arr {
+        if let Some(obj) = item.as_object().filter(|_| id_of(item).is_some()) {
+            for (_, child) in obj {
+                if is_id_array(child) {
+                    ids_into(child.as_array().unwrap(), out);
+                }
+            }
+        }
+    }
+}
+
+/// An item's fingerprint and part fingerprints (see `hash_all`), in the
+/// place `parent`.
+fn item_hashes(obj: &Map<String, Value>, parent: Option<u64>) -> (u64, BTreeMap<String, u32>) {
+    let h = own_hash(obj);
+    let h = match parent {
+        Some(p) => fnv(format!("{}/{}", h, p).as_bytes()),
+        None => h,
+    };
+    (
+        h,
+        parts_of(obj)
+            .into_iter()
+            .map(|(p, v)| (p, part_hash(&v)))
+            .collect(),
+    )
+}
+
+/// The fingerprints `rehash_changed` gives the items of `item` (in the
+/// place `parent`, kept as merged when `kept` says so, see there), from
+/// this copy's fingerprints as they were before the merge (`meta`): each
+/// item's new place, and its new fingerprints unless it keeps its own.
+fn rehash_into(
+    item: &Value,
+    parent: Option<u64>,
+    inside_kept: bool,
+    kept: &dyn Fn(u64) -> bool,
+    meta: &SyncMeta,
+    out: &mut Vec<(u64, Option<u64>, Option<(u64, BTreeMap<String, u32>)>)>,
+) {
+    let (Some(id), Some(obj)) = (id_of(item), item.as_object()) else {
+        return;
+    };
+    let keep = (inside_kept || kept(id))
+        && meta.hashes.contains_key(&id)
+        && meta.field_hashes.contains_key(&id)
+        && meta.parents.get(&id) == parent.as_ref();
+    out.push((id, parent, (!keep).then(|| item_hashes(obj, parent))));
+    for (_, child) in obj {
+        if is_id_array(child) {
+            for c in child.as_array().unwrap() {
+                rehash_into(c, Some(id), keep, kept, meta, out);
+            }
+        }
+    }
+}
+
+/// Where an item of a merged top-level collection comes from
+/// (`merge_scoped`).
+#[derive(Clone, Copy)]
+enum Slot {
+    /// this copy's item at that place, untouched
+    Kept(usize),
+    /// this copy's entry without an id at that place
+    Loose(usize),
+    /// that item of the part that was merged
+    Merged(usize),
+}
+
+/// `merge_whole` for only the items the merge can change: this copy's
+/// top-level items that hold an item another copy has, or that a merge
+/// would not give back exactly as they are (deleted, or not yet in the
+/// shape a merge leaves them in, `Look::untouched`). The rest stay where
+/// they are with their bookkeeping, as `merge_whole` leaves them, without
+/// being copied or looked at again. The result is the same as
+/// `merge_whole`'s, bookkeeping included. None, with nothing changed, when
+/// the merge touches much of the copy anyway.
+fn merge_scoped(local: &mut Value, lmeta: &mut SyncMeta, p: &Prepared) -> Option<bool> {
+    #[cfg(test)]
+    if WHOLE.with(|w| w.get()) {
+        return None;
+    }
+    let others = p.others;
+    let spaces_at = SHARED.iter().position(|x| *x == "spaces");
+    // the ids the other copies have
+    let mut want = IdSet::default();
+    for o in others {
+        for path in SHARED {
+            if let Some(a) = get_path(o, path).and_then(|v| v.as_array()) {
+                ids_into(a, &mut want);
+            }
+        }
+    }
+    // this copy's top-level items: the ones to merge (by place, for each
+    // collection): those with an item another copy has, or with an id that
+    // is there twice (its copies are merged with each other), or that a
+    // merge would not give back as they are; and the bookkeeping the
+    // others keep as merging notes it
+    let mut seen: IdMap<u32> = IdMap::default();
+    let mut tops: Vec<(usize, usize, u64, bool)> = vec![];
+    let mut twice = vec![];
+    for (n, path) in SHARED.iter().enumerate() {
+        let Some(arr) = get_path(local, path).and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for (at, item) in arr.iter().enumerate() {
+            let Some(id) = id_of(item) else { continue };
+            let mut hit = false;
+            note_ids(
+                item,
+                tops.len() as u32,
+                &mut seen,
+                &want,
+                &mut hit,
+                &mut twice,
+            );
+            tops.push((n, at, id, hit));
+        }
+    }
+    for t in twice {
+        tops[t as usize].3 = true;
+    }
+    let rehash = p.hashes && p.current;
+    let mut scope: Vec<Vec<usize>> = vec![vec![]; SHARED.len()];
+    let mut kept_ids = 0usize;
+    let mut inner_kept = IdSet::default();
+    let mut fixes: Vec<(u64, Option<u64>, Option<(u64, BTreeMap<String, u32>)>)> = vec![];
+    {
+        let look = Look {
+            stamps: &lmeta.stamps,
+            fields: &lmeta.fields,
+            tombs: &lmeta.tombs,
+            revived: &lmeta.revived,
+        };
+        let mut walked = vec![];
+        let mut ids = IdSet::default();
+        for (n, at, id, merge) in &tops {
+            let item = &array_at(local, SHARED[*n])[*at];
+            // (otherwise nothing in it is in another copy or twice here)
+            if *merge || !look.untouched(*id, item, &|_| true) {
+                scope[*n].push(*at);
+                continue;
+            }
+            ids.clear();
+            ids_into(std::slice::from_ref(item), &mut ids);
+            kept_ids += ids.len();
+            if Some(*n) == spaces_at {
+                inner_ids(std::slice::from_ref(item), &mut inner_kept);
+            }
+            if rehash {
+                // as `rehash_changed` takes it: an untouched item, with
+                // what is inside it, keeps its fingerprints
+                walked.clear();
+                rehash_into(item, None, false, &|i| i == *id, lmeta, &mut walked);
+                fixes.extend(walked.iter().filter(|w| w.2.is_some()).cloned());
+            }
+        }
+    }
+    let roots = tops.len();
+    // most of it merged anyway: the whole way (tests take this way always,
+    // to compare it with the whole one)
+    let merging: usize = scope.iter().map(|s| s.len()).sum();
+    if !cfg!(test) && merging * 2 > roots.max(16) {
+        return None;
+    }
+    #[cfg(test)]
+    SCOPED.with(|c| c.set(c.get() + 1));
+    // the items to merge, taken out of this copy (their places hold null)
+    let mut part: Vec<Vec<Value>> = vec![];
+    let mut taken = IdSet::default();
+    for (n, path) in SHARED.iter().enumerate() {
+        let mut items = vec![];
+        if let Some(arr) = get_path_mut(local, path).and_then(|v| v.as_array_mut()) {
+            for at in &scope[n] {
+                items.push(std::mem::take(&mut arr[*at]));
+            }
+        }
+        ids_into(&items, &mut taken);
+        part.push(items);
+    }
+    // merged as `merge_whole` merges everything
+    let mut merged: Vec<Vec<Value>>;
+    let out_stamps;
+    let out_moved;
+    let out_fields;
+    let kept;
+    {
+        let (stamps, fields, moved) = sources_meta(lmeta, p.metas);
+        let mut all: Vec<Vec<(usize, &Vec<Value>)>> = vec![];
+        let mut cands = HashMap::new();
+        for (path, mine) in SHARED.iter().zip(&part) {
+            let mut sources: Vec<(usize, &Vec<Value>)> = vec![(0, mine)];
+            for (i, o) in others.iter().enumerate() {
+                if let Some(a) = get_path(o, path).and_then(|v| v.as_array()) {
+                    sources.push((i + 1, a));
+                }
+            }
+            for (src, arr) in &sources {
+                collect(*src, arr, None, &mut cands);
+            }
+            all.push(sources);
+        }
+        let mut cx = Ctx::new(stamps, fields, moved, &lmeta.tombs, &lmeta.revived, cands);
+        // (the whole collection is put in time order below)
+        cx.sort_top = false;
+        merged = all
+            .iter()
+            .map(|sources| merge_arr(&mut cx, sources, None))
+            .collect();
+        out_stamps = cx.out;
+        out_moved = cx.out_moved;
+        out_fields = cx.out_fields;
+        kept = cx.kept;
+    }
+    // the bookkeeping of the items that stay as they are: as it was (an
+    // item without a stamp gets 0, a move time only from a copy that keeps
+    // them and only inside a space); that of everything else is the merge's
+    let stays = |id: &u64| seen.contains_key(id) && !taken.contains(id);
+    lmeta.stamps.retain(|id, _| stays(id));
+    if lmeta.stamps.len() < kept_ids {
+        for (n, path) in SHARED.iter().enumerate() {
+            let Some(arr) = get_path(local, path).and_then(|v| v.as_array()) else {
+                continue;
+            };
+            let mut ids = IdSet::default();
+            for (at, item) in arr.iter().enumerate() {
+                if scope[n].binary_search(&at).is_err() {
+                    ids_into(std::slice::from_ref(item), &mut ids);
+                }
+            }
+            for id in ids {
+                lmeta.stamps.entry(id).or_insert(0);
+            }
+        }
+    }
+    lmeta.stamps.extend(out_stamps);
+    lmeta.fields.retain(|id, _| stays(id));
+    lmeta.fields.extend(out_fields);
+    let keeps_moves = lmeta.v >= 2;
+    lmeta
+        .moved
+        .retain(|id, m| keeps_moves && *m > 0 && inner_kept.contains(id));
+    if !out_moved.is_empty() {
+        let mut inner = IdSet::default();
+        if let Some(n) = spaces_at {
+            inner_ids(&merged[n], &mut inner);
+            for top in merged[n].iter().filter_map(id_of) {
+                inner.remove(&top);
+            }
+        }
+        lmeta
+            .moved
+            .extend(out_moved.into_iter().filter(|(id, _)| inner.contains(id)));
+    }
+    // fingerprints: of the merged items, as `rehash_changed` gives them
+    // (from the fingerprints as they were), the others' as they are
+    let mut out_ids = IdSet::default();
+    if rehash {
+        let mut walked = vec![];
+        for items in &merged {
+            for x in items {
+                rehash_into(x, None, false, &|i| kept.contains(&i), lmeta, &mut walked);
+            }
+        }
+        let gone = |id: &u64| !stays(id);
+        for w in &walked {
+            out_ids.insert(w.0);
+        }
+        lmeta
+            .hashes
+            .retain(|id, _| !gone(id) || out_ids.contains(id));
+        lmeta
+            .field_hashes
+            .retain(|id, _| !gone(id) || out_ids.contains(id));
+        lmeta.parents.retain(|id, _| !gone(id));
+        for (id, parent, h) in fixes.into_iter().chain(walked) {
+            match parent {
+                Some(p) => {
+                    lmeta.parents.insert(id, p);
+                }
+                None => {
+                    lmeta.parents.remove(&id);
+                }
+            }
+            if let Some((h, parts)) = h {
+                lmeta.hashes.insert(id, h);
+                lmeta.field_hashes.insert(id, parts);
+            }
+        }
+    }
+    // each collection put together: the items that stay, in their places,
+    // the merged ones in theirs and the new ones after them, in time order
+    // when all have a time, then the entries without an id
+    let mut changed = false;
+    for (n, path) in SHARED.iter().enumerate() {
+        let out = std::mem::take(&mut merged[n]);
+        let mine = &part[n];
+        let local_arr = get_path_mut(local, path).filter(|v| v.is_array());
+        let had = local_arr.is_some();
+        let mut empty = vec![];
+        let arr: &mut Vec<Value> = match local_arr {
+            Some(v) => v.as_array_mut().unwrap(),
+            None => &mut empty,
+        };
+        if !had || !scope[n].is_empty() || !out.is_empty() || untidy(arr) {
+            let place: HashMap<u64, usize> = out
+                .iter()
+                .enumerate()
+                .filter_map(|(k, x)| Some((id_of(x)?, k)))
+                .collect();
+            let mut used = vec![false; out.len()];
+            let mut slots: Vec<Slot> = Vec::with_capacity(arr.len() + out.len());
+            let mut loose = vec![];
+            let mut s = 0;
+            for (at, x) in arr.iter().enumerate() {
+                if scope[n].get(s) == Some(&at) {
+                    let id = id_of(&mine[s]);
+                    s += 1;
+                    // (an id twice comes out once, where it was first)
+                    if let Some(k) = id.and_then(|i| place.get(&i)).filter(|k| !used[**k]) {
+                        used[*k] = true;
+                        slots.push(Slot::Merged(*k));
+                    }
+                    continue;
+                }
+                match id_of(x) {
+                    Some(_) => slots.push(Slot::Kept(at)),
+                    None => loose.push(Slot::Loose(at)),
+                }
+            }
+            slots.extend((0..out.len()).filter(|k| !used[*k]).map(Slot::Merged));
+            let value = |sl: Slot| -> &Value {
+                match sl {
+                    Slot::Kept(at) | Slot::Loose(at) => &arr[at],
+                    Slot::Merged(k) => &out[k],
+                }
+            };
+            // messages and replies read in time order
+            let timed = |sl: Slot| value(sl).get("ts").is_some_and(|t| t.is_i64());
+            if !slots.is_empty() && slots.iter().all(|sl| timed(*sl)) {
+                slots.sort_by_key(|sl| value(*sl)["ts"].as_i64().unwrap_or(0));
+            }
+            slots.extend(loose);
+            // changed: as `put_back` compares it with what this copy had
+            let was = |at: usize| -> Option<&Value> {
+                match scope[n].binary_search(&at) {
+                    Ok(s) => Some(&mine[s]),
+                    Err(_) => arr.get(at).filter(|x| id_of(x).is_none()),
+                }
+            };
+            changed |= !had
+                || slots.len() != arr.len()
+                || slots.iter().enumerate().any(|(i, sl)| match sl {
+                    Slot::Kept(at) => *at != i,
+                    _ => was(i).is_none_or(|w| w != value(*sl)),
+                });
+            let mut out = out;
+            let items: Vec<Value> = slots
+                .iter()
+                .map(|sl| match *sl {
+                    Slot::Kept(at) | Slot::Loose(at) => std::mem::take(&mut arr[at]),
+                    Slot::Merged(k) => std::mem::take(&mut out[k]),
+                })
+                .collect();
+            if had {
+                *arr = items;
+            } else {
+                set_path(local, path, Value::Array(items));
+            }
+        }
+    }
+    changed |= merge_settings(local, lmeta, others, p.metas);
+    if !p.hashes {
+        clear_hashes(lmeta);
     } else {
-        if current {
-            rehash_changed(local, lmeta, &kept);
-        } else {
+        if !p.current {
             let all = hash_all(local);
             lmeta.hashes = all.hashes;
             lmeta.field_hashes = all.parts;
@@ -1062,7 +1621,24 @@ fn merge_with(
         lmeta.value_hashes = value_hashes(local);
     }
     lmeta.v = META_V;
-    changed
+    Some(changed)
+}
+
+/// Whether a merge would put a top-level collection's items in another
+/// order: entries without an id before items, or items that all have a
+/// time out of time order.
+fn untidy(arr: &[Value]) -> bool {
+    if let Some(first_loose) = arr.iter().position(|x| id_of(x).is_none()) {
+        if arr[first_loose..].iter().any(|x| id_of(x).is_some()) {
+            return true;
+        }
+    }
+    let ids: Vec<&Value> = arr.iter().filter(|x| id_of(x).is_some()).collect();
+    let times: Option<Vec<i64>> = ids
+        .iter()
+        .map(|x| x.get("ts").filter(|t| t.is_i64()).and_then(|t| t.as_i64()))
+        .collect();
+    times.is_some_and(|t| t.windows(2).any(|w| w[0] > w[1]))
 }
 
 /// A top-level collection as merged (`out`): the untouched items of this

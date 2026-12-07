@@ -2684,3 +2684,375 @@ fn delta_perf() {
     }
     report("merge_apart one-message delta (with clone)", t.elapsed());
 }
+
+/// A workspace with something of every kind a merge handles: spaces with
+/// folders and lists, tasks with activity, custom fields, time entries and
+/// timers, channels with reactions, replies and votes, docs with versions,
+/// whiteboards and goals with and without ids, meetings that all have a
+/// time (kept in time order at the top), an entry without an id among the
+/// tasks, shared settings and a shared map.
+fn rich_workspace(r: &mut Rng) -> Value {
+    let mut v = busy_workspace(r);
+    v["spaces"] = json!([
+        {"id": 10, "name": "S", "lists": [{"id": 11}, {"id": 12}], "folders": [{"id": 13, "lists": [{"id": 14}]}]},
+        {"id": 20, "name": "T", "lists": [], "folders": []}
+    ]);
+    if r.n(2) == 0 {
+        v["tasks"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!({"name": "an entry without an id"}));
+    }
+    v["channels"][0]["messages"][0]["votes"] = json!({"2": [0], "3": [1]});
+    v["docs"] = json!([
+        {"id": 900, "title": "d", "body": "b", "versions": [{"id": 901, "by": 2, "at": 5, "body": "a"}]},
+        {"id": 910, "title": "e", "body": "c"}
+    ]);
+    v["extra"]["goals"] = json!([{"id": 960, "name": "G",
+        "targets": [{"name": "Signups", "kind": "Number", "now": 1}, {"id": 961, "name": "Calls", "kind": "Number", "now": 2}],
+        "log": [{"ts": 3, "who": 2, "pct": 10, "what": "Made"}]}]);
+    v["extra"]["meetings"] =
+        json!([{"id": 700, "ts": 50, "title": "m1"}, {"id": 701, "ts": 30, "title": "m2"}]);
+    v["extra"]["forms"] =
+        json!([{"id": 720, "name": "F", "questions": [{"id": 721, "text": "q"}]}]);
+    v["extra"]["apps"] = json!(["a"]);
+    v
+}
+
+/// One random change to a copy, of every kind `rich_workspace` has.
+fn rich_edit(r: &mut Rng, v: &mut Value, id: &mut u64) {
+    *id += 1;
+    let n = |v: &Value| v.as_array().map_or(0, |a| a.len());
+    match r.n(17) {
+        14 => {
+            // time tracked, in any order, sometimes twice from one start
+            let i = r.n(n(&v["tasks"]));
+            let t = &mut v["tasks"][i];
+            if t.is_object() {
+                let mut es = t["time_entries"].as_array().cloned().unwrap_or_default();
+                es.push(json!({"member": r.n(3) + 1, "start": r.n(4), "end": 9}));
+                t["time_entries"] = json!(es);
+            }
+        }
+        15 => {
+            // timers of several people, started and stopped
+            let i = r.n(n(&v["tasks"]));
+            let t = &mut v["tasks"][i];
+            if let Some(o) = t.as_object_mut() {
+                match r.n(4) {
+                    0 => {
+                        o.remove("timer_started");
+                        o.remove("timer_by");
+                        o.remove("timers");
+                    }
+                    1 => {
+                        o.insert("timer_started".into(), json!(*id));
+                        o.remove("timer_by");
+                    }
+                    2 => {
+                        o.insert("timers".into(), json!([{"member": 3, "start": *id}]));
+                    }
+                    _ => {
+                        o.insert("timer_started".into(), json!(5));
+                        o.insert("timer_by".into(), json!(2));
+                        o.insert(
+                            "timers".into(),
+                            json!([{"member": 3, "start": 7}, {"member": 4, "start": 6}]),
+                        );
+                    }
+                }
+            }
+        }
+        0..=4 => busy_edit(r, v, id),
+        5 => {
+            // a list moves into a folder, or out of one (if they are
+            // still there: a stale delete can take them away)
+            let lists =
+                |v: &Value, path: &str| v.pointer(path).filter(|a| a.is_array()).map(|_| ());
+            let (from, to) = if r.n(2) == 0 {
+                ("/spaces/0/lists", "/spaces/0/folders/0/lists")
+            } else {
+                ("/spaces/0/folders/0/lists", "/spaces/1/lists")
+            };
+            if let (Some(_), Some(_)) = (lists(v, from), lists(v, to)) {
+                let l = v.pointer_mut(from).unwrap().as_array_mut().unwrap().pop();
+                if let Some(l) = l {
+                    v.pointer_mut(to).unwrap().as_array_mut().unwrap().push(l);
+                }
+            }
+        }
+        6 => {
+            // a reply, or a message taken away
+            let c = r.n(n(&v["channels"]));
+            let m = r.n(n(&v["channels"][c]["messages"]));
+            let msgs = v["channels"][c]["messages"].as_array_mut().unwrap();
+            if r.n(3) == 0 && msgs.len() > 2 {
+                msgs.remove(m);
+            } else if let Some(msg) = msgs.get_mut(m) {
+                let mut rs = msg["replies"].as_array().cloned().unwrap_or_default();
+                rs.push(json!({"id": *id, "author": 2, "ts": *id, "text": "re"}));
+                msg["replies"] = json!(rs);
+            }
+        }
+        7 => {
+            // a new task, or one deleted earlier coming back
+            let t = if r.n(2) == 0 {
+                100 + r.n(12) as u64
+            } else {
+                *id
+            };
+            let tasks = v["tasks"].as_array_mut().unwrap();
+            if !tasks.iter().any(|x| id_of(x) == Some(t)) {
+                tasks.push(json!({"id": t, "list_id": 11, "name": format!("again {t}")}));
+            }
+        }
+        8 => v["workspace"] = json!(format!("W{}", r.n(4))),
+        9 => {
+            // a meeting, which may come before the others in time
+            v["extra"]["meetings"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id": *id, "ts": r.n(100), "title": "m"}));
+        }
+        10 => {
+            let g = &mut v["extra"]["goals"][0];
+            if r.n(2) == 0 {
+                g["targets"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name": format!("T{}", r.n(5)), "kind": "Number", "now": 0}));
+            } else if let Some(t) = g["targets"].as_array_mut().unwrap().last_mut() {
+                t["now"] = json!(*id);
+            }
+        }
+        11 => {
+            let d = r.n(n(&v["docs"]));
+            let doc = &mut v["docs"][d];
+            doc["body"] = json!(format!("body {id}"));
+            if r.n(2) == 0 {
+                let mut vs = doc["versions"].as_array().cloned().unwrap_or_default();
+                vs.push(json!({"id": *id, "by": 3, "at": *id, "body": "v"}));
+                doc["versions"] = json!(vs);
+            }
+        }
+        12 => {
+            let m = r.n(2);
+            v["members"][m]["name"] = json!(format!("P{id}"));
+        }
+        _ => {
+            // a form question edited or a doc taken away
+            if r.n(3) == 0 {
+                let docs = v["docs"].as_array_mut().unwrap();
+                if docs.len() > 1 {
+                    docs.pop();
+                }
+            } else {
+                v["extra"]["forms"][0]["questions"][0]["text"] = json!(format!("q{id}"));
+            }
+        }
+    }
+}
+
+/// Bookkeeping a copy can have that merging tidies or reads differently:
+/// stamps for items it no longer has, items without a stamp, field stamps
+/// a merge leaves out, move times outside spaces, an item deleted that is
+/// still there, an id twice, an older copy's format, fingerprints that
+/// don't match. Not stamped: as left by older versions or other code.
+fn stale_bookkeeping(r: &mut Rng, v: &mut Value, meta: &mut SyncMeta) {
+    let ids: Vec<u64> = fingerprints(v).into_keys().collect();
+    let any = |r: &mut Rng| ids[r.n(ids.len())];
+    match r.n(10) {
+        0 => {
+            meta.stamps.insert(77_000 + r.n(5) as u64, 3);
+        }
+        1 => {
+            let i = any(r);
+            meta.stamps.remove(&i);
+        }
+        2 => {
+            let i = any(r);
+            let t = meta.stamps.get(&i).copied().unwrap_or(0);
+            let e = meta.fields.entry(i).or_default();
+            e.insert("name".into(), t);
+            if r.n(2) == 0 {
+                e.insert(String::new(), t);
+            }
+        }
+        3 => {
+            let i = any(r);
+            meta.moved.insert(i, r.n(3) as i64);
+        }
+        4 => {
+            // (an item nothing else here needs: a meeting, reply, version,
+            // goal target or stroke)
+            let mut leaves = BTreeMap::new();
+            for path in [
+                "extra.meetings",
+                "channels",
+                "docs",
+                "extra.goals",
+                "extra.whiteboards",
+            ] {
+                if let Some(a) = get_path(v, path).and_then(|a| a.as_array()) {
+                    for item in a {
+                        for (k, x) in item.as_object().into_iter().flatten() {
+                            if path == "extra.meetings" || k == "messages" {
+                                walk(&json!([item]), None, false, &mut leaves);
+                            } else if is_id_array(x) {
+                                walk(x, None, false, &mut leaves);
+                            }
+                        }
+                    }
+                }
+            }
+            for c in array_at(v, "channels") {
+                for m in array_at(c, "messages") {
+                    leaves.remove(&id_of(m).unwrap_or(0));
+                }
+                leaves.remove(&id_of(c).unwrap_or(0));
+            }
+            let leaves: Vec<u64> = leaves.into_keys().collect();
+            if !leaves.is_empty() {
+                meta.tombs.insert(leaves[r.n(leaves.len())], 1);
+            }
+        }
+        5 => {
+            if let Some(t) = v["tasks"]
+                .as_array()
+                .and_then(|a| a.iter().rev().find(|x| id_of(x).is_some()))
+                .cloned()
+            {
+                v["tasks"].as_array_mut().unwrap().push(t);
+            }
+        }
+        6 => meta.v = 1,
+        7 => {
+            let i = any(r);
+            meta.hashes.remove(&i);
+            if r.n(2) == 0 {
+                meta.parents.insert(i, 4);
+            }
+        }
+        8 => {
+            let i = any(r);
+            meta.field_hashes.remove(&i);
+        }
+        _ => {
+            let i = any(r);
+            meta.fields.insert(i, BTreeMap::new());
+        }
+    }
+}
+
+/// Merging only the items a merge can change (`merge_scoped`) gives
+/// exactly what merging every item gives (`merge_whole`): the copy, the
+/// bookkeeping (stamps, field stamps, move times, deletes, restores,
+/// fingerprints) and whether anything changed, for every way the apps and
+/// the server merge, whole copies and deltas, empty ones and ones with
+/// only bookkeeping, several at once, with bookkeeping of every kind (see
+/// `stale_bookkeeping`), over random edits of every kind on three copies.
+#[test]
+fn merging_part_of_a_copy_is_the_same_as_merging_all_of_it() {
+    // every item the long way (the reference), then the whole copy with
+    // untouched items the quick way, then only part of it
+    let both = |f: &mut dyn FnMut() -> (bool, Value, SyncMeta)| {
+        merge::WHOLE.with(|w| w.set(true));
+        merge::LONG_WAY.with(|l| l.set(true));
+        let long = f();
+        merge::LONG_WAY.with(|l| l.set(false));
+        let whole = f();
+        merge::WHOLE.with(|w| w.set(false));
+        let part = f();
+        assert_eq!(long, whole, "the quick way for untouched items");
+        (whole, part)
+    };
+    let scoped_before = merge::SCOPED.with(|c| c.get());
+    let mut merges = 0;
+    let mut changed = 0;
+    for seed in 1..=40u64 {
+        let mut r = Rng(seed.wrapping_mul(0xA24BAED4963EE407) | 1);
+        let mut id = 20_000;
+        let mut start = rich_workspace(&mut r);
+        let mut m = SyncMeta::default();
+        stamp(&start, &mut m, 1);
+        json::set_meta(&mut start, &m);
+        let mut devs = vec![start.clone(), start.clone(), start];
+        for step in 0..40i64 {
+            let now = 100 + step * 10;
+            let d = r.n(3);
+            if r.n(5) < 2 {
+                for _ in 0..1 + r.n(3) {
+                    rich_edit(&mut r, &mut devs[d], &mut id);
+                }
+                let mut m = meta_of(&devs[d]);
+                stamp(&devs[d], &mut m, now);
+                json::set_meta(&mut devs[d], &m);
+                continue;
+            }
+            let o = (d + 1 + r.n(2)) % 3;
+            let others: Vec<Value> = match r.n(8) {
+                0 => vec![shareable(&devs[o])],
+                1 => vec![json!({})],
+                2 => {
+                    vec![json!({"extra": {"sync": {"v": 5, "tombs": {"103": now}, "stamps": {}}}})]
+                }
+                3 => {
+                    let a = delta(&Summary::of(&devs[d]), &devs[o]).unwrap_or_else(|| json!({}));
+                    let b = delta(&Summary::of(&devs[d]), &devs[3 - d - o])
+                        .unwrap_or_else(|| json!({}));
+                    vec![a, b]
+                }
+                _ => match delta(&Summary::of(&devs[d]), &devs[o]) {
+                    Some(p) => vec![p],
+                    None => continue,
+                },
+            };
+            let mut local = devs[d].clone();
+            let mut lmeta = meta_of(&local);
+            if r.n(3) == 0 {
+                stale_bookkeeping(&mut r, &mut local, &mut lmeta);
+            }
+            json::set_meta(&mut local, &lmeta);
+            // `merge`, the bookkeeping in the copy
+            let (w, p) = both(&mut || {
+                let mut l = local.clone();
+                let c = merge(&mut l, &others);
+                (c, l, SyncMeta::default())
+            });
+            assert_eq!(w, p, "merge: seed {seed} step {step}");
+            // the app's: the bookkeeping apart, its fingerprints current
+            // (as stamping leaves them) or not
+            for current in [true, false] {
+                let fresh = current && r.n(4) != 0;
+                let (w, p) = both(&mut || {
+                    let mut l = local.clone();
+                    l["extra"].as_object_mut().unwrap().remove("sync");
+                    let mut m = lmeta.clone();
+                    if fresh {
+                        let all = hash::hash_all(&l);
+                        m.hashes = all.hashes;
+                        m.field_hashes = all.parts;
+                        m.parents = all.parents;
+                    }
+                    let c = merge_apart(&mut l, &mut m, &others, current);
+                    (c, l, m)
+                });
+                assert_eq!(w, p, "merge_apart {current}: seed {seed} step {step}");
+            }
+            // the server's
+            let (w, p) = both(&mut || {
+                let mut l = shareable(&local);
+                let c = merge_unhashed(&mut l, &others);
+                (c, l, SyncMeta::default())
+            });
+            assert_eq!(w, p, "merge_unhashed: seed {seed} step {step}");
+            merges += 1;
+            changed += w.0 as usize;
+            devs[d] = w.1;
+        }
+    }
+    let scoped = merge::SCOPED.with(|c| c.get()) - scoped_before;
+    assert!(merges > 700 && changed > 200, "{merges} {changed}");
+    // most merges took the scoped way (an id twice takes the whole way)
+    assert!(scoped > merges * 3, "{scoped} of {merges}");
+}

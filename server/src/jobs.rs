@@ -10,21 +10,25 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::OnceLock;
 
 /// How many threads run jobs.
 pub(crate) const WORKERS: usize = 8;
+/// The most jobs waiting for one thread. More are dropped (and said so on
+/// stderr) instead of piling up without end while an address hangs; the
+/// one who asked is never made to wait (it may hold the workspace's lock).
+const MAX_WAITING: usize = 10_000;
 
 type Job = Box<dyn FnOnce() + Send>;
 
-static QUEUES: OnceLock<Vec<Sender<Job>>> = OnceLock::new();
+static QUEUES: OnceLock<Vec<SyncSender<Job>>> = OnceLock::new();
 
-fn queues() -> &'static [Sender<Job>] {
+fn queues() -> &'static [SyncSender<Job>] {
     QUEUES.get_or_init(|| {
         (0..WORKERS)
             .map(|i| {
-                let (tx, rx) = channel::<Job>();
+                let (tx, rx) = sync_channel::<Job>(MAX_WAITING);
                 std::thread::Builder::new()
                     .name(format!("wb-jobs-{}", i))
                     .spawn(move || {
@@ -47,7 +51,9 @@ pub(crate) fn run(key: &str, job: impl FnOnce() + Send + 'static) {
     key.hash(&mut h);
     let q = &queues()[(h.finish() % WORKERS as u64) as usize];
     // the threads never stop, so the queue is always there
-    let _ = q.send(Box::new(job));
+    if let Err(TrySendError::Full(_)) = q.try_send(Box::new(job)) {
+        eprintln!("too many jobs waiting: dropped one ({})", key);
+    }
 }
 
 #[cfg(test)]

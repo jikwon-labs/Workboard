@@ -89,7 +89,13 @@ fn paint(ctx: &Context) {
             }
         }
     });
-    ctx.request_repaint();
+    // the colour stays the same until the fade: no frames are needed until
+    // then (a frame drawn for something else is lit all the same)
+    if age < SECS - FADE {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(SECS - FADE - age));
+    } else {
+        ctx.request_repaint();
+    }
 }
 
 /// Colours the matches of `query` in every text shape in `shape`.

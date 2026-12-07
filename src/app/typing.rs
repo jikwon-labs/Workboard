@@ -161,8 +161,9 @@ impl App {
             ui.painter().circle_filled(p, 2.2, t.text2);
         }
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &line));
+        // 20 frames a second: the dots move less than a point between them
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(33));
+            .request_repaint_after(std::time::Duration::from_millis(50));
     }
 
     /// Draw the typing line (a row kept the same height whether or not

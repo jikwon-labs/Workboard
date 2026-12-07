@@ -13,6 +13,10 @@ use wb_voice::{Picture, Video};
 /// How wide a photo is taken (narrower when the camera is).
 const PHOTO_WIDTH: u32 = 1920;
 
+/// A new camera picture is drawn within this long (less than the
+/// camera's 1/15 s, so each one is drawn).
+const PICTURE_GAP: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// What the camera thread hands the window.
 #[derive(Default)]
 struct Shared {
@@ -74,11 +78,15 @@ impl App {
         self.photo.feed = Some(wb_voice::start_preview(
             self.photo.video,
             PHOTO_WIDTH,
-            move |p| {
-                if let Some(p) = p {
+            move |p| match p {
+                Some(p) => {
                     pics.lock().unwrap().latest = Some((Arc::new(p), true));
+                    // a frame soon, not at once: an immediate one is two
+                    // frames in egui (30 a second for 15 pictures), and
+                    // pictures that come close together are drawn once
+                    repaint.request_repaint_after(PICTURE_GAP);
                 }
-                repaint.request_repaint();
+                None => repaint.request_repaint(),
             },
             move |e| {
                 problems.lock().unwrap().trouble = Some(e);

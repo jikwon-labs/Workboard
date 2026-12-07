@@ -108,6 +108,12 @@ fn main() -> eframe::Result<()> {
         // only Direct3D: wgpu's OpenGL picked a software OpenGL over WARP on
         // GitHub's machines and lost the device
         setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+        // a laptop's built-in graphics, not its separate graphics card:
+        // drawing the window is light work, and waking the separate card
+        // costs battery (egui asks for the faster card unless told;
+        // WGPU_POWER_PREF still chooses)
+        setup.power_preference = eframe::wgpu::PowerPreference::from_env()
+            .unwrap_or(eframe::wgpu::PowerPreference::LowPower);
         options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
     }
     // Windows has no console to print an error on: say it in a message box

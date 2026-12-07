@@ -54,6 +54,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <!-- OpenGL 창(glow)이 내장 그래픽으로 그린다. 그래픽 카드가 둘인 Intel Mac 에서 외장 그래픽을 깨우지 않는다. -->
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <!-- 초대 링크(workboard://join?server=...&code=...)를 이 앱이 연다. src/links.rs 가 받는다. -->
   <key>CFBundleURLTypes</key>

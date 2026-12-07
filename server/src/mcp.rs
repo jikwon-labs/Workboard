@@ -1174,14 +1174,14 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
             tags.join(" "),
             comments.join("\n")
         );
+        // (the result is made only for a match)
+        let s = score(&name, &found_by(&[&all]));
+        if s == 0 {
+            continue;
+        }
         let mut r = task_summary(v, t);
         r["kind"] = json!("task");
-        consider(
-            score(&name, &found_by(&[&all])),
-            t["updated"].as_i64().unwrap_or(0),
-            &all,
-            r,
-        );
+        consider(s, t["updated"].as_i64().unwrap_or(0), &all, r);
     }
     for d in array_at(&v.copy, "docs")
         .iter()
@@ -1222,12 +1222,13 @@ fn search(v: &View, args: &Value) -> Result<Value, String> {
             {
                 let text = text_field(msg, "text");
                 let mut s = match_score(&words, &query, "", &found_by(&[&text]));
-                if s > 0 {
-                    s += 5 * words
-                        .iter()
-                        .filter(|w| channel_name.contains(w.as_str()))
-                        .count();
+                if s == 0 {
+                    continue;
                 }
+                s += 5 * words
+                    .iter()
+                    .filter(|w| channel_name.contains(w.as_str()))
+                    .count();
                 let mut r = json!({
                     "kind": "message",
                     "id": u64_field(msg, "id"),

@@ -67,6 +67,8 @@ extern "C" {
     fn CVPixelBufferGetBaseAddressOfPlane(pb: *mut c_void, plane: usize) -> *mut u8;
     fn CVPixelBufferGetBytesPerRowOfPlane(pb: *mut c_void, plane: usize) -> usize;
     fn CVPixelBufferGetHeightOfPlane(pb: *mut c_void, plane: usize) -> usize;
+    fn CVPixelBufferRetain(pb: *mut c_void) -> *mut c_void;
+    fn CVPixelBufferRelease(pb: *mut c_void);
 }
 
 // NSScreen, for display names
@@ -294,8 +296,60 @@ pub fn capture(
     }
 }
 
-/// Frames from the stream: the newest one goes into `Shared` (the ivar
-/// holds an Arc<Shared> made with Arc::into_raw).
+/// A frame's pixels as ScreenCaptureKit gave them, held (retained) until
+/// the sending loop makes them a picture or a newer frame replaces them.
+struct Held(*mut c_void);
+
+// a CVPixelBuffer may be retained, released and read on any thread
+unsafe impl Send for Held {}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        unsafe { CVPixelBufferRelease(self.0) }
+    }
+}
+
+impl Held {
+    /// The frame as planes to send (copied out of the buffer); None when
+    /// its pixels can't be read.
+    unsafe fn planes(&self) -> Option<Planes> {
+        let pb = self.0;
+        if CVPixelBufferLockBaseAddress(pb, READ_ONLY) != 0 {
+            return None;
+        }
+        let (w, h) = (
+            CVPixelBufferGetWidth(pb) as u32,
+            CVPixelBufferGetHeight(pb) as u32,
+        );
+        let y = CVPixelBufferGetBaseAddressOfPlane(pb, 0);
+        let uv = CVPixelBufferGetBaseAddressOfPlane(pb, 1);
+        let (sy, suv) = (
+            CVPixelBufferGetBytesPerRowOfPlane(pb, 0),
+            CVPixelBufferGetBytesPerRowOfPlane(pb, 1),
+        );
+        let (hy, huv) = (
+            CVPixelBufferGetHeightOfPlane(pb, 0),
+            CVPixelBufferGetHeightOfPlane(pb, 1),
+        );
+        let p = (!y.is_null() && !uv.is_null()).then(|| {
+            Planes::from_nv12(
+                std::slice::from_raw_parts(y, sy * hy),
+                sy as u32,
+                std::slice::from_raw_parts(uv, suv * huv),
+                suv as u32,
+                w,
+                h,
+            )
+        });
+        CVPixelBufferUnlockBaseAddress(pb, READ_ONLY);
+        p
+    }
+}
+
+/// Frames from the stream: the newest one is held in `Shared` (the ivar
+/// holds an Arc<Shared> made with Arc::into_raw), and made a picture only
+/// when the sending loop takes it, so frames replaced before it sends
+/// (it sends fewer a second on a slow network) cost nothing.
 extern "C" fn did_output(this: &Object, _: Sel, _: *mut Object, sbuf: *mut c_void, kind: isize) {
     unsafe {
         let state: *mut c_void = *this.get_ivar("state");
@@ -304,38 +358,16 @@ extern "C" fn did_output(this: &Object, _: Sel, _: *mut Object, sbuf: *mut c_voi
         }
         // frames where nothing changed come without a picture
         let pb = CMSampleBufferGetImageBuffer(sbuf);
-        if pb.is_null() || CVPixelBufferLockBaseAddress(pb, READ_ONLY) != 0 {
+        if pb.is_null()
+            || CVPixelBufferGetPlaneCount(pb) != 2
+            || CVPixelBufferGetWidth(pb) < 2
+            || CVPixelBufferGetHeight(pb) < 2
+        {
             return;
         }
-        if CVPixelBufferGetPlaneCount(pb) == 2 {
-            let (w, h) = (
-                CVPixelBufferGetWidth(pb) as u32,
-                CVPixelBufferGetHeight(pb) as u32,
-            );
-            let y = CVPixelBufferGetBaseAddressOfPlane(pb, 0);
-            let uv = CVPixelBufferGetBaseAddressOfPlane(pb, 1);
-            let (sy, suv) = (
-                CVPixelBufferGetBytesPerRowOfPlane(pb, 0),
-                CVPixelBufferGetBytesPerRowOfPlane(pb, 1),
-            );
-            let (hy, huv) = (
-                CVPixelBufferGetHeightOfPlane(pb, 0),
-                CVPixelBufferGetHeightOfPlane(pb, 1),
-            );
-            if !y.is_null() && !uv.is_null() && w >= 2 && h >= 2 {
-                let p = Planes::from_nv12(
-                    std::slice::from_raw_parts(y, sy * hy),
-                    sy as u32,
-                    std::slice::from_raw_parts(uv, suv * huv),
-                    suv as u32,
-                    w,
-                    h,
-                );
-                let shared = &*(state as *const Shared);
-                *shared.latest.lock().unwrap() = Some(p);
-            }
-        }
-        CVPixelBufferUnlockBaseAddress(pb, READ_ONLY);
+        let held = Held(CVPixelBufferRetain(pb));
+        let shared = &*(state as *const Shared);
+        *shared.later.lock().unwrap() = Some(Box::new(move |_| held.planes()));
     }
 }
 

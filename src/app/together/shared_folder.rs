@@ -41,11 +41,33 @@ pub(crate) fn fill_sync_baseline(data: &mut Data) {
     if data.extra.shared.is_none() || data.extra.sync.hashes.is_empty() {
         return;
     }
+    if !needs_baseline(data) {
+        // the usual start: nothing to fill in, and no need to turn the
+        // whole workspace into JSON to find that out
+        return;
+    }
     // the shared items, without the bookkeeping (most of a synced workspace)
     let mut meta = std::mem::take(&mut data.extra.sync);
     let v = serde_json::to_value(&*data).unwrap_or_default();
     fill_baseline(&mut meta, &v);
     data.extra.sync = meta;
+}
+
+/// Whether `fill_baseline` would fill anything in: fingerprints from
+/// before fields at their default were left out, items without field
+/// fingerprints, or shared settings or Slack matches without one. Every
+/// save since these came in has them all, so only an older copy does.
+fn needs_baseline(data: &Data) -> bool {
+    let m = &data.extra.sync;
+    m.v == 1
+        || m.hashes.keys().any(|id| !m.field_hashes.contains_key(id))
+        || sync::SHARED_VALUES
+            .iter()
+            .any(|p| !m.value_hashes.contains_key(*p))
+        || data.extra.slack_map.keys().any(|k| {
+            !m.value_hashes
+                .contains_key(&sync::map_part(crate::model::SLACK_MAP, k))
+        })
 }
 
 fn fill_baseline(meta: &mut sync::SyncMeta, v: &serde_json::Value) {

@@ -2522,6 +2522,14 @@ fn a_teammates_change_alone_sends_nothing_back() {
     assert_eq!(a.data.tasks[0].name, "Mine, just now");
 }
 
+/// Opening a workspace looks for Slack matches without a fingerprint in
+/// `Extra::slack_map` itself (`fill_sync_baseline`): a new shared map needs
+/// looking for there too.
+#[test]
+fn slack_matches_are_the_only_shared_map() {
+    assert_eq!(crate::sync::SHARED_MAPS, &[crate::model::SLACK_MAP]);
+}
+
 /// A big synced workspace for `sync_perf`: the demo grown to about
 /// `WB_PERF_SCALE` (default 1) times 4000 tasks, 20 channels of 400
 /// messages and 200 docs, shared on a server.

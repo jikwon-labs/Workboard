@@ -200,6 +200,135 @@ pub fn delta_of(data: &Value, changes: &Changes) -> Option<Value> {
     build(data, &stamps_of(data), changes)
 }
 
+/// `delta_advance` for a copy (`data`) that differs from the one `since`
+/// was last made from or advanced with only as `touched` says (the merges
+/// since, `Touched::add`): the same part, changes and summary, worked out
+/// from the items and bookkeeping entries named there instead of the whole
+/// copy. None, with `since` as it was, when `touched` can't tell (an item
+/// outside the merged ones had its bookkeeping changed).
+pub fn delta_advance_touched(
+    since: &mut Summary,
+    data: &Value,
+    touched: &Touched,
+) -> Option<(Option<Value>, Changes)> {
+    if touched.outside {
+        return None;
+    }
+    let sync = data.pointer("/extra/sync");
+    let entry = |map: &str, id: u64| sync.and_then(|s| s.get(map)?.get(id.to_string()));
+    let at = |map: &str, id: u64| entry(map, id).and_then(|t| t.as_i64());
+    // the merged items, fingerprinted (in their places)
+    let mut cur = BTreeMap::new();
+    for (path, roots) in SHARED.iter().zip(&touched.roots) {
+        if roots.is_empty() {
+            continue;
+        }
+        for item in array_at(data, path) {
+            let (Some(id), Some(obj)) = (id_of(item), item.as_object()) else {
+                continue;
+            };
+            if roots.contains(&id) {
+                // (as `walk` fingerprints a top-level item and what's in it)
+                cur.insert(id, own_hash(obj));
+                for child in obj.values().filter(|c| is_id_array(c)) {
+                    walk(child, Some(id), true, &mut cur);
+                }
+            }
+        }
+    }
+    // their bookkeeping and that of everything else named
+    let mut part = SyncMeta {
+        values: sync
+            .and_then(|s| s.get("values"))
+            .and_then(|v| BTreeMap::<String, i64>::deserialize(v).ok())
+            .unwrap_or_default(),
+        v: sync
+            .and_then(|s| s.get("v"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32,
+        ..Default::default()
+    };
+    let mut ids = std::collections::HashSet::new();
+    for id in cur.keys().chain(&touched.ids) {
+        if let Some(t) = at("stamps", *id) {
+            part.stamps.insert(*id, t);
+        }
+        if let Some(t) = at("moved", *id) {
+            part.moved.insert(*id, t);
+        }
+        if let Some(e) =
+            entry("fields", *id).and_then(|e| BTreeMap::<String, i64>::deserialize(e).ok())
+        {
+            part.fields.insert(*id, e);
+        }
+    }
+    for id in cur.keys().chain(&touched.ids) {
+        let h = cur.get(id);
+        if h.is_some()
+            && (since.hashes.get(id) != h
+                || since.stamps.get(id) != part.stamps.get(id)
+                || since.fields.get(id) != part.fields.get(id)
+                || since.moved.get(id) != part.moved.get(id))
+        {
+            ids.insert(*id);
+        }
+        fn set<T: Clone>(map: &mut BTreeMap<u64, T>, id: u64, v: Option<&T>) {
+            match v {
+                Some(v) => {
+                    map.insert(id, v.clone());
+                }
+                None => {
+                    map.remove(&id);
+                }
+            }
+        }
+        set(&mut since.hashes, *id, h);
+        set(&mut since.stamps, *id, part.stamps.get(id));
+        set(&mut since.fields, *id, part.fields.get(id));
+        set(&mut since.moved, *id, part.moved.get(id));
+    }
+    // new deletes and restores
+    let newer = |keys: &std::collections::BTreeSet<u64>,
+                 map: &str,
+                 had: &mut BTreeMap<u64, i64>,
+                 into: &mut BTreeMap<u64, i64>|
+     -> std::collections::BTreeSet<u64> {
+        let mut out = std::collections::BTreeSet::new();
+        for k in keys {
+            let now = at(map, *k);
+            if let Some(t) = now {
+                if had.get(k).is_none_or(|o| *o < t) {
+                    out.insert(*k);
+                }
+                into.insert(*k, t);
+                had.insert(*k, t);
+            } else {
+                had.remove(k);
+            }
+        }
+        out
+    };
+    let tombs = newer(&touched.tombs, "tombs", &mut since.tombs, &mut part.tombs);
+    let revived = newer(
+        &touched.revived,
+        "revived",
+        &mut since.revived,
+        &mut part.revived,
+    );
+    let vh = value_hashes(data);
+    let values = value_changes(since, &part.values, &vh);
+    since.values = part.values.clone();
+    since.value_hashes = vh;
+    let changes = Changes {
+        ids,
+        tombs,
+        revived,
+        values,
+    };
+    let out = build_in(data, &part, &changes, Some(&touched.roots));
+    Some((out, changes))
+}
+
 /// What differs between `since` and a copy with fingerprints `cur`,
 /// bookkeeping `meta` and shared setting fingerprints `vh`.
 fn diff(
@@ -225,35 +354,54 @@ fn diff(
                 .map(|(k, _)| *k)
                 .collect()
         };
-    let mut values: std::collections::BTreeSet<String> = SHARED_VALUES
-        .iter()
-        .filter(|p| {
-            since.value_hashes.get(**p) != vh.get(**p)
-                || since.values.get(**p) != meta.values.get(**p)
-        })
-        .map(|p| p.to_string())
-        .collect();
-    // shared map entries set or taken away since
-    values.extend(
-        vh.keys()
-            .chain(meta.values.keys())
-            .filter(|p| map_entry(p).is_some())
-            .filter(|p| {
-                since.value_hashes.get(*p) != vh.get(*p)
-                    || since.values.get(*p) != meta.values.get(*p)
-            })
-            .cloned(),
-    );
     Changes {
         ids,
         tombs: newer(&meta.tombs, &since.tombs),
         revived: newer(&meta.revived, &since.revived),
-        values,
+        values: value_changes(since, &meta.values, vh),
     }
+}
+
+/// The shared settings and map entries that differ between `since` and a
+/// copy with their stamps `values` and fingerprints `vh`.
+fn value_changes(
+    since: &Summary,
+    values: &BTreeMap<String, i64>,
+    vh: &BTreeMap<String, u64>,
+) -> std::collections::BTreeSet<String> {
+    let mut out: std::collections::BTreeSet<String> = SHARED_VALUES
+        .iter()
+        .filter(|p| {
+            since.value_hashes.get(**p) != vh.get(**p) || since.values.get(**p) != values.get(**p)
+        })
+        .map(|p| p.to_string())
+        .collect();
+    // shared map entries set or taken away since
+    out.extend(
+        vh.keys()
+            .chain(values.keys())
+            .filter(|p| map_entry(p).is_some())
+            .filter(|p| {
+                since.value_hashes.get(*p) != vh.get(*p) || since.values.get(*p) != values.get(*p)
+            })
+            .cloned(),
+    );
+    out
 }
 
 /// The part of `data` (bookkeeping `meta`) with what `changes` names.
 fn build(data: &Value, meta: &SyncMeta, changes: &Changes) -> Option<Value> {
+    build_in(data, meta, changes, None)
+}
+
+/// `build`, looking only in the top-level items `roots` (for each shared
+/// collection) when given: all that `changes` names is inside them.
+fn build_in(
+    data: &Value,
+    meta: &SyncMeta,
+    changes: &Changes,
+    roots: Option<&[std::collections::BTreeSet<u64>]>,
+) -> Option<Value> {
     let pick_at =
         |m: &BTreeMap<u64, i64>, keys: &std::collections::BTreeSet<u64>| -> BTreeMap<u64, i64> {
             keys.iter()
@@ -283,8 +431,8 @@ fn build(data: &Value, meta: &SyncMeta, changes: &Changes) -> Option<Value> {
         return None;
     }
     // the changed items with the items they sit in
-    fn prune(
-        arr: &[Value],
+    fn prune<'v>(
+        arr: impl IntoIterator<Item = &'v Value>,
         changed: &std::collections::HashSet<u64>,
         kept: &mut Vec<u64>,
     ) -> Vec<Value> {
@@ -330,9 +478,20 @@ fn build(data: &Value, meta: &SyncMeta, changes: &Changes) -> Option<Value> {
     }
     let mut out = serde_json::json!({});
     let mut kept = vec![];
-    for path in SHARED {
+    for (n, path) in SHARED.iter().enumerate() {
         if let Some(a) = get_path(data, path).and_then(|v| v.as_array()) {
-            let sub = prune(a, changed, &mut kept);
+            let sub = match roots {
+                None => prune(a, changed, &mut kept),
+                Some(roots) => {
+                    let Some(roots) = roots.get(n).filter(|r| !r.is_empty()) else {
+                        continue;
+                    };
+                    let mine = a
+                        .iter()
+                        .filter(|x| id_of(x).is_some_and(|i| roots.contains(&i)));
+                    prune(mine, changed, &mut kept)
+                }
+            };
             if !sub.is_empty() {
                 set_path(&mut out, path, Value::Array(sub));
             }

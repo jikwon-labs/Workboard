@@ -3084,3 +3084,82 @@ fn merging_part_of_a_copy_is_the_same_as_merging_all_of_it() {
     // most merges took the scoped way (an id twice takes the whole way)
     assert!(scoped > merges * 3, "{scoped} of {merges}");
 }
+
+/// The server's way of working out what to send after its merges: from
+/// what they touched (`delta_advance_touched`, over the merges since the
+/// last time, `Touched::add`) it gives the same part, the same changes and
+/// the same summary as from the whole copy (`delta_advance`), over random
+/// pushes of every kind, including ones that change nothing and ones whose
+/// merge can't tell what it touched.
+#[test]
+fn what_merges_touched_tells_what_to_send_like_the_whole_copy() {
+    let mut noted = 0;
+    let mut whole = 0;
+    for seed in 1..=30u64 {
+        let mut r = Rng(seed.wrapping_mul(0x9FB21C651E98DF25) | 1);
+        let mut id = 30_000;
+        let mut start = rich_workspace(&mut r);
+        let mut m = SyncMeta::default();
+        stamp(&start, &mut m, 1);
+        json::set_meta(&mut start, &m);
+        let mut devs = vec![start.clone(), start.clone(), start.clone()];
+        let mut canon = shareable(&start);
+        let mut full = Summary::of(&canon);
+        let mut quick = full.clone();
+        let mut since: Option<Touched> = Some(Touched::default());
+        for step in 0..40i64 {
+            let now = 100 + step * 10;
+            let d = r.n(3);
+            for _ in 0..r.n(3) {
+                rich_edit(&mut r, &mut devs[d], &mut id);
+            }
+            let mut m = meta_of(&devs[d]);
+            stamp(&devs[d], &mut m, now);
+            json::set_meta(&mut devs[d], &m);
+            let push = match r.n(6) {
+                0 => shareable(&devs[d]),
+                1 => json!({}),
+                _ => delta(&Summary::of(&canon), &shareable(&devs[d])).unwrap_or_else(|| json!({})),
+            };
+            if r.n(15) == 0 {
+                // bookkeeping with a field it doesn't know (as written by
+                // someone else): the merge can't tell what it touched
+                canon["extra"]["sync"]["other"] = json!(1);
+            }
+            let (changed, t) = merge_unhashed_noting(&mut canon, std::slice::from_ref(&push));
+            make_shareable(&mut canon);
+            since = match (since, t) {
+                (Some(mut a), Some(t)) => {
+                    a.add(&t);
+                    Some(a)
+                }
+                _ => None,
+            };
+            if !changed {
+                // nothing to send: the next change's part has its bookkeeping
+                continue;
+            }
+            let (part, changes) = delta_advance(&mut full, &canon);
+            match since
+                .as_ref()
+                .and_then(|t| delta_advance_touched(&mut quick, &canon, t))
+            {
+                Some((p, c)) => {
+                    assert_eq!(p, part, "seed {seed} step {step}");
+                    assert_eq!(c, changes, "seed {seed} step {step}");
+                    assert_eq!(quick, full, "seed {seed} step {step}");
+                    noted += 1;
+                }
+                None => {
+                    quick = full.clone();
+                    whole += 1;
+                }
+            }
+            since = Some(Touched::default());
+            if let Some(p) = part {
+                merge(&mut devs[d], &[p]);
+            }
+        }
+    }
+    assert!(noted > 300 && whole > 10, "{noted} {whole}");
+}

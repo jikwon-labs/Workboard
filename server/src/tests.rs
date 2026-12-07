@@ -256,6 +256,12 @@ fn backups_keep_48_hourly_and_30_daily_copies() {
         "{:?}",
         n
     );
+    // this hour's and day's are there: the minute's check can skip writing
+    // the copy out; the next hour it can't
+    let t = start + chrono::Duration::hours(40 * 24 - 1);
+    assert!(backed_up_at(&home, t));
+    assert!(!backed_up_at(&home, t + chrono::Duration::hours(2)));
+    assert!(!backed_up_at(&home.join("nothing"), t));
     let _ = std::fs::remove_dir_all(&home);
 }
 

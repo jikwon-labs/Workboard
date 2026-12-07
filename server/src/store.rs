@@ -176,18 +176,7 @@ pub fn backup(
     let dir = home.join(BACKUP_DIR);
     std::fs::create_dir_all(&dir)?;
     let mut written = vec![];
-    for (kind, name, keep) in [
-        (
-            "hourly",
-            now.format("hourly-%Y%m%d-%H.json").to_string(),
-            KEEP_HOURLY,
-        ),
-        (
-            "daily",
-            now.format("daily-%Y%m%d.json").to_string(),
-            KEEP_DAILY,
-        ),
-    ] {
+    for (kind, name, keep) in backup_names(now) {
         let mut files = backup_files(&dir, kind);
         let path = dir.join(&name);
         // (the newest is read only when this hour's or day's isn't there yet)
@@ -208,6 +197,31 @@ pub fn backup(
         }
     }
     Ok(written)
+}
+
+/// The backups made at `now`: (kind, file name, how many of that kind are kept).
+fn backup_names(now: chrono::NaiveDateTime) -> [(&'static str, String, usize); 2] {
+    [
+        (
+            "hourly",
+            now.format("hourly-%Y%m%d-%H.json").to_string(),
+            KEEP_HOURLY,
+        ),
+        (
+            "daily",
+            now.format("daily-%Y%m%d.json").to_string(),
+            KEEP_DAILY,
+        ),
+    ]
+}
+
+/// This hour's and this day's backups are there already: `backup` would
+/// write nothing (so the copy needn't be written out for it).
+pub fn backed_up_at(home: &Path, now: chrono::NaiveDateTime) -> bool {
+    let dir = home.join(BACKUP_DIR);
+    backup_names(now)
+        .iter()
+        .all(|(_, name, _)| dir.join(name).exists())
 }
 
 /// Backups of one kind ("hourly", "daily"), oldest first.

@@ -981,6 +981,11 @@ impl Hub {
             }
             (g.canon.clone(), g.saved.rev)
         };
+        // this hour's and day's are there: nothing to write until the next hour
+        if canon.is_some() && backed_up_at(&self.home, now) {
+            self.state().backed_up = Some((rev, hour));
+            return;
+        }
         let Some(c) = canon.map(|c| serde_json::to_string(&*c).unwrap_or_default()) else {
             return;
         };

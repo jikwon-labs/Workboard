@@ -6299,13 +6299,28 @@ impl App {
 
     /// Every unsent message: the open boxes' and those put away (`Drafts`).
     pub(super) fn chat_drafts(&self) -> Vec<ChatDraft> {
-        let thread_home = |tid: u64| {
-            self.data
-                .channels
-                .iter()
-                .find(|c| c.messages.iter().any(|m| m.id == tid))
-                .map(|c| c.id)
-        };
+        let open = self.chat.thread_open.map(|c| (c, &self.chat.thread.text));
+        let threads: Vec<(u64, &String)> = self
+            .drafts
+            .thread
+            .text
+            .saved
+            .iter()
+            .map(|(c, t)| (*c, t))
+            .chain(open)
+            .filter(|(_, text)| !text.trim().is_empty())
+            .collect();
+        // the channel each thread is in, found in one look over the messages
+        let mut homes: std::collections::HashMap<u64, u64> = Default::default();
+        if !threads.is_empty() {
+            let wanted: std::collections::HashSet<u64> = threads.iter().map(|t| t.0).collect();
+            for c in &self.data.channels {
+                for m in c.messages.iter().filter(|m| wanted.contains(&m.id)) {
+                    homes.entry(m.id).or_insert(c.id);
+                }
+            }
+        }
+        let thread_home = |tid: u64| homes.get(&tid).copied();
         let mut out = vec![];
         let open = self.chat.open.map(|c| (c, &self.chat.channel.text));
         for (ch, text) in self
@@ -6325,17 +6340,8 @@ impl App {
                 });
             }
         }
-        let open = self.chat.thread_open.map(|c| (c, &self.chat.thread.text));
-        for (tid, text) in self
-            .drafts
-            .thread
-            .text
-            .saved
-            .iter()
-            .map(|(c, t)| (*c, t))
-            .chain(open)
-        {
-            if let Some(ch) = thread_home(tid).filter(|_| !text.trim().is_empty()) {
+        for (tid, text) in threads {
+            if let Some(ch) = thread_home(tid) {
                 out.push(ChatDraft {
                     channel: ch,
                     thread: Some(tid),

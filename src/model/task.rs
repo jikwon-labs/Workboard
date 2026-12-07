@@ -244,8 +244,18 @@ pub struct Task {
 
 /// `Data::fix_activity_ids` for one task.
 pub fn fix_task_activity_ids(t: &mut Task) {
-    let mut seen = std::collections::HashSet::new();
-    if t.activity.iter().all(|a| a.id != 0 && seen.insert(a.id)) {
+    // nothing to do (the usual case, checked for every task on every
+    // change) costs a look: short histories without a set
+    let fine = if t.activity.len() <= 16 {
+        t.activity
+            .iter()
+            .enumerate()
+            .all(|(i, a)| a.id != 0 && t.activity[..i].iter().all(|b| b.id != a.id))
+    } else {
+        let mut seen = std::collections::HashSet::with_capacity(t.activity.len());
+        t.activity.iter().all(|a| a.id != 0 && seen.insert(a.id))
+    };
+    if fine {
         return;
     }
     let mut counts: std::collections::HashMap<(i64, u64, bool, String), usize> = Default::default();

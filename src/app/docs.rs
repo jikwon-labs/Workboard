@@ -982,10 +982,15 @@ impl App {
         let arm_id = body_id.with("slash_at");
         let slash_sel_id = body_id.with("slash_sel");
         let d = &mut self.data.docs[idx];
-        let chars: Vec<char> = d.body.chars().collect();
-        let armed: Option<usize> = ui
-            .data(|m| m.get_temp(arm_id))
-            .filter(|a: &usize| *a > 0 && chars.get(*a - 1) == Some(&'/'));
+        // the body's characters only while the menu may be open: copying
+        // a long doc's characters on every frame cost more than the rest
+        let armed: Option<usize> = ui.data(|m| m.get_temp(arm_id));
+        let chars: Vec<char> = if armed.is_some() {
+            d.body.chars().collect()
+        } else {
+            vec![]
+        };
+        let armed = armed.filter(|a: &usize| *a > 0 && chars.get(*a - 1) == Some(&'/'));
         if let Some(a) = armed {
             let cur: usize = ui
                 .data(|m| m.get_temp(body_id.with("cursor")))
@@ -2478,7 +2483,42 @@ fn paint_line_marks(
     click: Option<egui::Pos2>,
 ) -> Option<usize> {
     let mut tick: Option<usize> = None;
-    for ((kind, start, _), line) in line_kinds(body).into_iter().zip(body.split('\n')) {
+    let galley = &out.galley;
+    // the first row of each line, found in one walk over the rows (asking
+    // the galley for each line walks all rows before it every time, which
+    // made a long doc slow to edit)
+    let mut firsts: Vec<usize> = vec![];
+    let mut starts_line = true;
+    for (ri, row) in galley.rows.iter().enumerate() {
+        if starts_line {
+            firsts.push(ri);
+        }
+        starts_line = row.ends_with_newline;
+    }
+    let kinds = line_kinds(body);
+    if firsts.len() != kinds.len() {
+        // not one row start per line (never expected): ask the galley
+        firsts.clear();
+    }
+    // where character `col` of line `i` (starting at character `start`)
+    // is: the same as the galley's `pos_from_cursor(from_ccursor(..))`
+    let pos = |i: usize, start: usize, col: usize| -> Rect {
+        if let Some(row) = firsts.get(i).map(|&ri| &galley.rows[ri]) {
+            if col <= row.char_count_excluding_newline() {
+                let x = row.x_offset(col);
+                return Rect::from_min_max(pos2(x, row.min_y()), pos2(x, row.max_y()));
+            }
+        }
+        galley.pos_from_cursor(&galley.from_ccursor(egui::text::CCursor::new(start + col)))
+    };
+    for (i, ((kind, start, _), line)) in kinds.into_iter().zip(body.split('\n')).enumerate() {
+        if !matches!(
+            kind,
+            LineKind::Bullet | LineKind::Check(_) | LineKind::Quote | LineKind::Divider
+        ) {
+            // nothing painted on it
+            continue;
+        }
         // list items may be indented; the mark sits at the marker
         let ind = if matches!(
             kind,
@@ -2488,18 +2528,8 @@ fn paint_line_marks(
         } else {
             0
         };
-        let at = out.galley_pos
-            + out
-                .galley
-                .pos_from_cursor(
-                    &out.galley
-                        .from_ccursor(egui::text::CCursor::new(start + ind)),
-                )
-                .min
-                .to_vec2();
-        let row = out
-            .galley
-            .pos_from_cursor(&out.galley.from_ccursor(egui::text::CCursor::new(start)));
+        let at = out.galley_pos + pos(i, start, ind).min.to_vec2();
+        let row = pos(i, start, 0);
         let h = row.height();
         let mid = at.y + h / 2.0;
         let p = ui.painter();
@@ -2568,21 +2598,30 @@ fn keep_cursor(ui: &Ui, body_id: egui::Id, body: &str, has_focus: bool, a: usize
         m.insert_temp(body_id.with("cursor"), a);
         m.insert_temp(body_id.with("sel"), b);
     });
-    let chars: Vec<char> = body.chars().collect();
-    let slash_here = a > 0
-        && a == b
-        && chars.get(a - 1) == Some(&'/')
-        && (a == 1 || chars.get(a - 2) == Some(&'\n'));
+    // only the characters just before the cursor are looked at (the "/"
+    // and what is typed after it), not a copy of the whole body
+    const BACK: usize = 26;
+    let from = a.saturating_sub(BACK);
+    let near: Vec<char> = body.chars().skip(from).take(a - from).collect();
+    // the cursor is inside the body (the body has `a` characters at least)
+    let inside = near.len() == a - from;
+    let at = |i: usize| -> Option<char> {
+        (i >= from && i < a)
+            .then(|| near.get(i - from).copied())
+            .flatten()
+    };
+    let slash_here =
+        a > 0 && a == b && at(a - 1) == Some('/') && (a == 1 || at(a - 2) == Some('\n'));
     if has_focus {
         let prev: Option<usize> = ui.data(|m| m.get_temp(arm_id));
         let keep = prev.filter(|s| {
             a == b
                 && *s > 0
                 && a >= *s
-                && a <= chars.len()
-                && chars.get(*s - 1) == Some(&'/')
+                && inside
                 && a - *s <= 24
-                && !chars[*s..a].contains(&'\n')
+                && at(*s - 1) == Some('/')
+                && !(*s..a).any(|i| at(i) == Some('\n'))
         });
         let next = if slash_here { Some(a) } else { keep };
         ui.data_mut(|m| match next {

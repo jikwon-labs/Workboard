@@ -610,40 +610,24 @@ impl Hub {
                 rev,
             );
         };
-        match copy_for(&canon, member, manages) {
-            Some((copy, hidden)) => (
-                welcome_json(
-                    tag,
-                    Some(&copy),
-                    rev,
-                    member,
-                    role,
-                    token,
-                    email,
-                    &hidden,
-                    epoch,
-                    None,
-                ),
-                left_out(&canon, &hidden),
+        let hidden = wb_sync::hidden_from(&canon, member, manages);
+        let (copy, gone) = self.snapshot(&canon, rev, &hidden);
+        (
+            welcome_json(
+                tag,
+                Some(&*copy),
                 rev,
+                member,
+                role,
+                token,
+                email,
+                &hidden,
+                epoch,
+                None,
             ),
-            None => (
-                welcome_json(
-                    tag,
-                    Some(&canon),
-                    rev,
-                    member,
-                    role,
-                    token,
-                    email,
-                    &[],
-                    epoch,
-                    None,
-                ),
-                vec![],
-                rev,
-            ),
-        }
+            gone.to_vec(),
+            rev,
+        )
     }
 
     /// The welcome for an app that reconnects with the copy of revision

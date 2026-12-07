@@ -768,6 +768,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         closed: watch::channel(false).0,
         epoch: 1,
         seen: Mutex::new(Default::default()),
+        snapshots: Mutex::new(Default::default()),
         read_pending: Mutex::new(Default::default()),
         read_quiet: Duration::from_secs(10),
         mcp_calls: Mutex::new(Default::default()),
@@ -1982,9 +1983,12 @@ fn messages_written_from_a_borrowed_copy_are_the_same_as_wb_nets() {
             part: snapshot.is_none().then(|| json!({"tasks": []})),
         };
         let part = json!({"tasks": []});
+        let raw = snapshot
+            .as_ref()
+            .map(|s| serde_json::value::to_raw_value(s).unwrap());
         let ours = welcome_json(
             3,
-            snapshot.as_ref(),
+            raw.as_deref(),
             9,
             4,
             Role::Admin,
@@ -2371,6 +2375,60 @@ fn a_message_nobody_reads_is_given_up_after_its_time() {
     // a minute, and more for a big message
     assert_eq!(send_wait(1_000), Duration::from_secs(60));
     assert_eq!(send_wait(20 << 20), Duration::from_secs(60 + 320));
+}
+
+/// Welcomes of one revision write the copy once for everyone who sees the
+/// same, each with what is hidden from them, and a change makes it again.
+#[test]
+fn welcomes_write_the_copy_once_for_each_view_until_it_changes() {
+    let home = crate::testing::temp_home("snapshots");
+    let canon = json!({
+        "workspace": "Team",
+        "members": [{"id": 1}, {"id": 2}, {"id": 3}],
+        "channels": [
+            {"id": 10, "kind": "Channel", "name": "general", "members": [], "messages": [{"id": 12, "text": "hi"}]},
+            {"id": 11, "kind": "Channel", "name": "secret", "private": true, "members": [1, 2], "messages": [{"id": 13, "text": "psst"}]}
+        ],
+        "extra": {"sync": {}}
+    });
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let hub = test_hub(&home, Some(canon.clone()), saved);
+    let a = hub.snapshot(&canon, 5, &[]);
+    assert!(Arc::ptr_eq(&a.0, &hub.snapshot(&canon, 5, &[]).0));
+    let c = hub.snapshot(&canon, 5, &[11]);
+    assert!(Arc::ptr_eq(&c.0, &hub.snapshot(&canon, 5, &[11]).0));
+    assert_eq!(*c.1, vec![11, 13]);
+    assert!(a.0.get().contains("psst") && !c.0.get().contains("psst"));
+    let snapshot_of = |text: &str| match Msg::parse(text) {
+        Some(Msg::Welcome {
+            snapshot, hidden, ..
+        }) => (snapshot.unwrap(), hidden),
+        Some(Msg::Update { data, hidden, .. }) => (data, hidden),
+        other => panic!("{other:?}"),
+    };
+    // member 3 isn't in the private channel, member 2 is
+    let (copy, hidden) = snapshot_of(&hub.welcome(1, 3, Role::Member, None).0);
+    assert_eq!(hidden, vec![11]);
+    assert_eq!(copy["channels"].as_array().unwrap().len(), 1);
+    let (copy, hidden) = snapshot_of(&hub.latest(2).unwrap().0);
+    assert!(hidden.is_empty());
+    assert_eq!(copy["channels"].as_array().unwrap().len(), 2);
+    // a change: the next welcome has it
+    {
+        let mut g = hub.state();
+        Arc::make_mut(g.canon.as_mut().unwrap())["workspace"] = json!("Renamed");
+        hub.broadcast_canon(&mut g, false);
+    }
+    for text in [
+        hub.welcome(1, 3, Role::Member, None).0,
+        hub.latest(3).unwrap().0,
+    ] {
+        let (copy, hidden) = snapshot_of(&text);
+        assert_eq!(copy["workspace"], "Renamed");
+        assert_eq!(hidden, vec![11]);
+    }
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// p50, p99 and the longest of `times`, in milliseconds.

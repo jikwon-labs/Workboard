@@ -814,7 +814,7 @@ impl Conn {
                 None
             }
             // it missed a revision: the whole copy again
-            Some(Msg::Resync) => hub.latest(member).map(|(t, h, rev)| {
+            Some(Msg::Resync) => hub.latest_off(member).await.map(|(t, h, rev)| {
                 self.sent(rev, h);
                 t
             }),
@@ -1012,11 +1012,18 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
         .filter(|h| deltas && h.epoch == hub.epoch)
         .and_then(|h| Some((h.rev, hub.seen_at(&device, member, h.rev)?)));
     let seen = hub.seen_for(&device, member);
-    let caught =
-        before.and_then(|(rev, was)| hub.catch_up(tag, member, role, token.clone(), rev, &was));
-    let (welcome, was_hidden, rev) = match caught {
-        Some(w) => w,
-        None => hub.welcome(tag, member, role, token),
+    // (written out away from the connections: a whole workspace takes a moment)
+    let made = {
+        let hub = hub.clone();
+        tokio::task::spawn_blocking(move || {
+            before
+                .and_then(|(rev, was)| hub.catch_up(tag, member, role, token.clone(), rev, &was))
+                .unwrap_or_else(|| hub.welcome(tag, member, role, token))
+        })
+        .await
+    };
+    let Ok((welcome, was_hidden, rev)) = made else {
+        return;
     };
     if !send(&mut socket, &welcome).await {
         return;
@@ -1230,7 +1237,7 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
                         (text, hidden, c.rev)
                     }
                     // fell behind: the newest copy says it all
-                    Err(broadcast::error::RecvError::Lagged(_)) => match hub.latest(member) { Some(t) => t, None => continue },
+                    Err(broadcast::error::RecvError::Lagged(_)) => match hub.latest_off(member).await { Some(t) => t, None => continue },
                     Err(broadcast::error::RecvError::Closed) => break,
                 };
                 me.sent(rev, hidden);
@@ -1341,7 +1348,7 @@ async fn watching(
     let mut was_hidden: Arc<Vec<u64>> = Arc::new(vec![]);
     if follow {
         // an empty server has no copy yet: its first change goes whole
-        if let Some((text, hidden, rev)) = hub.latest(member) {
+        if let Some((text, hidden, rev)) = hub.latest_off(member).await {
             watch_sent(&seen, &mut was_hidden, rev, hidden);
             if !send(&mut socket, &text).await {
                 return;
@@ -1380,7 +1387,7 @@ async fn watching(
                         (text, hidden, c.rev)
                     }
                     // fell behind: the newest copy says it all
-                    Err(broadcast::error::RecvError::Lagged(_)) => match hub.latest(member) {
+                    Err(broadcast::error::RecvError::Lagged(_)) => match hub.latest_off(member).await {
                         Some(t) => t,
                         None => continue,
                     },
@@ -1445,7 +1452,7 @@ async fn watching(
                         }
                         // it missed a revision: the whole copy again
                         Some(Msg::Resync) if follow => {
-                            if let Some((text, hidden, rev)) = hub.latest(member) {
+                            if let Some((text, hidden, rev)) = hub.latest_off(member).await {
                                 watch_sent(&seen, &mut was_hidden, rev, hidden);
                                 if !send(&mut socket, &text).await {
                                     break;

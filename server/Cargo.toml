@@ -12,7 +12,8 @@ wb-sync = { path = "../crates/wb-sync" }
 wb-net = { path = "../crates/wb-net" }
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# raw_value: a copy written once goes into many messages as it is (Hub::snapshot)
+serde_json = { version = "1", features = ["raw_value"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs", "io-util"] }
 axum = { version = "0.8", features = ["ws", "json"] }
 sha2 = "0.11"

@@ -15,14 +15,22 @@ impl Hub {
                 g.saved.role_of(member).manages(),
             )
         };
-        Some(match copy_for(&canon, member, manages) {
-            Some((data, hidden)) => (
-                update_json(&data, rev, &hidden),
-                left_out(&canon, &hidden),
-                rev,
-            ),
-            None => (update_json(&canon, rev, &[]), vec![], rev),
-        })
+        let hidden = wb_sync::hidden_from(&canon, member, manages);
+        let (copy, gone) = self.snapshot(&canon, rev, &hidden);
+        Some((update_json(&*copy, rev, &hidden), gone.to_vec(), rev))
+    }
+
+    /// `latest`, made away from the connections (a whole workspace takes a
+    /// moment to write out). None also when that failed.
+    pub(crate) async fn latest_off(
+        self: &Arc<Self>,
+        member: u64,
+    ) -> Option<(String, Vec<u64>, u64)> {
+        let hub = self.clone();
+        tokio::task::spawn_blocking(move || hub.latest(member))
+            .await
+            .ok()
+            .flatten()
     }
 
     /// `answer`: whether it answers that connection's own request.

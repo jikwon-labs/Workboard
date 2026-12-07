@@ -406,6 +406,18 @@ const PUT_BACK_QUIET_SECS: u64 = 10;
 /// A message made for one revision and what it left out (`left_out`).
 type Made = Arc<std::sync::OnceLock<(String, Vec<u64>)>>;
 
+/// The team's copy of one revision written out, for each set of hidden
+/// items (`Hub::snapshot`): everyone who sees the same gets the same text,
+/// written once. Emptied whenever the copy changes.
+#[derive(Default)]
+struct Snapshots {
+    rev: u64,
+    made: std::collections::HashMap<Vec<u64>, Arc<std::sync::OnceLock<Snapshot>>>,
+}
+
+/// A copy written out (`Snapshots`) and what it leaves out (`left_out`).
+type Snapshot = (Arc<serde_json::value::RawValue>, Arc<Vec<u64>>);
+
 /// A new team copy for every connection; each one sends what its person may see.
 struct Canon {
     /// shared with the hub's state, not copied: the next change copies it
@@ -504,7 +516,7 @@ impl Canon {
     /// The whole copy as an update message (`json`).
     fn whole_json(&self) -> &str {
         self.json
-            .get_or_init(|| update_json(&self.data, self.rev, &[]))
+            .get_or_init(|| update_json(&*self.data, self.rev, &[]))
     }
 
     /// What changed for `member`, whose last copy left out `was_hidden`
@@ -543,11 +555,12 @@ impl Canon {
 
 /// `Msg::Update` for `data`, written from a borrowed copy: the same message
 /// without copying the whole workspace first.
-fn update_json(data: &Value, rev: u64, hidden: &[u64]) -> String {
+/// (`data` may also be a copy written out already, `Hub::snapshot`.)
+fn update_json<T: Serialize + ?Sized>(data: &T, rev: u64, hidden: &[u64]) -> String {
     #[derive(Serialize)]
     #[serde(tag = "type", rename = "update")]
-    struct Update<'a> {
-        data: &'a Value,
+    struct Update<'a, T: ?Sized> {
+        data: &'a T,
         rev: u64,
         #[serde(skip_serializing_if = "<[u64]>::is_empty")]
         hidden: &'a [u64],
@@ -555,11 +568,11 @@ fn update_json(data: &Value, rev: u64, hidden: &[u64]) -> String {
     serde_json::to_string(&Update { data, rev, hidden }).unwrap_or_default()
 }
 
-/// `Msg::Welcome`, written from a borrowed copy (see `update_json`).
+/// `Msg::Welcome`, with the copy written out already (`Hub::snapshot`).
 #[allow(clippy::too_many_arguments)]
 fn welcome_json(
     tag: u16,
-    snapshot: Option<&Value>,
+    snapshot: Option<&serde_json::value::RawValue>,
     rev: u64,
     member: u64,
     role: Role,
@@ -573,7 +586,7 @@ fn welcome_json(
     #[serde(tag = "type", rename = "welcome")]
     struct Welcome<'a> {
         tag: u16,
-        snapshot: Option<&'a Value>,
+        snapshot: Option<&'a serde_json::value::RawValue>,
         rev: u64,
         member: u64,
         role: Role,
@@ -686,6 +699,9 @@ struct Hub {
     /// device id -> the copies its connection sent last (newest connection
     /// of each device), for catching it up when it reconnects
     seen: Mutex<std::collections::HashMap<String, Arc<Mutex<Seen>>>>,
+    /// the team's copy written out for welcomes and whole updates
+    /// (`Hub::snapshot`)
+    snapshots: Mutex<Snapshots>,
     /// member id -> reading state changed and not yet pushed to their
     /// iPhones (notify.rs, read_push_tick)
     read_pending: Mutex<BTreeMap<u64, notify::ReadPending>>,
@@ -763,6 +779,7 @@ impl Hub {
             }),
             epoch: new_epoch(),
             seen: Mutex::new(Default::default()),
+            snapshots: Mutex::new(Default::default()),
             updates: broadcast::channel(64).0,
             kicks: broadcast::channel(16).0,
             notes: broadcast::channel(64).0,
@@ -1003,11 +1020,47 @@ impl Hub {
         s
     }
 
+    /// `canon` (the team's copy of revision `rev`) without `hidden`, written
+    /// out, and what it leaves out (`left_out`): made once for everyone who
+    /// sees the same, until the copy changes. After a restart every app
+    /// comes back at once for the whole copy; it is written once for each
+    /// set of hidden items instead of once each.
+    fn snapshot(&self, canon: &Value, rev: u64, hidden: &[u64]) -> Snapshot {
+        let make = || -> Snapshot {
+            let raw = |v: &Value| {
+                serde_json::value::to_raw_value(v)
+                    .map(Arc::from)
+                    .unwrap_or_else(|_| Arc::from(serde_json::value::to_raw_value(&()).unwrap()))
+            };
+            if hidden.is_empty() {
+                return (raw(canon), Arc::new(vec![]));
+            }
+            let mut copy = canon.clone();
+            wb_sync::hide(&mut copy, hidden);
+            (raw(&copy), Arc::new(left_out(canon, hidden)))
+        };
+        let cell = {
+            let mut s = self.snapshots.locked();
+            if rev > s.rev {
+                s.rev = rev;
+                s.made.clear();
+            }
+            // (an older revision than the newest asked for: not kept)
+            (rev == s.rev).then(|| s.made.entry(hidden.to_vec()).or_default().clone())
+        };
+        match cell {
+            Some(cell) => cell.get_or_init(make).clone(),
+            None => make(),
+        }
+    }
+
     /// Tell every connection the team's copy changed: apps that take deltas
     /// get what changed since the last revision, unless `whole` (a restore,
     /// after which apps send their whole copy back).
     fn broadcast_canon(&self, g: &mut Inner, whole: bool) {
         g.saved.rev += 1;
+        // the copies written out are of the last revision
+        *self.snapshots.locked() = Snapshots::default();
         let now = std::time::Instant::now();
         let first = g.canon_due.map_or(now, |(first, _)| first);
         g.canon_due = Some((first, now));

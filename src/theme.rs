@@ -3,7 +3,7 @@
 
 use egui::Color32;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
     pub dark: bool,
     pub bg: Color32,
@@ -145,6 +145,15 @@ pub fn theme(dark: bool) -> Theme {
 }
 
 pub fn apply(ctx: &egui::Context, t: &Theme) {
+    // the same theme as last time (and the same egui light or dark style,
+    // which follows the system's): the style is already set. Setting it
+    // copies egui's whole style, on every frame.
+    let key = (*t, crate::motion::enabled(), ctx.theme());
+    let key_id = egui::Id::new("theme-applied");
+    if ctx.data(|d| d.get_temp::<(Theme, bool, egui::Theme)>(key_id)) == Some(key) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(key_id, key));
     let mut v = if t.dark {
         egui::Visuals::dark()
     } else {

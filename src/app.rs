@@ -5860,7 +5860,9 @@ impl App {
         self.files_tick(Some(ctx));
         self.personal_list_defaults();
         self.sync_view_prefs();
-        if let Ok(p) = std::env::var("WORKBOARD_EVENT_LOG") {
+        // read once: looking up the environment on every frame takes a lock
+        static EVENT_LOG: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        if let Some(p) = EVENT_LOG.get_or_init(|| std::env::var("WORKBOARD_EVENT_LOG").ok()) {
             let evs: Vec<String> = ctx.input(|i| {
                 i.raw
                     .events

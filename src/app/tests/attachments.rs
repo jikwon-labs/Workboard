@@ -1367,6 +1367,74 @@ fn pictures_not_shown_for_a_while_are_let_go() {
 }
 
 #[test]
+fn pictures_past_the_memory_limit_go_the_least_lately_shown_first() {
+    use crate::app::files::THUMB;
+    use std::time::Duration;
+    let dir = temp_home("forget-bytes");
+    let mut f = crate::app::files::Files::new(dir.clone());
+    let ctx = egui::Context::default();
+    // a hundred chat pictures (each counted 720 px square, about 2 MB) not
+    // shown for a while, the first the longest ago
+    for i in 0..100 {
+        f.put_texture(
+            &ctx,
+            &format!("t{i:03}"),
+            THUMB,
+            Duration::from_secs(700 - i),
+        );
+    }
+    f.forget_now();
+    // 160 MB keep 80 of them
+    assert_eq!(f.loaded(), 80);
+    assert!(f.texture("t019", THUMB).is_none(), "the oldest went");
+    assert!(f.texture("t020", THUMB).is_some());
+    assert!(f.texture("t099", THUMB).is_some(), "the latest stay");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_broken_picture_is_tried_again_once_it_was_off_screen_a_while() {
+    use crate::app::files::{Remote, THUMB};
+    use std::time::Duration;
+    let dir = temp_home("broken-again");
+    std::fs::create_dir_all(&dir).unwrap();
+    let junk = dir.join("junk.png");
+    std::fs::write(&junk, b"not a picture at all").unwrap();
+    let (sha, bytes) = wb_net::sha256_file(&junk).unwrap();
+    std::fs::rename(&junk, dir.join(&sha)).unwrap();
+    let att = Attachment {
+        file: sha.clone(),
+        name: "junk.png".into(),
+        kind: MediaKind::Image,
+        bytes,
+        ..Default::default()
+    };
+    let mut f = crate::app::files::Files::new(dir.clone());
+    let remote = Remote::None;
+    f.settle(&remote, |f| {
+        f.want(&att, THUMB);
+        f.broken(&sha, THUMB)
+    });
+    // still on screen: it stays broken (not decoded again each frame)
+    for _ in 0..3 {
+        f.want(&att, THUMB);
+        f.tick(None, &remote);
+    }
+    f.forget_now();
+    assert!(f.broken(&sha, THUMB), "still on screen");
+    // off screen for a while: let go, and tried again when shown again
+    f.shown_ago(&sha, THUMB, Duration::from_secs(60));
+    f.forget_now();
+    assert!(!f.broken(&sha, THUMB), "let go");
+    assert_eq!(f.loaded(), 0, "nothing kept for it");
+    f.settle(&remote, |f| {
+        f.want(&att, THUMB);
+        f.broken(&sha, THUMB)
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_voice_message_goes_through_the_server_and_plays_on_the_other_computer() {
     let ServerTeam {
         server,

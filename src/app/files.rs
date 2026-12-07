@@ -325,10 +325,18 @@ pub(super) struct Files {
     /// the server sign-in last read from the keychain: (server, device,
     /// together::token_gen() then, token)
     token: RefCell<Option<(String, String, u64, Option<String>)>>,
-    textures: HashMap<String, Option<egui::TextureHandle>>,
-    /// When each picture was last asked for (`texture`), so pictures
-    /// nobody looks at any more are let go (`forget_unseen`).
+    /// decoded pictures by key (sha@size): the texture and its bytes; None
+    /// for one that came out broken (or, in tests without a context, one
+    /// only remembered as decoded: see `ok`)
+    textures: HashMap<String, Option<(egui::TextureHandle, usize)>>,
+    /// bytes of all the textures in `textures`
+    texture_bytes: usize,
+    /// When each picture was last shown (`texture`), or a broken one last
+    /// asked for (`want`), so pictures nobody looks at any more are let go
+    /// (`forget_unseen`).
     seen: RefCell<HashMap<String, Instant>>,
+    /// when `forget_unseen` last looked
+    forgot: Instant,
     /// decoded keys that came out as a picture
     ok: HashSet<String>,
     /// prepared attachments, by the Pending they belong to
@@ -476,6 +484,8 @@ impl Files {
             cancelled,
             token: Default::default(),
             textures: Default::default(),
+            texture_bytes: 0,
+            forgot: Instant::now(),
             seen: Default::default(),
             ok: Default::default(),
             prepared: vec![],
@@ -792,48 +802,80 @@ impl Files {
 
     pub fn texture(&self, sha: &str, max: u32) -> Option<&egui::TextureHandle> {
         let k = key(sha, max);
-        let t = self.textures.get(&k).and_then(|t| t.as_ref());
+        let t = self
+            .textures
+            .get(&k)
+            .and_then(|t| t.as_ref())
+            .map(|(t, _)| t);
         if t.is_some() {
             self.seen.borrow_mut().insert(k, Instant::now());
         }
         t
     }
 
+    /// Keep a decoded picture (None: broken), counting its bytes.
+    fn put(&mut self, k: String, tex: Option<(egui::TextureHandle, usize)>) {
+        let now = Instant::now();
+        self.texture_bytes += tex.as_ref().map_or(0, |t| t.1);
+        if let Some(Some((_, b))) = self.textures.insert(k.clone(), tex) {
+            self.texture_bytes -= b;
+        }
+        // just in: not let go before it's had a chance to be shown
+        self.seen.get_mut().entry(k).or_insert(now);
+    }
+
     /// Lets go of pictures not shown for a while: a full-size one (2560 px,
-    /// tens of MB) soon after the viewer closes, smaller ones once more than
-    /// `TEXTURES_KEPT` are loaded. One wanted again is decoded again.
+    /// tens of MB) soon after the viewer closes, smaller ones (the least
+    /// lately shown first) while they take more than `TEXTURE_BYTES`. A
+    /// broken one not asked for a while goes too, so it's tried again when
+    /// it's next on screen (not every frame while it is). One wanted again
+    /// is decoded again.
     fn forget_unseen(&mut self) {
         let now = Instant::now();
+        self.forgot = now;
         let seen = self.seen.get_mut();
         let idle = |k: &str| {
             seen.get(k)
                 .is_none_or(|at| now.duration_since(*at) >= Duration::from_secs(UNSEEN_SECS))
         };
         let full = format!("@{}", FULL);
-        let mut gone: Vec<String> = self
+        let mut gone: HashSet<String> = self
             .textures
             .iter()
-            .filter(|(k, t)| t.is_some() && k.ends_with(&full) && idle(k))
+            .filter(|(k, t)| {
+                idle(k) && ((t.is_some() && k.ends_with(&full)) || !self.ok.contains(*k))
+            })
             .map(|(k, _)| k.clone())
             .collect();
-        let loaded = self.textures.values().filter(|t| t.is_some()).count() - gone.len();
-        if loaded > TEXTURES_KEPT {
+        let size = |t: &Option<(egui::TextureHandle, usize)>| t.as_ref().map_or(0, |t| t.1);
+        let mut bytes = self.texture_bytes
+            - gone
+                .iter()
+                .map(|k| self.textures.get(k).map_or(0, size))
+                .sum::<usize>();
+        if bytes > TEXTURE_BYTES {
             // the least lately shown first
-            let mut old: Vec<(Instant, &String)> = self
+            let mut old: Vec<(Instant, &String, usize)> = self
                 .textures
                 .iter()
-                .filter(|(k, t)| t.is_some() && !gone.contains(k) && idle(k))
-                .map(|(k, _)| (seen.get(k).copied().unwrap_or(self.started), k))
+                .filter(|(k, t)| t.is_some() && !gone.contains(*k) && idle(k))
+                .map(|(k, t)| (seen.get(k).copied().unwrap_or(self.started), k, size(t)))
                 .collect();
             old.sort();
-            gone.extend(
-                old.into_iter()
-                    .take(loaded - TEXTURES_KEPT)
-                    .map(|(_, k)| k.clone()),
-            );
+            let mut more = vec![];
+            for (_, k, b) in old {
+                if bytes <= TEXTURE_BYTES {
+                    break;
+                }
+                bytes -= b;
+                more.push(k.clone());
+            }
+            gone.extend(more);
         }
         for k in gone {
-            self.textures.remove(&k);
+            if let Some(t) = self.textures.remove(&k) {
+                self.texture_bytes -= size(&t);
+            }
             self.ok.remove(&k);
             self.asked.remove(&k);
             seen.remove(&k);
@@ -872,13 +914,15 @@ impl Files {
                     }
                     // tests have no context: only remember how it went
                     let tex = img.zip(ctx).map(|(img, c)| {
-                        c.load_texture(
+                        let bytes = img.w as usize * img.h as usize * 4;
+                        let tex = c.load_texture(
                             format!("media-{}", key),
                             img.to_color_image(),
                             egui::TextureOptions::LINEAR,
-                        )
+                        );
+                        (tex, bytes)
                     });
-                    self.textures.insert(key, tex);
+                    self.put(key, tex);
                 }
             }
         }
@@ -897,13 +941,20 @@ impl Files {
                     .collect::<Vec<_>>(),
             );
         }
-        let full = format!("@{}", FULL);
-        if self.textures.len() > TEXTURES_KEPT || self.textures.keys().any(|k| k.ends_with(&full)) {
+        // (not every frame: a look over them all now and then is enough)
+        if !self.textures.is_empty() && self.forgot.elapsed() >= FORGET_EVERY {
             self.forget_unseen();
         }
         for (sha, ext, kind, max) in self.wants.take() {
             let k = key(&sha, max);
-            if self.textures.contains_key(&k) || self.asked.contains(&k) {
+            if self.textures.contains_key(&k) {
+                // a broken one still on screen: not tried again yet
+                if !self.ok.contains(&k) {
+                    self.seen.get_mut().insert(k, Instant::now());
+                }
+                continue;
+            }
+            if self.asked.contains(&k) {
                 continue;
             }
             if max == FETCH_ONLY && self.local(&sha).is_some() {
@@ -1113,15 +1164,23 @@ impl Files {
         self.ok.contains(&key(sha, max))
     }
 
-    /// Put a loaded picture in, shown `ago` (tests of letting go).
+    /// Put a loaded picture in, shown `ago` (tests of letting go). It
+    /// counts as `max` pixels square, whatever its real (small) size.
     #[cfg(test)]
     pub fn put_texture(&mut self, ctx: &egui::Context, sha: &str, max: u32, ago: Duration) {
         let k = key(sha, max);
         let tex = ctx.load_texture(&k, egui::ColorImage::example(), Default::default());
-        self.textures.insert(k.clone(), Some(tex));
+        self.put(k.clone(), Some((tex, max as usize * max as usize * 4)));
         self.ok.insert(k.clone());
         let at = Instant::now().checked_sub(ago).unwrap_or(self.started);
         self.seen.get_mut().insert(k, at);
+    }
+
+    /// Mark a picture (or a broken one) last shown `ago` (tests).
+    #[cfg(test)]
+    pub fn shown_ago(&mut self, sha: &str, max: u32, ago: Duration) {
+        let at = Instant::now().checked_sub(ago).unwrap_or(self.started);
+        self.seen.get_mut().insert(key(sha, max), at);
     }
 
     /// Lets go of pictures not shown lately now (tests).
@@ -1337,8 +1396,11 @@ pub(super) fn with_ext(dir: &Path, sha: &str, ext: &str) -> PathBuf {
 
 /// Threads decoding pictures to show.
 const DECODERS: usize = 2;
-/// Pictures kept loaded at most (besides those shown lately).
-const TEXTURES_KEPT: usize = 150;
+/// Bytes of pictures kept loaded at most (besides those shown lately):
+/// about a hundred chat pictures, or many more avatars.
+const TEXTURE_BYTES: usize = 160 << 20;
+/// How often pictures not shown lately are looked for.
+const FORGET_EVERY: Duration = Duration::from_secs(1);
 /// How long a picture not shown is kept before it may be let go.
 const UNSEEN_SECS: u64 = 10;
 

@@ -70,6 +70,12 @@ pub(super) struct AiRt {
     pub chat: Vec<AiQuestion>,
     /// the chat the AI page shows; None for a new one
     pub open: Option<u64>,
+    /// answers with their citations made into links (`linked`), and the
+    /// workspace's change counts and language the names were read in
+    linked: (
+        Option<(u64, u64, crate::i18n::Lang)>,
+        HashMap<String, String>,
+    ),
     /// the question being typed there
     pub draft: String,
     /// a task window or dialog was open at the end of the last frame: an
@@ -1227,7 +1233,7 @@ impl App {
                             // nothing came (it failed before the answer began)
                         } else {
                             // formatted as the page or description shows it
-                            self.ai_rich(ui, &text);
+                            self.ai_rich(ui, &text, state == AiState::Going);
                         }
                         if unreadable {
                             ui.label(
@@ -1467,12 +1473,43 @@ impl App {
     // ------------------------------------------------------ answers
 
     /// An answer with chat formatting, its citations as links; a click on
-    /// one opens what it points to.
-    pub(super) fn ai_rich(&mut self, ui: &mut Ui, answer: &str) {
-        let data = &self.data;
-        let name = |kind: &str, a: u64, b: u64| cited_name(data, kind, a, b);
-        let src = linked(answer, &name);
-        if let Some(url) = self.message_text(ui, &src, 14.5) {
+    /// one opens what it points to. One still `coming` in changes on every
+    /// frame: it is worked out each time and nothing of it is kept.
+    pub(super) fn ai_rich(&mut self, ui: &mut Ui, answer: &str, coming: bool) {
+        // the names cited (looked for through every task and message) are
+        // read once per answer until the workspace or the language changes
+        // (not while a change waits to be taken in)
+        let key = (!self.dirty).then(|| {
+            (
+                self.data_gen.get(),
+                self.docs_gen.get(),
+                crate::i18n::lang(),
+            )
+        });
+        if !coming && (key.is_none() || self.ai.linked.0 != key || self.ai.linked.1.len() > 200) {
+            self.ai.linked = (key, HashMap::new());
+        }
+        let kept = (!coming)
+            .then(|| self.ai.linked.1.get(answer).cloned())
+            .flatten();
+        let src = match kept {
+            Some(s) => s,
+            None => {
+                let data = &self.data;
+                let name = |kind: &str, a: u64, b: u64| cited_name(data, kind, a, b);
+                let src = linked(answer, &name);
+                if key.is_some() && !coming {
+                    self.ai.linked.1.insert(answer.to_string(), src.clone());
+                }
+                src
+            }
+        };
+        let url = if coming {
+            self.without_keeping(|| self.message_text(ui, &src, 14.5))
+        } else {
+            self.message_text(ui, &src, 14.5)
+        };
+        if let Some(url) = url {
             self.ai_open_link(&url);
         }
     }
@@ -2274,7 +2311,7 @@ impl App {
                 if *state == AiState::Going && text.is_empty() {
                     thinking(ui, t);
                 } else if !text.is_empty() {
-                    self.ai_rich(ui, text);
+                    self.ai_rich(ui, text, *state == AiState::Going);
                 }
                 match state {
                     AiState::Failed(why) => {

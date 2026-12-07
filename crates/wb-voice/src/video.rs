@@ -463,6 +463,14 @@ pub(crate) fn push(source: &NativeVideoSource, buf: I420Buffer, started: Instant
     source.capture_frame(&frame);
 }
 
+/// Hand a frame to the encoder, keeping it (to send again: the encoder
+/// takes its own reference and never changes it).
+pub(crate) fn push_ref(source: &NativeVideoSource, buf: &I420Buffer, started: Instant) {
+    let mut frame = VideoFrame::new(VideoRotation::VideoRotation0, buf);
+    frame.timestamp_us = started.elapsed().as_micros() as i64;
+    source.capture_frame(&frame);
+}
+
 fn send(
     source: &NativeVideoSource,
     mut buf: I420Buffer,

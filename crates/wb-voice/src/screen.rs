@@ -106,25 +106,21 @@ pub fn sources() -> Result<Vec<Source>, ScreenTrouble> {
     imp::sources()
 }
 
-/// Raw I420 planes with tight rows, passed from the capture thread.
+/// A captured picture as I420, passed from the capture thread: the frame
+/// the encoder is handed (no further copy), or made smaller for it.
 pub(crate) struct Planes {
     w: u32,
     h: u32,
-    y: Vec<u8>,
-    u: Vec<u8>,
-    v: Vec<u8>,
+    buf: I420Buffer,
 }
 
 impl Planes {
     fn empty(w: u32, h: u32) -> Planes {
         let (w, h) = (w & !1, h & !1);
-        let c = (w / 2 * (h / 2)) as usize;
         Planes {
             w,
             h,
-            y: vec![0; (w * h) as usize],
-            u: vec![0; c],
-            v: vec![0; c],
+            buf: I420Buffer::new(w, h),
         }
     }
 
@@ -133,19 +129,10 @@ impl Planes {
     pub(crate) fn from_nv12(y: &[u8], sy: u32, uv: &[u8], suv: u32, w: u32, h: u32) -> Planes {
         let mut p = Planes::empty(w, h);
         let (pw, ph) = (p.w, p.h);
+        let (dsy, dsu, dsv) = p.buf.strides();
+        let (dy, du, dv) = p.buf.data_mut();
         yuv_helper::nv12_to_i420(
-            y,
-            sy,
-            uv,
-            suv,
-            &mut p.y,
-            pw,
-            &mut p.u,
-            pw / 2,
-            &mut p.v,
-            pw / 2,
-            pw as i32,
-            ph as i32,
+            y, sy, uv, suv, dy, dsy, du, dsu, dv, dsv, pw as i32, ph as i32,
         );
         p
     }
@@ -154,40 +141,27 @@ impl Planes {
     pub(crate) fn from_bgra(src: &[u8], stride: u32, w: u32, h: u32) -> Planes {
         let mut p = Planes::empty(w, h);
         let (pw, ph) = (p.w, p.h);
-        yuv_helper::argb_to_i420(
-            src,
-            stride,
-            &mut p.y,
-            pw,
-            &mut p.u,
-            pw / 2,
-            &mut p.v,
-            pw / 2,
-            pw as i32,
-            ph as i32,
-        );
+        let (dsy, dsu, dsv) = p.buf.strides();
+        let (dy, du, dv) = p.buf.data_mut();
+        yuv_helper::argb_to_i420(src, stride, dy, dsy, du, dsu, dv, dsv, pw as i32, ph as i32);
         p
     }
 
-    /// A frame to send, at most `max` wide.
-    fn to_buffer(&self, max: u32) -> I420Buffer {
-        let mut buf = I420Buffer::new(self.w, self.h);
-        let (sy, su, sv) = buf.strides();
-        let (dy, du, dv) = buf.data_mut();
-        let cw = (self.w / 2) as usize;
-        for r in 0..self.h as usize {
-            let w = self.w as usize;
-            dy[r * sy as usize..r * sy as usize + w].copy_from_slice(&self.y[r * w..r * w + w]);
-        }
-        for r in 0..(self.h / 2) as usize {
-            du[r * su as usize..r * su as usize + cw].copy_from_slice(&self.u[r * cw..r * cw + cw]);
-            dv[r * sv as usize..r * sv as usize + cw].copy_from_slice(&self.v[r * cw..r * cw + cw]);
-        }
-        if self.w > max {
+    /// A smaller copy to send when it is wider than `max`; None when it
+    /// fits as it is.
+    fn smaller(&mut self, max: u32) -> Option<I420Buffer> {
+        (self.w > max).then(|| {
             let (ow, oh) = video::send_size(self.w, self.h, max);
-            buf.scale(ow as i32, oh as i32)
-        } else {
-            buf
+            self.buf.scale(ow as i32, oh as i32)
+        })
+    }
+
+    /// The picture that would be sent at most `max` wide.
+    #[cfg(test)]
+    fn picture(&mut self, max: u32) -> Picture {
+        match self.smaller(max) {
+            Some(b) => video::i420_to_picture(&b),
+            None => video::i420_to_picture(&self.buf),
         }
     }
 }
@@ -210,12 +184,19 @@ pub const PREVIEW_WIDTH: u32 = 960;
 pub(crate) struct Out {
     source: NativeVideoSource,
     preview: Box<dyn Fn(Option<Picture>) + Send>,
+    convert: Mutex<video::Converter>,
 }
 
 impl Out {
     fn send(&self, mut buf: I420Buffer, started: Instant) {
-        (self.preview)(Some(video::small_picture(&mut buf, PREVIEW_WIDTH)));
+        self.show(&mut buf);
         video::push(&self.source, buf, started);
+    }
+
+    /// Show the sharer a smaller copy of `buf`.
+    fn show(&self, buf: &mut I420Buffer) {
+        let pic = self.convert.lock().unwrap().small(buf, PREVIEW_WIDTH);
+        (self.preview)(Some(pic));
     }
 }
 
@@ -238,6 +219,7 @@ pub fn start_screen(
             let out = Out {
                 source,
                 preview: Box::new(preview),
+                convert: Default::default(),
             };
             let r = match share {
                 Share::Pattern(rgb) => {
@@ -290,12 +272,15 @@ fn pump(
 ) -> Result<(), ScreenTrouble> {
     let started = Instant::now();
     let mut last: Option<Planes> = None;
+    // the smaller copy of `last` sent, and the width it was made for
+    let mut smaller: Option<(u32, I420Buffer)> = None;
     let mut last_sent: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         each();
         let new = match shared.latest.lock().unwrap().take() {
             Some(p) => {
                 last = Some(p);
+                smaller = None;
                 true
             }
             None => false,
@@ -304,8 +289,25 @@ fn pump(
             return why.map_or(Ok(()), Err);
         }
         let now = Instant::now();
-        if let Some(p) = last.as_ref().filter(|_| send_now(new, last_sent, now)) {
-            out.send(p.to_buffer(limits.width()), started);
+        if let Some(p) = last.as_mut().filter(|_| send_now(new, last_sent, now)) {
+            // a still screen goes again as it was sent (the encoder holds
+            // its own reference; nothing is copied or shown again), unless
+            // the size to send changed meanwhile
+            let max = limits.width();
+            let mut made = new;
+            if smaller.as_ref().map(|(m, _)| *m) != Some(max) {
+                let fresh = p.smaller(max).map(|b| (max, b));
+                made |= fresh.is_some() || smaller.is_some();
+                smaller = fresh;
+            }
+            let buf = match smaller.as_mut() {
+                Some((_, b)) => b,
+                None => &mut p.buf,
+            };
+            if made {
+                out.show(buf);
+            }
+            video::push_ref(&out.source, buf, started);
             last_sent = Some(now);
         }
         std::thread::sleep(limits.gap());
@@ -585,22 +587,89 @@ mod tests {
             .take((w * h) as usize)
             .flatten()
             .collect();
-        let p = Planes::from_bgra(&px, w * 4, w, h);
-        let pic = video::i420_to_picture(&p.to_buffer(1920));
+        let mut p = Planes::from_bgra(&px, w * 4, w, h);
+        let pic = p.picture(1920);
         assert_eq!((pic.width, pic.height), (64, 36));
         let a = pic.average();
         assert!(a[2] > 180 && a[0] < 70, "{:?}", a);
         // scaled down to the limit
-        let small = video::i420_to_picture(&p.to_buffer(32));
+        let small = p.picture(32);
         assert_eq!((small.width, small.height), (32, 18));
         // NV12 too (odd sizes are cut to even)
         let (y, u, v) = (81u8, 90u8, 240u8); // red
         let y_plane = vec![y; 65 * 37];
         let uv: Vec<u8> = std::iter::repeat([u, v]).take(33 * 19).flatten().collect();
-        let p = Planes::from_nv12(&y_plane, 65, &uv, 66, 65, 37);
-        let pic = video::i420_to_picture(&p.to_buffer(1920));
+        let mut p = Planes::from_nv12(&y_plane, 65, &uv, 66, 65, 37);
+        let pic = p.picture(1920);
         assert_eq!((pic.width, pic.height), (64, 36));
         assert!(pic.average()[0] > 200, "{:?}", pic.average());
+    }
+
+    /// A still screen goes out again once a second without being shown
+    /// to the sharer again; a new size to send makes it again (and shows it).
+    #[test]
+    fn a_still_screen_is_sent_again_without_a_new_preview() {
+        use livekit::webrtc::prelude::VideoBuffer;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _in_rt = rt.enter();
+        let source = NativeVideoSource::new(
+            livekit::webrtc::video_source::VideoResolution {
+                width: 1920,
+                height: 1080,
+            },
+            true,
+        );
+        let track = livekit::prelude::LocalVideoTrack::create_video_track(
+            "screen",
+            livekit::webrtc::prelude::RtcVideoSource::Native(source.clone()),
+        );
+        let mut stream =
+            livekit::webrtc::video_stream::native::NativeVideoStream::new(track.rtc_track());
+        let shown = Arc::new(Mutex::new(vec![]));
+        let s2 = shown.clone();
+        let out = Out {
+            source,
+            preview: Box::new(move |p: Option<Picture>| {
+                if let Some(p) = p {
+                    s2.lock().unwrap().push(p.width);
+                }
+            }),
+            convert: Default::default(),
+        };
+        let shared = Shared::default();
+        let (w, h) = (1920u32, 1080u32);
+        let px: Vec<u8> = std::iter::repeat([220u8, 40, 30, 255])
+            .take((w * h) as usize)
+            .flatten()
+            .collect();
+        *shared.latest.lock().unwrap() = Some(Planes::from_bgra(&px, w * 4, w, h));
+        let limits = Limits::new(Kind::Screen);
+        let stop = AtomicBool::new(false);
+        let sizes = std::thread::scope(|sc| {
+            let (l, st, sh) = (&limits, &stop, &shared);
+            sc.spawn(move || pump(&out, l, st, sh, || {}).unwrap());
+            let sizes = rt.block_on(async {
+                use futures_util::StreamExt;
+                let mut sizes = vec![];
+                let until = tokio::time::Instant::now() + Duration::from_millis(3500);
+                while let Ok(Some(f)) = tokio::time::timeout_at(until, stream.next()).await {
+                    sizes.push(f.buffer.width());
+                    if sizes.len() == 2 {
+                        // the connection got poor: smaller from now on
+                        limits.set((640, 10));
+                    }
+                }
+                sizes
+            });
+            stop.store(true, Ordering::Relaxed);
+            sizes
+        });
+        // the picture, again a second later, then again smaller
+        assert!(sizes.len() >= 3, "{:?}", sizes);
+        assert_eq!(&sizes[..2], &[1920, 1920]);
+        assert!(sizes[2..].iter().all(|w| *w == 640), "{:?}", sizes);
+        // shown when new and when made smaller, not when only sent again
+        assert_eq!(*shown.lock().unwrap(), vec![PREVIEW_WIDTH, 640]);
     }
 
     /// Capture `share` for real and give the size of the first picture with
@@ -669,7 +738,7 @@ mod tests {
         let _com = os::Com::init();
         let (mut cap, shared) = open_webrtc(main.share()).expect("start capturing");
         let until = Instant::now() + std::time::Duration::from_secs(10);
-        let p = loop {
+        let mut p = loop {
             cap.capture_frame();
             if let Some(p) = shared.latest.lock().unwrap().take() {
                 break p;
@@ -683,7 +752,7 @@ mod tests {
         eprintln!("main display: {}x{}", p.w, p.h);
         assert!(p.w >= 320 && p.h >= 200, "{}x{}", p.w, p.h);
         // and it can be sent
-        let pic = video::i420_to_picture(&p.to_buffer(quality::SCREEN_WIDTH));
+        let pic = p.picture(quality::SCREEN_WIDTH);
         assert!(pic.width <= quality::SCREEN_WIDTH);
     }
 

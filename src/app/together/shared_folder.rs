@@ -94,6 +94,24 @@ impl App {
         v
     }
 
+    /// The change bookkeeping as JSON, with this computer's fingerprints
+    /// (`hashed`) or without them (as `data_value_unhashed` has it).
+    fn sync_meta_value(&mut self, hashed: bool) -> serde_json::Value {
+        if hashed {
+            return serde_json::to_value(&self.data.extra.sync).unwrap_or_default();
+        }
+        let s = &mut self.data.extra.sync;
+        let kept = (
+            std::mem::take(&mut s.hashes),
+            std::mem::take(&mut s.field_hashes),
+            std::mem::take(&mut s.parents),
+            std::mem::take(&mut s.value_hashes),
+        );
+        let v = serde_json::to_value(&*s).unwrap_or_default();
+        (s.hashes, s.field_hashes, s.parents, s.value_hashes) = kept;
+        v
+    }
+
     /// After a change: note what changed so teammates' copies merge correctly.
     pub(crate) fn sync_note_change(&mut self) {
         if self.data.extra.shared.is_none() {
@@ -104,20 +122,14 @@ impl App {
     }
 
     /// On every frame that changed something: the change is stamped later
-    /// (`stamp_pending`), as made now, and the copy goes out soon.
+    /// (when the copy goes out, is merged or is saved), as made now, and
+    /// the copy goes out soon.
     pub(crate) fn sync_mark_change(&mut self) {
         if self.data.extra.shared.is_none() {
             return;
         }
         self.sync_rt.unstamped = Some(chrono::Utc::now().timestamp_millis());
         self.sync_rt.pending = true;
-    }
-
-    /// Stamp the changes `sync_mark_change` noted, if there are any.
-    pub(crate) fn stamp_pending(&mut self) {
-        if self.sync_rt.unstamped.is_some() && self.data.extra.shared.is_some() {
-            self.stamp_now();
-        }
     }
 
     /// Record what changed since the last save in the change bookkeeping.
@@ -157,11 +169,21 @@ impl App {
             return;
         };
         self.data.fix_activity_ids();
-        self.stamp_pending();
+        // the workspace as stamping just read it, when it did: the
+        // bookkeeping goes in after, instead of the whole workspace being
+        // turned into JSON a second time
+        let stamped = (self.sync_rt.unstamped.is_some()).then(|| self.stamp_now_value().1);
         if cfg.server.is_some() {
             // sent when connected; after a reconnect the whole copy goes again anyway
             if self.sync_rt.net.is_some() {
-                let mut v = self.data_value_unhashed();
+                let mut v = match stamped {
+                    Some(mut v) => {
+                        let meta = self.sync_meta_value(false);
+                        sync::json::set_path(&mut v, "extra.sync", meta);
+                        v
+                    }
+                    None => self.data_value_unhashed(),
+                };
                 sync::make_shareable(&mut v);
                 if let Some(net) = &self.sync_rt.net {
                     net.push(v);
@@ -170,7 +192,14 @@ impl App {
             self.sync_rt.pending = false;
             return;
         }
-        let v = self.data_value();
+        let v = match stamped {
+            Some(mut v) => {
+                let meta = self.sync_meta_value(true);
+                sync::json::set_path(&mut v, "extra.sync", meta);
+                v
+            }
+            None => self.data_value(),
+        };
         if sync::write_mine(Path::new(&cfg.folder), &cfg.device, &v, APP_VERSION).is_err() {
             self.toast(tr(
                 "Couldn't write to the shared folder. Is it still there?",

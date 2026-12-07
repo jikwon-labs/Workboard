@@ -145,6 +145,7 @@ fn fit(mut buf: I420Buffer, max: u32) -> I420Buffer {
 
 /// An I420 frame `w` x `h` (made even) filled row by row: `row(y, ys, us,
 /// vs)` fills row `y` of Y and, on even rows, the row of U and V.
+#[cfg(not(target_os = "macos"))]
 fn fill_i420(
     w: u32,
     h: u32,
@@ -168,7 +169,100 @@ fn fill_i420(
     buf
 }
 
+/// libyuv's packed-pixel converters, linked into libwebrtc but not in
+/// LiveKit's helpers (checked there on macOS; elsewhere the camera's
+/// pictures are converted here as before). Not MJPGToI420: it calls a
+/// libjpeg the app links twice (mozjpeg too), so which one it gets is a
+/// guess.
+#[cfg(target_os = "macos")]
+mod libyuv {
+    extern "C" {
+        #[allow(clippy::too_many_arguments)]
+        pub fn YUY2ToI420(
+            src: *const u8,
+            src_stride: i32,
+            y: *mut u8,
+            stride_y: i32,
+            u: *mut u8,
+            stride_u: i32,
+            v: *mut u8,
+            stride_v: i32,
+            width: i32,
+            height: i32,
+        ) -> i32;
+        /// RAW: R, G, B in memory.
+        #[allow(clippy::too_many_arguments)]
+        pub fn RAWToI420(
+            src: *const u8,
+            src_stride: i32,
+            y: *mut u8,
+            stride_y: i32,
+            u: *mut u8,
+            stride_u: i32,
+            v: *mut u8,
+            stride_v: i32,
+            width: i32,
+            height: i32,
+        ) -> i32;
+    }
+}
+
+/// An I420 frame `w` x `h` (made even) from packed pixels (`bpp` bytes
+/// each, `src` holding at least `w` x `h` of them) through libyuv's
+/// `convert`.
+#[cfg(target_os = "macos")]
+fn packed_to_i420(
+    src: &[u8],
+    w: u32,
+    h: u32,
+    bpp: usize,
+    convert: unsafe extern "C" fn(
+        *const u8,
+        i32,
+        *mut u8,
+        i32,
+        *mut u8,
+        i32,
+        *mut u8,
+        i32,
+        i32,
+        i32,
+    ) -> i32,
+) -> I420Buffer {
+    let (ew, eh) = (w.max(2) & !1, h.max(2) & !1);
+    let mut buf = I420Buffer::new(ew, eh);
+    let (sy, su, sv) = buf.strides();
+    let (dy, du, dv) = buf.data_mut();
+    let stride = w as usize * bpp;
+    assert!(src.len() >= stride * eh as usize, "picture too short");
+    assert!(w >= 2 && h >= 2);
+    // SAFETY: the source holds eh rows of `stride` bytes (checked above),
+    // and the planes are the buffer's own, ew x eh with its strides
+    unsafe {
+        convert(
+            src.as_ptr(),
+            stride as i32,
+            dy.as_mut_ptr(),
+            sy as i32,
+            du.as_mut_ptr(),
+            su as i32,
+            dv.as_mut_ptr(),
+            sv as i32,
+            ew as i32,
+            eh as i32,
+        );
+    }
+    buf
+}
+
 /// I420 from packed RGB (3 bytes a pixel), at most `max` wide.
+#[cfg(target_os = "macos")]
+pub fn rgb_to_i420(rgb: &[u8], w: u32, h: u32, max: u32) -> I420Buffer {
+    fit(packed_to_i420(rgb, w, h, 3, libyuv::RAWToI420), max)
+}
+
+/// I420 from packed RGB (3 bytes a pixel), at most `max` wide.
+#[cfg(not(target_os = "macos"))]
 pub fn rgb_to_i420(rgb: &[u8], w: u32, h: u32, max: u32) -> I420Buffer {
     let stride = w as usize * 3;
     let buf = fill_i420(w, h, |y, ys, us, vs| {
@@ -188,6 +282,13 @@ pub fn rgb_to_i420(rgb: &[u8], w: u32, h: u32, max: u32) -> I420Buffer {
 }
 
 /// I420 from YUYV (YUY2), what many cameras send, at most `max` wide.
+#[cfg(target_os = "macos")]
+pub fn yuyv_to_i420(src: &[u8], w: u32, h: u32, max: u32) -> I420Buffer {
+    fit(packed_to_i420(src, w, h, 2, libyuv::YUY2ToI420), max)
+}
+
+/// I420 from YUYV (YUY2), what many cameras send, at most `max` wide.
+#[cfg(not(target_os = "macos"))]
 pub fn yuyv_to_i420(src: &[u8], w: u32, h: u32, max: u32) -> I420Buffer {
     let stride = w as usize * 2;
     let buf = fill_i420(w, h, |y, ys, us, vs| {

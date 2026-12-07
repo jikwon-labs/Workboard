@@ -234,7 +234,8 @@ impl App {
     /// One task's bar covering `range`, in the row starting at `y`. Dragging
     /// the bar moves both dates, dragging an end moves that date, a click
     /// opens the task. `salt` keeps ids apart when a task has several bars
-    /// on screen. Returns the bar's response (for a context menu).
+    /// on screen. Returns the bar's response (for a context menu); none when
+    /// task `tid` isn't there.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn date_bar(
         &mut self,
@@ -244,11 +245,13 @@ impl App {
         left: f32,
         y: f32,
         rh: f32,
-        task: &Task,
+        tid: u64,
         (s, e): (NaiveDate, NaiveDate),
         salt: &str,
-    ) -> egui::Response {
+    ) -> Option<egui::Response> {
         let t = self.t();
+        // looked at in place: copied only when a drag changes its dates
+        let task = self.task(tid)?;
         let cw = sc.cw;
         let x0 = sc.x_of(left, s) + 1.0;
         let x1 = sc.x_of(left, e) + cw - 1.0;
@@ -383,24 +386,27 @@ impl App {
             );
             p.text(at, Align2::LEFT_CENTER, name, font, t.text2);
         }
-        if resp.drag_stopped() && shift_days != 0 {
+        let act = if resp.drag_stopped() && shift_days != 0 {
             let mut e2 = task.clone();
             e2.start = e2.start.map(|d| d + Duration::days(shift_days));
             e2.due = e2.due.map(|d| d + Duration::days(shift_days));
-            self.actions.push(Action::Replace(e2));
+            Some(Action::Replace(e2))
         } else if lh.drag_stopped() && shift_start != 0 {
             let mut e2 = task.clone();
             e2.start = Some(s + Duration::days(shift_start));
             e2.due = Some(e);
-            self.actions.push(Action::Replace(e2));
+            Some(Action::Replace(e2))
         } else if rhd.drag_stopped() && shift_end != 0 {
             let mut e2 = task.clone();
             e2.start = Some(s);
             e2.due = Some(e + Duration::days(shift_end));
-            self.actions.push(Action::Replace(e2));
+            Some(Action::Replace(e2))
         } else if resp.clicked() {
-            self.actions.push(Action::Open(task.id));
-        }
-        resp
+            Some(Action::Open(task.id))
+        } else {
+            None
+        };
+        self.actions.extend(act);
+        Some(resp)
     }
 }

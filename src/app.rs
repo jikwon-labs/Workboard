@@ -4277,7 +4277,7 @@ impl App {
                                 }
                                 continue;
                             };
-                            self.date_bar(ui, &p, &sc, area.left(), y, rh, task, (s, e), "gantt");
+                            self.date_bar(ui, &p, &sc, area.left(), y, rh, tid, (s, e), "gantt");
                         }
                     });
                 });

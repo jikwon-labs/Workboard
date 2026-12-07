@@ -30,6 +30,25 @@ pub(super) struct TimelineState {
     /// Bars out of sight that leave the "‹ date" / "date ›" at the edge to
     /// another in their row (worked out each frame while the bars are drawn)
     pub quiet_edge: std::collections::HashSet<u64>,
+    /// The lanes and the tasks without dates last worked out, and what they
+    /// were worked out from (`timeline_view`).
+    kept: Option<(LanesKey, std::rc::Rc<(Vec<Lane>, Vec<u64>)>)>,
+}
+
+/// What the Timeline's lanes depend on besides the tasks themselves.
+#[derive(Clone, PartialEq)]
+struct LanesKey {
+    /// The workspace's change count (see `kept::FilteredKey::gen`).
+    gen: u64,
+    /// The tasks shown, in order.
+    ids: Vec<u64>,
+    by: GroupBy,
+    zoom: timebar::Zoom,
+    day: NaiveDate,
+    /// The lanes' names and colours, and the names' widths.
+    lang: crate::i18n::Lang,
+    theme: Theme,
+    ppp: u32,
 }
 
 impl Default for TimelineState {
@@ -40,6 +59,7 @@ impl Default for TimelineState {
             jump: true,
             tray: false,
             quiet_edge: Default::default(),
+            kept: None,
         }
     }
 }
@@ -145,24 +165,44 @@ impl App {
         let sc = DayScale::new(self.timeline.zoom, td);
         let font = FontId::proportional(timebar::BAR_NAME_SIZE);
         // the lanes and the tray hold ids: each bar looks its task up when
-        // it's drawn, so the tasks aren't copied on every frame
-        let (lanes, undated) = {
+        // it's drawn, so the tasks aren't copied on every frame. Worked out
+        // again only when the tasks or what the lanes are made from change
+        // (inside a pass, with no change waiting, as `filtered`).
+        let kept_lanes = {
             let tasks = self.filtered();
-            let lanes = self.timeline_lanes_with(&tasks, self.timeline.by, |x, r| {
-                let w = ui.fonts(|f| {
-                    f.layout_no_wrap(x.name.clone(), font.clone(), Color32::WHITE)
-                        .size()
-                        .x
-                });
-                sc.reach(r, w.min(timebar::BESIDE_NAME_MAX))
+            let key = (self.kept.pass().is_some() && !self.dirty).then(|| LanesKey {
+                gen: self.data_gen.get(),
+                ids: tasks.iter().map(|x| x.id).collect(),
+                by: self.timeline.by,
+                zoom: self.timeline.zoom,
+                day: td,
+                lang: crate::i18n::lang(),
+                theme: t,
+                ppp: ui.ctx().pixels_per_point().to_bits(),
             });
-            let undated: Vec<u64> = tasks
-                .iter()
-                .filter(|x| bar_range(x.start, x.due).is_none())
-                .map(|x| x.id)
-                .collect();
-            (lanes, undated)
+            match (&key, &self.timeline.kept) {
+                (Some(k), Some((kk, v))) if k == kk => v.clone(),
+                _ => {
+                    let lanes = self.timeline_lanes_with(&tasks, self.timeline.by, |x, r| {
+                        let w = ui.fonts(|f| {
+                            f.layout_no_wrap(x.name.clone(), font.clone(), Color32::WHITE)
+                                .size()
+                                .x
+                        });
+                        sc.reach(r, w.min(timebar::BESIDE_NAME_MAX))
+                    });
+                    let undated: Vec<u64> = tasks
+                        .iter()
+                        .filter(|x| bar_range(x.start, x.due).is_none())
+                        .map(|x| x.id)
+                        .collect();
+                    let v = std::rc::Rc::new((lanes, undated));
+                    self.timeline.kept = key.map(|k| (k, v.clone()));
+                    v
+                }
+            }
         };
+        let (lanes, undated) = (&kept_lanes.0, &kept_lanes.1);
         // wraps in a small window: "without dates" ran over the lane choices
         ui.horizontal_wrapped(|ui| {
             if timebar::zoom_buttons(ui, &mut self.timeline.zoom) {
@@ -209,7 +249,7 @@ impl App {
         if self.timeline.tray && !undated.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for &tid in &undated {
+                for &tid in undated {
                     let Some((name, st)) = self
                         .task(tid)
                         .map(|x| (x.name.clone(), self.data.status_of(x)))
@@ -278,7 +318,7 @@ impl App {
                             hr.bottom(),
                             Stroke::new(1.0_f32, t.border),
                         );
-                        for lane in &lanes {
+                        for lane in lanes {
                             let (r, resp) =
                                 ui.allocate_exact_size(vec2(label_w, lane_h(lane)), Sense::hover());
                             name_it(&resp, &format!("Lane {}", lane.group.label));
@@ -351,22 +391,31 @@ impl App {
                         // in view already reaches that edge (they were drawn over
                         // each other and over the bar's name)
                         let view = ui.clip_rect();
+                        let named = accesskit_on(ui.ctx())
+                            || any_menu_was_open(ui.ctx())
+                            || ui.ctx().dragged_id().is_some();
                         let mut quiet = std::collections::HashSet::new();
-                        for lane in &lanes {
-                            let rows: std::collections::BTreeSet<usize> =
-                                lane.bars.iter().map(|b| b.2).collect();
-                            for row in rows {
-                                let bars: Vec<(u64, f32, f32, NaiveDate, NaiveDate)> = lane
-                                    .bars
-                                    .iter()
-                                    .filter(|b| b.2 == row)
-                                    .map(|(tid, (s, e), _)| {
-                                        let x0 = sc.x_of(area.left(), *s) + 1.0;
-                                        let x1 =
-                                            (sc.x_of(area.left(), *e) + sc.cw - 1.0).max(x0 + 8.0);
-                                        (*tid, x0, x1, *s, *e)
-                                    })
-                                    .collect();
+                        let mut lane_y = area.top() + head;
+                        for lane in lanes {
+                            let lane_r = Rect::from_min_size(
+                                pos2(area.left(), lane_y),
+                                vec2(area.width(), lane_h(lane)),
+                            );
+                            lane_y += lane_h(lane);
+                            // (a lane out of sight draws none of its bars)
+                            if !named && !ui.is_rect_visible(lane_r) {
+                                continue;
+                            }
+                            let mut rows: std::collections::BTreeMap<
+                                usize,
+                                Vec<(u64, f32, f32, NaiveDate, NaiveDate)>,
+                            > = Default::default();
+                            for (tid, (s, e), row) in &lane.bars {
+                                let x0 = sc.x_of(area.left(), *s) + 1.0;
+                                let x1 = (sc.x_of(area.left(), *e) + sc.cw - 1.0).max(x0 + 8.0);
+                                rows.entry(*row).or_default().push((*tid, x0, x1, *s, *e));
+                            }
+                            for bars in rows.values() {
                                 let shown = |b: &&(u64, f32, f32, NaiveDate, NaiveDate)| {
                                     b.2 >= view.left() && b.1 <= view.right()
                                 };
@@ -395,13 +444,26 @@ impl App {
                             }
                         }
                         self.timeline.quiet_edge = quiet;
+                        // bars out of sight are widgets only for the
+                        // accessibility tree or an open menu, and for a bar
+                        // being dragged; otherwise one out of sight up or down
+                        // isn't drawn at all, and one out of sight to a side
+                        // only says when it is (unless another in its row does)
                         let mut y = area.top() + head;
-                        for lane in &lanes {
+                        for lane in lanes {
+                            let lane_r = Rect::from_min_size(
+                                pos2(area.left(), y),
+                                vec2(area.width(), lane_h(lane)),
+                            );
+                            let lane_seen = named || ui.is_rect_visible(lane_r);
                             for (tid, range, row) in &lane.bars {
-                                let Some(task) = self.task(*tid).cloned() else {
+                                if !lane_seen {
+                                    break;
+                                }
+                                let tid = *tid;
+                                if !named && self.timeline.quiet_edge.contains(&tid) {
                                     continue;
-                                };
-                                let task = &task;
+                                }
                                 let resp = self.date_bar(
                                     ui,
                                     &p,
@@ -409,12 +471,13 @@ impl App {
                                     area.left(),
                                     y + pad + rh * *row as f32,
                                     rh,
-                                    task,
+                                    tid,
                                     *range,
                                     &lane.group.key,
                                 );
-                                let tid = *tid;
-                                resp.context_menu(|ui| self.task_menu(ui, tid));
+                                if let Some(resp) = resp {
+                                    resp.context_menu(|ui| self.task_menu(ui, tid));
+                                }
                             }
                             y += lane_h(lane);
                             p.hline(area.x_range(), y, Stroke::new(1.0_f32, t.border));

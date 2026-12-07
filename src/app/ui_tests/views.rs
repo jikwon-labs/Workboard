@@ -1979,6 +1979,11 @@ fn views_look_the_same_without_the_accessibility_tree() {
             Box::new(task_view(ViewKind::Calendar)),
             pos2(1300.0, 500.0),
         ),
+        (
+            "timeline",
+            Box::new(task_view(ViewKind::Timeline)),
+            pos2(800.0, 500.0),
+        ),
         ("doc", Box::new(preview), pos2(800.0, 500.0)),
     ];
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
@@ -2008,4 +2013,49 @@ fn views_look_the_same_without_the_accessibility_tree() {
             );
         }
     }
+}
+
+/// The Timeline keeps its lanes from frame to frame: a renamed task's bar
+/// shows its new name, and a task given to someone else moves to their lane.
+#[test]
+fn timeline_bars_follow_changes_to_their_tasks() {
+    let mut h = Ui1::new();
+    h.app.section = Section::Home;
+    h.app.loc = Location::Everything;
+    h.app.view = ViewKind::Timeline;
+    h.settle();
+    let (id, name) = h
+        .app
+        .filtered()
+        .iter()
+        .find(|t| t.due.is_some() && t.assignees.len() == 1)
+        .map(|t| (t.id, t.name.clone()))
+        .unwrap();
+    assert!(h.has(&format!("Bar {name}")));
+    let task = h.app.data.tasks.iter_mut().find(|t| t.id == id).unwrap();
+    task.name = "Renamed on the timeline".into();
+    h.app.dirty = true;
+    h.settle();
+    assert!(h.has("Bar Renamed on the timeline"));
+    assert!(!h.has(&format!("Bar {name}")));
+    // nobody on it: it goes to the Unassigned lane, which then has it
+    let lane_count = |h: &Ui1| h.app.timeline_lanes(&h.app.filtered(), GroupBy::Assignee);
+    let before = lane_count(&h).last().unwrap().bars.len();
+    h.app
+        .data
+        .tasks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .assignees
+        .clear();
+    h.app.data_changed();
+    h.settle();
+    let bar = h.rect("Bar Renamed on the timeline");
+    let lane = h.rect("Lane UNASSIGNED");
+    assert!(
+        bar.center().y > lane.top() && bar.center().y < lane.bottom(),
+        "{bar:?} in {lane:?}"
+    );
+    assert_eq!(lane_count(&h).last().unwrap().bars.len(), before + 1);
 }

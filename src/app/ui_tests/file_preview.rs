@@ -209,6 +209,37 @@ fn a_csv_shows_as_a_table() {
 }
 
 #[test]
+fn a_web_page_shows_its_code_and_opens_in_the_browser() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let d = files_dir("html");
+    std::fs::write(d.join("ui-erd.html"), "<h1>Tables</h1>\n").unwrap();
+    std::fs::write(d.join("ui-notes.txt"), "plain\n").unwrap();
+    send(&mut h, d.join("ui-erd.html"));
+    send(&mut h, d.join("ui-notes.txt"));
+    crate::os::take_opened();
+
+    open(&mut h, "ui-erd.html");
+    assert!(shows(&h, "<h1>Tables</h1>\n"), "the code, as text");
+    h.click("Open in browser");
+    let opened = crate::os::take_opened();
+    assert_eq!(opened.len(), 1, "{:?}", opened);
+    let path = PathBuf::from(&opened[0]);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "<h1>Tables</h1>\n",
+        "the downloaded copy: {}",
+        path.display()
+    );
+    h.key(egui::Key::Escape);
+
+    // a text file has no browser button
+    open(&mut h, "ui-notes.txt");
+    assert!(shows(&h, "plain\n"));
+    assert!(!h.has("Open in browser"));
+}
+
+#[test]
 fn a_word_document_and_a_presentation_show_their_text() {
     let mut h = Ui1::new();
     h.click("general");

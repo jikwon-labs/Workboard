@@ -71,6 +71,14 @@ pub fn kind_of(name: &str) -> Option<Kind> {
     })
 }
 
+/// A web page (.html, .htm): the app shows its code, a browser draws it.
+pub fn is_web_page(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+}
+
 /// What was read from a file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {

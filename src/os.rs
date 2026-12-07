@@ -463,7 +463,10 @@ pub fn system_language() -> String {
 /// button hands it to another app.
 pub fn open_path(p: impl AsRef<std::ffi::OsStr>) {
     let p = p.as_ref();
-    #[cfg(target_os = "ios")]
+    // tests see what would have opened; nothing starts
+    #[cfg(test)]
+    OPENED.with(|o| o.borrow_mut().push(p.to_os_string()));
+    #[cfg(all(target_os = "ios", not(test)))]
     {
         let s = p.to_string_lossy();
         if is_address(&s) {
@@ -472,9 +475,9 @@ pub fn open_path(p: impl AsRef<std::ffi::OsStr>) {
             ios::preview_file(Path::new(p));
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(test)))]
     let _ = std::process::Command::new("open").arg(p).spawn();
-    #[cfg(windows)]
+    #[cfg(all(windows, not(test)))]
     {
         // `start` treats its first quoted argument as a window title
         let _ = quiet_command("cmd")
@@ -482,8 +485,19 @@ pub fn open_path(p: impl AsRef<std::ffi::OsStr>) {
             .arg(p)
             .spawn();
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows, test)))]
     let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+}
+
+#[cfg(test)]
+thread_local! {
+    static OPENED: std::cell::RefCell<Vec<std::ffi::OsString>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What `open_path` was handed on this thread since the last call.
+#[cfg(test)]
+pub fn take_opened() -> Vec<std::ffi::OsString> {
+    OPENED.with(|o| std::mem::take(&mut *o.borrow_mut()))
 }
 
 /// Whether `s` is an address (https://..., mailto:...) rather than a file.

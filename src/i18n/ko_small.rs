@@ -25,6 +25,7 @@ pub const T: &[(&str, &str)] = &[
     ("Photos", "사진"),
     ("Fit to window", "화면에 맞추기"),
     ("Show in Finder", "Finder에서 보기"),
+    ("Open in browser", "브라우저에서 열기"),
     ("Show in File Explorer", "파일 탐색기에서 보기"),
     ("Loading the video {}%", "동영상 불러오는 중 {}%"),
     ("This video can't be played on this Mac.", "이 Mac에서는 이 동영상을 재생할 수 없습니다."),

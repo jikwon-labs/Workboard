@@ -12,7 +12,7 @@ use super::files::{ext_label, size_text, Transfer};
 use super::icons::{glyph_button, icon_button};
 use super::*;
 use crate::media::Rgba;
-use crate::preview::{self, Block, Content, Kind, Sheet};
+use crate::preview::{self, is_web_page, Block, Content, Kind, Sheet};
 use egui::TextureHandle;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -420,6 +420,20 @@ impl App {
                             .clicked()
                         {
                             save = true;
+                        }
+                        // a web page is drawn by the browser (on iPad, the
+                        // system's preview); here only its code is shown
+                        if let Some(path) = local.as_ref().filter(|_| is_web_page(&v.att.name)) {
+                            let label = crate::os::mac_pc_or_ipad(
+                                tr("Open in browser"),
+                                tr("Open in browser"),
+                                tr("Open"),
+                            );
+                            if icon_button(ui, &t, Icon::External, label, "Open in browser", false)
+                                .clicked()
+                            {
+                                crate::os::open_path(path);
+                            }
                         }
                         if let Some(Ok(Content::Pdf { pages })) = &v.content {
                             let n = pages.len();

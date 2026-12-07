@@ -1670,6 +1670,8 @@ fn merge_scoped(
             .moved
             .extend(out_moved.into_iter().filter(|(id, _)| inner.contains(id)));
     }
+    // (every item taken out, even one without a stamp: it may be gone)
+    t.ids.extend(taken.iter().copied());
     t.roots = merged
         .iter()
         .map(|items| items.iter().filter_map(id_of).collect())

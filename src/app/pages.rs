@@ -547,6 +547,8 @@ impl App {
                 let mut loads: HashMap<u64, Load> = HashMap::new();
                 {
                     let info = super::list_infos(&self.data);
+                    // the clock read once, not once per task
+                    let now = now_local();
                     for x in &self.data.tasks {
                         if x.archived || info.get(&x.list_id).is_some_and(|l| l.archived) {
                             continue;
@@ -566,7 +568,7 @@ impl App {
                             } else {
                                 l.open.push(x.id);
                                 l.active += (kind == StatusKind::Custom) as usize;
-                                l.overdue += x.is_overdue() as usize;
+                                l.overdue += x.is_overdue_at(now) as usize;
                             }
                         }
                     }
@@ -1038,9 +1040,10 @@ impl App {
         let t = self.t();
         let td = today();
         let now = now_ts();
+        let now_at = now_local();
         let overdue: Vec<&&Task> = tasks
             .iter()
-            .filter(|x| !self.data.is_closed(x) && x.is_overdue())
+            .filter(|x| !self.data.is_closed(x) && x.is_overdue_at(now_at))
             .collect();
         match kind {
             "stats" => {

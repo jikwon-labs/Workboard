@@ -223,6 +223,13 @@ fn age_matches(which: AgeFilter, ts: i64) -> bool {
 }
 
 fn due_matches(due: DueFilter, t: &Task, data: &Data) -> bool {
+    // no date to compare with: the clock isn't read (this runs for every
+    // task on every frame, and Any is the usual setting)
+    match due {
+        DueFilter::Any => return true,
+        DueFilter::None => return t.due.is_none(),
+        _ => {}
+    }
     let td = today();
     let week_start = data.week_start(td);
     match due {

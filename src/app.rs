@@ -1640,6 +1640,8 @@ impl App {
 
     fn filter_tasks(&self) -> Vec<&Task> {
         let lists = self.data.lists_in(self.loc);
+        // the clock read once, not once per task
+        let day = today();
         let q = self.search.to_lowercase();
         // each list's space and statuses, found once instead of per task
         let info = list_infos(&self.data);
@@ -1659,7 +1661,7 @@ impl App {
             })
             .filter(|t| match self.loc {
                 Location::MyTasks => t.assignees.contains(&self.data.me),
-                Location::TodayOverdue => t.assignees.contains(&self.data.me) && t.due.map(|d| d <= today()).unwrap_or(false) && !self.data.is_closed(t),
+                Location::TodayOverdue => t.assignees.contains(&self.data.me) && t.due.map(|d| d <= day).unwrap_or(false) && !self.data.is_closed(t),
                 _ => lists.as_ref().map(|l| l.contains(&t.list_id)).unwrap_or(true),
             })
             .filter(|t| q.is_empty() || t.name.to_lowercase().contains(&q) || t.tags.iter().any(|g| g.to_lowercase().contains(&q)))

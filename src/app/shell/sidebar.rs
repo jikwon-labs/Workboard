@@ -448,13 +448,15 @@ impl App {
                         self.actions.push(Action::Go(Location::MyTasks));
                     }
                     let me = self.data.me;
+                    // the clock read once, not once per task
+                    let day = today();
                     let td = self
                         .data
                         .tasks
                         .iter()
                         .filter(|x| {
                             x.assignees.contains(&me)
-                                && x.due.map(|d| d <= today()).unwrap_or(false)
+                                && x.due.map(|d| d <= day).unwrap_or(false)
                                 && self.task_visible(x)
                                 && !self.data.is_closed(x)
                         })

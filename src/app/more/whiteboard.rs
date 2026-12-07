@@ -359,11 +359,21 @@ pub(crate) fn snap_note(
 /// `reach` of the stroke `s` anywhere along it.
 fn stroke_hit(s: &WbStroke, a: [f32; 2], b: [f32; 2], reach: f32) -> bool {
     let (a, b) = (pos2(a[0], a[1]), pos2(b[0], b[1]));
-    let pts: Vec<egui::Pos2> = s.points.iter().map(|q| pos2(q[0], q[1])).collect();
-    match pts.len() {
-        0 => false,
-        1 => seg_dist(a, b, pts[0], pts[0]) < reach,
-        _ => pts.windows(2).any(|w| seg_dist(a, b, w[0], w[1]) < reach),
+    let at = |q: &[f32; 2]| pos2(q[0], q[1]);
+    // nowhere near the stroke as a whole: none of its pieces is either
+    let mut bb = Rect::NOTHING;
+    for q in &s.points {
+        bb.extend_with(at(q));
+    }
+    if !bb.expand(reach).intersects(Rect::from_two_pos(a, b)) {
+        return false;
+    }
+    match s.points.as_slice() {
+        [] => false,
+        [q] => seg_dist(a, b, at(q), at(q)) < reach,
+        pts => pts
+            .windows(2)
+            .any(|w| seg_dist(a, b, at(&w[0]), at(&w[1])) < reach),
     }
 }
 

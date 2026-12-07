@@ -92,7 +92,28 @@ pub(crate) fn shape_rect(s: &WbShape) -> Rect {
 /// tied to a table's column row meets the table's left or right side at
 /// that row, so a line shows which column refers to which.
 pub(crate) fn line_path(l: &WbLine, shapes: &[WbShape]) -> Vec<Pos2> {
-    let find = |id: u64| (id != 0).then(|| shapes.iter().find(|s| s.id == id))?;
+    line_path_by(l, |id| shapes.iter().find(|s| s.id == id))
+}
+
+/// Where each shape of a board is in its list, by id (the first of any
+/// with the same id, as a search from the start finds): for finding the
+/// shapes every line is tied to without searching the list for each.
+pub(crate) fn shape_index(shapes: &[WbShape]) -> HashMap<u64, usize> {
+    let mut ix = HashMap::with_capacity(shapes.len());
+    for (i, s) in shapes.iter().enumerate() {
+        ix.entry(s.id).or_insert(i);
+    }
+    ix
+}
+
+/// `line_path` with the shapes found through `shape_index`.
+pub(crate) fn line_path_in(l: &WbLine, shapes: &[WbShape], ix: &HashMap<u64, usize>) -> Vec<Pos2> {
+    line_path_by(l, |id| ix.get(&id).and_then(|&i| shapes.get(i)))
+}
+
+/// `line_path`, the shape with an id found by `shape`.
+fn line_path_by<'a>(l: &WbLine, shape: impl Fn(u64) -> Option<&'a WbShape>) -> Vec<Pos2> {
+    let find = |id: u64| (id != 0).then(|| shape(id))?;
     let (sa, sb) = (find(l.from), find(l.to));
     let (ra, rb) = (sa.map(shape_rect), sb.map(shape_rect));
     // the row's height on a table, when the end is tied to one of its rows
@@ -634,12 +655,26 @@ impl App {
             self.dirty = true;
         }
         let line_edit = self.sweep.wb.line_edit.filter(|e| e.0 == wid).map(|e| e.1);
+        // what is picked together, to look up for each shape and line
+        let group_shapes: HashSet<u64> = group.iter().flat_map(|g| g.1.iter().copied()).collect();
+        let group_lines: HashSet<u64> = group.iter().flat_map(|g| g.2.iter().copied()).collect();
         {
             let wb = &self.data.extra.whiteboards[wi];
+            let ix = shape_index(&wb.shapes);
+            // room round a line's points for its width, ends and light
+            let reach = 30.0 * z.max(1.0) + lw * 3.0 + 6.0;
             for l in &wb.lines {
-                let pts: Vec<Pos2> = line_path(l, &wb.shapes).iter().map(to_screen).collect();
+                let pts: Vec<Pos2> = line_path_in(l, &wb.shapes, &ix)
+                    .iter()
+                    .map(to_screen)
+                    .collect();
+                // a line wholly out of sight isn't drawn (one with words on
+                // it always is: they can reach far past its ends)
+                if l.text.is_empty() && !Rect::from_points(&pts).expand(reach).intersects(rect) {
+                    continue;
+                }
                 let near = hover.is_some_and(|h| dist_to_path(&pts, h) < 6.0);
-                let grouped = group.as_ref().is_some_and(|g| g.2.contains(&l.id));
+                let grouped = group_lines.contains(&l.id);
                 if picked == Some(WbSel::Line(l.id)) || grouped || (selecting && near) {
                     p.add(egui::Shape::line(
                         pts.clone(),
@@ -757,7 +792,7 @@ impl App {
                 // only the left button moves it (the middle one moves
                 // the board); with the others picked with it, all of them
                 let left = egui::PointerButton::Primary;
-                let in_group = group.as_ref().filter(|g| g.1.contains(&s.id));
+                let in_group = group.as_ref().filter(|_| group_shapes.contains(&s.id));
                 if h.drag_started_by(left) {
                     grab = Some(in_group.map_or(vec![s.id], |g| g.1.clone()));
                 }
@@ -1022,15 +1057,16 @@ impl App {
                 .map(|(o, q)| (q - o) / z)
         });
         let wb = &mut self.data.extra.whiteboards[wi];
-        let ids: Vec<u64> = starts.iter().map(|s| s.0).collect();
+        // (looked up by id: many shapes can be dragged at once)
+        let ids: HashSet<u64> = starts.iter().map(|s| s.0).collect();
+        let ix = shape_index(&wb.shapes);
         let Some(d) = moved else {
             // let go; a drag that left them where they were is nothing to
             // undo
             self.sweep.wb.shape_drag = None;
             let still = starts.iter().all(|(id, p0)| {
-                wb.shapes
-                    .iter()
-                    .find(|s| s.id == *id)
+                ix.get(id)
+                    .and_then(|&i| wb.shapes.get(i))
                     .is_none_or(|s| s.pos == *p0)
             });
             if still
@@ -1044,7 +1080,7 @@ impl App {
         // where they all were, together
         let mut bb = Rect::NOTHING;
         for (id, p0) in &starts {
-            if let Some(s) = wb.shapes.iter().find(|s| s.id == *id) {
+            if let Some(s) = ix.get(id).and_then(|&i| wb.shapes.get(i)) {
                 bb = bb.union(Rect::from_min_size(bpos(*p0), vec2(s.size[0], s.size[1])));
             }
         }
@@ -1073,7 +1109,7 @@ impl App {
         let off = vec2(at[0] - bb.min.x, at[1] - bb.min.y);
         let mut moved_any = false;
         for (id, p0) in &starts {
-            if let Some(s) = wb.shapes.iter_mut().find(|s| s.id == *id) {
+            if let Some(s) = ix.get(id).and_then(|&i| wb.shapes.get_mut(i)) {
                 let np = [p0[0] + off.x, p0[1] + off.y];
                 if s.pos != np {
                     s.pos = np;
@@ -1121,14 +1157,10 @@ impl App {
         if let Some(g) = self.sweep.wb.group.clone().filter(|g| g.0 == wid) {
             // what is still there (Undo or a teammate took some away)
             let wb = &self.data.extra.whiteboards[wi];
-            let shapes: Vec<u64> =
-                g.1.into_iter()
-                    .filter(|id| wb.shapes.iter().any(|s| s.id == *id))
-                    .collect();
-            let lines: Vec<u64> =
-                g.2.into_iter()
-                    .filter(|id| wb.lines.iter().any(|l| l.id == *id))
-                    .collect();
+            let there_s: HashSet<u64> = wb.shapes.iter().map(|s| s.id).collect();
+            let there_l: HashSet<u64> = wb.lines.iter().map(|l| l.id).collect();
+            let shapes: Vec<u64> = g.1.into_iter().filter(|id| there_s.contains(id)).collect();
+            let lines: Vec<u64> = g.2.into_iter().filter(|id| there_l.contains(id)).collect();
             self.wb_set_picks(wid, shapes.clone(), lines.clone());
             if self.sweep.wb.group.is_none() {
                 return self.wb_pick_layer(ui, t, rect, origin, view, wi);
@@ -1198,7 +1230,12 @@ impl App {
         let p = ui.painter_at(rect);
         let wb = &self.data.extra.whiteboards[wi];
         let mut bb = Rect::NOTHING;
-        for s in wb.shapes.iter().filter(|s| shapes.contains(&s.id)) {
+        let (shape_set, line_set): (HashSet<u64>, HashSet<u64>) = (
+            shapes.iter().copied().collect(),
+            lines.iter().copied().collect(),
+        );
+        let ix = shape_index(&wb.shapes);
+        for s in wb.shapes.iter().filter(|s| shape_set.contains(&s.id)) {
             let r = Rect::from_min_size(
                 view.to_screen(origin, s.pos),
                 vec2(s.size[0], s.size[1]) * z,
@@ -1211,8 +1248,8 @@ impl App {
             );
             bb = bb.union(r);
         }
-        for l in wb.lines.iter().filter(|l| lines.contains(&l.id)) {
-            for q in line_path(l, &wb.shapes) {
+        for l in wb.lines.iter().filter(|l| line_set.contains(&l.id)) {
+            for q in line_path_in(l, &wb.shapes, &ix) {
                 bb.extend_with(view.to_screen(origin, [q.x, q.y]));
             }
         }
@@ -1222,12 +1259,12 @@ impl App {
         let colour = wb
             .shapes
             .iter()
-            .find(|s| shapes.contains(&s.id))
+            .find(|s| shape_set.contains(&s.id))
             .map(|s| s.color)
             .or_else(|| {
                 wb.lines
                     .iter()
-                    .find(|l| lines.contains(&l.id))
+                    .find(|l| line_set.contains(&l.id))
                     .map(|l| l.color)
             })
             .unwrap_or(WB_COLORS[0]);
@@ -1255,11 +1292,11 @@ impl App {
             Some(BarHit::Colour(c)) => {
                 let wb = &mut self.data.extra.whiteboards[wi];
                 let mut was = vec![];
-                for s in wb.shapes.iter_mut().filter(|s| shapes.contains(&s.id)) {
+                for s in wb.shapes.iter_mut().filter(|s| shape_set.contains(&s.id)) {
                     was.push(WbUndo::ShapeWas(s.clone()));
                     s.color = c;
                 }
-                for l in wb.lines.iter_mut().filter(|l| lines.contains(&l.id)) {
+                for l in wb.lines.iter_mut().filter(|l| line_set.contains(&l.id)) {
                     was.push(WbUndo::LineWas(l.clone()));
                     l.color = c;
                 }
@@ -2138,11 +2175,12 @@ impl App {
     /// The line under board point `at` (on screen), if any.
     fn wb_line_at(&self, wi: usize, origin: Pos2, view: WbView, at: Pos2) -> Option<u64> {
         let wb = &self.data.extra.whiteboards[wi];
+        let ix = shape_index(&wb.shapes);
         wb.lines
             .iter()
             .rev()
             .find(|l| {
-                let pts: Vec<Pos2> = line_path(l, &wb.shapes)
+                let pts: Vec<Pos2> = line_path_in(l, &wb.shapes, &ix)
                     .iter()
                     .map(|q| view.to_screen(origin, [q.x, q.y]))
                     .collect();
@@ -2282,12 +2320,14 @@ impl App {
             .filter(|s| shape_rect(s).intersects(r))
             .map(|s| s.id)
             .collect();
+        let picked: HashSet<u64> = shapes.iter().copied().collect();
+        let ix = shape_index(&wb.shapes);
         let mut lines: Vec<u64> = wb
             .lines
             .iter()
             .filter(|l| {
-                let tied = |id: u64| id != 0 && shapes.contains(&id);
-                let path = line_path(l, &wb.shapes);
+                let tied = |id: u64| id != 0 && picked.contains(&id);
+                let path = line_path_in(l, &wb.shapes, &ix);
                 (tied(l.from) || r.contains(path[0]))
                     && (tied(l.to) || r.contains(path[path.len() - 1]))
             })

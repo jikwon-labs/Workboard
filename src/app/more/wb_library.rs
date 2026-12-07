@@ -2,7 +2,7 @@
 // a card for each board with a small picture of it), the boards in the
 // hub's sidebar, and filling a board from a template.
 
-use super::wb_shapes::{line_path, paint_line, paint_shape_body, shape_rect, GAP};
+use super::wb_shapes::{line_path_in, paint_line, paint_shape_body, shape_rect, GAP};
 use super::whiteboard::note_fill;
 use super::*;
 use egui::Pos2;
@@ -348,6 +348,11 @@ fn paint_template(p: &egui::Painter, t: &Theme, name: &str, c: Pos2, col: Color3
 /// A small picture of a board in `area`: its shapes, lines, notes and
 /// strokes, scaled to fit.
 fn paint_thumbnail(p: &egui::Painter, t: &Theme, w: &Whiteboard, area: Rect) {
+    // nothing of it would show
+    if !p.clip_rect().intersects(area) {
+        return;
+    }
+    let ix = super::wb_shapes::shape_index(&w.shapes);
     let mut bb = Rect::NOTHING;
     for n in &w.notes {
         let wh = n.wh();
@@ -360,7 +365,7 @@ fn paint_thumbnail(p: &egui::Painter, t: &Theme, w: &Whiteboard, area: Rect) {
         bb = bb.union(shape_rect(s));
     }
     for l in &w.lines {
-        for q in line_path(l, &w.shapes) {
+        for q in line_path_in(l, &w.shapes, &ix) {
             bb.extend_with(q);
         }
     }
@@ -386,7 +391,7 @@ fn paint_thumbnail(p: &egui::Painter, t: &Theme, w: &Whiteboard, area: Rect) {
         ));
     }
     for l in &w.lines {
-        let pts: Vec<Pos2> = line_path(l, &w.shapes)
+        let pts: Vec<Pos2> = line_path_in(l, &w.shapes, &ix)
             .iter()
             .map(|q| to([q.x, q.y]))
             .collect();

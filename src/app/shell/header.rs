@@ -954,9 +954,10 @@ impl App {
                             false,
                             Icon::Person,
                         );
-                        let data = self.data.clone();
                         popup(ui, &ar, ui.id().with("asg_filter"), 220.0, |ui| {
                             tighten(ui);
+                            // only the people, and only while the menu is open
+                            let members = self.data.members.clone();
                             let everyone = self.assignee_filter.is_none();
                             if menu_pick(ui, &t, Some(Icon::Teams), tr("Everyone"), everyone, "")
                                 .clicked()
@@ -964,7 +965,7 @@ impl App {
                                 self.assignee_filter = None;
                                 close_popup(ui);
                             }
-                            for m in &data.members {
+                            for m in &members {
                                 let on = self.assignee_filter == Some(m.id);
                                 let ring = t.card;
                                 if menu_pick_painted(ui, &t, m.shown(), on, |p, c| {

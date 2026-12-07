@@ -723,4 +723,14 @@ extension ServerMessage {
         default: return nil
         }
     }
+
+    /// The part of the copy this message carries to merge in (a delta's, a
+    /// welcome's answer to Hello.have).
+    public var partCopy: JSON? {
+        switch self {
+        case let .welcome(w): return w.snapshot == nil ? w.part : nil
+        case let .delta(data, _, _, _): return data
+        default: return nil
+        }
+    }
 }

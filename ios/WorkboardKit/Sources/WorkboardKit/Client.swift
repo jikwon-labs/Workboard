@@ -380,6 +380,8 @@ public final class SyncClient {
     @ObservationIgnored var viewSource: JSON?
     /// The message being handled, merged off the main thread already.
     @ObservationIgnored private var premerged: Premerged?
+    /// The view of a copy made off the main thread, for the next refresh().
+    @ObservationIgnored private var premadeView: (source: JSON, view: WorkspaceView)?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// When the oldest change not yet on disk was made (nil: all saved).
     @ObservationIgnored private var firstUnsaved: Date?
@@ -756,8 +758,7 @@ public final class SyncClient {
                 // a whole copy (each welcome, an old server's update) is
                 // merged off the main thread too, into the copy as it is
                 // now; take() uses it unless the copy changed meanwhile
-                if let whole = m.wholeCopy {
-                    let pre = await Self.premerge(data, syncMeta, whole, revision: dataRevision)
+                if let pre = await prepare(m) {
                     guard generation == gen else { return }
                     premerged = pre
                 }
@@ -778,33 +779,63 @@ public final class SyncClient {
 
     nonisolated private static func read(_ text: String) async -> ServerMessage { ServerMessage(text: text) }
 
+    /// What can be worked out off the main thread for `m`: a whole copy (each
+    /// welcome, an old server's update) or a part (a delta) merged into the
+    /// copy as it is now, and the screens' view of the result; take() uses
+    /// it unless the copy changed meanwhile.
+    private func prepare(_ m: ServerMessage) async -> Premerged? {
+        let shown = viewSource.map { ($0, view) }
+        if let whole = m.wholeCopy {
+            return await Self.premerge(data, syncMeta, whole, isWhole: true, revision: dataRevision, cache: data == nil ? nil : prints.copy(), shown: shown)
+        }
+        if let part = m.partCopy, data != nil {
+            return await Self.premerge(data, syncMeta, part, isWhole: false, revision: dataRevision, cache: prints.copy(), shown: shown)
+        }
+        return nil
+    }
+
     /// A whole copy from the server merged into this device's, worked out
     /// off the main thread for the copy at `revision` (dataRevision).
+    /// A whole copy or a part from the server merged into this device's,
+    /// worked out off the main thread for the copy at `revision`
+    /// (dataRevision).
     struct Premerged: Sendable {
         let revision: Int
+        /// What came (the whole copy or the part).
         let whole: JSON
         /// The merged copy (nil: there was no copy to merge into).
         let tree: JSON?
         let meta: SyncMeta
-        /// What the server has now (SyncSummary of the whole copy).
-        let summary: SyncSummary
-        /// The whole copy's bookkeeping.
+        /// What the server has now (SyncSummary of a whole copy; nil for a part).
+        let summary: SyncSummary?
+        /// The bookkeeping of what came.
         let theirs: SyncMeta
+        /// The fingerprint cache brought up to date with `tree` (nil: none).
+        let cache: FingerprintCache?
+        /// The screens' view of `tree` (nil: none made).
+        let view: WorkspaceView?
     }
 
-    nonisolated private static func premerge(_ base: JSON?, _ meta: SyncMeta, _ whole: JSON, revision: Int) async -> Premerged {
-        let summary = SyncSummary(of: whole)
+    /// `cache`: a copy of this device's fingerprint cache, this task's alone.
+    /// `shown`: the view on screen and the copy it was made from, for the
+    /// new view to keep what didn't change.
+    nonisolated private static func premerge(_ base: JSON?, _ meta: SyncMeta, _ whole: JSON, isWhole: Bool, revision: Int,
+                                             cache: FingerprintCache?, shown: (JSON, WorkspaceView)?) async -> Premerged {
+        let summary = isWhole ? SyncSummary(of: whole) : nil
         let theirs = SyncMeta(of: whole)
-        guard var tree = base else { return Premerged(revision: revision, whole: whole, tree: nil, meta: meta, summary: summary, theirs: theirs) }
+        guard var tree = base else {
+            return Premerged(revision: revision, whole: whole, tree: nil, meta: meta, summary: summary, theirs: theirs, cache: nil, view: nil)
+        }
         var m = meta
-        Sync.merge(&tree, meta: &m, [whole])
+        Sync.merge(&tree, meta: &m, [whole], cache: cache)
         Sync.patchShared(&tree, old: meta, new: m)
-        return Premerged(revision: revision, whole: whole, tree: tree, meta: m, summary: summary, theirs: theirs)
+        let view = WorkspaceView(tree, reusing: shown)
+        return Premerged(revision: revision, whole: whole, tree: tree, meta: m, summary: summary, theirs: theirs, cache: cache, view: view)
     }
 
     /// What the server has of `whole`, worked out off the main thread when it could be.
     private func summary(of whole: JSON) -> SyncSummary {
-        if let p = premerged, p.whole == whole { return p.summary }
+        if let p = premerged, p.whole == whole, let s = p.summary { return s }
         return SyncSummary(of: whole)
     }
 
@@ -981,7 +1012,9 @@ public final class SyncClient {
         let theirs = premerged.flatMap { $0.whole == snapshot ? $0.theirs : nil } ?? SyncMeta(of: snapshot)
         if let p = premerged, let tree = p.tree, p.revision == dataRevision, data != nil, p.whole == snapshot {
             syncMeta = p.meta
+            if let c = p.cache { prints = c }
             data = tree
+            if let v = p.view { premadeView = (tree, v) }
         } else if var local = data {
             var meta = syncMeta
             let old = meta
@@ -1051,9 +1084,7 @@ public final class SyncClient {
     /// out off the main thread done first; returns the seconds spent on the
     /// main thread handling it.
     func receiveTimedForTests(_ m: ServerMessage) async -> Double {
-        if let whole = m.wholeCopy {
-            premerged = await Self.premerge(data, syncMeta, whole, revision: dataRevision)
-        }
+        premerged = await prepare(m)
         let t = Date()
         receiveForTests(m)
         premerged = nil
@@ -1383,8 +1414,15 @@ public final class SyncClient {
 
     func refresh() {
         guard let d = data else { return }
-        // tasks and conversations that didn't change keep their views
-        view = WorkspaceView(d, reusing: viewSource.map { ($0, view) })
+        let premade = premadeView
+        premadeView = nil
+        if let p = premade, p.source == d {
+            // made off the main thread already (take)
+            view = p.view
+        } else {
+            // what didn't change keeps its views
+            view = WorkspaceView(d, reusing: premade ?? viewSource.map { ($0, view) })
+        }
         viewSource = d
         // my reading state changed here: my other devices hear it
         sendMineIfChanged()

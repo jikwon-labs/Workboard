@@ -328,3 +328,60 @@ extension ChannelView.Later {
         c.messages.filter { !$0.imported && $0.ts > c.lastRead }.map { .init(author: $0.author, id: $0.id) }
     }
 }
+
+/// Changes from the team merged off the main thread (with the view made
+/// there too) leave the phone exactly as merging them on it does.
+@MainActor
+final class OffMainMergeTests: XCTestCase {
+    func phone(_ w: JSON) -> (SyncClient, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wboffmain-\(UUID().uuidString)")
+        let s = Storage(folder: dir)
+        s.save(snapshot: w)
+        let c = SyncClient(storage: s, tokens: MemoryTokenStore())
+        c.setMe(1)
+        return (c, dir)
+    }
+
+    func assertSame(_ a: SyncClient, _ b: SyncClient, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(a.data, b.data, "copy", file: file, line: line)
+        XCTAssertEqual(a.syncMeta.json, b.syncMeta.json, "bookkeeping", file: file, line: line)
+        XCTAssertEqual(a.prints.hashes, b.prints.hashes, "fingerprints", file: file, line: line)
+        XCTAssertEqual(a.prints.parts, b.prints.parts, file: file, line: line)
+        XCTAssertEqual(a.prints.parents, b.prints.parents, file: file, line: line)
+        XCTAssertEqual(b.prints.hashes, Sync.fingerprints(b.data!), "the cache matches the copy", file: file, line: line)
+        let fresh = WorkspaceView(b.data!)
+        for v in [a.view, b.view] {
+            XCTAssertEqual(v.channels, fresh.channels, file: file, line: line)
+            XCTAssertEqual(v.allTasks, fresh.allTasks, file: file, line: line)
+            XCTAssertEqual(v.tasks, fresh.tasks, file: file, line: line)
+            XCTAssertEqual(v.topTasks, fresh.topTasks, file: file, line: line)
+            XCTAssertEqual(v.allDocs, fresh.allDocs, file: file, line: line)
+            XCTAssertEqual(v.members, fresh.members, file: file, line: line)
+            XCTAssertEqual(v.spaces, fresh.spaces, file: file, line: line)
+        }
+        XCTAssertEqual(a.updatesReceived, b.updatesReceived, file: file, line: line)
+    }
+
+    func testTeamChangesMergedOffTheMainThreadAreTheSame() async {
+        let w = bigWorkspace(tasks: 60, channels: 3, messages: 40, docs: 8, members: 5)
+        let (a, da) = phone(w), (b, db) = phone(w)
+        defer { try? FileManager.default.removeItem(at: da); try? FileManager.default.removeItem(at: db) }
+        // a teammate's message as a delta
+        let first = SyncTimingTests.teammateMessage(a, channel: 1, id: 91_000_000, ts: 1_800_000_100)
+        a.receiveForTests(.delta(data: first.part, rev: 1, base: 0, hidden: []))
+        _ = await b.receiveTimedForTests(.delta(data: first.part, rev: 1, base: 0, hidden: []))
+        assertSame(a, b)
+        // then the teammate's whole copy (as an older server sends it)
+        let second = SyncTimingTests.teammateMessage(a, channel: 2, id: 91_000_100, ts: 1_800_000_200)
+        a.receiveForTests(.update(data: second.whole, rev: 2, hidden: []))
+        _ = await b.receiveTimedForTests(.update(data: second.whole, rev: 2, hidden: []))
+        assertSame(a, b)
+        // a delta that hides something from this phone
+        let third = SyncTimingTests.teammateMessage(a, channel: 0, id: 91_000_200, ts: 1_800_000_300)
+        let hidden = [a.view.tasks[5].id]
+        a.receiveForTests(.delta(data: third.part, rev: 3, base: 2, hidden: hidden))
+        _ = await b.receiveTimedForTests(.delta(data: third.part, rev: 3, base: 2, hidden: hidden))
+        assertSame(a, b)
+        XCTAssertNil(b.view.allTasks.first { $0.id == hidden[0] })
+    }
+}

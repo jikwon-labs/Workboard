@@ -33,6 +33,19 @@ public final class FingerprintCache: @unchecked Sendable {
 
     public init() {}
 
+    /// A cache of its own with the same fingerprints, to bring up to date
+    /// off the main thread while this one stays as it is (the dictionaries
+    /// are shared until either side changes).
+    public func copy() -> FingerprintCache {
+        let c = FingerprintCache()
+        c.nodes = nodes
+        c.top = top
+        c.hashes = hashes
+        c.parts = parts
+        c.parents = parents
+        return c
+    }
+
     /// Everything as for a workspace never seen.
     public func reset() {
         nodes = [:]

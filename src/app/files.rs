@@ -942,7 +942,7 @@ impl Files {
                         let bytes = img.w as usize * img.h as usize * 4;
                         let tex = c.load_texture(
                             format!("media-{}", key),
-                            img.to_color_image(),
+                            img.into_color_image(),
                             egui::TextureOptions::LINEAR,
                         );
                         (tex, bytes)

@@ -155,7 +155,7 @@ impl FileView {
                     if let Some(img) = img {
                         let tex = ctx.load_texture(
                             format!("pdf-page-{}", i),
-                            img.to_color_image(),
+                            img.into_color_image(),
                             egui::TextureOptions::LINEAR,
                         );
                         self.pages.insert(i, (px, tex));

@@ -44,6 +44,8 @@ extern "C" {
         info: u32,
     ) -> CFRef;
     fn CGContextDrawImage(ctx: CFRef, rect: CGRect, img: CFRef);
+    fn CGContextTranslateCTM(ctx: CFRef, tx: f64, ty: f64);
+    fn CGContextRotateCTM(ctx: CFRef, angle: f64);
 }
 /// kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little: BGRA in memory
 const BGRX: u32 = 6 | (2 << 12);
@@ -53,8 +55,11 @@ unsafe fn ns(s: &str) -> *mut Object {
     msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()]
 }
 
-/// A JPEG as BGRA rows (4 bytes a pixel, rows packed tight).
-fn jpeg_to_bgra(jpeg: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+/// A JPEG as BGRA rows (4 bytes a pixel, rows packed tight), turned `turn`
+/// degrees clockwise (0, 90, 180, 270) so it stands as the iPad is held,
+/// and made at most `max` wide (after turning): all in one CoreGraphics
+/// drawing, without a full-size picture in between.
+fn jpeg_to_bgra(jpeg: &[u8], turn: i64, max: u32) -> Option<(Vec<u8>, u32, u32)> {
     // SAFETY: CoreGraphics objects made and released here
     unsafe {
         let data: *mut Object = msg_send![class!(NSData), dataWithBytes: jpeg.as_ptr() as *const c_void length: jpeg.len()];
@@ -67,26 +72,65 @@ fn jpeg_to_bgra(jpeg: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
         if img.is_null() {
             return None;
         }
-        let (w, h) = (CGImageGetWidth(img), CGImageGetHeight(img));
-        let mut buf = vec![0u8; w * h * 4];
+        let (w, h) = (CGImageGetWidth(img) as u32, CGImageGetHeight(img) as u32);
+        let sideways = matches!(turn, 90 | 270);
+        // its size turned, then made to fit
+        let (tw, th) = if sideways { (h, w) } else { (w, h) };
+        let (ow, oh) = if tw > max {
+            video::send_size(tw, th, max)
+        } else {
+            (tw, th)
+        };
+        // the picture's own size, drawn turned into ow x oh
+        let (dw, dh) = if sideways { (oh, ow) } else { (ow, oh) };
+        let (ow, oh) = (ow as usize, oh as usize);
+        let mut buf = vec![0u8; ow * oh * 4];
         let space = CGColorSpaceCreateDeviceRGB();
-        let ctx =
-            CGBitmapContextCreate(buf.as_mut_ptr() as *mut c_void, w, h, 8, w * 4, space, BGRX);
+        let ctx = CGBitmapContextCreate(
+            buf.as_mut_ptr() as *mut c_void,
+            ow,
+            oh,
+            8,
+            ow * 4,
+            space,
+            BGRX,
+        );
         CFRelease(space);
         if ctx.is_null() || w < 2 || h < 2 {
+            if !ctx.is_null() {
+                CFRelease(ctx);
+            }
             CFRelease(img);
             return None;
+        }
+        // (CoreGraphics' y goes up: a turn clockwise on screen is a
+        // negative angle)
+        let half = std::f64::consts::FRAC_PI_2;
+        match turn {
+            90 => {
+                CGContextTranslateCTM(ctx, 0.0, oh as f64);
+                CGContextRotateCTM(ctx, -half);
+            }
+            270 => {
+                CGContextTranslateCTM(ctx, ow as f64, 0.0);
+                CGContextRotateCTM(ctx, half);
+            }
+            180 => {
+                CGContextTranslateCTM(ctx, ow as f64, oh as f64);
+                CGContextRotateCTM(ctx, 2.0 * half);
+            }
+            _ => {}
         }
         let rect = CGRect {
             x: 0.0,
             y: 0.0,
-            w: w as f64,
-            h: h as f64,
+            w: dw as f64,
+            h: dh as f64,
         };
         CGContextDrawImage(ctx, rect, img);
         CFRelease(ctx);
         CFRelease(img);
-        Some((buf, w as u32, h as u32))
+        Some((buf, ow as u32, oh as u32))
     }
 }
 
@@ -119,7 +163,7 @@ fn picture_turn(header: &[u8]) -> Option<i64> {
 }
 
 /// Read the extension's messages until it goes away: each picture goes to
-/// `shared` as the newest.
+/// `shared` as the newest, decoded only if the sending loop takes it.
 pub(crate) fn read_frames(mut s: impl Read, shared: &Shared) {
     let mut head = [0u8; 8];
     loop {
@@ -136,14 +180,13 @@ pub(crate) fn read_frames(mut s: impl Read, shared: &Shared) {
         if s.read_exact(&mut msg).is_err() {
             break;
         }
-        let (header, body) = msg.split_at(total - payload);
-        let Some(turn) = picture_turn(header) else {
+        let Some(turn) = picture_turn(&msg[..total - payload]) else {
             continue;
         };
-        if let Some((bgra, w, h)) = jpeg_to_bgra(body) {
-            let (bgra, w, h) = turn_bgra(bgra, w, h, turn);
-            *shared.latest.lock().unwrap() = Some(Planes::from_bgra(&bgra, w * 4, w, h));
-        }
+        *shared.later.lock().unwrap() = Some(Box::new(move |max| {
+            let (bgra, w, h) = jpeg_to_bgra(&msg[total - payload..], turn, max)?;
+            Some(Planes::from_bgra(&bgra, w * 4, w, h))
+        }));
     }
 }
 
@@ -178,8 +221,38 @@ mod tests {
         bytes.extend(message(&picture, jpeg));
         let shared = Shared::default();
         read_frames(std::io::Cursor::new(bytes), &shared);
-        let p = shared.latest.lock().unwrap().take().expect("a picture");
+        let make = shared.later.lock().unwrap().take().expect("a picture");
+        let p = make(1920).expect("decoded");
         assert_eq!((p.w, p.h), (4, 8), "stood up");
+    }
+
+    /// Turned while decoding, a picture is the one decoded and then turned
+    /// pixel by pixel; made smaller, it keeps its shape.
+    #[test]
+    fn pictures_turn_and_shrink_while_decoding() {
+        // 16x8: red, green over blue, white
+        let jpeg = include_bytes!("testdata/quadrants.jpg");
+        let (upright, w, h) = jpeg_to_bgra(jpeg, 0, 1920).unwrap();
+        assert_eq!((w, h), (16, 8));
+        // top left red (BGRA)
+        assert!(upright[2] > 180 && upright[1] < 60, "{:?}", &upright[..4]);
+        // the test picture isn't one color, so a wrong turn shows
+        assert!(upright.chunks(4).any(|p| p[..3] != upright[..3]));
+        for turn in [90, 180, 270] {
+            let (want, ww, wh) = turn_bgra(upright.clone(), w, h, turn);
+            let (got, gw, gh) = jpeg_to_bgra(jpeg, turn, 1920).unwrap();
+            assert_eq!((gw, gh), (ww, wh), "{}", turn);
+            let off = want
+                .iter()
+                .zip(&got)
+                .map(|(a, b)| (*a as i32 - *b as i32).abs())
+                .max()
+                .unwrap();
+            assert!(off <= 3, "turned {}: off by {}", turn, off);
+        }
+        // at most 4 wide after turning sideways: 4 x 8
+        let (_, gw, gh) = jpeg_to_bgra(jpeg, 90, 4).unwrap();
+        assert_eq!((gw, gh), (4, 8));
     }
 
     #[test]

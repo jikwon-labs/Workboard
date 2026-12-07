@@ -171,6 +171,11 @@ impl Planes {
 pub(crate) struct Shared {
     /// The newest picture, taken by the sending loop.
     latest: Mutex<Option<Planes>>,
+    /// Or the newest picture still to be made (decoded), at most the
+    /// given width: made by the sending loop, so pictures that are
+    /// replaced before it sends cost nothing.
+    #[allow(clippy::type_complexity)]
+    later: Mutex<Option<Box<dyn FnOnce(u32) -> Option<Planes> + Send>>>,
     /// Set when capture ended by itself: why (None: the person stopped it
     /// from macOS's own menu).
     ended: Mutex<Option<Option<ScreenTrouble>>>,
@@ -277,7 +282,12 @@ fn pump(
     let mut last_sent: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         each();
-        let new = match shared.latest.lock().unwrap().take() {
+        let later = shared.later.lock().unwrap().take();
+        let newest = match shared.latest.lock().unwrap().take() {
+            Some(p) => Some(p),
+            None => later.and_then(|make| make(limits.width())),
+        };
+        let new = match newest {
             Some(p) => {
                 last = Some(p);
                 smaller = None;
@@ -383,8 +393,9 @@ fn run_webrtc(
 }
 
 /// BGRA rows turned `deg` degrees clockwise (0, 90, 180, 270), so the
-/// picture stands as the iPad is held.
-#[cfg(any(target_os = "ios", test))]
+/// picture stands as the iPad is held. (The iPad turns its pictures while
+/// decoding them, screen/broadcast.rs; this checks it.)
+#[cfg(test)]
 pub(crate) fn turn_bgra(src: Vec<u8>, w: u32, h: u32, deg: i64) -> (Vec<u8>, u32, u32) {
     let (w, h) = (w as usize, h as usize);
     let px = |x: usize, y: usize| &src[(y * w + x) * 4..(y * w + x) * 4 + 4];
@@ -609,7 +620,6 @@ mod tests {
     /// to the sharer again; a new size to send makes it again (and shows it).
     #[test]
     fn a_still_screen_is_sent_again_without_a_new_preview() {
-        use livekit::webrtc::prelude::VideoBuffer;
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _in_rt = rt.enter();
         let source = NativeVideoSource::new(

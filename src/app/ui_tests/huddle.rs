@@ -762,6 +762,15 @@ fn huddle_raises_a_hand_reacts_and_picks_devices() {
         .reactions
         .iter()
         .any(|(who, e, _)| who == wb_voice::ME && e == clap));
+    // it rises at 30 frames a second, not with a redraw asked for at
+    // once every frame
+    h.settle();
+    assert!(
+        h.repaint_delay > std::time::Duration::ZERO
+            && h.repaint_delay <= std::time::Duration::from_millis(40),
+        "{:?}",
+        h.repaint_delay
+    );
     // and they go after a few seconds
     let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(10);
     for r in h.app.huddle.reactions.iter_mut() {

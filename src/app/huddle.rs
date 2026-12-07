@@ -755,14 +755,15 @@ impl App {
         if let Some(c) = ctx {
             self.huddle_clock_repaint(c);
         }
-        // reactions move until they are gone
+        // reactions move until they are gone: a slow rise and fade, smooth
+        // at 30 frames a second (not at every frame the screen could show)
         if !self.huddle.reactions.is_empty() {
             let now = std::time::Instant::now();
             self.huddle
                 .reactions
                 .retain(|(_, _, at)| now.duration_since(*at).as_secs_f32() < REACTION_SECS);
             if let Some(c) = ctx {
-                c.request_repaint();
+                c.request_repaint_after(std::time::Duration::from_millis(33));
             }
         }
         // the server connection went away or the workspace changed

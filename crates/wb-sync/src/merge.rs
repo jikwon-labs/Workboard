@@ -1,6 +1,7 @@
 // Merging copies item by item and field by field, newest change winning.
 
 use super::*;
+use std::collections::BTreeSet;
 
 pub(crate) type Cands<'a> = HashMap<u64, Vec<(usize, Option<u64>, &'a Value)>>;
 
@@ -954,7 +955,7 @@ pub(crate) fn merge_arr<'a>(
 /// Merge other people's copies into this one. Returns true when anything changed.
 pub fn merge(local: &mut Value, others: &[Value]) -> bool {
     let mut meta = stamps_of(local);
-    let changed = merge_apart(local, &mut meta, others, false);
+    let changed = merge_with(local, &mut meta, others, false, true).0;
     set_path(
         local,
         "extra.sync",
@@ -976,7 +977,7 @@ pub fn merge_apart(
     others: &[Value],
     current: bool,
 ) -> bool {
-    merge_with(local, meta, others, current, true)
+    merge_with(local, meta, others, current, true).0
 }
 
 /// `merge` for a copy whose fingerprints are thrown away right after (the
@@ -984,25 +985,113 @@ pub fn merge_apart(
 /// `merge` and then `make_shareable`, without fingerprinting the whole
 /// copy for nothing. Its fingerprints are left empty.
 pub fn merge_unhashed(local: &mut Value, others: &[Value]) -> bool {
-    let mut meta = stamps_of(local);
-    let changed = merge_with(local, &mut meta, others, false, false);
-    set_path(
-        local,
-        "extra.sync",
-        serde_json::to_value(&meta).unwrap_or_default(),
+    merge_unhashed_noting(local, others).0
+}
+
+/// `merge_unhashed`, and what it changed (`Touched`), when it can tell:
+/// when it merged only part of the copy and the copy's bookkeeping was
+/// exactly as writing it gives (then only the entries that changed are
+/// written back, not all of it).
+pub fn merge_unhashed_noting(local: &mut Value, others: &[Value]) -> (bool, Option<Touched>) {
+    let (mut meta, exact) = match stamps_exact(local) {
+        Some(m) => (m, true),
+        None => (stamps_of(local), false),
+    };
+    let (changed, touched) = merge_with(local, &mut meta, others, false, false);
+    match touched {
+        Some(t) if exact && write_touched(local, &meta, &t) => (changed, Some(t)),
+        _ => {
+            set_path(
+                local,
+                "extra.sync",
+                serde_json::to_value(&meta).unwrap_or_default(),
+            );
+            (changed, None)
+        }
+    }
+}
+
+/// Write the bookkeeping `meta` into `local`'s, which was exactly as
+/// writing it gives before a merge that changed only what `t` says: the
+/// same as writing all of it (with no fingerprints, `merge_unhashed`).
+/// False, with nothing written, when `local` has no bookkeeping to write
+/// into.
+fn write_touched(local: &mut Value, meta: &SyncMeta, t: &Touched) -> bool {
+    let Some(s) = local
+        .pointer_mut("/extra/sync")
+        .and_then(|s| s.as_object_mut())
+    else {
+        return false;
+    };
+    fn map_at<'a>(s: &'a mut Map<String, Value>, k: &str) -> &'a mut Map<String, Value> {
+        if !s.get(k).is_some_and(|m| m.is_object()) {
+            s.insert(k.into(), Value::Object(Map::new()));
+        }
+        s.get_mut(k).and_then(|m| m.as_object_mut()).unwrap()
+    }
+    fn put<T: Serialize>(m: &mut Map<String, Value>, id: u64, v: Option<&T>) {
+        match v {
+            Some(v) => {
+                m.insert(id.to_string(), serde_json::to_value(v).unwrap_or_default());
+            }
+            None => {
+                m.remove(&id.to_string());
+            }
+        }
+    }
+    for (k, map) in [("stamps", &meta.stamps), ("moved", &meta.moved)] {
+        let m = map_at(s, k);
+        for id in &t.ids {
+            put(m, *id, map.get(id));
+        }
+    }
+    let m = map_at(s, "fields");
+    for id in &t.ids {
+        put(m, *id, meta.fields.get(id));
+    }
+    let m = map_at(s, "tombs");
+    for id in &t.tombs {
+        put(m, *id, meta.tombs.get(id));
+    }
+    let m = map_at(s, "revived");
+    for id in &t.revived {
+        put(m, *id, meta.revived.get(id));
+    }
+    s.insert(
+        "values".into(),
+        serde_json::to_value(&meta.values).unwrap_or_default(),
     );
-    changed
+    s.insert("v".into(), Value::from(meta.v));
+    s.insert("hashes".into(), Value::Object(Map::new()));
+    s.insert("value_hashes".into(), Value::Object(Map::new()));
+    s.remove("parents");
+    s.remove("field_hashes");
+    for (k, empty) in [
+        ("moved", meta.moved.is_empty()),
+        ("fields", meta.fields.is_empty()),
+    ] {
+        if empty {
+            s.remove(k);
+        }
+    }
+    if meta.rehash {
+        s.insert("rehash".into(), Value::Bool(true));
+    } else {
+        s.remove("rehash");
+    }
+    true
 }
 
 /// `merge_apart`; without `hashes`, the merged copy isn't fingerprinted
-/// (`merge_unhashed`).
+/// (`merge_unhashed`). With what it changed when it merged only part of
+/// the copy (`merge_scoped`).
 fn merge_with(
     local: &mut Value,
     meta: &mut SyncMeta,
     others: &[Value],
     current: bool,
     hashes: bool,
-) -> bool {
+) -> (bool, Option<Touched>) {
     // copies from before activity had ids: give their entries the same ids
     // here as everywhere else, or their comments would not be matched up
     let filled_here = fill_activity_ids(local) | fill_board_ids(local) | fill_goal_ids(local);
@@ -1021,15 +1110,26 @@ fn merge_with(
     let others = &filled[..];
     let metas: Vec<SyncMeta> = others.iter().map(stamps_of).collect();
     // every copy's deletes and restores, the newest of each
+    let mut touched = Touched::default();
+    let newest =
+        |into: &mut BTreeMap<u64, i64>, from: &BTreeMap<u64, i64>, noted: &mut BTreeSet<u64>| {
+            use std::collections::btree_map::Entry;
+            for (k, v) in from {
+                match into.entry(*k) {
+                    Entry::Vacant(e) => {
+                        e.insert(*v);
+                    }
+                    Entry::Occupied(mut e) if *v > *e.get() => {
+                        e.insert(*v);
+                    }
+                    Entry::Occupied(_) => continue,
+                }
+                noted.insert(*k);
+            }
+        };
     for m in &metas {
-        for (k, v) in &m.tombs {
-            let e = meta.tombs.entry(*k).or_insert(*v);
-            *e = (*e).max(*v);
-        }
-        for (k, v) in &m.revived {
-            let e = meta.revived.entry(*k).or_insert(*v);
-            *e = (*e).max(*v);
-        }
+        newest(&mut meta.tombs, &m.tombs, &mut touched.tombs);
+        newest(&mut meta.revived, &m.revived, &mut touched.revived);
     }
     let cx = Prepared {
         others,
@@ -1037,10 +1137,10 @@ fn merge_with(
         current,
         hashes,
     };
-    if let Some(changed) = merge_scoped(local, meta, &cx) {
-        return changed;
+    if let Some(changed) = merge_scoped(local, meta, &cx, &mut touched) {
+        return (changed, Some(touched));
     }
-    merge_whole(local, meta, &cx)
+    (merge_whole(local, meta, &cx), None)
 }
 
 /// The other copies of a merge, ready (ids filled in, bookkeeping read),
@@ -1367,7 +1467,12 @@ enum Slot {
 /// being copied or looked at again. The result is the same as
 /// `merge_whole`'s, bookkeeping included. None, with nothing changed, when
 /// the merge touches much of the copy anyway.
-fn merge_scoped(local: &mut Value, lmeta: &mut SyncMeta, p: &Prepared) -> Option<bool> {
+fn merge_scoped(
+    local: &mut Value,
+    lmeta: &mut SyncMeta,
+    p: &Prepared,
+    t: &mut Touched,
+) -> Option<bool> {
     #[cfg(test)]
     if WHOLE.with(|w| w.get()) {
         return None;
@@ -1508,7 +1613,16 @@ fn merge_scoped(local: &mut Value, lmeta: &mut SyncMeta, p: &Prepared) -> Option
     // item without a stamp gets 0, a move time only from a copy that keeps
     // them and only inside a space); that of everything else is the merge's
     let stays = |id: &u64| seen.contains_key(id) && !taken.contains(id);
-    lmeta.stamps.retain(|id, _| stays(id));
+    // (what changes is noted in `t`: the entries of the items that don't
+    // stay, and of those that come out of the merge)
+    let gone = |id: &u64, t: &mut Touched| {
+        let keep = stays(id);
+        if !keep {
+            t.ids.insert(*id);
+        }
+        keep
+    };
+    lmeta.stamps.retain(|id, _| gone(id, t));
     if lmeta.stamps.len() < kept_ids {
         for (n, path) in SHARED.iter().enumerate() {
             let Some(arr) = get_path(local, path).and_then(|v| v.as_array()) else {
@@ -1521,17 +1635,28 @@ fn merge_scoped(local: &mut Value, lmeta: &mut SyncMeta, p: &Prepared) -> Option
                 }
             }
             for id in ids {
-                lmeta.stamps.entry(id).or_insert(0);
+                if let std::collections::btree_map::Entry::Vacant(e) = lmeta.stamps.entry(id) {
+                    e.insert(0);
+                    t.ids.insert(id);
+                    t.outside = true;
+                }
             }
         }
     }
+    t.ids.extend(out_stamps.keys().copied());
     lmeta.stamps.extend(out_stamps);
-    lmeta.fields.retain(|id, _| stays(id));
+    lmeta.fields.retain(|id, _| gone(id, t));
+    t.ids.extend(out_fields.keys().copied());
     lmeta.fields.extend(out_fields);
     let keeps_moves = lmeta.v >= 2;
-    lmeta
-        .moved
-        .retain(|id, m| keeps_moves && *m > 0 && inner_kept.contains(id));
+    lmeta.moved.retain(|id, m| {
+        let keep = keeps_moves && *m > 0 && inner_kept.contains(id);
+        if !keep {
+            t.ids.insert(*id);
+            t.outside |= stays(id);
+        }
+        keep
+    });
     if !out_moved.is_empty() {
         let mut inner = IdSet::default();
         if let Some(n) = spaces_at {
@@ -1540,10 +1665,15 @@ fn merge_scoped(local: &mut Value, lmeta: &mut SyncMeta, p: &Prepared) -> Option
                 inner.remove(&top);
             }
         }
+        t.ids.extend(out_moved.keys().copied());
         lmeta
             .moved
             .extend(out_moved.into_iter().filter(|(id, _)| inner.contains(id)));
     }
+    t.roots = merged
+        .iter()
+        .map(|items| items.iter().filter_map(id_of).collect())
+        .collect();
     // fingerprints: of the merged items, as `rehash_changed` gives them
     // (from the fingerprints as they were), the others' as they are
     let mut out_ids = IdSet::default();

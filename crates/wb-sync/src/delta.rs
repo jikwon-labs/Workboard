@@ -86,6 +86,40 @@ impl Summary {
     }
 }
 
+/// What a merge changed in a copy (`merge_unhashed_noting`): outside of
+/// it the copy is as it was. For working out what to send the other side
+/// (`delta_advance_touched`) without going through the whole copy.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Touched {
+    /// For each shared collection (`SHARED`), the top-level items merged:
+    /// every item that is new, changed or moved is inside one of them.
+    pub(crate) roots: Vec<std::collections::BTreeSet<u64>>,
+    /// The items whose bookkeeping (stamps, field stamps, move times) may
+    /// have changed, or that may be gone.
+    pub(crate) ids: std::collections::BTreeSet<u64>,
+    /// The deletes and restores that are new or newer.
+    pub(crate) tombs: std::collections::BTreeSet<u64>,
+    pub(crate) revived: std::collections::BTreeSet<u64>,
+    /// Bookkeeping of an item outside `roots` changed too.
+    pub(crate) outside: bool,
+}
+
+impl Touched {
+    /// What `other`, a later merge, changed too.
+    pub fn add(&mut self, other: &Touched) {
+        if self.roots.len() < other.roots.len() {
+            self.roots.resize(other.roots.len(), Default::default());
+        }
+        for (a, b) in self.roots.iter_mut().zip(&other.roots) {
+            a.extend(b.iter().copied());
+        }
+        self.ids.extend(other.ids.iter().copied());
+        self.tombs.extend(other.tombs.iter().copied());
+        self.revived.extend(other.revived.iter().copied());
+        self.outside |= other.outside;
+    }
+}
+
 /// What a `delta` carries, by name: the items that changed, the deletes
 /// and restores, and the shared settings and map entries ("<path>/<key>").
 /// Those of several deltas added together (`add`) say what changed over

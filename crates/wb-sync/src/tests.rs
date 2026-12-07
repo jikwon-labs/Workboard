@@ -3039,9 +3039,37 @@ fn merging_part_of_a_copy_is_the_same_as_merging_all_of_it() {
                 });
                 assert_eq!(w, p, "merge_apart {current}: seed {seed} step {step}");
             }
-            // the server's
+            // the server's, its bookkeeping sometimes written by someone
+            // else (empty maps written out, a field it doesn't have,
+            // fingerprints, an entry it can't read)
+            let mut server = shareable(&local);
+            let sync = server["extra"]["sync"].as_object_mut().unwrap();
+            match r.n(12) {
+                0 => {
+                    sync.insert("moved".into(), json!({}));
+                    sync.insert("fields".into(), json!({}));
+                }
+                1 => {
+                    sync.insert("rehash".into(), json!(false));
+                }
+                2 => {
+                    sync.insert("other".into(), json!(1));
+                }
+                3 => {
+                    sync.insert("hashes".into(), json!({"5": 1}));
+                    sync.insert("parents".into(), json!({"5": 1}));
+                }
+                4 => {
+                    sync["stamps"]["100"] = json!(1.5);
+                }
+                5 => {
+                    sync.remove("stamps");
+                    sync.remove("tombs");
+                }
+                _ => {}
+            }
             let (w, p) = both(&mut || {
-                let mut l = shareable(&local);
+                let mut l = server.clone();
                 let c = merge_unhashed(&mut l, &others);
                 (c, l, SyncMeta::default())
             });

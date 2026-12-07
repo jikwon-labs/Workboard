@@ -145,6 +145,41 @@ pub fn meta_of(v: &Value) -> SyncMeta {
 /// counts as none, as with `meta_of`; only fingerprints that can't be read
 /// no longer make the stamps count as unreadable.)
 pub(crate) fn stamps_of(v: &Value) -> SyncMeta {
+    v.get("extra")
+        .and_then(|e| e.get("sync"))
+        .and_then(read_stamps)
+        .unwrap_or_default()
+}
+
+/// `stamps_of` when the bookkeeping is exactly what writing it gives (no
+/// field `SyncMeta` doesn't have, every entry readable): writing back only
+/// what changed then gives the same as writing all of it. None otherwise,
+/// or when there is none.
+pub(crate) fn stamps_exact(v: &Value) -> Option<SyncMeta> {
+    const KNOWN: &[&str] = &[
+        "stamps",
+        "tombs",
+        "revived",
+        "hashes",
+        "v",
+        "moved",
+        "parents",
+        "values",
+        "value_hashes",
+        "fields",
+        "field_hashes",
+        "rehash",
+    ];
+    let s = v.get("extra")?.get("sync")?;
+    if !s.as_object()?.keys().all(|k| KNOWN.contains(&k.as_str())) {
+        return None;
+    }
+    read_stamps(s)
+}
+
+/// The stamps of bookkeeping as JSON (see `stamps_of`); None when they
+/// can't be read.
+fn read_stamps(s: &Value) -> Option<SyncMeta> {
     /// `SyncMeta` with the fingerprints left unread.
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -158,10 +193,7 @@ pub(crate) fn stamps_of(v: &Value) -> SyncMeta {
         fields: BTreeMap<u64, BTreeMap<String, i64>>,
         rehash: bool,
     }
-    let Some(s) = v.get("extra").and_then(|e| e.get("sync")) else {
-        return SyncMeta::default();
-    };
-    let Ok(Stamps {
+    let Stamps {
         stamps,
         tombs,
         revived,
@@ -170,11 +202,8 @@ pub(crate) fn stamps_of(v: &Value) -> SyncMeta {
         values,
         fields,
         rehash,
-    }) = Stamps::deserialize(s)
-    else {
-        return SyncMeta::default();
-    };
-    SyncMeta {
+    } = Stamps::deserialize(s).ok()?;
+    Some(SyncMeta {
         stamps,
         tombs,
         revived,
@@ -187,7 +216,7 @@ pub(crate) fn stamps_of(v: &Value) -> SyncMeta {
         fields,
         field_hashes: BTreeMap::new(),
         rehash,
-    }
+    })
 }
 
 /// Write a copy's sync metadata as its extra.sync, making `extra` an object

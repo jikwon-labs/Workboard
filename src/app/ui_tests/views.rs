@@ -2059,3 +2059,50 @@ fn timeline_bars_follow_changes_to_their_tasks() {
     );
     assert_eq!(lane_count(&h).last().unwrap().bars.len(), before + 1);
 }
+
+/// A timesheet with more rows than fit: rows out of view only hold their
+/// place without the accessibility tree, and the totals still count them.
+#[test]
+fn timesheet_looks_the_same_without_the_accessibility_tree() {
+    let mut d = Data::seed();
+    let me = d.me;
+    let now = now_ts();
+    let base = d.tasks[0].clone();
+    for i in 0..80u64 {
+        let mut t = base.clone();
+        t.id = 3_000_000 + i;
+        t.parent = None;
+        t.name = format!("Sheet task {i}");
+        let start = now - 3600 - (i as i64 % 3) * 60;
+        t.time_entries = vec![TimeEntry {
+            start,
+            end: start + 600 + i as i64 * 60,
+            member: me,
+        }];
+        d.tasks.push(t);
+    }
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+    let mut with = Ui1::with_data(d.clone());
+    let mut without = Ui1::without_accesskit(d);
+    for (i, dy) in [0.0, -900.0, -900.0, 500.0].into_iter().enumerate() {
+        for h in [&mut with, &mut without] {
+            if i == 0 {
+                h.app.section = Section::Timesheets;
+                h.settle();
+            }
+            h.frame(vec![egui::Event::PointerMoved(pos2(800.0, 500.0))]);
+            h.frame(vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, dy),
+                modifiers: Default::default(),
+            }]);
+            h.settle();
+        }
+        let seen = with.texts_in(screen, Seen::Visible);
+        assert!(
+            seen.iter().any(|(s, _)| s.starts_with("Sheet task")),
+            "{seen:?}"
+        );
+        assert_eq!(seen, without.texts_in(screen, Seen::Visible), "scroll {i}");
+    }
+}

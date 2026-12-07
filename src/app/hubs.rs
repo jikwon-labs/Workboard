@@ -1999,12 +1999,15 @@ impl App {
         let t = self.t();
         let now = now_ts();
         let mut ids: Vec<u64> = self.my_sheet_rows(ws);
+        let week = WeekOf::new(ws);
+        let mut listed: HashSet<u64> = ids.iter().copied().collect();
         for x in &self.data.tasks {
-            let any = x.time_entries.iter().any(|e| {
-                let i = (local_date(e.start) - ws).num_days();
-                (0..7).contains(&i) && self.data.is_my_entry(x, e)
-            }) || self.data.is_my_timer(x);
-            if any && !ids.contains(&x.id) {
+            let any = x
+                .time_entries
+                .iter()
+                .any(|e| week.day(e.start).is_some() && self.data.is_my_entry(x, e))
+                || self.data.is_my_timer(x);
+            if any && listed.insert(x.id) {
                 ids.push(x.id);
             }
         }
@@ -2057,31 +2060,41 @@ impl App {
                     .hline(hr.x_range(), hr.bottom(), Stroke::new(1.0_f32, t.border));
                 let mut totals = [0i64; 7];
                 let mut drop_row = None;
+                // rows out of sight are widgets only for the accessibility
+                // tree or an open menu; otherwise they only hold their place
+                // (their time still counts in the totals)
+                let named = accesskit_on(ui.ctx()) || any_menu_was_open(ui.ctx());
                 for id in &ids {
-                    let Some(ti) = self.data.tasks.iter().position(|x| x.id == *id) else {
+                    let Some(task) = self.task(*id) else {
                         continue;
                     };
-                    let name = self.data.tasks[ti].name.clone();
                     let mut per = [0i64; 7];
                     // my time only: teammates' entries on the same task aren't mine to edit
-                    for e in self.data.tasks[ti]
+                    for e in task
                         .time_entries
                         .iter()
-                        .filter(|e| self.data.is_my_entry(&self.data.tasks[ti], e))
+                        .filter(|e| self.data.is_my_entry(task, e))
                     {
-                        let i = (local_date(e.start) - ws).num_days();
-                        if (0..7).contains(&i) {
-                            per[i as usize] += e.end - e.start;
+                        if let Some(i) = week.day(e.start) {
+                            per[i] += e.end - e.start;
                         }
                     }
-                    if let Some(st) = self.data.my_timer_start(&self.data.tasks[ti]) {
-                        let i = (local_date(st) - ws).num_days();
-                        if (0..7).contains(&i) {
-                            per[i as usize] += now - st;
+                    if let Some(st) = self.data.my_timer_start(task) {
+                        if let Some(i) = week.day(st) {
+                            per[i] += now - st;
                         }
                     }
+                    let next = Rect::from_min_size(ui.cursor().min, vec2(w, 34.0));
+                    if !named && !ui.is_rect_visible(next) {
+                        for i in 0..7 {
+                            totals[i] += per[i];
+                        }
+                        ui.allocate_space(vec2(w, 34.0));
+                        continue;
+                    }
+                    let name = task.name.clone();
                     // time on an archived task still counts: mark the row so
-                    let archived = !self.data.task_live(&self.data.tasks[ti]);
+                    let archived = !self.data.task_live(task);
                     let shown = if archived {
                         trf!("{} (archived)", name)
                     } else {
@@ -2153,8 +2166,7 @@ impl App {
                                 ));
                             ui.add_space(8.0);
                             if r.changed() && hours != before {
-                                let tid = self.data.tasks[ti].id;
-                                self.set_day_time(tid, ws + Duration::days(i as i64), hours);
+                                self.set_day_time(*id, ws + Duration::days(i as i64), hours);
                             }
                         }
                         let (tr, _) = ui.allocate_exact_size(vec2(col, 34.0), Sense::hover());
@@ -2448,10 +2460,10 @@ impl App {
         let t = self.t();
         // (start, end, task name, task, whose as saved)
         let mut rows: Vec<(i64, i64, String, u64, u64)> = vec![];
+        let week = WeekOf::new(ws);
         for x in &self.data.tasks {
             for e in &x.time_entries {
-                let i = (local_date(e.start) - ws).num_days();
-                if (0..7).contains(&i) && self.data.is_my_entry(x, e) {
+                if week.day(e.start).is_some() && self.data.is_my_entry(x, e) {
                     // time on an archived task still counts: mark the entry so
                     let name = if self.data.task_live(x) {
                         x.name.clone()
@@ -2623,11 +2635,11 @@ impl App {
                 // by whose time it is, not by who the task is assigned to
                 let me = self.data.me;
                 let solo = self.data.solo();
+                let week = WeekOf::new(ws);
                 let mut per: std::collections::HashMap<u64, i64> = std::collections::HashMap::new();
                 for x in &self.data.tasks {
                     for e in &x.time_entries {
-                        let i = (local_date(e.start) - ws).num_days();
-                        if (0..7).contains(&i) {
+                        if week.day(e.start).is_some() {
                             let owner = match x.entry_owner(e) {
                                 0 if solo => me,
                                 o => o,
@@ -2663,6 +2675,35 @@ impl App {
                     });
                 }
             });
+    }
+}
+
+/// Which day of the week starting on `ws` a moment is on (0 its first),
+/// as `local_date` says; moments days away from the week are known to be
+/// outside it without looking up the time zone for each.
+struct WeekOf {
+    ws: NaiveDate,
+    lo: i64,
+    hi: i64,
+}
+
+impl WeekOf {
+    fn new(ws: NaiveDate) -> WeekOf {
+        // two days to spare either side, for any change of the clocks
+        let midnight = chrono::NaiveTime::MIN;
+        WeekOf {
+            ws,
+            lo: local_ts(ws, midnight).map_or(i64::MIN, |t| t - 2 * 86_400),
+            hi: local_ts(ws + Duration::days(7), midnight).map_or(i64::MAX, |t| t + 2 * 86_400),
+        }
+    }
+
+    fn day(&self, ts: i64) -> Option<usize> {
+        if ts < self.lo || ts > self.hi {
+            return None;
+        }
+        let i = (local_date(ts) - self.ws).num_days();
+        (0..7).contains(&i).then_some(i as usize)
     }
 }
 

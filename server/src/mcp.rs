@@ -3444,4 +3444,56 @@ mod tests {
         assert!(board_items(&b, &json!({"lines": [{"from": 999, "to": 50}]})).is_err());
         assert!(board_items(&b, &json!({"lines": [{"from": "zz", "to": 50}]})).is_err());
     }
+
+    /// How long copy_for and an MCP search take in a big workspace (5 000
+    /// tasks, 25 channels of 2 000 messages) for someone something is
+    /// hidden from (member 5, outside the private channels) and for the
+    /// owner. Timing only, run by hand:
+    /// `cargo test -p workboard-server --release perf_ -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn perf_mcp_search_in_a_big_workspace() {
+        let canon = crate::testing::perf_workspace(5_000, 25, 2_000);
+        let home = crate::testing::temp_home("perf-mcp");
+        let mut saved = Saved::default();
+        saved.roles.insert(1, Role::Owner);
+        let hub = Arc::new(crate::tests::test_hub(&home, Some(canon.clone()), saved));
+        let mut copies = vec![];
+        for _ in 0..10 {
+            let t = std::time::Instant::now();
+            let c = copy_for(&canon, 5, false);
+            copies.push(t.elapsed());
+            assert!(c.is_some());
+        }
+        eprintln!(
+            "PERF mcp copy_for member 5: {}",
+            crate::tests::perf_spread(&mut copies)
+        );
+        for member in [5, 1] {
+            let key = McpKey {
+                info: McpKeyInfo {
+                    id: 1,
+                    name: "perf".into(),
+                    write: false,
+                    created: 0,
+                    used: None,
+                },
+                member,
+                token: String::new(),
+            };
+            let mut times = vec![];
+            for i in 0..10 {
+                let args = json!({"query": format!("number {}", 1234 + i)});
+                let t = std::time::Instant::now();
+                let out = call(&hub, &key, "search", &args).unwrap();
+                times.push(t.elapsed());
+                assert!(out["found"].as_u64().unwrap() > 0);
+            }
+            eprintln!(
+                "PERF mcp search member {member}: {}",
+                crate::tests::perf_spread(&mut times)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

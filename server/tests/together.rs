@@ -8989,3 +8989,94 @@ fn mcp_keys_read_and_write_as_their_person() {
     );
     server.stop();
 }
+
+/// How soon each of five connected apps (the owner's and four members')
+/// hears a task renamed by the owner, in a big workspace (5 000 tasks, 20
+/// channels of 2 000 messages): 200 changes, one after another, each timed
+/// until the last app has it. The apps only look for the change in what
+/// comes (no merging), so the time is the server's and the network's.
+/// Timing only, run by hand:
+/// `cargo test -p workboard-server --release perf_ -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn perf_five_apps_hear_each_change_in_a_big_workspace() {
+    let n = 200;
+    let home = TempHome::new("perf-e2e");
+    let server = Server::start_at(&home, 0);
+    let big = workboard_server::testing::perf_workspace(5_000, 20, 2_000);
+    let mut a = App::connect(server.port, Some(big));
+    a.wait("A's copy on the server", |_| true);
+    a.until("A is the owner", |a| a.role == Some(Role::Owner));
+    let mut apps = vec![];
+    for m in 2..=5 {
+        let code = a.invite(m, Role::Member);
+        let mut b = App::join(server.port, &code);
+        b.wait("the member gets the team's copy", |_| true);
+        apps.push(b);
+    }
+    // what joining set off settles before timing
+    let settle = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < settle {
+        a.pump();
+        for b in &mut apps {
+            b.pump();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let task = a.data["tasks"][0].clone();
+    let id = task["id"].as_u64().unwrap();
+    let values = a.meta().values;
+    let mut times = vec![];
+    for i in 0..n {
+        let marker = format!("perf-{i}-end");
+        // only the renamed task goes up (with its bookkeeping), as the app's
+        // delta would carry it
+        let stamp = now();
+        let mut t = task.clone();
+        t["name"] = json!(marker);
+        let mut meta = SyncMeta {
+            v: wb_sync::META_V,
+            values: values.clone(),
+            ..Default::default()
+        };
+        meta.stamps.insert(id, stamp);
+        meta.fields
+            .entry(id)
+            .or_default()
+            .insert("name".into(), stamp);
+        let part = json!({"workspace": a.data["workspace"].clone(), "tasks": [t], "extra": {"sync": meta}});
+        let started = Instant::now();
+        a.client.push(part);
+        let mut heard = [false; 5];
+        while heard.iter().any(|h| !h) {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "change {i} heard by {heard:?}"
+            );
+            for (k, c) in std::iter::once(&a.client)
+                .chain(apps.iter().map(|b| &b.client))
+                .enumerate()
+            {
+                for e in c.events() {
+                    if let Event::Update { data, .. } = e {
+                        if data.to_string().contains(&marker) {
+                            heard[k] = true;
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        times.push(started.elapsed());
+    }
+    times.sort();
+    let at = |q: f64| times[((times.len() - 1) as f64 * q).round() as usize];
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    eprintln!(
+        "PERF e2e five apps: {n} changes until the last app has each: p50 {:.2}ms p99 {:.2}ms max {:.2}ms",
+        ms(at(0.5)),
+        ms(at(0.99)),
+        ms(at(1.0))
+    );
+    server.stop();
+}

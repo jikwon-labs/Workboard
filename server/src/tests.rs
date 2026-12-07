@@ -719,7 +719,7 @@ fn github_subscriptions_get_the_defaults_and_turn_features_on_and_off() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
+pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
     Hub {
         home: home.to_path_buf(),
         root: home.to_path_buf(),
@@ -2335,4 +2335,135 @@ fn catching_up_reaches_back_only_as_far_as_the_kept_revisions() {
     assert!(c.since(14, newest).is_none());
     assert!(c.since(16, newest).is_some());
     assert_eq!(c.revs.len(), CATCHUP_REVS);
+}
+
+/// p50, p99 and the longest of `times`, in milliseconds.
+pub(crate) fn perf_spread(times: &mut [Duration]) -> String {
+    times.sort();
+    let at = |q: f64| times[((times.len() - 1) as f64 * q).round() as usize];
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    format!(
+        "p50 {:.2}ms p99 {:.2}ms max {:.2}ms",
+        ms(at(0.5)),
+        ms(at(0.99)),
+        ms(at(1.0))
+    )
+}
+
+/// How long a push renaming one task takes in a big workspace (5 000
+/// tasks, 20 channels of 2 000 messages), and how long everything else
+/// waits for the workspace's lock meanwhile: with nobody listening, with
+/// a connection that reads every update (and makes its message), and with
+/// one more that never reads (a stalled phone). Timing only, run by hand:
+/// `cargo test -p workboard-server --release perf_ -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn perf_push_into_a_big_workspace() {
+    let n = 200;
+    let t = std::time::Instant::now();
+    let canon = crate::testing::perf_workspace(5_000, 20, 2_000);
+    eprintln!(
+        "PERF push setup: workspace {} MB in {:.1}s",
+        canon.to_string().len() >> 20,
+        t.elapsed().as_secs_f64()
+    );
+    let task = canon["tasks"][0].clone();
+    let id = task["id"].as_u64().unwrap();
+    for case in ["alone", "reader", "reader+stalled"] {
+        let home = crate::testing::temp_home("perf-push");
+        let mut saved = Saved::default();
+        saved.roles.insert(1, Role::Owner);
+        let hub = Arc::new(test_hub(&home, Some(canon.clone()), saved));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // a connection's work for each update: its member's message
+        let reader = (case != "alone").then(|| {
+            let mut rx = hub.updates.subscribe();
+            std::thread::spawn(move || {
+                while let Ok(c) = rx.blocking_recv() {
+                    for member in [1, 2, 5] {
+                        let _ = c.delta_for(member, &[]);
+                    }
+                }
+            })
+        });
+        let _stalled = (case == "reader+stalled").then(|| hub.updates.subscribe());
+        // someone else taking the lock all along (typing, files, welcome)
+        let prober = {
+            let (hub, stop) = (hub.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut waits = vec![];
+                while !stop.load(Ordering::Relaxed) {
+                    let t = std::time::Instant::now();
+                    drop(hub.state());
+                    waits.push(t.elapsed());
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                waits
+            })
+        };
+        let rename = |i: usize| {
+            let stamp = 1_795_000_000_000 + i as i64;
+            let mut t = task.clone();
+            t["name"] = json!(format!("perf {i}"));
+            let mut meta = wb_sync::SyncMeta {
+                v: wb_sync::META_V,
+                ..Default::default()
+            };
+            meta.stamps.insert(id, stamp);
+            meta.fields
+                .entry(id)
+                .or_default()
+                .insert("name".into(), stamp);
+            json!({"tasks": [t], "extra": {"sync": meta}})
+        };
+        // the first one makes the summary deltas are made from
+        hub.push(1, "dev", rename(0));
+        let mut times = vec![];
+        for i in 1..=n {
+            let part = rename(i);
+            let t = std::time::Instant::now();
+            hub.push(1, "dev", part);
+            times.push(t.elapsed());
+        }
+        stop.store(true, Ordering::Relaxed);
+        let mut waits = prober.join().unwrap();
+        let name = hub.state().canon.as_ref().unwrap()["tasks"][0]["name"].clone();
+        assert_eq!(name, json!(format!("perf {n}")));
+        eprintln!(
+            "PERF push {case}: {n} pushes {}; lock wait {}",
+            perf_spread(&mut times),
+            perf_spread(&mut waits)
+        );
+        drop(_stalled);
+        drop(hub);
+        if let Some(r) = reader {
+            r.join().unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+/// How long the minute's backup check takes in a big workspace once this
+/// hour's and day's backups are written and the copy changed since.
+/// Timing only, run by hand:
+/// `cargo test -p workboard-server --release perf_ -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn perf_backup_check_in_a_big_workspace() {
+    let canon = crate::testing::perf_workspace(5_000, 20, 2_000);
+    let home = crate::testing::temp_home("perf-backup");
+    let hub = test_hub(&home, Some(canon), Saved::default());
+    hub.backup_now();
+    let mut times = vec![];
+    for _ in 0..10 {
+        hub.state().saved.rev += 1;
+        let t = std::time::Instant::now();
+        hub.backup_now();
+        times.push(t.elapsed());
+    }
+    eprintln!(
+        "PERF backup check with this hour's backup there: {}",
+        perf_spread(&mut times)
+    );
+    let _ = std::fs::remove_dir_all(&home);
 }

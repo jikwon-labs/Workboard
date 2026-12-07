@@ -471,3 +471,79 @@ pub fn ai_setup(ai: Arc<FakeClaude>, per_hour: u32) -> AiSetup {
         per_hour,
     }
 }
+
+/// A big workspace for the server's timing tests (`perf_` tests): ten
+/// members (1 the owner), one space with ten lists, `tasks` tasks (each
+/// with a description and a few activity lines), and `channels` channels
+/// of `messages` messages each (every fifth one private to members 1-3),
+/// stamped as an app would and made shareable like the server's copy.
+pub fn perf_workspace(tasks: usize, channels: usize, messages: usize) -> Value {
+    use serde_json::json;
+    let members: Vec<Value> = (1..=10u64)
+        .map(|m| {
+            let role = if m == 1 { "Owner" } else { "Member" };
+            json!({"id": m, "name": format!("Person {m}"), "role": role})
+        })
+        .collect();
+    let lists: Vec<Value> = (0..10u64)
+        .map(|l| json!({"id": 1_100 + l, "name": format!("List {l}")}))
+        .collect();
+    let tasks: Vec<Value> = (0..tasks as u64)
+        .map(|i| {
+            let activity: Vec<Value> = (0..5u64)
+                .map(|k| json!({"id": k + 1, "who": 1 + i % 10, "text": "changed the status", "ts": 1_700_000_000 + k}))
+                .collect();
+            json!({
+                "id": 1_000_000 + i,
+                "name": format!("Generated task {i}"),
+                "list_id": 1_100 + i % 10,
+                "status": "Open",
+                "assignees": [1 + i % 10],
+                "description": "Some longer description of the work. ".repeat(8),
+                "order": i,
+                "activity": activity,
+            })
+        })
+        .collect();
+    let channels: Vec<Value> = (0..channels as u64)
+        .map(|c| {
+            let msgs: Vec<Value> = (0..messages as u64)
+                .map(|i| {
+                    json!({
+                        "id": 10_000_000 + c * 100_000 + i,
+                        "author": 1 + i % 10,
+                        "text": format!("Message number {i} with a few more words in it"),
+                        "ts": 1_700_000_000 + i * 30,
+                    })
+                })
+                .collect();
+            let private = c % 5 == 4;
+            json!({
+                "id": 2_000 + c,
+                "name": format!("channel-{c}"),
+                "kind": "Channel",
+                "private": private,
+                "topic": "",
+                "members": if private { json!([1, 2, 3]) } else { json!([]) },
+                "messages": msgs,
+            })
+        })
+        .collect();
+    let mut d = json!({
+        "workspace": "Team",
+        "members": members,
+        "me": 1,
+        "next_id": 1,
+        "favorites": [],
+        "docs": [],
+        "spaces": [{"id": 1_000, "name": "Work", "lists": lists, "folders": []}],
+        "tasks": tasks,
+        "channels": channels,
+        "extra": {"sync": {}}
+    });
+    let mut meta = wb_sync::SyncMeta::default();
+    wb_sync::stamp(&d, &mut meta, 1_790_000_000_000);
+    d["extra"]["sync"] = serde_json::to_value(&meta).unwrap_or_default();
+    wb_sync::make_shareable(&mut d);
+    d
+}

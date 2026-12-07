@@ -49,7 +49,7 @@ pub struct FormsUi {
     /// `error_at` were last fitted to them (`App::fit_form_fill`).
     fill_shape: Vec<(String, String)>,
     /// Answers per form, and the workspace state they were counted for.
-    answers: (u64, usize, usize, HashMap<u64, Vec<u64>>),
+    answers: (u64, usize, usize, std::rc::Rc<HashMap<u64, Vec<u64>>>),
 }
 
 /// Question kinds of a form: what the answer fills in.
@@ -493,7 +493,7 @@ impl App {
     /// (`Task::form`), and for answers from apps that don't keep that, tasks
     /// whose history says "submitted the form <name>" (`old_answer_form`).
     /// Counted again when the workspace changes.
-    fn form_answer_ids(&mut self) -> HashMap<u64, Vec<u64>> {
+    fn form_answer_ids(&mut self) -> std::rc::Rc<HashMap<u64, Vec<u64>>> {
         let key = (
             self.data_gen.get(),
             self.data.tasks.len(),
@@ -516,6 +516,7 @@ impl App {
                 out.entry(f).or_default().push(t.id);
             }
         }
+        let out = std::rc::Rc::new(out);
         self.sweep.forms.answers = (key.0, key.1, key.2, out.clone());
         out
     }

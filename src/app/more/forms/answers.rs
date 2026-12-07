@@ -17,15 +17,28 @@ impl App {
     pub(super) fn form_answers_page(&mut self, ui: &mut Ui, fi: usize) {
         let t = self.t();
         let f = self.data.extra.forms[fi].clone();
-        let ids = self.form_answer_ids().remove(&f.id).unwrap_or_default();
-        let tasks: Vec<Task> = ids
+        // the answers by id: each row looks its task up when it is drawn,
+        // so the tasks aren't copied on every frame
+        let ids: Vec<u64> = self
+            .form_answer_ids()
+            .get(&f.id)
+            .map(|v| {
+                v.iter()
+                    .copied()
+                    .filter(|id| self.task(*id).is_some())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let open = ids
             .iter()
-            .filter_map(|id| self.task(*id).cloned())
-            .collect();
-        let open = tasks.iter().filter(|x| !self.data.is_closed(x)).count();
-        let week = tasks
+            .filter_map(|id| self.task(*id))
+            .filter(|x| !self.data.is_closed(x))
+            .count();
+        let now = now_ts();
+        let week = ids
             .iter()
-            .filter(|x| now_ts() - x.created < 7 * 86_400)
+            .filter_map(|id| self.task(*id))
+            .filter(|x| now - x.created < 7 * 86_400)
             .count();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(t.bg))
@@ -47,10 +60,10 @@ impl App {
                                 let head = |ui: &mut Ui| {
                                     ui.vertical(|ui| {
                                         ui.label(
-                                            RichText::new(if tasks.len() == 1 {
+                                            RichText::new(if ids.len() == 1 {
                                                 tr("1 answer").to_string()
                                             } else {
-                                                trf!("{} answers", tasks.len())
+                                                trf!("{} answers", ids.len())
                                             })
                                                 .size(20.0)
                                                 .color(t.text),
@@ -84,25 +97,28 @@ impl App {
                                     ui.horizontal(head);
                                 }
                                 ui.add_space(14.0);
-                                if tasks.is_empty() {
+                                if ids.is_empty() {
                                     self.form_no_answers(ui, &t);
                                     return;
                                 }
                                 let items: [SegItem; 3] = [
-                                    (None, tr("All").into(), Some(tasks.len()), "All answers"),
+                                    (None, tr("All").into(), Some(ids.len()), "All answers"),
                                     (None, tr("Not done").into(), Some(open), "Not done answers"),
-                                    (None, tr("Done").into(), Some(tasks.len() - open), "Done answers"),
+                                    (None, tr("Done").into(), Some(ids.len() - open), "Done answers"),
                                 ];
                                 if let Some(i) = seg(ui, &t, &items, self.sweep.forms.answers_filter.min(2) as usize) {
                                     self.sweep.forms.answers_filter = i as u8;
                                 }
                                 ui.add_space(12.0);
-                                let shown: Vec<&Task> = tasks
+                                let shown: Vec<u64> = ids
                                     .iter()
-                                    .filter(|x| match self.sweep.forms.answers_filter {
-                                        1 => !self.data.is_closed(x),
-                                        2 => self.data.is_closed(x),
-                                        _ => true,
+                                    .copied()
+                                    .filter(|id| {
+                                        self.task(*id).is_some_and(|x| match self.sweep.forms.answers_filter {
+                                            1 => !self.data.is_closed(x),
+                                            2 => self.data.is_closed(x),
+                                            _ => true,
+                                        })
                                     })
                                     .collect();
                                 self.form_answers_table(ui, &t, &shown);
@@ -141,7 +157,7 @@ impl App {
             });
     }
 
-    fn form_answers_table(&mut self, ui: &mut Ui, t: &Theme, tasks: &[&Task]) {
+    fn form_answers_table(&mut self, ui: &mut Ui, t: &Theme, ids: &[u64]) {
         let fixed: f32 = COLS.iter().map(|c| c.1).sum();
         let w = ui.available_width().max(fixed + 220.0);
         let name_w = w - fixed;
@@ -181,10 +197,23 @@ impl App {
                     x += cw;
                 }
                 let mut bottom = head.bottom();
-                for task in tasks {
+                let named = accesskit_on(ui.ctx());
+                for &tid in ids {
                     let (r, row) = ui.allocate_exact_size(vec2(w, 48.0), Sense::click());
-                    name_it(&row, &format!("Answer task {}", task.name));
                     bottom = r.bottom();
+                    // a row out of sight is only named (for the accessibility
+                    // tree); its task is copied only when it is drawn
+                    if !ui.is_rect_visible(r) {
+                        if let Some(x) = self.task(tid).filter(|_| named) {
+                            name_it(&row, &format!("Answer task {}", x.name));
+                        }
+                        continue;
+                    }
+                    let Some(task) = self.task(tid).cloned() else {
+                        continue;
+                    };
+                    let task = &task;
+                    name_it(&row, &format!("Answer task {}", task.name));
                     let p = ui.painter().clone();
                     if row.hovered() {
                         p.rect_filled(r.shrink(1.0), 0.0, t.column_bg);

@@ -268,6 +268,29 @@ pub enum Action {
     SetSpaceColor(u64, [u8; 3]),
 }
 
+/// What the Calendar keeps of a task while it draws: the days and times its
+/// bar is placed by (the rest is looked up by id as it is drawn).
+#[derive(Clone, Copy)]
+struct CalTask {
+    id: u64,
+    start: Option<NaiveDate>,
+    due: Option<NaiveDate>,
+    start_at: Option<chrono::NaiveTime>,
+    due_at: Option<chrono::NaiveTime>,
+}
+
+impl CalTask {
+    fn of(t: &Task) -> Self {
+        CalTask {
+            id: t.id,
+            start: t.start,
+            due: t.due,
+            start_at: t.start_at(),
+            due_at: t.due_at(),
+        }
+    }
+}
+
 /// A column of the Table view.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TableCol {
@@ -3356,6 +3379,15 @@ impl App {
 
     // ---------------------------------------------------------------- calendar view
 
+    /// A Calendar task's name and status as drawn (empty and the first
+    /// status if it went away during the frame).
+    fn cal_name_status(&self, id: u64) -> (String, Status) {
+        match self.task(id) {
+            Some(t) => (t.name.clone(), self.data.status_of(t)),
+            None => (String::new(), default_statuses_ref()[0].clone()),
+        }
+    }
+
     fn calendar_view(&mut self, ui: &mut Ui) {
         let t = self.t();
         let td = today();
@@ -3480,41 +3512,43 @@ impl App {
         // bar labels: (room, x, text, font, colour), drawn over all the days
         let mut labels: Vec<(Rect, f32, String, FontId, Color32)> = vec![];
         // a task with a start and a due date shows on every day between
-        let span = |x: &Task| match (x.start, x.due) {
+        let span = |x: &CalTask| match (x.start, x.due) {
             (Some(s), Some(e)) if s <= e => Some((s, e)),
             (_, Some(e)) => Some((e, e)),
             _ => None,
         };
         // the time a bar starts at: its start time, or a one-day task's due time
-        let bar_time = |x: &Task, s: NaiveDate, e: NaiveDate| match x.start_at() {
+        let bar_time = |x: &CalTask, s: NaiveDate, e: NaiveDate| match x.start_at {
             Some(at) if x.start == Some(s) => Some(at),
-            _ if s == e => x.due_at(),
+            _ if s == e => x.due_at,
             _ => None,
         };
         // the tasks the grid and the side panel can show (unscheduled,
-        // overdue), copied since they're drawn while the app changes; the
-        // view's other tasks aren't copied
+        // overdue): only their dates are copied (they're drawn while the app
+        // changes); names and statuses are looked up as they're drawn
         let grid_end = start + Duration::days(rows as i64 * 7 - 1);
-        let tasks: Vec<Task> = {
+        let tasks: Vec<CalTask> = {
             let now = now_local();
             self.filtered()
                 .into_iter()
-                .filter(|x| {
+                .map(|x| (x, CalTask::of(x)))
+                .filter(|(x, c)| {
                     x.due.is_none()
-                        || span(x).is_some_and(|(s, e)| s <= grid_end && e >= start)
+                        || span(c).is_some_and(|(s, e)| s <= grid_end && e >= start)
                         || (x.is_overdue_at(now) && !self.data.is_closed(x))
                 })
-                .cloned()
+                .map(|(_, c)| c)
                 .collect()
         };
         // each week row gives every bar one line for all its days, so a bar
         // that runs over several days stays in one piece: earlier starts and
         // longer bars take the top lines, then all-day before timed ones
-        let mut lanes: HashMap<(i64, u64), usize> = HashMap::new();
+        // each week's bars with their lines: (task, first day, last day, line)
+        let mut week_bars: Vec<Vec<(CalTask, NaiveDate, NaiveDate, usize)>> = vec![];
         for w in 0..rows as i64 {
             let ws = start + Duration::days(w * 7);
             let we = ws + Duration::days(6);
-            let mut week: Vec<(&Task, NaiveDate, NaiveDate, NaiveDate, NaiveDate)> = tasks
+            let mut week: Vec<(&CalTask, NaiveDate, NaiveDate, NaiveDate, NaiveDate)> = tasks
                 .iter()
                 .filter_map(|x| {
                     span(x)
@@ -3534,7 +3568,8 @@ impl App {
             });
             // the last day each line is taken up to
             let mut until: Vec<NaiveDate> = vec![];
-            for (x, _, _, a, b) in week {
+            let mut bars = vec![];
+            for (x, s, e, a, b) in week {
                 let lane = match until.iter().position(|u| *u < a) {
                     Some(l) => l,
                     None => {
@@ -3543,8 +3578,9 @@ impl App {
                     }
                 };
                 until[lane] = b;
-                lanes.insert((w, x.id), lane);
+                bars.push((*x, s, e, lane));
             }
+            week_bars.push(bars);
         }
         for i in 0..(rows * 7) as i64 {
             let d = start + Duration::days(i);
@@ -3607,14 +3643,12 @@ impl App {
                 }
             }
             let week_row = i / 7;
-            let mut day_tasks: Vec<(&Task, NaiveDate, NaiveDate, usize)> = tasks
+            // this week's bars on this day (a line holds one bar a day)
+            let mut day_tasks: Vec<(CalTask, NaiveDate, NaiveDate, usize)> = week_bars
+                [week_row as usize]
                 .iter()
-                .filter_map(|x| {
-                    let lane = *lanes.get(&(week_row, x.id))?;
-                    span(x)
-                        .filter(|(s, e)| *s <= d && d <= *e)
-                        .map(|(s, e)| (x, s, e, lane))
-                })
+                .filter(|(_, s, e, _)| *s <= d && d <= *e)
+                .copied()
                 .collect();
             day_tasks.sort_by_key(|x| x.3);
             // lines of 22 that fit under the day number; when some don't, the
@@ -3644,7 +3678,10 @@ impl App {
                     // the day's whole list in a popup
                     let all: Vec<(u64, String, Status)> = day_tasks
                         .iter()
-                        .map(|(x, _, _, _)| (x.id, x.name.clone(), self.data.status_of(x)))
+                        .map(|(x, _, _, _)| {
+                            let (name, st) = self.cal_name_status(x.id);
+                            (x.id, name, st)
+                        })
                         .collect();
                     popup(ui, &mr, ui.id().with(("calmore_pop", i)), 240.0, |ui| {
                         ui.label(RichText::new(d.text("%A, %b %-d")).strong());
@@ -3687,7 +3724,7 @@ impl App {
                     // remember the day it was picked up by, to move a span as a whole
                     ui.data_mut(|m| m.insert_temp(egui::Id::new("cal_grab"), d));
                 }
-                let st = self.data.status_of(task);
+                let (task_name, st) = self.cal_name_status(task.id);
                 let col = rgb(st.color);
                 let round = egui::CornerRadius {
                     nw: if d > s0 && i % 7 != 0 { 0 } else { 4 },
@@ -3712,7 +3749,7 @@ impl App {
                     let days = (e0.min(week_end) - d).num_days() as f32;
                     let room = Rect::from_min_max(r.min, pos2(r.right() + cw * days, r.bottom()));
                     let mut label_x = r.left() + 8.0;
-                    if let Some(at) = bar_time(task, s0, e0).filter(|_| d == s0) {
+                    if let Some(at) = bar_time(&task, s0, e0).filter(|_| d == s0) {
                         let font = FontId::proportional(11.0);
                         let w = p
                             .layout_no_wrap(fmt_time(at), font.clone(), t.text2)
@@ -3722,10 +3759,10 @@ impl App {
                         label_x += w + 4.0;
                     }
                     let font = FontId::proportional(12.0);
-                    let name = fit_text(&p, &task.name, &font, room.right() - 4.0 - label_x);
+                    let name = fit_text(&p, &task_name, &font, room.right() - 4.0 - label_x);
                     labels.push((room, label_x, name, font, t.text));
                 }
-                self.task_hit(&resp, task.id, &format!("Calendar {} {}", task.name, d));
+                self.task_hit(&resp, task.id, &format!("Calendar {} {}", task_name, d));
             }
         }
         for (room, x, text, font, color) in labels {
@@ -3749,11 +3786,16 @@ impl App {
             let tab: u8 = side_ui
                 .data(|d| d.get_temp(egui::Id::new("cal_side_tab")))
                 .unwrap_or(0);
-            let unscheduled: Vec<&Task> = tasks.iter().filter(|x| x.due.is_none()).collect();
+            let unscheduled: Vec<CalTask> =
+                tasks.iter().filter(|x| x.due.is_none()).copied().collect();
             let now = now_local();
-            let overdue: Vec<&Task> = tasks
+            let overdue: Vec<CalTask> = tasks
                 .iter()
-                .filter(|x| x.is_overdue_at(now) && !self.data.is_closed(x))
+                .filter(|x| {
+                    self.task(x.id)
+                        .is_some_and(|t| t.is_overdue_at(now) && !self.data.is_closed(t))
+                })
+                .copied()
                 .collect();
             let mut new_tab = tab;
             side_ui.horizontal(|ui| {
@@ -3784,6 +3826,7 @@ impl App {
                 .show(&mut side_ui, |ui| {
                     for task in list {
                         let w = ui.available_width();
+                        let (task_name, st) = self.cal_name_status(task.id);
                         let (r, resp) =
                             ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
                         if resp.drag_started() {
@@ -3801,7 +3844,6 @@ impl App {
                             Stroke::new(1.0_f32, t.border),
                             egui::StrokeKind::Inside,
                         );
-                        let st = self.data.status_of(task);
                         paint_status_circle(
                             ui.painter(),
                             r.left_center() + vec2(14.0, 0.0),
@@ -3810,7 +3852,7 @@ impl App {
                         );
                         // shortened with an ellipsis, not cut at the card's edge
                         let font = FontId::proportional(12.5);
-                        let fit = fit_text(ui.painter(), &task.name, &font, r.width() - 38.0);
+                        let fit = fit_text(ui.painter(), &task_name, &font, r.width() - 38.0);
                         ui.painter().text(
                             r.left_center() + vec2(28.0, 0.0),
                             Align2::LEFT_CENTER,
@@ -3818,7 +3860,7 @@ impl App {
                             font,
                             t.text,
                         );
-                        self.task_hit(&resp, task.id, &format!("Unscheduled {}", task.name));
+                        self.task_hit(&resp, task.id, &format!("Unscheduled {}", task_name));
                         ui.add_space(4.0);
                     }
                 });

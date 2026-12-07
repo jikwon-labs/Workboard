@@ -230,8 +230,11 @@ impl App {
         self.sync_rt.pending = false;
     }
 
+    /// Save what the server just changed here (joined, signed in, its
+    /// tag): handed to the background writer, not waited for. A later
+    /// save, and quitting, still go after it.
     pub(super) fn save_local(&self) {
-        self.save_now();
+        self.save_queued();
     }
 
     /// Read teammates' copies and merge them in. Returns true when something new arrived.

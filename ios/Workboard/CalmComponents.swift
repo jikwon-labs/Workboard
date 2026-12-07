@@ -258,8 +258,8 @@ struct CalmTaskRow: View {
     var body: some View {
         let v = client.view
         let closed = v.status(of: task).isClosed
-        // Labs: Compact list rows
-        let compact = Lab.isOn(client.data, .compact)
+        // Labs: Compact list rows (read once per change, in the view)
+        let compact = v.compactRows
         HStack(spacing: 10) {
             TaskCheck(task: task)
             NavigationLink(value: Nav.Route.task(task.id)) {

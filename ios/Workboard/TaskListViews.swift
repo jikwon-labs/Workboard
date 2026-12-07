@@ -877,8 +877,9 @@ struct ListTaskRow<Menu: View>: View {
         if !editing { TaskCheck(task: task) }
     }
 
-    /// Labs > Compact list rows (Mac row height 30 instead of 36).
-    var compact: Bool { Lab.isOn(client.data, .compact) }
+    /// Labs > Compact list rows (Mac row height 30 instead of 36), read
+    /// once per change in the view rather than from the copy in every row.
+    var compact: Bool { client.view.compactRows }
 
     func name(_ closed: Bool) -> some View {
         Text(task.name)

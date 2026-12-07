@@ -2741,7 +2741,7 @@ fn sync_perf() {
     let (mut load, mut baseline) = Default::default();
     for _ in 0..N {
         let t = Instant::now();
-        let mut d = Data::load();
+        let mut d = Data::load_file(&a.ws_file).expect("the saved workspace");
         load += t.elapsed();
         let t = Instant::now();
         together::fill_sync_baseline(&mut d);

@@ -500,6 +500,171 @@ pub fn take_opened() -> Vec<std::ffi::OsString> {
     OPENED.with(|o| std::mem::take(&mut *o.borrow_mut()))
 }
 
+/// Whether the system can show a file itself (Quick Look): on the Mac and
+/// iPad.
+pub fn has_quick_look() -> bool {
+    cfg!(any(target_os = "macos", target_os = "ios"))
+}
+
+/// Show the file at `p` with the system's Quick Look, as Space does in
+/// Finder: a panel over the window on the Mac, the system's preview on
+/// iPad. Nothing elsewhere.
+pub fn quick_look(p: &Path) {
+    #[cfg(test)]
+    LOOKED.with(|o| o.borrow_mut().push(p.to_path_buf()));
+    #[cfg(all(target_os = "macos", not(test)))]
+    mac_quick_look::show(p);
+    #[cfg(all(target_os = "ios", not(test)))]
+    ios::preview_file(p);
+    #[cfg(not(any(target_os = "macos", target_os = "ios", test)))]
+    let _ = p;
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOKED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What `quick_look` was handed on this thread since the last call.
+#[cfg(test)]
+pub fn take_looked() -> Vec<PathBuf> {
+    LOOKED.with(|o| std::mem::take(&mut *o.borrow_mut()))
+}
+
+/// The Mac's Quick Look panel. The panel asks the responder chain who
+/// controls it; the window (and the app, at the chain's end) say they do
+/// and hand it a data source with the one file.
+#[cfg(all(target_os = "macos", not(test)))]
+mod mac_quick_look {
+    use objc::declare::ClassDecl;
+    use objc::runtime::{class_addMethod, object_getClass, Class, Imp, Object, Sel, BOOL, YES};
+    use objc::{class, msg_send, sel, sel_impl, Encode};
+    use std::path::Path;
+    use std::ptr::null_mut;
+    use std::sync::atomic::{AtomicPtr, Ordering};
+
+    #[link(name = "Quartz", kind = "framework")]
+    extern "C" {}
+
+    /// The file shown (an NSURL, kept) and the panel's data source.
+    static URL: AtomicPtr<Object> = AtomicPtr::new(null_mut());
+    static SOURCE: AtomicPtr<Object> = AtomicPtr::new(null_mut());
+
+    extern "C" fn count(_: &Object, _: Sel, _panel: *mut Object) -> isize {
+        isize::from(!URL.load(Ordering::SeqCst).is_null())
+    }
+    extern "C" fn item(_: &Object, _: Sel, _panel: *mut Object, _i: isize) -> *mut Object {
+        URL.load(Ordering::SeqCst)
+    }
+    extern "C" fn accepts(_: &Object, _: Sel, _panel: *mut Object) -> BOOL {
+        YES
+    }
+    extern "C" fn begin(_: &Object, _: Sel, panel: *mut Object) {
+        // SAFETY: the panel, on the main thread; the source lives for good
+        unsafe {
+            let _: () = msg_send![panel, setDataSource: SOURCE.load(Ordering::SeqCst)];
+        }
+    }
+    extern "C" fn end(_: &Object, _: Sel, _panel: *mut Object) {}
+
+    /// The data source, and the app taught to control the panel; once.
+    unsafe fn setup() -> *mut Object {
+        let made = SOURCE.load(Ordering::SeqCst);
+        if !made.is_null() {
+            return made;
+        }
+        let cls = match Class::get("WorkboardQuickLookSource") {
+            Some(c) => c,
+            None => {
+                let Some(mut decl) = ClassDecl::new("WorkboardQuickLookSource", class!(NSObject))
+                else {
+                    return null_mut();
+                };
+                decl.add_method(
+                    sel!(numberOfPreviewItemsInPreviewPanel:),
+                    count as extern "C" fn(&Object, Sel, *mut Object) -> isize,
+                );
+                decl.add_method(
+                    sel!(previewPanel:previewItemAtIndex:),
+                    item as extern "C" fn(&Object, Sel, *mut Object, isize) -> *mut Object,
+                );
+                decl.register()
+            }
+        };
+        let source: *mut Object = msg_send![cls, new];
+        SOURCE.store(source, Ordering::SeqCst);
+        let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+        teach(app);
+        source
+    }
+
+    /// `obj`'s class made to say it controls the panel (nothing when it
+    /// already does).
+    unsafe fn teach(obj: *mut Object) {
+        if obj.is_null() {
+            return;
+        }
+        let cls = object_getClass(obj) as *mut Class;
+        let bool_types = format!("{}@:@\0", BOOL::encode().as_str());
+        let void_types = "v@:@\0";
+        // SAFETY: each function matches its selector's signature and types
+        class_addMethod(
+            cls,
+            sel!(acceptsPreviewPanelControl:),
+            std::mem::transmute::<extern "C" fn(&Object, Sel, *mut Object) -> BOOL, Imp>(accepts),
+            bool_types.as_ptr() as *const _,
+        );
+        class_addMethod(
+            cls,
+            sel!(beginPreviewPanelControl:),
+            std::mem::transmute::<extern "C" fn(&Object, Sel, *mut Object), Imp>(begin),
+            void_types.as_ptr() as *const _,
+        );
+        class_addMethod(
+            cls,
+            sel!(endPreviewPanelControl:),
+            std::mem::transmute::<extern "C" fn(&Object, Sel, *mut Object), Imp>(end),
+            void_types.as_ptr() as *const _,
+        );
+    }
+
+    pub fn show(p: &Path) {
+        let Ok(c) = std::ffi::CString::new(p.to_string_lossy().as_bytes()) else {
+            return;
+        };
+        // SAFETY: AppKit on the main thread (the app's frame); the URL is
+        // kept until the next one replaces it
+        unsafe {
+            let source = setup();
+            if source.is_null() {
+                return;
+            }
+            let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+            let window: *mut Object = msg_send![app, mainWindow];
+            teach(window);
+            let s: *mut Object = msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()];
+            let url: *mut Object = msg_send![class!(NSURL), fileURLWithPath: s];
+            let _: *mut Object = msg_send![url, retain];
+            let old = URL.swap(url, Ordering::SeqCst);
+            if !old.is_null() {
+                let _: () = msg_send![old, release];
+            }
+            let panel: *mut Object = msg_send![class!(QLPreviewPanel), sharedPreviewPanel];
+            if panel.is_null() {
+                return;
+            }
+            let _: () = msg_send![panel, makeKeyAndOrderFront: null_mut::<Object>()];
+            // the chain not asked (yet): handed the file all the same
+            let now: *mut Object = msg_send![panel, dataSource];
+            if now != source {
+                let _: () = msg_send![panel, setDataSource: source];
+            }
+            // already open on another file: show this one
+            let _: () = msg_send![panel, reloadData];
+        }
+    }
+}
+
 /// Whether `s` is an address (https://..., mailto:...) rather than a file.
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 fn is_address(s: &str) -> bool {

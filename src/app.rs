@@ -777,6 +777,8 @@ pub struct App {
     downloads_revealed: Option<PathBuf>,
     /// plain files someone clicked to save, waiting to be fetched
     file_saves: Vec<Attachment>,
+    /// of those, the ones to show with Quick Look once saved (file ids)
+    file_looks: Vec<String>,
     /// What the iPad's on-screen keyboard covered last frame (files.rs)
     keyboard_cover: f32,
     /// Input method fixes for the raw input (see ime.rs).
@@ -1472,6 +1474,7 @@ impl App {
             downloads: Default::default(),
             downloads_revealed: None,
             file_saves: vec![],
+            file_looks: vec![],
             keyboard_cover: 0.0,
             ime: Default::default(),
             touch: touch::TouchScroll::new(),

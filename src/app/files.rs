@@ -2900,7 +2900,7 @@ impl App {
             self.files.retry(&a.file);
         }
         match self.files.local(&a.file) {
-            Some(path) => self.save_to_downloads(&path, &a.name),
+            Some(path) => self.save_to_downloads(&path, a),
             None => {
                 if !self.file_saves.iter().any(|s| s.file == a.file) {
                     self.file_saves.push(a.clone());
@@ -2919,7 +2919,7 @@ impl App {
         let saves = std::mem::take(&mut self.file_saves);
         for a in saves {
             match self.files.local(&a.file) {
-                Some(path) => self.save_to_downloads(&path, &a.name),
+                Some(path) => self.save_to_downloads(&path, &a),
                 None => {
                     self.files.fetch(&a);
                     self.file_saves.push(a);
@@ -2928,10 +2928,21 @@ impl App {
         }
     }
 
-    fn save_to_downloads(&mut self, path: &Path, name: &str) {
-        match save_copy(path, name) {
-            // the downloads card at the bottom right says so
-            Ok(dest) => self.downloads.add(dest),
+    fn save_to_downloads(&mut self, path: &Path, a: &Attachment) {
+        let look = self.file_looks.iter().position(|f| *f == a.file);
+        if let Some(i) = look {
+            self.file_looks.remove(i);
+        }
+        match save_copy(path, &a.name) {
+            // the downloads card at the bottom right says so; a file opened
+            // (not only saved) shows in Quick Look too, the saved copy so
+            // "Open with" there opens one that stays
+            Ok(dest) => {
+                if look.is_some() {
+                    crate::os::quick_look(&dest);
+                }
+                self.downloads.add(dest);
+            }
             Err(e) => self.toast = Some((trf!("Couldn't save: {}", e), now_ts())),
         }
     }

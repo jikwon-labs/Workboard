@@ -209,6 +209,51 @@ fn a_csv_shows_as_a_table() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "Quick Look is on the Mac and iPad only"
+)]
+fn an_old_office_file_is_saved_and_shown_in_quick_look() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let d = files_dir("look");
+    std::fs::write(d.join("ui-old.doc"), b"\xD0\xCF\x11\xE0 old word").unwrap();
+    std::fs::write(d.join("ui-other.7z"), b"7z\xBC\xAF other").unwrap();
+    send(&mut h, d.join("ui-old.doc"));
+    send(&mut h, d.join("ui-other.7z"));
+    crate::os::take_looked();
+    let saved = downloaded("ui-old.doc");
+
+    h.scroll_into_view("File ui-old.doc");
+    h.click("File ui-old.doc");
+    h.app.apply_actions();
+    h.until("the doc saved", |_| saved.is_file());
+    h.settle();
+    assert!(h.app.file_view.is_none(), "not the app's preview");
+    assert_eq!(
+        crate::os::take_looked(),
+        vec![saved.clone()],
+        "the saved copy"
+    );
+
+    // the card's eye button shows it again; a file Quick Look can't show
+    // has none
+    h.click("Quick Look ui-old.doc");
+    assert_eq!(crate::os::take_looked(), vec![saved.clone()]);
+    let other = downloaded("ui-other.7z");
+    h.scroll_into_view("File ui-other.7z");
+    h.click("File ui-other.7z");
+    h.app.apply_actions();
+    h.until("the 7z saved", |_| other.is_file());
+    h.settle();
+    assert!(crate::os::take_looked().is_empty(), "not shown");
+    assert!(h.has("Quick Look ui-old.doc") && !h.has("Quick Look ui-other.7z"));
+
+    let _ = std::fs::remove_file(&saved);
+    let _ = std::fs::remove_file(&other);
+}
+
+#[test]
 fn a_hangul_document_shows_its_text() {
     let mut h = Ui1::new();
     h.click("general");

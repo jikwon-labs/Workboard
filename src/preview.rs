@@ -86,6 +86,20 @@ pub fn kind_of(name: &str) -> Option<Kind> {
     })
 }
 
+/// A file the app can't show but the system's Quick Look can (on the Mac
+/// and iPad): older Office files and Apple's Keynote, Pages and Numbers.
+pub fn system_shows(name: &str) -> bool {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "doc" | "xls" | "ppt" | "rtf" | "key" | "pages" | "numbers"
+    )
+}
+
 /// A web page (.html, .htm): the app shows its code, a browser draws it.
 pub fn is_web_page(name: &str) -> bool {
     Path::new(name)

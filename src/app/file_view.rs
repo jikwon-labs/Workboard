@@ -243,6 +243,11 @@ pub(super) fn paint_badge(p: &egui::Painter, rect: Rect, name: &str, t: &Theme) 
     );
 }
 
+/// Whether a file gets a Quick Look button and opens in Quick Look.
+fn can_look(name: &str) -> bool {
+    crate::os::has_quick_look() && preview::system_shows(name)
+}
+
 fn reveal_label() -> &'static str {
     crate::os::mac_pc_or_ipad(
         tr("Show in Finder"),
@@ -279,6 +284,9 @@ impl App {
     /// media viewer, elsewhere).
     pub(super) fn open_file(&mut self, a: &Attachment) {
         let Some(kind) = preview::kind_of(&a.name).filter(|_| !a.kind.is_visual()) else {
+            if can_look(&a.name) && !a.kind.is_visual() && !self.file_looks.contains(&a.file) {
+                self.file_looks.push(a.file.clone());
+            }
             self.save_file(a);
             return;
         };
@@ -763,6 +771,7 @@ impl App {
         let t = self.t();
         let mut close = false;
         let mut reveal: Option<PathBuf> = None;
+        let mut look: Option<PathBuf> = None;
         let items = self.downloads.items.clone();
         let screen = ctx.screen_rect();
         let w = TRAY_W.min(screen.width() - 32.0);
@@ -839,14 +848,18 @@ impl App {
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
                                     for s in &items {
-                                        if tray_row(ui, &t, s, None) {
-                                            reveal = Some(s.path.clone());
+                                        match tray_row(ui, &t, s, None) {
+                                            Some(Tray::Reveal) => reveal = Some(s.path.clone()),
+                                            Some(Tray::Look) => look = Some(s.path.clone()),
+                                            None => {}
                                         }
                                     }
                                 });
                         } else if let Some(s) = items.first() {
-                            if tray_row(ui, &t, s, Some((saved_in, &mut close))) {
-                                reveal = Some(s.path.clone());
+                            match tray_row(ui, &t, s, Some((saved_in, &mut close))) {
+                                Some(Tray::Reveal) => reveal = Some(s.path.clone()),
+                                Some(Tray::Look) => look = Some(s.path.clone()),
+                                None => {}
                             }
                         }
                     });
@@ -857,6 +870,9 @@ impl App {
             }
             self.downloads_revealed = Some(p);
         }
+        if let Some(p) = look {
+            crate::os::quick_look(&p);
+        }
         if close {
             self.downloads.open = false;
         }
@@ -866,16 +882,24 @@ impl App {
     }
 }
 
+/// What a row of the downloads card was asked for.
+enum Tray {
+    Reveal,
+    Look,
+}
+
 /// One saved file in the downloads card: badge, name (and, alone, where it
-/// went with an X), and a Finder button. True when Finder was asked for.
-fn tray_row(ui: &mut Ui, t: &Theme, s: &Saved, single: Option<(&str, &mut bool)>) -> bool {
-    let mut reveal = false;
+/// went with an X), a Quick Look button for a file the system shows, and a
+/// Finder button.
+fn tray_row(ui: &mut Ui, t: &Theme, s: &Saved, single: Option<(&str, &mut bool)>) -> Option<Tray> {
+    let mut asked = None;
     let h = if single.is_some() { 40.0 } else { 38.0 };
+    let look = can_look(&s.name);
     ui.horizontal(|ui| {
         ui.set_height(h);
         let (badge, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
         paint_badge(ui.painter(), badge, &s.name, t);
-        let buttons = if single.is_some() { 2.0 } else { 1.0 } * 32.0;
+        let buttons = (1 + usize::from(single.is_some()) + usize::from(look)) as f32 * 32.0;
         let text_w = (ui.available_width() - buttons - 8.0).max(40.0);
         let sub = single.as_ref().map(|(s, _)| s.to_string());
         ui.allocate_ui_with_layout(vec2(text_w, h), Layout::top_down(Align::Min), |ui| {
@@ -910,11 +934,25 @@ fn tray_row(ui: &mut Ui, t: &Theme, s: &Saved, single: Option<(&str, &mut bool)>
             .on_hover_text(reveal_label())
             .clicked()
             {
-                reveal = true;
+                asked = Some(Tray::Reveal);
+            }
+            if look
+                && icon_button(
+                    ui,
+                    t,
+                    Icon::Eye,
+                    "",
+                    &format!("Quick Look {}", s.name),
+                    false,
+                )
+                .on_hover_text(tr("Quick Look"))
+                .clicked()
+            {
+                asked = Some(Tray::Look);
             }
         });
     });
-    reveal
+    asked
 }
 
 /// A column READ_W wide at most, in the middle of `body`, with room around.

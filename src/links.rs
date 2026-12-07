@@ -106,25 +106,36 @@ pub fn listen() {
 /// needed). Register it on every start so it follows the app when moved.
 #[cfg(all(windows, not(test)))]
 pub fn listen() {
-    if let Ok(exe) = std::env::current_exe() {
-        let key = r"HKCU\Software\Classes\workboard";
-        let open = format!("\"{}\" \"%1\"", exe.display());
-        let cmd = format!(r"{}\shell\open\command", key);
-        for args in [
-            vec![key, "/ve", "/d", "URL:Workboard", "/f"],
-            vec![key, "/v", "URL Protocol", "/d", "", "/f"],
-            vec![cmd.as_str(), "/ve", "/d", open.as_str(), "/f"],
-        ] {
-            let _ = crate::os::quiet_command("reg")
-                .arg("add")
-                .args(args)
-                .status();
-        }
-    }
+    // on a thread of its own: the three `reg` programs, one after the
+    // other, held up the window's opening; nothing in this start needs them
+    let _ = std::thread::Builder::new()
+        .name("workboard-links".into())
+        .spawn(register_scheme);
     for a in std::env::args().skip(1) {
         if a.to_ascii_lowercase().starts_with("workboard://") {
             arrived(a);
         }
+    }
+}
+
+/// Register workboard:// links as this app's (`listen`).
+#[cfg(all(windows, not(test)))]
+fn register_scheme() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let key = r"HKCU\Software\Classes\workboard";
+    let open = format!("\"{}\" \"%1\"", exe.display());
+    let cmd = format!(r"{}\shell\open\command", key);
+    for args in [
+        vec![key, "/ve", "/d", "URL:Workboard", "/f"],
+        vec![key, "/v", "URL Protocol", "/d", "", "/f"],
+        vec![cmd.as_str(), "/ve", "/d", open.as_str(), "/f"],
+    ] {
+        let _ = crate::os::quiet_command("reg")
+            .arg("add")
+            .args(args)
+            .status();
     }
 }
 

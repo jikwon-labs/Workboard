@@ -239,6 +239,11 @@ pub struct Member {
 /// is not Alex but "@지원님" is 지원. When several people share the name, the
 /// ones in `picked` (chosen from the mention list) are meant, else all.
 pub fn mentioned_ids(text: &str, members: &[Member], picked: &[u64]) -> Vec<u64> {
+    // no @ at all: no one to look for (most messages; the inbox and the
+    // notifications look through all of them)
+    if !text.contains('@') {
+        return vec![];
+    }
     let people: Vec<(u64, &str)> = members
         .iter()
         .flat_map(|m| m.names().into_iter().map(move |n| (m.id, n)))

@@ -126,12 +126,30 @@ impl App {
     /// together count as made at the last one, which is never before any
     /// of them, so they still win over what they replaced.
     fn stamp_now(&mut self) -> bool {
+        self.stamp_now_value().0
+    }
+
+    /// `stamp_now`, with the workspace as JSON it read, with empty
+    /// bookkeeping (`extra.sync`).
+    fn stamp_now_value(&mut self) -> (bool, serde_json::Value) {
         let at = self
             .sync_rt
             .unstamped
             .take()
             .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-        stamp_data_value(&mut self.data, at).0
+        let stamped = stamp_data_value(&mut self.data, at);
+        self.sync_rt.stamped_gen = Some(self.data_gen.get());
+        stamped
+    }
+
+    /// Whether the workspace may have changes its bookkeeping hasn't
+    /// recorded: changes noted and not stamped yet, a change this frame,
+    /// or any change (`data_changed`) since it was last stamped or merged.
+    fn maybe_unstamped(&self) -> bool {
+        self.sync_rt.unstamped.is_some()
+            || self.dirty
+            || self.doc_dirty
+            || self.sync_rt.stamped_gen != Some(self.data_gen.get())
     }
 
     pub(crate) fn write_shared(&mut self) {
@@ -200,9 +218,13 @@ impl App {
             return false;
         }
         // changes not recorded yet (made just before quitting, say) are
-        // recorded first, or the merge would take them as already known
+        // recorded first, or the merge would take them as already known.
+        // With no change since the bookkeeping last matched the workspace
+        // there is nothing to record, and stamping would only fingerprint
+        // the whole workspace for nothing.
         let stamped = self.data.extra.shared.is_some() && !self.data.extra.sync.hashes.is_empty();
-        if stamped && self.stamp_now() {
+        if stamped && self.maybe_unstamped() && self.stamp_now() {
+            // my changes go out (only they: the team has its own)
             self.sync_rt.pending = true;
         }
         let me = self.data.me;
@@ -275,6 +297,8 @@ impl App {
                     self.data.extra.sync.hashes = sync::fingerprints(&mine);
                     self.data.extra.sync.field_hashes = sync::part_hashes(&mine);
                 }
+                // the bookkeeping matches the workspace as it is now
+                self.sync_rt.stamped_gen = Some(self.data_gen.get());
                 // the doc being written here, replaced by a teammate's text:
                 // what was written is kept as a version
                 self.doc_versions_after_merge(editing);
@@ -308,9 +332,10 @@ impl App {
             // what's new for me is announced on the next frame (notify.rs)
             self.notify_rt.pending = true;
             // teammates' changes come often: saved like my own edits, once
-            // they settle and off the screen's thread
+            // they settle and off the screen's thread. Our copy doesn't go
+            // out again for them: the team has them already (my own
+            // changes, recorded above or made from here on, mark it).
             self.save_soon();
-            self.sync_rt.pending = true;
         }
         changed
     }

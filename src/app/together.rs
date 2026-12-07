@@ -174,6 +174,10 @@ pub struct SyncRt {
     /// it waits until the copy goes out, is merged with the team's or is
     /// saved, instead of happening on every key press.
     pub(super) unstamped: Option<i64>,
+    /// `App::data_gen` when the change bookkeeping last matched the whole
+    /// workspace (just stamped, or merged): with no change since, a merge
+    /// has nothing to stamp first (`maybe_unstamped`).
+    pub(super) stamped_gen: Option<u64>,
     /// The server connection, while this workspace uses a server.
     pub(super) net: Option<wb_net::Client>,
     /// The team's copy this workspace's watcher had when it was opened

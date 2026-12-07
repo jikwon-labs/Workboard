@@ -2461,6 +2461,67 @@ fn a_change_not_stamped_yet_is_stamped_in_the_saved_copy() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A teammate's change merged in from the server: our copy doesn't go out
+/// again for it (the team has it already, and sending would turn the whole
+/// workspace into JSON for nothing), and nothing is stamped first when
+/// nothing of mine changed. A change of mine not recorded yet still is
+/// recorded before the merge, keeps its edit and goes out.
+#[test]
+fn a_teammates_change_alone_sends_nothing_back() {
+    let mut a = app();
+    a.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "d".into(),
+        tag: 1,
+        server: Some("127.0.0.1:1".into()),
+    });
+    a.sync_note_change();
+    a.sync_rt.pending = false;
+    let mut team = serde_json::to_value(&a.data).unwrap();
+    let mut team_meta = a.data.extra.sync.clone();
+    let ch = a.data.channels[0].id;
+    let mut say = |team: &mut serde_json::Value, id: u64| {
+        let c = team["channels"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|c| c["id"] == ch)
+            .unwrap();
+        c["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": id, "author": 2, "text": "hi", "ts": now_ts(),
+                "reactions": [], "replies": []
+            }));
+        let at = chrono::Utc::now().timestamp_millis() + 1000;
+        crate::sync::stamp(team, &mut team_meta, at);
+        crate::sync::json::set_meta(team, &team_meta);
+        crate::sync::make_shareable(team);
+    };
+    say(&mut team, 7701);
+    let stamps = a.data.extra.sync.stamps.clone();
+    assert!(a.merge_in(&[team.clone()], &[]));
+    assert!(!a.sync_rt.pending, "nothing of mine to send");
+    assert!(a.data.extra.sync.stamps.contains_key(&7701));
+    assert!(
+        stamps
+            .iter()
+            .all(|(id, t)| a.data.extra.sync.stamps.get(id) == Some(t)),
+        "none of mine stamped again"
+    );
+
+    // a change of mine this frame, not recorded yet, when the next comes in
+    let t = a.data.tasks[0].id;
+    a.data.tasks[0].name = "Mine, just now".into();
+    a.dirty = true;
+    say(&mut team, 7702);
+    assert!(a.merge_in(&[team], &[]));
+    assert!(a.sync_rt.pending, "my change goes out");
+    assert_ne!(a.data.extra.sync.stamps.get(&t), stamps.get(&t), "recorded");
+    assert_eq!(a.data.tasks[0].name, "Mine, just now");
+}
+
 /// A big synced workspace for `sync_perf`: the demo grown to about
 /// `WB_PERF_SCALE` (default 1) times 4000 tasks, 20 channels of 400
 /// messages and 200 docs, shared on a server.

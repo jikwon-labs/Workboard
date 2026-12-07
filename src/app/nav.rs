@@ -104,6 +104,10 @@ pub(crate) fn doc_word(text: &str) -> Option<&str> {
 /// character range each one takes (start, end), in order.
 pub(crate) fn find_links(text: &str) -> Vec<(usize, usize, String)> {
     let mut out = vec![];
+    // (most texts have none: a word with one means the text has one)
+    if !text.contains("workboard://") {
+        return out;
+    }
     let mut start = 0;
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;

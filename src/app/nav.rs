@@ -220,6 +220,10 @@ pub(super) struct InboxCache {
     badge: Option<(InboxKey, usize)>,
     /// The key itself, for the pass (`kept`) and change it was worked out in.
     key: Option<(u64, u64, InboxKey)>,
+    /// The two counts of the key that walk every task's history and every
+    /// message (history lines, replies), for the rest of the key: counted
+    /// again only when the workspace changes or another count does.
+    deep: Option<(InboxKey, usize, usize)>,
 }
 
 impl App {
@@ -259,19 +263,14 @@ impl App {
     fn count_inbox_key(&self) -> InboxKey {
         let d = &self.data;
         let n = &d.extra.notify;
-        InboxKey {
+        let mut k = InboxKey {
             gen: self.data_gen.get(),
             me: d.me,
             tasks: d.tasks.len(),
-            activity: d.tasks.iter().map(|t| t.activity.len()).sum(),
+            activity: 0,
             channels: d.channels.len(),
             messages: d.channels.iter().map(|c| c.messages.len()).sum(),
-            replies: d
-                .channels
-                .iter()
-                .flat_map(|c| &c.messages)
-                .map(|m| m.replies.len())
-                .sum(),
+            replies: 0,
             channel_members: d.channels.iter().map(|c| c.members.len()).sum(),
             private_channels: d.channels.iter().filter(|c| c.private).count(),
             members: d.members.len(),
@@ -280,7 +279,27 @@ impl App {
             replies_read: d.extra.replies_read.len(),
             replies_seen: d.extra.replies_seen,
             settings: [n.comments, n.mentions, n.assigned, n.replies],
-        }
+        };
+        // the deep counts, kept for the rest of the key (only inside a pass:
+        // outside one everything is counted, as before)
+        let kept = self.inbox_cache.borrow().deep;
+        let (activity, replies) = match kept {
+            Some((kk, a, r)) if kk == k && self.kept.pass().is_some() => (a, r),
+            _ => {
+                let a = d.tasks.iter().map(|t| t.activity.len()).sum();
+                let r = d
+                    .channels
+                    .iter()
+                    .flat_map(|c| &c.messages)
+                    .map(|m| m.replies.len())
+                    .sum();
+                self.inbox_cache.borrow_mut().deep = Some((k, a, r));
+                (a, r)
+            }
+        };
+        k.activity = activity;
+        k.replies = replies;
+        k
     }
 
     /// The Inbox rows (all four tabs, see `build_inbox_items`), built again

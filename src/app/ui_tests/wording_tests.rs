@@ -279,6 +279,8 @@ fn unread_replies_show_a_count_beside_replies() {
         comment: true,
         ..Default::default()
     });
+    // (changed behind the app's back: says so, as every change in the app does)
+    h.app.data_changed();
     h.settle();
     assert_eq!(h.app.unread_replies(), 1);
     assert!(count_in_row(&h), "1 beside Replies");

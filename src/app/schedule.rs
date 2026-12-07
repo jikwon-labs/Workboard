@@ -42,15 +42,25 @@ impl App {
         } else {
             self.data.extra.scheduled.clone()
         };
-        // posted meanwhile (the server's list catches up on its next answer)
-        let posted: std::collections::HashSet<u64> = self
-            .data
-            .channels
-            .iter()
-            .flat_map(|c| c.messages.iter())
-            .flat_map(|m| std::iter::once(m.id).chain(m.replies.iter().map(|r| r.id)))
-            .collect();
-        v.retain(|i| !posted.contains(&i.id));
+        // posted meanwhile (the server's list catches up on its next answer);
+        // the messages are looked through for these few ids, not gathered
+        if !v.is_empty() {
+            let mut waiting: std::collections::HashSet<u64> = v.iter().map(|i| i.id).collect();
+            let mut posted = std::collections::HashSet::new();
+            'look: for c in &self.data.channels {
+                for m in &c.messages {
+                    for id in std::iter::once(m.id).chain(m.replies.iter().map(|r| r.id)) {
+                        if waiting.remove(&id) {
+                            posted.insert(id);
+                            if waiting.is_empty() {
+                                break 'look;
+                            }
+                        }
+                    }
+                }
+            }
+            v.retain(|i| !posted.contains(&i.id));
+        }
         v.sort_by_key(|i| (i.at, i.id));
         v
     }

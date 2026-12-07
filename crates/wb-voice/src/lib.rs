@@ -232,6 +232,81 @@ type Pictures = Arc<Mutex<HashMap<String, (u64, Arc<Picture>)>>>;
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// Pictures that come close together wake the window once: at most one
+/// wake each PICTURE_GAP (less than a camera's 1/15 s, so one video still
+/// wakes it for every picture).
+const PICTURE_GAP: Duration = Duration::from_millis(50);
+
+/// Wakes the window for new pictures: at most once each PICTURE_GAP (the
+/// pictures that came meanwhile are drawn together), and not for a picture
+/// of someone else's that isn't drawn (`set_view_sizes` didn't list it),
+/// except a first one, which gives its tile a picture. A picture going away wakes it at once.
+struct Pacer {
+    wake: Wake,
+    rt: tokio::runtime::Handle,
+    state: Mutex<Pace>,
+}
+
+#[derive(Default)]
+struct Pace {
+    /// When the window was last woken for a picture.
+    last: Option<std::time::Instant>,
+    /// A wake is set for the end of the gap.
+    pending: bool,
+    /// The pictures drawn, as the app last told; None until it tells.
+    shown: Option<std::collections::HashSet<String>>,
+}
+
+impl Pacer {
+    fn new(wake: Wake, rt: tokio::runtime::Handle) -> Arc<Pacer> {
+        Arc::new(Pacer {
+            wake,
+            rt,
+            state: Default::default(),
+        })
+    }
+
+    /// A new picture of `key` is in (`first`: there was none before).
+    fn picture(self: &Arc<Self>, key: &str, first: bool) {
+        let mut s = self.state.lock().unwrap();
+        // your own pictures are always drawn with the huddle (and never
+        // listed: they ask the server for no layer)
+        let mine = key == ME || screen_owner(key) == Some(ME);
+        if !first && !mine && s.shown.as_ref().is_some_and(|shown| !shown.contains(key)) {
+            return;
+        }
+        if s.pending {
+            return;
+        }
+        let now = std::time::Instant::now();
+        match s.last.map(|t| now.duration_since(t)) {
+            Some(since) if since < PICTURE_GAP => {
+                s.pending = true;
+                drop(s);
+                let me = self.clone();
+                self.rt.spawn(async move {
+                    tokio::time::sleep(PICTURE_GAP - since).await;
+                    let mut s = me.state.lock().unwrap();
+                    s.pending = false;
+                    s.last = Some(std::time::Instant::now());
+                    drop(s);
+                    (me.wake)();
+                });
+            }
+            _ => {
+                s.last = Some(now);
+                drop(s);
+                (self.wake)();
+            }
+        }
+    }
+
+    /// The pictures the window draws (picture keys).
+    fn set_shown(&self, keys: impl Iterator<Item = String>) {
+        self.state.lock().unwrap().shown = Some(keys.collect());
+    }
+}
+
 /// A call in progress. Dropping it leaves the call.
 pub struct Call {
     tx: tokio::sync::mpsc::UnboundedSender<Cmd>,
@@ -262,7 +337,8 @@ impl Call {
                         return;
                     }
                 };
-                let why = rt.block_on(run(join, audio, video, crx, &etx, &wake, pics));
+                let pacer = Pacer::new(wake.clone(), rt.handle().clone());
+                let why = rt.block_on(run(join, audio, video, crx, &etx, &wake, &pacer, pics));
                 let _ = etx.send(Event::Left(why));
                 wake();
             })
@@ -285,14 +361,17 @@ impl Call {
     }
 
     /// How wide (physical pixels) each picture is drawn, by picture key;
-    /// pictures not listed get the smallest layer.
+    /// pictures not listed get the smallest layer, and their new pictures
+    /// don't wake the window (once this has been told at all; your own
+    /// always do).
     pub fn set_view_sizes(&self, sizes: HashMap<String, f32>) {
         let _ = self.tx.send(Cmd::Views(sizes));
     }
 
     /// Pictures that changed since the last call: (identity or ME, picture),
     /// with None for someone whose video stopped. The window is woken (the
-    /// `wake` given to start) when one arrives.
+    /// `wake` given to start) when one arrives that it draws, at most once
+    /// each PICTURE_GAP for pictures arriving together.
     pub fn new_pictures(&self) -> Vec<(String, Option<Arc<Picture>>)> {
         let pics = self.pictures.lock().unwrap();
         let mut seen = self.seen.lock().unwrap();
@@ -443,10 +522,12 @@ fn unmeasure(meters: &mut Watchers, levels: &Levels, id: &str) {
     l.remove(id);
 }
 
-fn put_picture(pictures: &Pictures, id: &str, p: Picture) {
+/// Put a picture in; true when it is the first of `id`.
+fn put_picture(pictures: &Pictures, id: &str, p: Picture) -> bool {
     let mut g = pictures.lock().unwrap();
     let n = g.get(id).map_or(1, |(n, _)| n + 1);
     g.insert(id.to_string(), (n, Arc::new(p)));
+    n == 1
 }
 
 /// Who is being watched: a flag the watcher checks under the pictures lock,
@@ -466,7 +547,7 @@ fn unwatch(watchers: &mut Watchers, pictures: &Pictures, id: &str) {
 }
 
 /// Turn received frames into pictures (at most `fps` a second, waking the
-/// window for each), until the stream ends or `alive` is cleared.
+/// window through `pacer`), until the stream ends or `alive` is cleared.
 async fn watch(
     track: RemoteVideoTrack,
     identity: String,
@@ -474,6 +555,7 @@ async fn watch(
     alive: Arc<AtomicBool>,
     fps: u64,
     wake: Wake,
+    pacer: Arc<Pacer>,
 ) {
     let mut stream = NativeVideoStream::new(track.rtc_track());
     let gap = Duration::from_millis(1000 / fps);
@@ -503,8 +585,8 @@ async fn watch(
         let n = g.get(&identity).map_or(1, |(n, _)| n + 1);
         g.insert(identity.clone(), (n, Arc::new(pic)));
         drop(g);
-        // the window draws it now, not whenever something else redraws
-        wake();
+        // the window draws it soon, not whenever something else redraws
+        pacer.picture(&identity, n == 1);
     }
     let mut g = pictures.lock().unwrap();
     if alive.load(Ordering::SeqCst) {
@@ -651,23 +733,25 @@ fn start_camera(
     pictures: &Pictures,
     etx: &Sender<Event>,
     wake: &Wake,
+    pacer: &Arc<Pacer>,
 ) -> video::Feed {
     let pics = pictures.clone();
     let (etx2, wake2, wake3) = (etx.clone(), wake.clone(), wake.clone());
-    // (pictures come at the sending rate: a wake each)
+    let pacer = pacer.clone();
     video::start_feed(
         video,
         name,
         source,
         limits,
-        move |pic| {
-            match pic {
-                Some(pic) => put_picture(&pics, ME, pic),
-                None => {
-                    pics.lock().unwrap().remove(ME);
-                }
+        move |pic| match pic {
+            Some(pic) => {
+                let first = put_picture(&pics, ME, pic);
+                pacer.picture(ME, first);
             }
-            wake3();
+            None => {
+                pics.lock().unwrap().remove(ME);
+                wake3();
+            }
         },
         move |why| {
             let _ = etx2.send(Event::Trouble(why));
@@ -683,6 +767,7 @@ async fn run(
     mut crx: tokio::sync::mpsc::UnboundedReceiver<Cmd>,
     etx: &Sender<Event>,
     wake: &Wake,
+    pacer: &Arc<Pacer>,
     pictures: Pictures,
 ) -> Option<String> {
     let emit = |e: Event| {
@@ -791,7 +876,7 @@ async fn run(
                     unwatch(&mut watchers, &pictures, &key);
                     let alive = Arc::new(AtomicBool::new(true));
                     let fps = if source == TrackSource::Screenshare { quality::SCREEN_FPS as u64 } else { video::FPS };
-                    let task = tokio::spawn(watch(t, key.clone(), pictures.clone(), alive.clone(), fps, wake.clone()));
+                    let task = tokio::spawn(watch(t, key.clone(), pictures.clone(), alive.clone(), fps, wake.clone(), pacer.clone()));
                     watchers.insert(key.clone(), (alive, task));
                     asked.remove(&key);
                     ask_layers(&room, &views, &mut asked);
@@ -852,7 +937,7 @@ async fn run(
                     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
                     match room.local_participant().publish_track(LocalTrack::Video(track), quality::camera_options()).await {
                         Ok(p) => {
-                            let feed = start_camera(video, camera_name.clone(), source.clone(), camera_limits.clone(), &pictures, etx, wake);
+                            let feed = start_camera(video, camera_name.clone(), source.clone(), camera_limits.clone(), &pictures, etx, wake, pacer);
                             camera = Some((p, feed, source));
                         }
                         Err(e) => {
@@ -872,7 +957,7 @@ async fn run(
                 Some(Cmd::CameraDevice(name)) => {
                     camera_name = name;
                     if let Some((_, feed, source)) = camera.as_mut() {
-                        let old = std::mem::replace(feed, start_camera(video, camera_name.clone(), source.clone(), camera_limits.clone(), &pictures, etx, wake));
+                        let old = std::mem::replace(feed, start_camera(video, camera_name.clone(), source.clone(), camera_limits.clone(), &pictures, etx, wake, pacer));
                         drop(old);
                     }
                 }
@@ -920,16 +1005,20 @@ async fn run(
                             Ok(p) => {
                                 let pics = pictures.clone();
                                 let (etx2, wake2, wake3) = (etx.clone(), wake.clone(), wake.clone());
+                                let pacer = pacer.clone();
                                 // your own screen, as the others see it
                                 let mine = screen_key(ME);
                                 let feed = screen::start_screen(share, source, screen_limits.clone(), move |pic| {
                                     match pic {
-                                        Some(pic) => put_picture(&pics, &mine, pic),
+                                        Some(pic) => {
+                                            let first = put_picture(&pics, &mine, pic);
+                                            pacer.picture(&mine, first);
+                                        }
                                         None => {
                                             pics.lock().unwrap().remove(&mine);
+                                            wake3();
                                         }
                                     }
-                                    wake3();
                                 }, move |why| {
                                     let _ = etx2.send(Event::ScreenEnded(why));
                                     wake2();
@@ -943,6 +1032,7 @@ async fn run(
                     }
                 }
                 Some(Cmd::Views(v)) => {
+                    pacer.set_shown(v.keys().cloned());
                     views = v;
                     ask_layers(&room, &views, &mut asked);
                 }
@@ -974,4 +1064,53 @@ async fn run(
     let _ = room.close().await;
     drop(platform);
     why
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    #[test]
+    fn pictures_arriving_together_wake_the_window_once() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let n = Arc::new(AtomicU32::new(0));
+        let n2 = n.clone();
+        let pacer = Pacer::new(
+            Arc::new(move || {
+                n2.fetch_add(1, Ordering::SeqCst);
+            }),
+            rt.handle().clone(),
+        );
+        let woke = || n.load(Ordering::SeqCst);
+        // the first wakes at once; more within the gap make one more, at its end
+        pacer.picture("a", true);
+        assert_eq!(woke(), 1);
+        for k in ["a", "b", "c", "a", "b"] {
+            pacer.picture(k, false);
+        }
+        assert_eq!(woke(), 1);
+        std::thread::sleep(PICTURE_GAP * 3);
+        assert_eq!(woke(), 2);
+        // a gap later: at once again
+        pacer.picture("b", false);
+        assert_eq!(woke(), 3);
+        std::thread::sleep(PICTURE_GAP * 2);
+        // pictures not drawn wake nothing, except a first one and your own
+        pacer.set_shown(["a".to_string()].into_iter());
+        pacer.picture("b", false);
+        std::thread::sleep(PICTURE_GAP * 2);
+        assert_eq!(woke(), 3);
+        pacer.picture("d", true);
+        assert_eq!(woke(), 4);
+        std::thread::sleep(PICTURE_GAP * 2);
+        pacer.picture(ME, false);
+        assert_eq!(woke(), 5);
+        std::thread::sleep(PICTURE_GAP * 2);
+        pacer.picture(&screen_key(ME), false);
+        assert_eq!(woke(), 6);
+        std::thread::sleep(PICTURE_GAP * 2);
+        pacer.picture("a", false);
+        assert_eq!(woke(), 7);
+    }
 }

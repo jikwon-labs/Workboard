@@ -24,6 +24,10 @@ const PREVIEW: f32 = 128.0;
 /// Width of the name and title fields to its right.
 const FIELDS_W: f32 = 340.0;
 
+/// What `square_png` says of a file it can't open (in English: it runs on
+/// the media thread, and the toast translates it).
+pub(super) const NOT_A_PICTURE: &str = "That file isn't a picture this app can open.";
+
 /// The picture at `path` cut to its middle square and shrunk to PHOTO_PX
 /// (when larger), as PNG.
 pub(super) fn square_png(path: &Path) -> Result<Vec<u8>, String> {
@@ -43,11 +47,11 @@ pub(super) fn square_png(path: &Path) -> Result<Vec<u8>, String> {
         }
         None => image::open(path).ok().map(|i| i.to_rgba8()),
     }
-    .ok_or_else(|| tr("That file isn't a picture this app can open.").to_string())?;
+    .ok_or_else(|| NOT_A_PICTURE.to_string())?;
     let (w, h) = img.dimensions();
     let side = w.min(h);
     if side == 0 {
-        return Err(tr("That file isn't a picture this app can open.").into());
+        return Err(NOT_A_PICTURE.into());
     }
     let sq = image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
     let out = if side > PHOTO_PX {
@@ -398,13 +402,8 @@ impl App {
             self.toast(tr("Choose a JPG, PNG or WebP picture."));
             return;
         }
-        match square_png(path) {
-            Ok(png) => {
-                let remote = self.media_remote();
-                self.profile_photo = Some(self.files.add(None, Some(png), &remote));
-            }
-            Err(e) => self.toast(e),
-        }
+        let remote = self.media_remote();
+        self.profile_photo = Some(self.files.add_square(path, &remote));
     }
 
     /// A photo got ready (or didn't): it goes up to the server, and is tried
@@ -418,6 +417,11 @@ impl App {
         let Some(p) = self.profile_photo.as_mut().filter(|p| p.local == local) else {
             return;
         };
+        if matches!(result, Err(e) if e == NOT_A_PICTURE) {
+            self.profile_photo = None;
+            self.toast(tr(NOT_A_PICTURE));
+            return;
+        }
         match result {
             Ok(a) => {
                 let mut a = a.clone();

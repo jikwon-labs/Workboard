@@ -167,6 +167,26 @@ fn a_photo_only_takes_jpg_png_or_webp() {
 }
 
 #[test]
+fn a_photo_that_isnt_a_picture_says_so() {
+    let mut h = Ui1::new();
+    open_edit_profile(&mut h);
+    let dir = std::env::temp_dir().join(format!("wb-junk-photo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let junk = dir.join("me.png");
+    std::fs::write(&junk, b"not a picture").unwrap();
+    crate::media::PICKED_PICTURE.with(|p| *p.borrow_mut() = Some(junk));
+    h.click("Upload photo");
+    // cut square on the media thread: it says so once that's tried
+    h.until("it says it isn't a picture", |h| {
+        h.app.toast.as_ref().map(|t| t.0.as_str())
+            == Some("That file isn't a picture this app can open.")
+    });
+    assert!(h.app.profile_photo.is_none(), "nothing is used");
+    assert!(!h.has("Remove photo"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn choosing_a_photo_moves_nothing_in_the_dialog() {
     use crate::i18n::{set_lang, Lang};
     for lang in [Lang::En, Lang::Ko] {

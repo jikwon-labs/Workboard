@@ -242,6 +242,9 @@ enum Job {
         png: Option<Vec<u8>>,
         name: String,
         folder: Option<PathBuf>,
+        /// a profile photo or bot icon: `path` cut square and shrunk first
+        /// (profile::square_png)
+        square: bool,
     },
     Upload {
         sha: String,
@@ -402,11 +405,17 @@ impl Files {
                             png,
                             name,
                             folder,
+                            square,
                         } = job
                         else {
                             continue;
                         };
-                        let result = prepare(&dir, path.as_deref(), png, &name, folder.as_deref());
+                        let result = match path.as_deref().filter(|_| square) {
+                            Some(p) => super::profile::square_png(p).and_then(|png| {
+                                prepare(&dir, None, Some(png), &name, folder.as_deref())
+                            }),
+                            None => prepare(&dir, path.as_deref(), png, &name, folder.as_deref()),
+                        };
                         if done_tx.send(Done::Prepared { local, result }).is_err() {
                             return;
                         }
@@ -526,13 +535,27 @@ impl Files {
             .and_then(|p| p.file_name())
             .map(|n| crate::hangul::compose(&n.to_string_lossy()).into_owned())
             .unwrap_or_else(|| "Pasted image.png".into());
-        self.add_named(path, png, name, remote)
+        self.add_named(path, png, name, false, remote)
+    }
+
+    /// Start getting the picture at `path` ready as a profile photo (or a
+    /// bot's icon): cut to its middle square, shrunk and made a PNG on the
+    /// media thread (a big photo took a moment, and the window froze),
+    /// then checked and copied like a pasted picture.
+    pub fn add_square(&mut self, path: &Path, remote: &Remote) -> Pending {
+        self.add_named(
+            Some(path.to_path_buf()),
+            None,
+            "Pasted image.png".into(),
+            true,
+            remote,
+        )
     }
 
     /// Start checking and copying a file made here (a photo from the
     /// camera) under `name`, whose ending says what it is.
     pub fn add_bytes(&mut self, bytes: Vec<u8>, name: &str, remote: &Remote) -> Pending {
-        self.add_named(None, Some(bytes), name.to_string(), remote)
+        self.add_named(None, Some(bytes), name.to_string(), false, remote)
     }
 
     fn add_named(
@@ -540,6 +563,7 @@ impl Files {
         path: Option<PathBuf>,
         png: Option<Vec<u8>>,
         name: String,
+        square: bool,
         remote: &Remote,
     ) -> Pending {
         let local = self.next_local;
@@ -554,6 +578,7 @@ impl Files {
             png,
             name: name.clone(),
             folder,
+            square,
         });
         Pending {
             local,

@@ -159,13 +159,8 @@ impl App {
             self.toast(tr("Choose a JPG, PNG or WebP picture."));
             return;
         }
-        match crate::app::profile::square_png(path) {
-            Ok(png) => {
-                let remote = self.media_remote();
-                self.bot_icon_pick = Some(self.files.add(None, Some(png), &remote));
-            }
-            Err(e) => self.toast(e),
-        }
+        let remote = self.media_remote();
+        self.bot_icon_pick = Some(self.files.add_square(path, &remote));
     }
 
     /// A bot icon got ready (or didn't): it goes up to the server like a
@@ -179,6 +174,12 @@ impl App {
         let Some(p) = self.bot_icon_pick.as_mut().filter(|p| p.local == local) else {
             return;
         };
+        let not_a_picture = crate::app::profile::NOT_A_PICTURE;
+        if matches!(result, Err(e) if e == not_a_picture) {
+            self.bot_icon_pick = None;
+            self.toast(tr(not_a_picture));
+            return;
+        }
         match result {
             Ok(a) => {
                 let mut a = a.clone();

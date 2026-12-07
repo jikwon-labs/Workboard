@@ -113,16 +113,24 @@ impl App {
 
     /// The newest messages of conversation `c` and its copies, oldest first.
     fn mini_messages(&self, c: &Channel) -> Vec<MiniMsg> {
-        let mut all: Vec<&Message> = self
+        // (time, id, place in the list): the place keeps equal ones in the
+        // list's order, as a stable sort of all of them would
+        let mut all: Vec<(i64, u64, usize, &Message)> = self
             .conversation(c)
             .iter()
             .flat_map(|d| d.messages.iter())
+            .enumerate()
+            .map(|(i, m)| (m.ts, m.id, i, m))
             .collect();
-        all.sort_by_key(|m| (m.ts, m.id));
+        // only the newest are shown: set them apart before sorting
         let skip = all.len().saturating_sub(MINI_SHOWN);
+        if skip > 0 {
+            all.select_nth_unstable_by_key(skip, |e| (e.0, e.1, e.2));
+            all.drain(..skip);
+        }
+        all.sort_unstable_by_key(|e| (e.0, e.1, e.2));
         all.into_iter()
-            .skip(skip)
-            .map(|m| {
+            .map(|(_, _, _, m)| {
                 let mut text = super::chatfmt::plain(&super::chat::shown_text(m))
                     .trim()
                     .to_string();

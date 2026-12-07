@@ -3030,7 +3030,10 @@ impl App {
                     }
                 }
                 if p.playing() {
-                    ctx.request_repaint();
+                    // look for the next frame about once per display
+                    // refresh: a bare request_repaint draws two frames for
+                    // each request, and on a 120 Hz screen it ran at 120
+                    ctx.request_repaint_after(std::time::Duration::from_millis(15));
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_millis(250));
                 }

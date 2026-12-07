@@ -1631,11 +1631,11 @@ impl App {
         let title = typed_post_title(m)
             .and_then(|_| shown_post_title(m))
             .map_or(0, |t| find_spans(&t, q).len());
-        let text = shown_text(m);
+        let text = shown_text_ref(m);
         // only a text that has the words is laid out as shown to count them
         // (most don't, and every message is looked in)
-        let body = if super::msgquery::contains_lower(&text, q) {
-            self.found_in_text(&text, q)
+        let body = if super::msgquery::contains_lower(text, q) {
+            self.found_in_text(text, q)
         } else {
             0
         };
@@ -3495,10 +3495,11 @@ impl App {
                                 let rect = Rect::from_min_size(ui.cursor().min, vec2(w, h));
                                 if !ui.is_rect_visible(rect) {
                                     // still read out (and found) by its text
+                                    // (worked out only for the accessibility tree:
+                                    // there can be thousands of these rows)
                                     if let Some(m) = self.data.channels.get(c).and_then(|ch| ch.messages.get(i)) {
-                                        let shown = self.shown_text(&m.text);
                                         let resp = ui.interact(rect, h_id, Sense::hover());
-                                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, shown.r.text.as_str()));
+                                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, self.shown_text(&m.text).r.text.as_str()));
                                     }
                                     ui.add_space(h);
                                     continue;
@@ -6465,15 +6466,20 @@ pub(super) fn writing_notes(m: &Message) -> bool {
 }
 
 pub(super) fn shown_text(m: &Message) -> String {
+    shown_text_ref(m).to_string()
+}
+
+/// `shown_text` without a copy of the text.
+pub(super) fn shown_text_ref(m: &Message) -> &str {
     match m.text.as_str() {
-        t @ ("Started a call" | "Started a huddle") if m.call.is_some() => tr(t).to_string(),
+        t @ ("Started a call" | "Started a huddle") if m.call.is_some() => tr(t),
         // what the server posted for someone who joined (server/src/joins.rs)
         t @ ("Joined the workspace." | "Hi! I just joined the workspace.")
             if m.event.as_deref() == Some("joined") =>
         {
-            tr(t).to_string()
+            tr(t)
         }
-        t => t.to_string(),
+        t => t,
     }
 }
 

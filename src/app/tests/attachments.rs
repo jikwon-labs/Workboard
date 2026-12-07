@@ -1367,6 +1367,35 @@ fn pictures_not_shown_for_a_while_are_let_go() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn a_pasted_tiff_goes_as_a_png() {
+    // some apps copy a picture only as a TIFF: the paste hands it on as it
+    // is, and it's made a PNG while it gets ready
+    let png = test_picture("shot.png", 64, 48);
+    let tiff = png.with_extension("tiff");
+    let made = std::process::Command::new("sips")
+        .args(["-s", "format", "tiff"])
+        .arg(&png)
+        .arg("--out")
+        .arg(&tiff)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    assert!(made, "sips made the TIFF");
+    let bytes = crate::media::clipboard_tiff(std::fs::read(&tiff).unwrap());
+    assert!(bytes.as_deref().is_some_and(crate::media::is_tiff));
+    let mut a = app();
+    a.add_media(false, None, bytes);
+    let files = until_ready(&mut a, false);
+    let att = &files[0];
+    assert_eq!(
+        (att.name.as_str(), att.kind, att.w, att.h),
+        ("Pasted image.png", MediaKind::Image, 64, 48)
+    );
+    let kept = std::fs::read(a.files.local(&att.file).unwrap()).unwrap();
+    assert!(kept.starts_with(b"\x89PNG"), "kept as a PNG");
+}
+
+#[test]
 fn pictures_past_the_memory_limit_go_the_least_lately_shown_first() {
     use crate::app::files::THUMB;
     use std::time::Duration;

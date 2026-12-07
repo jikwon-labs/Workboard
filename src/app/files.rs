@@ -1475,6 +1475,14 @@ fn prepare(
                 .extension()
                 .and_then(|e| e.to_str())
                 .unwrap_or("png");
+            // a TIFF from the clipboard (media::clipboard_tiff) is made a
+            // PNG here, off the screen's thread
+            #[cfg(target_os = "macos")]
+            let bytes = if ext == "png" && media::is_tiff(&bytes) {
+                media::png_from_tiff(&bytes).ok_or_else(|| format!("{} can't be read.", name))?
+            } else {
+                bytes
+            };
             let t = dir.join(format!(".paste-{:x}.{}", wb_sync::random_u64(), ext));
             std::fs::write(&t, bytes).map_err(|e| e.to_string())?;
             (t.clone(), Some(t))

@@ -415,8 +415,16 @@ thread_local! {
 pub fn pick_picture(_message: &str) -> Option<PathBuf> {
     PICKED_PICTURE.with(|p| p.borrow_mut().take())
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", test))]
 pub use mac::clipboard_tiff;
+#[cfg(target_os = "macos")]
+pub use mac::png_from_tiff;
+
+/// Whether `bytes` are a TIFF file (either byte order).
+#[cfg(target_os = "macos")]
+pub fn is_tiff(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")
+}
 #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 pub use mac::pasteboard;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1405,9 +1413,17 @@ mod mac {
     }
 
     /// What a paste hands the message box for a TIFF picture on the
-    /// clipboard (some apps copy only that): the picture as a PNG.
+    /// clipboard (some apps copy only that): the TIFF as it is. It is made
+    /// a PNG when the attachment is prepared (`png_from_tiff`), on the
+    /// media thread: a big one took a moment, and the window froze.
     #[cfg(target_os = "macos")]
     pub fn clipboard_tiff(tiff: Vec<u8>) -> Option<Vec<u8>> {
+        (!tiff.is_empty()).then_some(tiff)
+    }
+
+    /// A TIFF picture as a PNG. Any thread.
+    #[cfg(target_os = "macos")]
+    pub fn png_from_tiff(tiff: &[u8]) -> Option<Vec<u8>> {
         autoreleasepool(|| unsafe {
             let data: *mut Object =
                 msg_send![class!(NSData), dataWithBytes: tiff.as_ptr() length: tiff.len()];

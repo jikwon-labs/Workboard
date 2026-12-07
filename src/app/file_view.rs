@@ -516,7 +516,7 @@ impl App {
                 },
             );
         };
-        let Some(content) = &v.content else {
+        let Some(content) = v.content.take() else {
             let failed = match self.files.state(&v.att.file) {
                 Some(Transfer::Failed(e)) => Some(App::error_text(&e)),
                 _ => None,
@@ -544,18 +544,20 @@ impl App {
             }
             return;
         };
-        match content {
+        // taken out while drawn (put back below): no copy of a whole
+        // workbook or text each frame
+        let mut content = content;
+        match &mut content {
             Err(e) => centred(
                 ui,
                 format!("{}\n{}", tr(e), tr("You can still download it.")),
                 t.text2,
             ),
             Ok(Content::Pdf { pages }) => {
-                let pages = pages.clone();
-                self.pdf_pages(ui, v, body, &pages);
+                self.pdf_pages(ui, v, body, pages);
             }
             Ok(Content::Text { text, cut }) => {
-                let (text, cut) = (text.clone(), *cut);
+                let cut = *cut;
                 let markdown = v.kind == Kind::Markdown;
                 egui::ScrollArea::vertical()
                     .id_salt(("file_text", &v.att.file))
@@ -565,14 +567,12 @@ impl App {
                             if markdown {
                                 // a checklist can be ticked here: the
                                 // preview's copy changes, not the file
-                                let clicks = docs::draw_markdown(ui, &t, &text, None, None);
-                                if let Some(Ok(Content::Text { text, .. })) = &mut v.content {
-                                    docs::apply_checks(text, &clicks);
-                                }
+                                let clicks = docs::draw_markdown(ui, &t, text, None, None);
+                                docs::apply_checks(text, &clicks);
                             } else {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&text)
+                                        RichText::new(text.as_str())
                                             .monospace()
                                             .size(13.0)
                                             .color(t.text),
@@ -593,19 +593,18 @@ impl App {
                     });
             }
             Ok(Content::Sheets(sheets)) => {
-                let sheets = sheets.clone();
-                sheet_view(ui, &t, v, body, &sheets);
+                sheet_view(ui, &t, v, body, sheets);
             }
             Ok(Content::Blocks(blocks)) => {
-                let blocks = blocks.clone();
                 egui::ScrollArea::vertical()
                     .id_salt(("file_blocks", &v.att.file))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        reading_column(ui, body, |ui| draw_blocks(ui, &t, &blocks));
+                        reading_column(ui, body, |ui| draw_blocks(ui, &t, blocks));
                     });
             }
         }
+        v.content = Some(content);
     }
 
     /// A PDF's pages one under another, each drawn by the worker once it

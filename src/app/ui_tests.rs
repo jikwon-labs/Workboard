@@ -43,6 +43,7 @@ mod navigation;
 mod notify_settings;
 mod overlays;
 mod people;
+mod perf;
 mod polls;
 mod popout;
 mod posts;

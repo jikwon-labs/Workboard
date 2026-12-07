@@ -235,11 +235,13 @@ struct WhiteboardCanvas: View {
     @State private var toastId = 0
     /// Who else is on the board, their pointers (HereViews.swift).
     @State private var hereLens = HereLens(.canvas)
+    /// The board as last made, kept while it doesn't change.
+    @State private var memo = BoardMemo()
 
     var history: BoardUndo { BoardHistory.shared.steps }
 
     var body: some View {
-        let board = client.data.flatMap { client.view.whiteboards($0).first { $0.id == boardId } }
+        let board = memo.board(client.data, id: boardId)
         VStack(spacing: 0) {
             toolbar
             GeometryReader { geo in
@@ -644,7 +646,7 @@ struct WhiteboardCanvas: View {
     }
 
     var currentBoard: WhiteboardView? {
-        client.data.flatMap { client.view.whiteboards($0).first { $0.id == boardId } }
+        memo.board(client.data, id: boardId)
     }
 
     func undo() {
@@ -758,7 +760,7 @@ struct WhiteboardCanvas: View {
     }
 
     func editShape(_ id: UInt64) {
-        editingShape = client.data.flatMap { client.view.whiteboards($0).first { $0.id == boardId } }?.shapes.first { $0.id == id }
+        editingShape = currentBoard?.shapes.first { $0.id == id }
     }
 
     func pickActions(_ b: WhiteboardView) -> PickBar.Actions {
@@ -809,7 +811,7 @@ struct WhiteboardCanvas: View {
     /// The next line drawn with the Line tool looks like the one just
     /// changed (wb_change_line).
     func rememberStyle(_ id: UInt64) {
-        guard let l = client.data.flatMap({ client.view.whiteboards($0).first { $0.id == boardId } })?.lines.first(where: { $0.id == id }) else { return }
+        guard let l = currentBoard?.lines.first(where: { $0.id == id }) else { return }
         lineStyle = BoardLineStyle(elbow: l.elbow, dashed: l.dashed, arrow: l.arrow, start: l.startLook, end: l.end)
     }
 

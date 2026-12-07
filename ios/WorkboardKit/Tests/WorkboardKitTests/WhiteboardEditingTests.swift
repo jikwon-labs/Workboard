@@ -40,6 +40,25 @@ final class WhiteboardEditingTests: XCTestCase {
 
     // MARK: geometry
 
+    func testTheOpenBoardIsMadeAgainOnlyWhenItChanges() {
+        var d: JSON = ["extra": [:]]
+        Edits.addWhiteboard(&d, me: 1, id: 10)
+        Edits.addWhiteboard(&d, me: 1, id: 20)
+        Edits.addStroke(&d, board: 20, points: [[0, 0], [5, 5]], color: [0, 0, 0], width: 2)
+        let v = WorkspaceView.empty
+        let memo = BoardMemo()
+        for id: UInt64 in [10, 20, 30] {
+            XCTAssertEqual(v.whiteboard(d, id: id), v.whiteboards(d).first { $0.id == id })
+            XCTAssertEqual(memo.board(d, id: id), v.whiteboards(d).first { $0.id == id })
+        }
+        XCTAssertEqual(memo.board(d, id: 20), memo.board(d, id: 20))
+        Edits.addNote(&d, board: 20, at: [1, 1], color: [255, 255, 0])
+        XCTAssertEqual(memo.board(d, id: 20)?.notes.count, 1, "a change shows")
+        Edits.addNote(&d, board: 10, at: [1, 1], color: [255, 255, 0])
+        XCTAssertEqual(memo.board(d, id: 20), v.whiteboards(d).first { $0.id == 20 })
+        XCTAssertNil(memo.board(nil, id: 20))
+    }
+
     func testADraggedThingLinesUpWithOneNearIt() {
         // a_dragged_note_lines_up_with_a_note_near_it
         let sz = [160.0, 120.0]

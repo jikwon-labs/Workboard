@@ -68,6 +68,31 @@ public struct WhiteboardView: Identifiable, Hashable, Sendable {
 
 extension WorkspaceView {
     public func whiteboards(_ data: JSON) -> [WhiteboardView] { (data.at("extra.whiteboards")?.array ?? []).map(WhiteboardView.init) }
+
+    /// The board with this id (the first, as `whiteboards` finds it), made
+    /// from its own entry alone instead of every board's.
+    public func whiteboard(_ data: JSON, id: UInt64) -> WhiteboardView? {
+        (data.at("extra.whiteboards")?.array ?? []).first { ($0["id"]?.uint ?? 0) == id }.map(WhiteboardView.init)
+    }
+}
+
+/// The open board, made again only when its entry changed: a board's
+/// screen is redrawn on every move of a finger while drawing or dragging.
+public final class BoardMemo {
+    private var entry: JSON?
+    private var made: WhiteboardView?
+
+    public init() {}
+
+    /// `whiteboard(data, id:)`, kept while the board's entry stays the same.
+    public func board(_ data: JSON?, id: UInt64) -> WhiteboardView? {
+        guard let data else { return nil }
+        let now = (data.at("extra.whiteboards")?.array ?? []).first { ($0["id"]?.uint ?? 0) == id }
+        if let now, let made, now == entry { return made }
+        entry = now
+        made = now.map(WhiteboardView.init)
+        return made
+    }
 }
 
 extension Edits {

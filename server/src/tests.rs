@@ -2337,6 +2337,42 @@ fn catching_up_reaches_back_only_as_far_as_the_kept_revisions() {
     assert_eq!(c.revs.len(), CATCHUP_REVS);
 }
 
+/// A message to an app that stopped reading (a phone asleep with its
+/// connection open) is given up after its time, so the connection ends
+/// instead of holding on for as long as the network keeps it; one that is
+/// read goes.
+#[test]
+fn a_message_nobody_reads_is_given_up_after_its_time() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let big = "x".repeat(4 << 20);
+        // nobody reads the other end
+        let (a, _b) = tokio::io::duplex(64 << 10);
+        let mut socket = WebSocketStream::from_raw_socket(a, WsRole::Server, None).await;
+        let t = std::time::Instant::now();
+        assert!(!send_within(&mut socket, &big, Duration::from_millis(300)).await);
+        assert!(t.elapsed() < Duration::from_secs(10));
+        // the app reads
+        let (a, b) = tokio::io::duplex(64 << 10);
+        let mut socket = WebSocketStream::from_raw_socket(a, WsRole::Server, None).await;
+        let reader = tokio::spawn(async move {
+            let mut app = WebSocketStream::from_raw_socket(b, WsRole::Client, None).await;
+            match app.next().await {
+                Some(Ok(Message::Text(t))) => t.len(),
+                _ => 0,
+            }
+        });
+        assert!(send_within(&mut socket, &big, Duration::from_secs(30)).await);
+        assert_eq!(reader.await.unwrap(), big.len());
+    });
+    // a minute, and more for a big message
+    assert_eq!(send_wait(1_000), Duration::from_secs(60));
+    assert_eq!(send_wait(20 << 20), Duration::from_secs(60 + 320));
+}
+
 /// p50, p99 and the longest of `times`, in milliseconds.
 pub(crate) fn perf_spread(times: &mut [Duration]) -> String {
     times.sort();

@@ -75,7 +75,37 @@ pub(crate) async fn ws_route(
 }
 
 pub(crate) async fn send(socket: &mut WebSocket, text: &str) -> bool {
-    socket.send(Message::text(text)).await.is_ok()
+    send_within(socket, text, send_wait(text.len())).await
+}
+
+/// How long a message of `len` bytes may take to go out before its
+/// connection is given up: a minute, and a second more for every 64 KB (a
+/// whole workspace to a phone on a slow network). An app that stopped
+/// reading (a phone asleep with its connection still open) would otherwise
+/// hold the connection, and the team copies waiting for it, for as long as
+/// the network keeps the connection; its app reconnects and catches up.
+pub(crate) fn send_wait(len: usize) -> Duration {
+    Duration::from_secs(60 + (len / (64 << 10)) as u64)
+}
+
+/// `send`, given up after `wait`: false then, like a broken connection.
+pub(crate) async fn send_within<S>(
+    socket: &mut WebSocketStream<S>,
+    text: &str,
+    wait: Duration,
+) -> bool
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(wait, socket.send(Message::text(text)))
+        .await
+        .is_ok_and(|sent| sent.is_ok())
+}
+
+/// Close the connection, waiting a few seconds at most for an app that
+/// doesn't read.
+pub(crate) async fn close(socket: &mut WebSocket) {
+    let _ = tokio::time::timeout(Duration::from_secs(5), socket.send(Message::Close(None))).await;
 }
 
 pub(crate) struct Counted(Arc<Hub>);
@@ -465,7 +495,7 @@ async fn hello(
         Ok(x) => x,
         Err(why) => {
             let _ = send(socket, &Msg::error(&why, Some(CODE_AUTH)).to_json()).await;
-            let _ = socket.send(Message::Close(None)).await;
+            close(socket).await;
             return None;
         }
     };
@@ -1214,7 +1244,7 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
     if me.here.is_some() {
         hub.here_from(member, None, None, None);
     }
-    let _ = socket.send(Message::Close(None)).await;
+    close(&mut socket).await;
 }
 
 /// What a watch connection sends for one notification (push::payload's shape).
@@ -1429,5 +1459,5 @@ async fn watching(
             }
         }
     }
-    let _ = socket.send(Message::Close(None)).await;
+    close(&mut socket).await;
 }

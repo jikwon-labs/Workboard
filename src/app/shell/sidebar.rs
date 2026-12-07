@@ -8,12 +8,14 @@ use super::*;
 
 impl App {
     pub(crate) fn count_open(&self, list: u64) -> usize {
-        // every List row asks: all Lists counted in one go, once a pass
+        // every List row asks: all Lists counted in one go, and again only
+        // when the workspace changes (inside a pass, with no change waiting,
+        // as `filtered`)
         let key = self
             .kept
             .pass()
             .filter(|_| !self.dirty)
-            .map(|p| (p, self.data_gen.get(), self.data.tasks.len()));
+            .map(|_| (self.data_gen.get(), self.data.tasks.len()));
         let kept = match (key, &*self.kept.open_counts.borrow()) {
             (Some(k), Some((kk, counts))) if k == *kk => Some(counts.clone()),
             _ => None,

@@ -58,6 +58,8 @@ fn views_with_only_archived_tasks_say_so_and_show_the_way_back() {
     for t in h.app.data.tasks.iter_mut().filter(|t| t.list_id == web) {
         t.archived = true;
     }
+    // (changed behind the app's back: says so, as every change in the app does)
+    h.app.data_changed();
     h.app.actions.push(Action::Go(Location::List(web)));
     h.settle();
     h.click("Show archived tasks");

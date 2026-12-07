@@ -56,10 +56,10 @@ const TEXTS_KEPT: usize = 4000;
 /// What `App::filtered` depends on besides the tasks themselves.
 #[derive(Clone, PartialEq)]
 pub(super) struct FilteredKey {
-    /// The pass it was worked out in: tasks are changed in place in many
-    /// ways, so this is only kept within one pass (Board, the sidebar and
-    /// the List's counts ask several times in one).
-    pub pass: u64,
+    /// The workspace's change count: every change to a task leaves the
+    /// workspace to be saved (`dirty`), which counts up at the end of that
+    /// pass (and a change taken in from the team does too). Nothing is kept
+    /// or used while a change waits.
     pub gen: u64,
     pub tasks: usize,
     pub me: u64,
@@ -103,14 +103,24 @@ pub(super) struct Kept {
             usize,
         )>,
     >,
-    pub(super) filtered: RefCell<Option<(FilteredKey, Rc<Vec<u64>>)>>,
-    /// Open top-level tasks by list, for the sidebar: (pass, change,
-    /// tasks, counts). Only kept within one pass, like `filtered`.
+    /// `App::filtered`'s tasks for the last few keys: views ask for the
+    /// same tasks with closed ones shown and hidden in one pass (Board's
+    /// hidden counts, an empty List's), which took turns pushing each other
+    /// out when only one was kept.
+    pub(super) filtered: RefCell<Vec<(FilteredKey, Rc<Vec<u64>>)>>,
+    /// `App::groups` for the last few keys.
+    pub(super) groups: RefCell<Vec<(GroupsKey, Rc<Vec<Group>>)>>,
+    /// The Table's rows in the order of a clicked column: ((change, column,
+    /// descending, the time for Tracked), the rows unsorted, sorted).
+    #[allow(clippy::type_complexity)]
+    pub(super) table: RefCell<Option<((u64, TableCol, bool, i64), Vec<u64>, Vec<u64>)>>,
+    /// Open top-level tasks by list, for the sidebar: ((change, tasks),
+    /// counts), kept like `filtered`.
     #[allow(clippy::type_complexity)]
     /// Every tag in use (`App::all_tags`): (change, tasks, tags, them).
     #[allow(clippy::type_complexity)]
     pub(super) tags: RefCell<Option<((u64, usize, usize), Vec<String>)>>,
-    pub(super) open_counts: RefCell<Option<((u64, u64, usize), Rc<HashMap<u64, usize>>)>>,
+    pub(super) open_counts: RefCell<Option<((u64, usize), Rc<HashMap<u64, usize>>)>>,
     pub(super) matching: RefCell<
         Option<(
             nav::InboxKey,
@@ -449,3 +459,26 @@ pub(super) fn swap_text(
         }
     }
 }
+
+/// What `App::groups` depends on besides the workspace.
+#[derive(Clone, PartialEq)]
+pub(super) struct GroupsKey {
+    /// The workspace's change count (see `FilteredKey::gen`).
+    pub gen: u64,
+    pub by: GroupBy,
+    pub include_empty: bool,
+    pub show_closed: bool,
+    pub loc: Location,
+    /// The language and colours the groups' names and colours are in.
+    pub lang: crate::i18n::Lang,
+    pub theme: Theme,
+    pub day: chrono::NaiveDate,
+    /// The tasks grouped, in order.
+    pub ids: Vec<u64>,
+}
+
+/// How many of `App::groups`' answers are kept.
+pub(super) const GROUPS_KEPT: usize = 2;
+
+/// How many of `App::filtered`'s answers are kept.
+pub(super) const FILTERED_KEPT: usize = 4;

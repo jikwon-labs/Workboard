@@ -1627,10 +1627,11 @@ impl App {
     /// plus the subtasks a search finds).
     fn filtered(&self) -> Vec<&Task> {
         // several views ask for these in one pass (Board twice, the
-        // sidebar, the List's counts): worked out once per pass
+        // sidebar, the List's counts) and on every frame: worked out again
+        // only when the workspace or what is shown changes. Only inside a
+        // pass and with no change waiting (see `FilteredKey::gen`).
         let pass = self.kept.pass().filter(|_| !self.dirty);
-        let key = pass.map(|pass| kept::FilteredKey {
-            pass,
+        let key = pass.map(|_| kept::FilteredKey {
             gen: self.data_gen.get(),
             tasks: self.data.tasks.len(),
             me: self.data.me,
@@ -1643,10 +1644,14 @@ impl App {
             sort: (self.prefs.sort_by, self.prefs.sort_desc),
             minute: now_ts().div_euclid(60),
         });
-        let kept = match (&key, &*self.kept.filtered.borrow()) {
-            (Some(k), Some((kk, ids))) if k == kk => Some(ids.clone()),
-            _ => None,
-        };
+        let kept = key.as_ref().and_then(|k| {
+            self.kept
+                .filtered
+                .borrow()
+                .iter()
+                .find(|(kk, _)| kk == k)
+                .map(|(_, ids)| ids.clone())
+        });
         if let Some(ids) = kept {
             let found: Vec<&Task> = ids.iter().filter_map(|id| self.task(*id)).collect();
             if found.len() == ids.len() {
@@ -1655,8 +1660,10 @@ impl App {
         }
         let v = self.filter_tasks();
         if let Some(k) = key {
-            *self.kept.filtered.borrow_mut() =
-                Some((k, std::rc::Rc::new(v.iter().map(|t| t.id).collect())));
+            let mut kept = self.kept.filtered.borrow_mut();
+            kept.retain(|(kk, _)| *kk != k);
+            kept.insert(0, (k, std::rc::Rc::new(v.iter().map(|t| t.id).collect())));
+            kept.truncate(kept::FILTERED_KEPT);
         }
         v
     }
@@ -1803,7 +1810,39 @@ impl App {
     }
 
     fn groups(&self, tasks: &[&Task], include_empty: bool) -> Vec<Group> {
-        self.groups_by(self.prefs.group_by, tasks, include_empty)
+        // the List and Board ask on every frame: worked out again only when
+        // the tasks or what the groups are made from change (inside a pass,
+        // with no change waiting, as `filtered`)
+        if self.kept.pass().is_none() || self.dirty {
+            return self.groups_by(self.prefs.group_by, tasks, include_empty);
+        }
+        let key = kept::GroupsKey {
+            gen: self.data_gen.get(),
+            by: self.prefs.group_by,
+            include_empty,
+            show_closed: self.prefs.show_closed,
+            loc: self.loc,
+            lang: crate::i18n::lang(),
+            theme: self.t(),
+            // the due date groups are days from today
+            day: today(),
+            ids: tasks.iter().map(|t| t.id).collect(),
+        };
+        let kept = self
+            .kept
+            .groups
+            .borrow()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, g)| g.clone());
+        if let Some(g) = kept {
+            return (*g).clone();
+        }
+        let g = self.groups_by(self.prefs.group_by, tasks, include_empty);
+        let mut kept = self.kept.groups.borrow_mut();
+        kept.insert(0, (key, std::rc::Rc::new(g.clone())));
+        kept.truncate(kept::GROUPS_KEPT);
+        g
     }
 
     /// The groups `tasks` fall into under `by` (the Timeline's lanes use
@@ -4394,10 +4433,39 @@ impl App {
         // the rows by id: a row is copied only when it is drawn
         let ids: Vec<u64> = {
             let mut tasks = self.filtered();
-            if let Some((col, desc)) = sort {
-                sort_table(&mut tasks, &self.data, col, desc, now, &field_num);
+            match sort {
+                Some((col, desc)) => {
+                    // sorted again only when the tasks or the order change
+                    // (by time tracked: every second, as the clock runs)
+                    let input: Vec<u64> = tasks.iter().map(|t| t.id).collect();
+                    let key = (
+                        self.data_gen.get(),
+                        col,
+                        desc,
+                        if col == TableCol::Tracked { now } else { 0 },
+                    );
+                    let keep = self.kept.pass().is_some() && !self.dirty;
+                    let kept = self
+                        .kept
+                        .table
+                        .borrow()
+                        .as_ref()
+                        .filter(|(k, inp, _)| keep && *k == key && *inp == input)
+                        .map(|(_, _, out)| out.clone());
+                    match kept {
+                        Some(out) => out,
+                        None => {
+                            sort_table(&mut tasks, &self.data, col, desc, now, &field_num);
+                            let out: Vec<u64> = tasks.iter().map(|t| t.id).collect();
+                            if keep {
+                                *self.kept.table.borrow_mut() = Some((key, input, out.clone()));
+                            }
+                            out
+                        }
+                    }
+                }
+                None => tasks.iter().map(|t| t.id).collect(),
             }
-            tasks.iter().map(|t| t.id).collect()
         };
         let mut widths: Vec<f32> = cols.iter().map(|c| c.width()).collect();
         // Name takes the room the other columns leave (at least 200), so the

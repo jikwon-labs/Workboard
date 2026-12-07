@@ -46,7 +46,7 @@ impl App {
                 .iter()
                 .filter(|t| !self.data.task_live(t))
                 .filter(|t| self.data.space_of_list(t.list_id).is_some_and(mine))
-                .filter(|t| t.name.to_lowercase().contains(&ql))
+                .filter(|t| crate::app::msgquery::contains_lower(&t.name, &ql))
                 .count()
         } else {
             0
@@ -61,7 +61,10 @@ impl App {
                         .iter()
                         .chain(sp.folders.iter().flat_map(|f| f.lists.iter()))
                 })
-                .filter(|l| self.data.list_archived(l.id) && l.name.to_lowercase().contains(&ql))
+                .filter(|l| {
+                    self.data.list_archived(l.id)
+                        && crate::app::msgquery::contains_lower(&l.name, &ql)
+                })
                 .count()
         } else {
             0
@@ -191,7 +194,7 @@ impl App {
                 ));
             }
         }
-        let has = |s: &str| ql.is_empty() || s.to_lowercase().contains(&ql);
+        let has = |s: &str| ql.is_empty() || crate::app::msgquery::contains_lower(s, &ql);
         let me = self.data.me;
         // like the sidebar: no other people's Personal spaces, nothing archived
         let space_shown = |s: &Space| !s.archived && s.private_owner.map_or(true, |o| o == me);
@@ -271,7 +274,8 @@ impl App {
                 .iter()
                 .filter(|d| {
                     self.doc_shown(d)
-                        && (has(&d.title) || (ql.len() > 2 && d.body.to_lowercase().contains(&ql)))
+                        && (has(&d.title)
+                            || (ql.len() > 2 && crate::app::msgquery::contains_lower(&d.body, &ql)))
                 })
                 .take(many(3));
             rows.extend(docs.map(|d| {
@@ -319,8 +323,9 @@ impl App {
                     // a post is found by its title too (its text may be
                     // empty), a title someone wrote, not the default
                     let title = super::chat::typed_post_title(m);
-                    let in_text = m.text.to_lowercase().contains(&ql);
-                    let in_title = title.is_some_and(|t| t.to_lowercase().contains(&ql));
+                    let in_text = crate::app::msgquery::contains_lower(&m.text, &ql);
+                    let in_title =
+                        title.is_some_and(|t| crate::app::msgquery::contains_lower(t, &ql));
                     if (in_text || in_title) && mq.fits(m, &self.data) {
                         let shown = match title {
                             Some(t) if !in_text => t.to_string(),
@@ -400,7 +405,8 @@ impl App {
                 .members
                 .iter()
                 .filter(|m| {
-                    m.any_name(&has) || (!ql.is_empty() && m.email.to_lowercase().contains(&ql))
+                    m.any_name(&has)
+                        || (!ql.is_empty() && crate::app::msgquery::contains_lower(&m.email, &ql))
                 })
                 .take(many(7));
             rows.extend(people.map(|m| {

@@ -4,6 +4,27 @@
 
 use crate::model::{Data, Member, Message};
 
+/// Whether `hay` holds `q` (already lowercased) when lowercased: what
+/// `hay.to_lowercase().contains(q)` says, without making the lowercased copy
+/// when `hay` is plain ASCII (searches look through every message and task
+/// on each key typed).
+pub(crate) fn contains_lower(hay: &str, q: &str) -> bool {
+    if q.is_empty() {
+        return true;
+    }
+    if !hay.is_ascii() {
+        return hay.to_lowercase().contains(q);
+    }
+    // an ASCII letter lowercases to an ASCII letter, so a `q` with anything
+    // else in it is never found here (its bytes are all 0x80 and up)
+    let (h, n) = (hay.as_bytes(), q.as_bytes());
+    n.len() <= h.len()
+        && h.windows(n.len()).any(|w| {
+            w[0].to_ascii_lowercase() == n[0]
+                && w.iter().zip(n).all(|(a, b)| a.to_ascii_lowercase() == *b)
+        })
+}
+
 /// A message with pictures, videos or other files sent in it.
 pub(super) fn has_files(m: &Message) -> bool {
     !m.attachments.is_empty()
@@ -159,5 +180,43 @@ mod tests {
         let mut parent = crate::app::slack::new_message(2, 1, "thread".into(), 0);
         parent.replies.push(m);
         assert!(!has_links(&parent) && in_thread(&parent, has_links));
+    }
+}
+
+#[cfg(test)]
+mod lower_tests {
+    use super::contains_lower;
+
+    #[test]
+    fn contains_lower_says_what_lowercasing_says() {
+        let hays = [
+            "Message Number 45 here",
+            "",
+            "abc",
+            "ÄBC straße İstanbul",
+            "ASCII ONLY",
+            "mixed 한국어 Text",
+        ];
+        let qs = [
+            "number 4",
+            "",
+            "abc",
+            "äbc",
+            "straße",
+            "i̇stanbul",
+            "only",
+            "한국어 text",
+            "zz",
+            "ABC",
+        ];
+        for h in hays {
+            for q in qs {
+                assert_eq!(
+                    contains_lower(h, q),
+                    h.to_lowercase().contains(q),
+                    "{h:?} {q:?}"
+                );
+            }
+        }
     }
 }

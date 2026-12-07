@@ -400,6 +400,11 @@ pub(super) fn parts(src: &str) -> Vec<Part<'_>> {
 
 /// The first web address in `src` that isn't in code (for its preview).
 pub(super) fn first_url(src: &str) -> Option<String> {
+    // a web address is always written out in the text: none there, nothing
+    // to take apart (has:link looks at every message)
+    if !src.contains("http") {
+        return None;
+    }
     rich(src)
         .links
         .into_iter()

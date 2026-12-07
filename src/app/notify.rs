@@ -247,14 +247,13 @@ impl App {
             }
             let place = self.channel_label(c);
             for m in &c.messages {
-                kb.clear();
-                let _ = write!(kb, "chat:{}:{}", c.id, m.id);
                 // the channel's copy of a thread reply: the reply itself is told
-                if m.author != me
-                    && m.imported.is_none()
-                    && m.thread_of.is_none()
-                    && wants(&keys, skip, &kb)
-                {
+                // (the key is written only for a message that could be news)
+                if m.author != me && m.imported.is_none() && m.thread_of.is_none() && {
+                    kb.clear();
+                    let _ = write!(kb, "chat:{}:{}", c.id, m.id);
+                    wants(&keys, skip, &kb)
+                } {
                     let key = kb.clone();
                     // a bot (the workspace's own, a webhook) posts under its own name
                     let who = self.data.bot_of(m).unwrap_or_else(|| self.who(m.author));

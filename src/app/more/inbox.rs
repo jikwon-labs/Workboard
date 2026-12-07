@@ -75,6 +75,11 @@ impl App {
     /// red number on the workspace button), one row each that opens it:
     /// the Inbox only lists the open workspace's own. Whether any was shown.
     fn other_workspaces_block(&mut self, ui: &mut Ui) -> bool {
+        // nothing waiting anywhere else: no need to read the list of
+        // workspaces from disk (this is drawn on every frame)
+        if self.ws_unread_total() == 0 {
+            return false;
+        }
         let t = self.t();
         let waiting: Vec<(WsEntry, usize)> = self
             .workspace_order()

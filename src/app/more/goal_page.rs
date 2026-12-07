@@ -986,13 +986,6 @@ impl App {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let all: Vec<(u64, String)> = self
-                    .data
-                    .tasks
-                    .iter()
-                    .filter(|x| x.parent.is_none() && !x.archived)
-                    .map(|x| (x.id, x.name.clone()))
-                    .collect();
                 let r = ui.add(
                     egui::Button::new(RichText::new(tr("Pick tasks")).color(t.text2))
                         .fill(t.card)
@@ -1004,16 +997,24 @@ impl App {
                     egui::ScrollArea::vertical()
                         .max_height(320.0)
                         .show(ui, |ui| {
+                            // (only while the list is open: it lists every task)
+                            let Some(TargetKind::Tasks { ids }) =
+                                self.data.extra.goals[gi].targets.get(i).map(|x| &x.kind)
+                            else {
+                                return;
+                            };
+                            let picked: HashSet<u64> = ids.iter().copied().collect();
                             // through the goal's own edit, so picking tasks
                             // already closed moves it like any change here
-                            for (id, name) in &all {
-                                if let Some(TargetKind::Tasks { ids }) =
-                                    self.data.extra.goals[gi].targets.get(i).map(|x| &x.kind)
-                                {
-                                    let mut on = ids.contains(id);
-                                    if check(ui, &mut on, name).changed() {
-                                        act = Some(PageAct::PickTask(i, *id, on));
-                                    }
+                            for x in self
+                                .data
+                                .tasks
+                                .iter()
+                                .filter(|x| x.parent.is_none() && !x.archived)
+                            {
+                                let mut on = picked.contains(&x.id);
+                                if check(ui, &mut on, x.name.as_str()).changed() {
+                                    act = Some(PageAct::PickTask(i, x.id, on));
                                 }
                             }
                         });

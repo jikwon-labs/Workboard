@@ -564,26 +564,27 @@ impl App {
                                     .desired_width((w - 160.0).max(140.0)),
                             );
                             name_field(&r, "Target name entry");
-                            let all: Vec<(u64, String)> = self
-                                .data
-                                .tasks
-                                .iter()
-                                .filter(|x| x.parent.is_none() && !x.archived)
-                                .map(|x| (x.id, x.name.clone()))
-                                .collect();
                             let r = secondary_button(ui, tr("Pick tasks"));
                             name_it(&r, "Pick tasks");
                             popup(ui, &r, ui.id().with("new goal tasks"), 300.0, |ui| {
                                 egui::ScrollArea::vertical()
                                     .max_height(300.0)
                                     .show(ui, |ui| {
-                                        for (id, name) in &all {
-                                            let mut on = d.tasks.contains(id);
-                                            if check(ui, &mut on, name).changed() {
+                                        // (only while the list is open: it
+                                        // lists every task)
+                                        for x in self
+                                            .data
+                                            .tasks
+                                            .iter()
+                                            .filter(|x| x.parent.is_none() && !x.archived)
+                                        {
+                                            let id = x.id;
+                                            let mut on = d.tasks.contains(&id);
+                                            if check(ui, &mut on, x.name.as_str()).changed() {
                                                 if on {
-                                                    d.tasks.push(*id);
+                                                    d.tasks.push(id);
                                                 } else {
-                                                    d.tasks.retain(|x| x != id);
+                                                    d.tasks.retain(|x| *x != id);
                                                 }
                                             }
                                         }

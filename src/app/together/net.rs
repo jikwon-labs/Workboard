@@ -207,13 +207,7 @@ impl App {
             sign_in.sync = Some(sync::META_V);
             // my reading state may come as only what changed (take_mine_part)
             sign_in.mine_parts = true;
-            let wake: wb_net::Wake = match ctx {
-                Some(c) => {
-                    let c = c.clone();
-                    std::sync::Arc::new(move || c.request_repaint())
-                }
-                None => std::sync::Arc::new(|| {}),
-            };
+            let wake = net_wake(ctx);
             self.sync_rt.net_status = None;
             self.sync_rt.fails = 0;
             (self.sync_rt.calls, self.sync_rt.call_told) = (None, None);
@@ -838,3 +832,20 @@ impl App {
         Ok(())
     }
 }
+
+/// What wb-net calls when something comes from the server: a frame soon.
+/// Everything that comes within one display refresh (teammates' pointers,
+/// an AI answer arriving in pieces, typing notices) is drawn in one frame
+/// instead of a frame each.
+pub(in crate::app) fn net_wake(ctx: Option<&egui::Context>) -> wb_net::Wake {
+    match ctx {
+        Some(c) => {
+            let c = c.clone();
+            std::sync::Arc::new(move || c.request_repaint_after(NET_WAKE_AFTER))
+        }
+        None => std::sync::Arc::new(|| {}),
+    }
+}
+
+/// How long news from the server may wait for others to share its frame.
+const NET_WAKE_AFTER: std::time::Duration = std::time::Duration::from_millis(16);

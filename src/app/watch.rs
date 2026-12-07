@@ -340,13 +340,7 @@ impl App {
             let Some(token) = super::together::load_token(&addr, &device) else {
                 continue;
             };
-            let wake: wb_net::Wake = match ctx {
-                Some(c) => {
-                    let c = c.clone();
-                    std::sync::Arc::new(move || c.request_repaint())
-                }
-                None => std::sync::Arc::new(|| {}),
-            };
+            let wake = super::together::net_wake(ctx);
             let watcher = wb_net::Watcher::follow(
                 &addr,
                 &device,

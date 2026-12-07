@@ -143,6 +143,8 @@ pub const T: &[(&str, &str)] = &[
     ("This sheet is empty.", "빈 시트입니다."),
     ("{} files, {} unpacked", "파일 {}개, 풀면 {}"),
     ("This archive is empty.", "빈 압축 파일입니다."),
+    ("This document has a password.", "암호가 걸린 문서입니다."),
+    ("This document is for distribution: only Hancom Office opens it.", "배포용 문서라 한컴오피스에서만 열 수 있습니다."),
     ("Only the first part of the list is shown.", "목록의 앞부분만 보여 줍니다."),
     ("Slide {}", "슬라이드 {}"),
     ("Can't preview this file.", "이 파일은 미리 볼 수 없습니다."),

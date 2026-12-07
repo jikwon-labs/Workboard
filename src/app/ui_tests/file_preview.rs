@@ -209,6 +209,18 @@ fn a_csv_shows_as_a_table() {
 }
 
 #[test]
+fn a_hangul_document_shows_its_text() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let d = files_dir("hwp");
+    crate::preview::hwp_fixture(&d.join("ui-minutes.hwp"));
+    send(&mut h, d.join("ui-minutes.hwp"));
+    open(&mut h, "ui-minutes.hwp");
+    assert!(shows(&h, "회의록") && shows(&h, "디자인") && shows(&h, "끝"));
+    assert!(!shows(&h, "쪽 번호"), "not the footer");
+}
+
+#[test]
 fn a_zip_shows_what_is_in_it() {
     let mut h = Ui1::new();
     h.click("general");

@@ -11,12 +11,15 @@
 //                      them for the common formats
 //   Word (.docx)       headings, paragraphs, lists and tables
 //   PowerPoint (.pptx) each slide's title and text
+//   한글 (.hwp, .hwpx) headings, paragraphs and tables (preview/hwp.rs)
 //   Zip archive        what's in it: folders and files with their sizes
 //                      (nothing is unpacked)
 //
 // Office files are zip archives of XML; a small reader below takes them apart
 // (tags, attributes, text and entities are all they need). Big files are cut
 // short (MAX_* below) rather than read whole.
+
+mod hwp;
 
 use crate::media::Rgba;
 use std::collections::HashMap;
@@ -44,6 +47,8 @@ pub enum Kind {
     Word,
     Slides,
     Archive,
+    Hwp,
+    Hwpx,
 }
 
 const TEXT_EXTS: [&str; 41] = [
@@ -70,6 +75,8 @@ pub fn kind_of(name: &str) -> Option<Kind> {
         "docx" => Kind::Word,
         "pptx" => Kind::Slides,
         "zip" => Kind::Archive,
+        "hwp" => Kind::Hwp,
+        "hwpx" => Kind::Hwpx,
         e if TEXT_EXTS.contains(&e) => Kind::Text,
         _ => return None,
     })
@@ -157,6 +164,8 @@ pub fn load(path: &Path, kind: Kind) -> Result<Content, String> {
         Kind::Word => read_docx(path).map(Content::Blocks),
         Kind::Slides => read_pptx(path).map(Content::Blocks),
         Kind::Archive => read_zip_list(path),
+        Kind::Hwp => hwp::read_hwp(path).map(Content::Blocks),
+        Kind::Hwpx => hwp::read_hwpx(path).map(Content::Blocks),
     }
 }
 
@@ -173,6 +182,12 @@ impl PdfDoc {
     pub fn page(&self, index: usize, width: u32) -> Option<Rgba> {
         self.0.render(index, width.clamp(16, 4096))
     }
+}
+
+/// A small .hwp file for tests (preview/hwp.rs).
+#[cfg(test)]
+pub fn hwp_fixture(path: &Path) {
+    hwp::tests::hwp(path, 1);
 }
 
 /// One PDF page drawn `width` pixels wide on white.
@@ -1155,7 +1170,11 @@ fn word_blocks(xml: &str, headings: &HashMap<String, u8>) -> Vec<Block> {
         }
     }
     looks_like_headings(&mut out, &looks);
-    // runs of empty paragraphs are one gap
+    tidy_gaps(out)
+}
+
+/// Runs of empty paragraphs made one gap, none at the start or the end.
+fn tidy_gaps(out: Vec<Block>) -> Vec<Block> {
     let mut blocks: Vec<Block> = vec![];
     for b in out {
         let empty = matches!(&b, Block::Para(s) if s.is_empty());

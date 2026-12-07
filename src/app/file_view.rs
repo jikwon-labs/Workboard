@@ -218,6 +218,7 @@ pub(super) fn kind_color(name: &str, t: &Theme) -> (Color32, Color32) {
         "xlsx" | "xlsm" | "xls" | "csv" | "tsv" | "numbers" => Color32::from_rgb(30, 124, 69),
         "docx" | "doc" | "pages" | "rtf" => Color32::from_rgb(43, 87, 154),
         "pptx" | "ppt" | "key" => Color32::from_rgb(200, 75, 40),
+        "hwp" | "hwpx" => Color32::from_rgb(0, 132, 199),
         "zip" | "gz" | "7z" | "rar" => Color32::from_rgb(110, 110, 118),
         _ => return (t.accent_bg, t.accent_text),
     };

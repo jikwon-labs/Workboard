@@ -230,6 +230,11 @@ impl App {
         let mut out = vec![];
         let mut keys = HashSet::new();
         let keywords = if n.mentions { n.keyword_list() } else { vec![] };
+        // each key is written here first: most are known already, and made
+        // into a string of their own only when they aren't (every message
+        // is looked at on every change)
+        use std::fmt::Write as _;
+        let mut kb = String::new();
         // ---- chat: direct messages, channels set to everything, huddles, reactions
         for c in &self.data.channels {
             if !self.can_see(c) {
@@ -242,13 +247,15 @@ impl App {
             }
             let place = self.channel_label(c);
             for m in &c.messages {
-                let key = format!("chat:{}:{}", c.id, m.id);
+                kb.clear();
+                let _ = write!(kb, "chat:{}:{}", c.id, m.id);
                 // the channel's copy of a thread reply: the reply itself is told
                 if m.author != me
                     && m.imported.is_none()
                     && m.thread_of.is_none()
-                    && wants(&keys, skip, &key)
+                    && wants(&keys, skip, &kb)
                 {
+                    let key = kb.clone();
                     // a bot (the workspace's own, a webhook) posts under its own name
                     let who = self.data.bot_of(m).unwrap_or_else(|| self.who(m.author));
                     let target = format!("chat:{}", c.id);
@@ -322,10 +329,12 @@ impl App {
                         .iter()
                         .filter(|r| r.author != me && r.imported.is_none())
                     {
-                        let key = format!("chat:{}:{}", c.id, r.id);
-                        if !wants(&keys, skip, &key) {
+                        kb.clear();
+                        let _ = write!(kb, "chat:{}:{}", c.id, r.id);
+                        if !wants(&keys, skip, &kb) {
                             continue;
                         }
+                        let key = kb.clone();
                         if let Some(word) = self.keyword_hit(r, &keywords) {
                             add(
                                 &mut out,
@@ -353,10 +362,12 @@ impl App {
                         .iter()
                         .filter(|r| r.author != me && r.imported.is_none())
                     {
-                        let key = format!("chat:{}:{}", c.id, r.id);
-                        if !wants(&keys, skip, &key) {
+                        kb.clear();
+                        let _ = write!(kb, "chat:{}:{}", c.id, r.id);
+                        if !wants(&keys, skip, &kb) {
                             continue;
                         }
+                        let key = kb.clone();
                         add(
                             &mut out,
                             &mut keys,
@@ -380,10 +391,12 @@ impl App {
                         }
                         for re in &msg.reactions {
                             for u in re.users.iter().filter(|u| **u != me) {
-                                let key = format!("react:{}:{}:{}:{}", c.id, msg.id, re.emoji, u);
-                                if !wants(&keys, skip, &key) {
+                                kb.clear();
+                                let _ = write!(kb, "react:{}:{}:{}:{}", c.id, msg.id, re.emoji, u);
+                                if !wants(&keys, skip, &kb) {
                                     continue;
                                 }
+                                let key = kb.clone();
                                 let target = thread
                                     .map(|t| format!("chat:{}:{}", c.id, t))
                                     .unwrap_or_else(|| format!("chat:{}", c.id));
@@ -417,12 +430,22 @@ impl App {
             if it.author == me || it.imported {
                 continue;
             }
-            let (key, target) = match it.src {
+            // (the key looked at first, and the rest made only when wanted)
+            let key: &str = match it.src {
                 // two lines in the same second by the same person share an Inbox key
-                InboxSrc::Task(id) => (
-                    format!("task:{}:{}", it.key, it.text),
-                    format!("task:{}", id),
-                ),
+                InboxSrc::Task(_) => {
+                    kb.clear();
+                    let _ = write!(kb, "task:{}:{}", it.key, it.text);
+                    &kb
+                }
+                InboxSrc::Chat { .. } => &it.key,
+            };
+            if !wants(&keys, skip, key) {
+                continue;
+            }
+            let key = key.to_string();
+            let target = match it.src {
+                InboxSrc::Task(id) => format!("task:{}", id),
                 InboxSrc::Chat { ch, thread, .. } => {
                     if self.data.channels.iter().any(|c| {
                         c.id == ch
@@ -431,17 +454,11 @@ impl App {
                     }) {
                         continue;
                     }
-                    (
-                        it.key.clone(),
-                        thread
-                            .map(|t| format!("chat:{}:{}", ch, t))
-                            .unwrap_or_else(|| format!("chat:{}", ch)),
-                    )
+                    thread
+                        .map(|t| format!("chat:{}:{}", ch, t))
+                        .unwrap_or_else(|| format!("chat:{}", ch))
                 }
             };
-            if !wants(&keys, skip, &key) {
-                continue;
-            }
             let who = self.who(it.author);
             let task = match it.src {
                 InboxSrc::Task(id) => self.task(id),
@@ -570,8 +587,10 @@ impl App {
                             // which (as before forms were told apart): any of mine
                             None => mine.iter().any(|f| f.name == name),
                         };
-                        let key = format!("form:{}", t.id);
-                        if to_me && wants(&keys, skip, &key) {
+                        kb.clear();
+                        let _ = write!(kb, "form:{}", t.id);
+                        if to_me && wants(&keys, skip, &kb) {
+                            let key = kb.clone();
                             let name = if name.trim().is_empty() {
                                 tr("Untitled form")
                             } else {

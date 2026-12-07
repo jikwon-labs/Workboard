@@ -703,6 +703,9 @@ public struct WorkspaceView: Sendable {
     /// none) and the icon its owner chose (extra.bot_icon; nil: the app's).
     public let botName: String
     public let botIcon: AttachmentView?
+    /// Labs > Compact list rows (extra.labs), read once here so task rows
+    /// needn't look into the copy.
+    public let compactRows: Bool
     /// Who each space is shared with, archived ones too (Sharing.swift).
     let rules: SpaceRules
     /// Every task by id, archived ones too, and whether it is closed in its
@@ -712,6 +715,12 @@ public struct WorkspaceView: Sendable {
     /// Every task, archived ones too, one per entry of `tasks` in the JSON
     /// (kept to reuse on the next change).
     public let allTasks: [TaskView]
+    /// Every space and doc, archived ones too, one per entry in the JSON
+    /// (kept to reuse on the next change).
+    let allSpaces: [SpaceView]
+    let allDocs: [DocView]
+    /// No two tasks share an id (what lets `changedInPlace` patch lookups).
+    let uniqueTaskIds: Bool
 
     // looked up by id instead of going through the lists
     let memberAt: [UInt64: Int]
@@ -724,70 +733,169 @@ public struct WorkspaceView: Sendable {
 
     public init(_ data: JSON) { self.init(data, reusing: nil) }
 
-    /// `prev`: the view made from an earlier copy, and that copy. Tasks and
-    /// conversations (and their messages) that didn't change keep their
-    /// views: most changes touch one of thousands.
+    /// `prev`: the view made from an earlier copy, and that copy. What
+    /// didn't change keeps its view (tasks, conversations and their
+    /// messages, docs, spaces, people), and what is worked out from parts
+    /// that didn't change is kept too: most changes touch one item of
+    /// thousands. Comparing an untouched part costs next to nothing, as it
+    /// still shares its storage with the earlier copy.
     public init(_ data: JSON, reusing prev: (data: JSON, view: WorkspaceView)?) {
-        fields = (data.at("extra.fields")?.array ?? []).map(CustomFieldView.init)
-        apps = AppsView(data.at("extra.apps"))
-        automations = (data.at("extra.automations")?.array ?? []).map(AutomationView.init)
+        /// Whether `path` is the same in both copies.
+        func same(_ path: String) -> Bool { prev.map { $0.data.at(path) == data.at(path) } ?? false }
+        let pv = prev?.view
+        fields = same("extra.fields") ? pv!.fields : (data.at("extra.fields")?.array ?? []).map(CustomFieldView.init)
+        apps = same("extra.apps") ? pv!.apps : AppsView(data.at("extra.apps"))
+        automations = same("extra.automations") ? pv!.automations : (data.at("extra.automations")?.array ?? []).map(AutomationView.init)
         botName = Edits.botName(data.at("extra.bot_name")?.string ?? "")
         botIcon = data.at("extra.bot_icon").flatMap { $0.object == nil ? nil : AttachmentView($0) }.flatMap { FileAPI.isFileName($0.file) ? $0 : nil }
         name = data["workspace"]?.string ?? ""
-        members = (data["members"]?.array ?? []).map(MemberView.init)
-        spaces = (data["spaces"]?.array ?? []).map(SpaceView.init).filter { !$0.archived }
-        rules = SpaceRules(data["spaces"]?.array ?? [])
-        let taskJSON = data["tasks"]?.array ?? []
-        let allTasks: [TaskView]
-        if let prev, let old = prev.data["tasks"]?.array, old.count == prev.view.allTasks.count {
-            if old == taskJSON {
-                allTasks = prev.view.allTasks
-            } else {
-                var byId: [UInt64: Int] = [:]
-                for (i, t) in old.enumerated() { if let id = t["id"]?.uint, byId[id] == nil { byId[id] = i } }
-                allTasks = taskJSON.enumerated().map { i, t in
-                    if i < old.count, old[i] == t { return prev.view.allTasks[i] }
-                    if let id = t["id"]?.uint, let j = byId[id], old[j] == t { return prev.view.allTasks[j] }
-                    return TaskView(t)
-                }
-            }
+        compactRows = Lab.isOn(data, .compact)
+
+        let membersSame = same("members")
+        members = membersSame ? pv!.members : Self.views(data["members"]?.array ?? [], prev?.data["members"]?.array, pv?.members, MemberView.init)
+
+        let spaceJSON = data["spaces"]?.array ?? []
+        let spacesSame = same("spaces")
+        if spacesSame, let pv {
+            allSpaces = pv.allSpaces
+            spaces = pv.spaces
+            rules = pv.rules
         } else {
-            allTasks = taskJSON.map(TaskView.init)
+            allSpaces = Self.views(spaceJSON, prev?.data["spaces"]?.array, pv?.allSpaces, SpaceView.init)
+            spaces = allSpaces.filter { !$0.archived }
+            rules = SpaceRules(spaceJSON)
         }
-        self.allTasks = allTasks
-        tasks = allTasks.filter { !$0.archived }
-        goalTaskClosed = WorkspaceView.closedTasks(allTasks, spaces: data["spaces"]?.array ?? [])
-        docs = (data["docs"]?.array ?? []).map(DocView.init).filter { !$0.archived }
-        docFolders = (data.at("extra.doc_folders")?.array ?? []).map(DocFolderView.init)
+
+        let taskJSON = data["tasks"]?.array ?? []
+        let tasksSame = same("tasks") && pv!.allTasks.count == taskJSON.count
+        if tasksSame, let pv {
+            allTasks = pv.allTasks
+            tasks = pv.tasks
+        } else {
+            allTasks = Self.views(taskJSON, prev?.data["tasks"]?.array, pv?.allTasks, TaskView.init)
+            tasks = allTasks.filter { !$0.archived }
+        }
+        // a few tasks changed where they are (a rename, a new status): the
+        // lookups made from the tasks are patched instead of made again
+        var inPlace: [Int]?
+        if !tasksSame, let pv { inPlace = Self.changedInPlace(taskJSON, prev?.data["tasks"]?.array, allTasks, pv) }
+        if tasksSame && spacesSame, let pv {
+            goalTaskClosed = pv.goalTaskClosed
+        } else if spacesSame, let pv, let inPlace {
+            var closed = pv.goalTaskClosed
+            let byList = WorkspaceView.listStatuses(spaceJSON)
+            for i in inPlace { closed[allTasks[i].id] = WorkspaceView.isClosed(allTasks[i], byList) }
+            goalTaskClosed = closed
+        } else {
+            goalTaskClosed = WorkspaceView.closedTasks(allTasks, spaces: spaceJSON)
+        }
+        uniqueTaskIds = tasksSame || inPlace != nil ? pv!.uniqueTaskIds : Set(allTasks.map(\.id)).count == allTasks.count
+
+        if same("docs"), let pv {
+            allDocs = pv.allDocs
+            docs = pv.docs
+        } else {
+            allDocs = Self.views(data["docs"]?.array ?? [], prev?.data["docs"]?.array, pv?.allDocs, DocView.init)
+            docs = allDocs.filter { !$0.archived }
+        }
+        docFolders = same("extra.doc_folders") ? pv!.docFolders : (data.at("extra.doc_folders")?.array ?? []).map(DocFolderView.init)
+
         let chJSON = data["channels"]?.array ?? []
         if let prev, let old = prev.data["channels"]?.array, old.count == prev.view.channels.count {
-            var byId: [UInt64: Int] = [:]
-            for (i, c) in old.enumerated() { if let id = c["id"]?.uint, byId[id] == nil { byId[id] = i } }
-            channels = chJSON.enumerated().map { i, c in
-                let j = i < old.count && old[i]["id"] == c["id"] ? i : c["id"]?.uint.flatMap { byId[$0] }
-                guard let j else { return ChannelView(c) }
-                if old[j] == c { return prev.view.channels[j] }
-                return ChannelView(c, reusing: (old[j], prev.view.channels[j]))
+            if old == chJSON {
+                channels = prev.view.channels
+            } else {
+                var byId: [UInt64: Int] = [:]
+                for (i, c) in old.enumerated() { if let id = c["id"]?.uint, byId[id] == nil { byId[id] = i } }
+                channels = chJSON.enumerated().map { i, c in
+                    let j = i < old.count && old[i]["id"] == c["id"] ? i : c["id"]?.uint.flatMap { byId[$0] }
+                    guard let j else { return ChannelView(c) }
+                    if old[j] == c { return prev.view.channels[j] }
+                    return ChannelView(c, reusing: (old[j], prev.view.channels[j]))
+                }
             }
         } else {
             channels = chJSON.map { ChannelView($0) }
         }
-        var memberAt: [UInt64: Int] = [:]
-        for (i, m) in members.enumerated() where memberAt[m.id] == nil { memberAt[m.id] = i }
-        self.memberAt = memberAt
-        var spaceAt: [UInt64: Int] = [:]
-        for (i, s) in spaces.enumerated() {
-            for l in s.allListIds where spaceAt[l] == nil { spaceAt[l] = i }
+
+        if membersSame, let pv {
+            memberAt = pv.memberAt
+        } else {
+            var memberAt: [UInt64: Int] = [:]
+            for (i, m) in members.enumerated() where memberAt[m.id] == nil { memberAt[m.id] = i }
+            self.memberAt = memberAt
         }
-        self.spaceAt = spaceAt
-        // in the order of `tasks`, then sorted as tasks(inList:) sorts them
-        var top: [UInt64: [TaskView]] = [:]
-        var subs: [UInt64: [TaskView]] = [:]
-        for t in tasks {
-            if let p = t.parent { subs[p, default: []].append(t) } else { top[t.listId, default: []].append(t) }
+        if spacesSame, let pv {
+            spaceAt = pv.spaceAt
+        } else {
+            var spaceAt: [UInt64: Int] = [:]
+            for (i, s) in spaces.enumerated() {
+                for l in s.allListIds where spaceAt[l] == nil { spaceAt[l] = i }
+            }
+            self.spaceAt = spaceAt
         }
-        topTasks = top.mapValues { $0.sorted { $0.order < $1.order } }
-        subtasksOf = subs.mapValues { $0.sorted { $0.order < $1.order } }
+        if tasksSame, let pv {
+            topTasks = pv.topTasks
+            subtasksOf = pv.subtasksOf
+        } else if let pv, let inPlace {
+            // each changed task takes the place of the one it was, which
+            // sorts where it did (its list, parent and order are the same)
+            var top = pv.topTasks
+            var subs = pv.subtasksOf
+            for i in inPlace where !allTasks[i].archived {
+                let t = allTasks[i]
+                if let p = t.parent {
+                    if let k = subs[p]?.firstIndex(where: { $0.id == t.id }) { subs[p]![k] = t }
+                } else if let k = top[t.listId]?.firstIndex(where: { $0.id == t.id }) {
+                    top[t.listId]![k] = t
+                }
+            }
+            topTasks = top
+            subtasksOf = subs
+        } else {
+            // in the order of `tasks`, then sorted as tasks(inList:) sorts them
+            var top: [UInt64: [TaskView]] = [:]
+            var subs: [UInt64: [TaskView]] = [:]
+            for t in tasks {
+                if let p = t.parent { subs[p, default: []].append(t) } else { top[t.listId, default: []].append(t) }
+            }
+            topTasks = top.mapValues { $0.sorted { $0.order < $1.order } }
+            subtasksOf = subs.mapValues { $0.sorted { $0.order < $1.order } }
+        }
+    }
+
+    /// Where `items` differ from `old` (the copy `prev` was made from) when
+    /// only a few tasks changed, each keeping its id, list, parent, order
+    /// and whether it is archived, and every task has its own id: then the
+    /// lookups made from the tasks change only at those tasks. Nil otherwise.
+    static func changedInPlace(_ items: [JSON], _ old: [JSON]?, _ views: [TaskView], _ prev: WorkspaceView) -> [Int]? {
+        guard prev.uniqueTaskIds, let old, old.count == items.count, prev.allTasks.count == items.count else { return nil }
+        var out: [Int] = []
+        for i in items.indices where old[i] != items[i] {
+            let a = prev.allTasks[i], b = views[i]
+            guard a.id == b.id, a.listId == b.listId, a.parent == b.parent, a.order == b.order, a.archived == b.archived else { return nil }
+            out.append(i)
+            if out.count > 32 { return nil }
+        }
+        return out
+    }
+
+    /// Views of `items`, keeping those of `oldViews` (made one per entry of
+    /// `old`) whose entry is unchanged, found at the same place or by id.
+    static func views<V>(_ items: [JSON], _ old: [JSON]?, _ oldViews: [V]?, _ make: (JSON) -> V) -> [V] {
+        guard let old, let oldViews, old.count == oldViews.count else { return items.map(make) }
+        if old == items { return oldViews }
+        var byId: [UInt64: Int]?
+        return items.enumerated().map { i, t in
+            if i < old.count, old[i] == t { return oldViews[i] }
+            if byId == nil {
+                var m: [UInt64: Int] = [:]
+                for (k, o) in old.enumerated() { if let id = o["id"]?.uint, m[id] == nil { m[id] = k } }
+                byId = m
+            }
+            if let id = t["id"]?.uint, let j = byId?[id], old[j] == t { return oldViews[j] }
+            return make(t)
+        }
     }
 
     public static let empty = WorkspaceView(.object([:]))
@@ -796,6 +904,14 @@ public struct WorkspaceView: Sendable {
     /// archived ones too: a list's space's statuses (the defaults when no
     /// space has the list), the status by name, else the first one.
     static func closedTasks(_ tasks: [TaskView], spaces: [JSON]) -> [UInt64: Bool] {
+        let byList = listStatuses(spaces)
+        var out: [UInt64: Bool] = [:]
+        for t in tasks { out[t.id] = isClosed(t, byList) }
+        return out
+    }
+
+    /// Every list's statuses (its space's), archived spaces and lists too.
+    static func listStatuses(_ spaces: [JSON]) -> [UInt64: [StatusView]] {
         var byList: [UInt64: [StatusView]] = [:]
         for s in spaces {
             let statuses = (s["statuses"]?.array ?? []).map(StatusView.init)
@@ -805,13 +921,14 @@ public struct WorkspaceView: Sendable {
                 if let id = l["id"]?.uint, byList[id] == nil { byList[id] = statuses }
             }
         }
-        var out: [UInt64: Bool] = [:]
-        for t in tasks {
-            let sts = byList[t.listId] ?? StatusView.defaults
-            let st = sts.first { $0.name == t.status } ?? sts.first ?? StatusView.defaults[0]
-            out[t.id] = st.isClosed
-        }
-        return out
+        return byList
+    }
+
+    /// Whether the task is closed in its list's statuses (`listStatuses`).
+    static func isClosed(_ t: TaskView, _ byList: [UInt64: [StatusView]]) -> Bool {
+        let sts = byList[t.listId] ?? StatusView.defaults
+        let st = sts.first { $0.name == t.status } ?? sts.first ?? StatusView.defaults[0]
+        return st.isClosed
     }
 
     public func member(_ id: UInt64) -> MemberView? { memberAt[id].map { members[$0] } }

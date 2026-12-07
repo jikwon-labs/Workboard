@@ -223,6 +223,19 @@ final class QuickSyncTests: XCTestCase {
         XCTAssertEqual(a.topTasks, b.topTasks, "tasks by list", file: file, line: line)
         XCTAssertEqual(a.subtasksOf, b.subtasksOf, "subtasks", file: file, line: line)
         XCTAssertEqual(a.goalTaskClosed, b.goalTaskClosed, file: file, line: line)
+        XCTAssertEqual(a.spaces, b.spaces, "spaces", file: file, line: line)
+        XCTAssertEqual(a.allSpaces, b.allSpaces, "all spaces", file: file, line: line)
+        XCTAssertEqual(a.docs, b.docs, "docs", file: file, line: line)
+        XCTAssertEqual(a.allDocs, b.allDocs, "all docs", file: file, line: line)
+        XCTAssertEqual(a.memberAt, b.memberAt, file: file, line: line)
+        XCTAssertEqual(a.spaceAt, b.spaceAt, file: file, line: line)
+        XCTAssertEqual(a.rules.listSpace, b.rules.listSpace, file: file, line: line)
+        XCTAssertEqual(a.rules.spaces.mapValues(\.space), b.rules.spaces.mapValues(\.space), file: file, line: line)
+        XCTAssertEqual(a.fields, b.fields, file: file, line: line)
+        XCTAssertEqual(a.automations, b.automations, file: file, line: line)
+        XCTAssertEqual(a.apps, b.apps, file: file, line: line)
+        XCTAssertEqual(a.docFolders, b.docFolders, file: file, line: line)
+        XCTAssertEqual(a.compactRows, b.compactRows, file: file, line: line)
         for c in b.channels { XCTAssertEqual(c.afterRead, ChannelView.Later.list(c), file: file, line: line) }
     }
 
@@ -246,6 +259,54 @@ final class QuickSyncTests: XCTestCase {
         x["tasks"] = .array(Array(d["tasks"]!.array!.reversed().dropFirst(3)))
         x["channels"] = .array(Array(d["channels"]!.array!.reversed().dropFirst()))
         assertSameView(WorkspaceView(x, reusing: (d, v)), WorkspaceView(x))
+    }
+
+    func testAViewKeepsDocsPeopleAndSpacesOnlyWhileTheyAreTheSame() {
+        var d = bigWorkspace(tasks: 30, channels: 2, messages: 10, docs: 12, members: 6)
+        var v = WorkspaceView(d)
+        func step(_ change: (inout JSON) -> Void) {
+            var x = d
+            change(&x)
+            let reused = WorkspaceView(x, reusing: (d, v))
+            assertSameView(reused, WorkspaceView(x))
+            d = x
+            v = reused
+        }
+        func edit(_ path: String, at i: Int, _ f: @escaping (inout JSON) -> Void) -> (inout JSON) -> Void {
+            { x in
+                var a = x[path]!.array!
+                f(&a[i])
+                x[path] = .array(a)
+            }
+        }
+        step(edit("docs", at: 3) { $0["title"] = "Renamed" })
+        step(edit("docs", at: 5) { $0["archived"] = true })
+        step { x in x["docs"] = .array(Array(x["docs"]!.array!.reversed().dropFirst())) }
+        step(edit("members", at: 2) { $0["name"] = "New name" })
+        step { x in x["members"] = .array(x["members"]!.array! + [["id": 99, "name": "Zed"]]) }
+        step(edit("spaces", at: 1) { $0["name"] = "Other" })
+        step(edit("spaces", at: 2) { $0["archived"] = true })
+        step(edit("spaces", at: 0) { $0["private_owner"] = 2 })
+        step { x in x["spaces"] = .array(Array(x["spaces"]!.array!.reversed())) }
+        step { x in Lab.set(&x, .compact, on: true) }
+        step { x in x.set("extra.fields", [["id": 7, "name": "Size", "kind": "Text"]]) }
+        step { x in x.set("extra.doc_folders", [["id": 8, "name": "Folder", "docs": []]]) }
+        step(edit("tasks", at: 4) { $0["archived"] = true })
+        // tasks changed where they are: lookups patched
+        step(edit("tasks", at: 6) { $0["status"] = "done" })
+        step(edit("tasks", at: 9) { $0["name"] = "Renamed task" })
+        let parent = d["tasks"]![2]!["id"]!
+        step(edit("tasks", at: 7) { $0["parent"] = parent })
+        step(edit("tasks", at: 7) { $0["status"] = "done"; $0["name"] = "A subtask" })
+        step(edit("tasks", at: 8) { $0["order"] = 5 })
+        step(edit("tasks", at: 10) { $0["list"] = d["tasks"]![11]!["list"]! })
+        // two tasks with one id: made again, never patched
+        step { x in var a = x["tasks"]!.array!; a[12]["id"] = a[13]["id"]!; x["tasks"] = .array(a) }
+        step(edit("tasks", at: 13) { $0["status"] = "done" })
+        XCTAssertFalse(v.uniqueTaskIds)
+        // nothing changed: everything kept
+        step { _ in }
+        XCTAssertTrue(v.compactRows)
     }
 
     func testUnreadCountsAreTheMessagesAfterTheReadLine() {

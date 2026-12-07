@@ -779,12 +779,8 @@ impl App {
                 continue;
             }
             *fresh = false;
-            // every received picture is opaque (alpha 255), where
-            // premultiplied and not are the same, and this skips the divide
-            let img = egui::ColorImage::from_rgba_premultiplied(
-                [pic.width as usize, pic.height as usize],
-                &pic.rgba,
-            );
+            // the picture's own pixels (shared, nothing copied here)
+            let img = pic.image.clone();
             match self.huddle.textures.get_mut(id) {
                 Some(tex) => tex.set(img, egui::TextureOptions::LINEAR),
                 None => {

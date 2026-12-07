@@ -105,11 +105,8 @@ impl App {
             (fresh, s.trouble.clone())
         };
         if let Some(pic) = fresh {
-            // camera pictures are opaque: premultiplied or not is the same
-            let img = egui::ColorImage::from_rgba_premultiplied(
-                [pic.width as usize, pic.height as usize],
-                &pic.rgba,
-            );
+            // the picture's own pixels (shared, nothing copied here)
+            let img = pic.image.clone();
             match self.photo.texture.as_mut() {
                 Some(tex) => tex.set(img, egui::TextureOptions::LINEAR),
                 None => {
@@ -160,7 +157,7 @@ impl App {
         let (take, cancel) = dialog_footer(ui, t, tr("Take photo"), ready);
         if take {
             if let Some(pic) = self.photo.shown.clone() {
-                let bmp = crate::media::bmp_from_rgba(pic.width, pic.height, &pic.rgba);
+                let bmp = crate::media::bmp_from_rgba(pic.width, pic.height, pic.rgba());
                 let when = chrono::Local::now().format("%Y-%m-%d at %H.%M.%S");
                 self.add_photo(thread, bmp, &format!("Photo {}.bmp", when));
             }

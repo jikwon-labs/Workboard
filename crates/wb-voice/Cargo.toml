@@ -16,6 +16,9 @@ futures-util = "0.3"
 nokhwa = "0.10"
 # call identities (wb_net::identity_member)
 wb-net = { path = "../wb-net" }
+# pictures arrive as the app's egui images (the version egui uses), so the
+# window puts them on a texture without copying their pixels again
+epaint = { version = "0.31", default-features = false, features = ["bytemuck"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # screen sharing through ScreenCaptureKit (src/screen.rs)

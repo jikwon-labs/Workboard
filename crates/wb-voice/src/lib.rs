@@ -9,7 +9,7 @@
 // how loud the others arrive, without touching any audio device; tests use it.
 //
 // Video (stage 4) goes into the same room: `set_camera(true)` publishes the
-// camera (or a test pattern) and everyone's pictures arrive as RGBA through
+// camera (or a test pattern) and everyone's pictures arrive as RGBA images through
 // `new_pictures` (see video.rs). `share_screen` publishes a display or a
 // window as a screen-share track (screen.rs); it arrives under
 // `screen_key(identity)`, and a copy of your own under `screen_key(ME)`.
@@ -484,7 +484,18 @@ async fn watch(
             continue;
         }
         last = std::time::Instant::now();
-        let pic = convert.picture(&*frame.buffer);
+        // converted off the call's two async threads, which also carry
+        // its news and everyone else's video
+        let buffer = frame.buffer;
+        let Ok((c, pic)) = tokio::task::spawn_blocking(move || {
+            let pic = convert.picture(&*buffer);
+            (convert, pic)
+        })
+        .await
+        else {
+            return;
+        };
+        convert = c;
         let mut g = pictures.lock().unwrap();
         if !alive.load(Ordering::SeqCst) {
             return;

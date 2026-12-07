@@ -688,12 +688,8 @@ pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
                     let (x, y) = (i % w, i / w);
                     [(60 + x * 2) as u8, (90 + y * 3) as u8, 140, 255]
                 })
-                .collect();
-            let pic = wb_voice::Picture {
-                width: w,
-                height: h,
-                rgba,
-            };
+                .collect::<Vec<u8>>();
+            let pic = wb_voice::Picture::from_rgba(w, h, &rgba);
             a.huddle
                 .pictures
                 .insert(who, (std::sync::Arc::new(pic), true));

@@ -206,11 +206,7 @@ fn shared_screen_moves_to_its_own_window() {
     h.app.huddle.joined = true;
     h.app.huddle.people = vec![person(me, "dev1", true, false), them.clone()];
     let screen = wb_voice::screen_key(&them.identity);
-    let pic = wb_voice::Picture {
-        width: 192,
-        height: 108,
-        rgba: vec![120u8; 192 * 108 * 4],
-    };
+    let pic = wb_voice::Picture::from_rgba(192, 108, &vec![120u8; 192 * 108 * 4]);
     h.app
         .huddle
         .pictures

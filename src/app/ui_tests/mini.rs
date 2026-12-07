@@ -279,11 +279,7 @@ fn small_window_takes_the_huddle_from_the_main_window_and_gives_it_back() {
     assert!(h.app.huddle.screen.is_none());
 
     // someone's video shows in it, small, and the call is told its size
-    let pic = wb_voice::Picture {
-        width: 64,
-        height: 36,
-        rgba: vec![150u8; 64 * 36 * 4],
-    };
+    let pic = wb_voice::Picture::from_rgba(64, 36, &vec![150u8; 64 * 36 * 4]);
     let them = format!("{}-dev2", other.id);
     h.app
         .huddle

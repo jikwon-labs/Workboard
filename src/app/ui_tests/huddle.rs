@@ -166,11 +166,7 @@ fn huddle_bar_shows_people_mute_and_leave() {
     assert!(h.app.huddle.muted);
     assert!(h.has("Unmute"));
     // video: the other person's picture shows with their name, the Video button toggles
-    let pic = wb_voice::Picture {
-        width: 32,
-        height: 18,
-        rgba: vec![200u8; 32 * 18 * 4],
-    };
+    let pic = wb_voice::Picture::from_rgba(32, 18, &vec![200u8; 32 * 18 * 4]);
     h.app.huddle.pictures.insert(
         format!("{}-dev2", other.id),
         (std::sync::Arc::new(pic.clone()), true),
@@ -258,11 +254,7 @@ fn huddle_shares_a_screen_and_shows_others_screens_large() {
     assert_eq!(h.app.huddle.screen, Some(wb_voice::Share::Display(1)));
     // you see your own screen as it is sent, under "Your screen"
     let mine = wb_voice::screen_key(wb_voice::ME);
-    let own = wb_voice::Picture {
-        width: 192,
-        height: 108,
-        rgba: vec![90u8; 192 * 108 * 4],
-    };
+    let own = wb_voice::Picture::from_rgba(192, 108, &vec![90u8; 192 * 108 * 4]);
     h.app
         .huddle
         .pictures
@@ -302,11 +294,8 @@ fn huddle_shares_a_screen_and_shows_others_screens_large() {
     // camera small, and each picture asks for the layer that fits its size
     let them = person(other.id, "dev2", false, true);
     h.app.huddle.people.push(them.clone());
-    let pic = |w: u32, hh: u32| wb_voice::Picture {
-        width: w,
-        height: hh,
-        rgba: vec![120u8; (w * hh * 4) as usize],
-    };
+    let pic =
+        |w: u32, hh: u32| wb_voice::Picture::from_rgba(w, hh, &vec![120u8; (w * hh * 4) as usize]);
     let screen = wb_voice::screen_key(&them.identity);
     h.app
         .huddle

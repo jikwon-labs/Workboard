@@ -11,6 +11,7 @@
 // below) go through libyuv too.
 
 use crate::quality::{self, Kind};
+use epaint::{Color32, ColorImage};
 use livekit::webrtc::native::yuv_helper;
 use livekit::webrtc::prelude::{I420Buffer, VideoBuffer, VideoFrame, VideoRotation};
 use livekit::webrtc::video_source::native::NativeVideoSource;
@@ -57,20 +58,40 @@ impl Limits {
     }
 }
 
-/// A picture to draw: RGBA, row after row.
+/// A picture to draw: RGBA, row after row, in the form the window's
+/// textures take (every picture made here is opaque, where premultiplied
+/// and not are the same). Shared, so putting it on a texture copies no
+/// pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    pub image: Arc<ColorImage>,
 }
 
 impl Picture {
+    /// A picture of premultiplied RGBA bytes, row after row.
+    pub fn from_rgba(width: u32, height: u32, rgba: &[u8]) -> Picture {
+        Picture {
+            width,
+            height,
+            image: Arc::new(ColorImage::from_rgba_premultiplied(
+                [width as usize, height as usize],
+                rgba,
+            )),
+        }
+    }
+
+    /// Its RGBA bytes, row after row.
+    pub fn rgba(&self) -> &[u8] {
+        self.image.as_raw()
+    }
+
     /// Average color, for tests.
     pub fn average(&self) -> [u8; 3] {
         let n = (self.width * self.height).max(1) as u64;
         let mut s = [0u64; 3];
-        for px in self.rgba.chunks_exact(4) {
+        for px in self.rgba().chunks_exact(4) {
             for i in 0..3 {
                 s[i] += px[i] as u64;
             }
@@ -198,45 +219,120 @@ pub fn nv12_to_i420(src: &[u8], w: u32, h: u32, max: u32) -> I420Buffer {
     fit(buf, max)
 }
 
-/// RGBA from an I420 frame. (libyuv's "ABGR" is R, G, B, A in memory.)
-pub fn i420_to_picture(buf: &I420Buffer) -> Picture {
+/// I420 planes into RGBA bytes (`dst`, tight rows). (libyuv's "ABGR" is
+/// R, G, B, A in memory.)
+fn i420_into(buf: &I420Buffer, dst: &mut [u8]) {
     let (w, h) = (buf.width(), buf.height());
     let (sy, su, sv) = buf.strides();
     let (dy, du, dv) = buf.data();
-    let mut rgba = vec![0u8; (w * h * 4) as usize];
-    yuv_helper::i420_to_abgr(dy, sy, du, su, dv, sv, &mut rgba, w * 4, w as i32, h as i32);
-    Picture {
-        width: w,
-        height: h,
-        rgba,
+    yuv_helper::i420_to_abgr(dy, sy, du, su, dv, sv, dst, w * 4, w as i32, h as i32);
+}
+
+/// RGBA from an I420 frame.
+pub fn i420_to_picture(buf: &I420Buffer) -> Picture {
+    Converter::new().picture(buf)
+}
+
+/// Pixel buffers handed out in pictures, filled again once nobody holds
+/// them (the window lets go of a picture when the next one is on its
+/// texture): no new allocation, and no fresh pages, per frame.
+#[derive(Default)]
+struct Pool {
+    kept: Vec<Arc<ColorImage>>,
+}
+
+impl Pool {
+    /// Enough for the picture the call holds, the one the window holds and
+    /// one on its way to the screen.
+    const KEEP: usize = 4;
+
+    /// A `w` x `h` image to fill, held by nobody else.
+    fn take(&mut self, w: u32, h: u32) -> Arc<ColorImage> {
+        let size = [w as usize, h as usize];
+        // a picture of another size is not coming back
+        self.kept.retain(|a| a.size == size);
+        match self
+            .kept
+            .iter()
+            .position(|a| Arc::strong_count(a) == 1 && Arc::weak_count(a) == 0)
+        {
+            Some(i) => self.kept.remove(i),
+            None => Arc::new(ColorImage::new(size, Color32::BLACK)),
+        }
+    }
+
+    /// Keep a handed-out image to fill again later.
+    fn keep(&mut self, image: &Arc<ColorImage>) {
+        self.kept.push(image.clone());
+        if self.kept.len() > Self::KEEP {
+            self.kept.remove(0);
+        }
+    }
+
+    /// A picture `w` x `h` filled by `fill` (with its RGBA bytes).
+    fn picture(&mut self, w: u32, h: u32, fill: impl FnOnce(&mut [u8])) -> Picture {
+        let mut image = self.take(w, h);
+        // nobody else holds it (take), so this is the only reference
+        fill(Arc::get_mut(&mut image).expect("unshared").as_raw_mut());
+        self.keep(&image);
+        Picture {
+            width: w,
+            height: h,
+            image,
+        }
     }
 }
 
-/// Turns received frames (whatever buffer the decoder gave) into pictures,
-/// one call's video track at a time.
+/// Turns frames (received ones, whatever buffer the decoder gave, or your
+/// own previews) into pictures, refilling the pixels of pictures nobody
+/// holds any more. One per stream of pictures.
 #[derive(Default)]
-pub struct Converter {}
+pub struct Converter {
+    pool: Pool,
+}
 
 impl Converter {
     pub fn new() -> Converter {
         Converter::default()
     }
 
-    /// The picture of a received frame.
+    /// The picture of a frame. I420 and NV12 (what the decoders give) are
+    /// read where they are; anything else is made I420 first.
     pub fn picture(&mut self, buf: &dyn VideoBuffer) -> Picture {
-        i420_to_picture(&buf.to_i420())
+        if let Some(b) = buf.as_i420() {
+            return self
+                .pool
+                .picture(b.width(), b.height(), |dst| i420_into(b, dst));
+        }
+        if let Some(b) = buf.as_nv12() {
+            let (w, h) = (b.width(), b.height());
+            let (sy, suv) = b.strides();
+            let (dy, duv) = b.data();
+            return self.pool.picture(w, h, |dst| {
+                yuv_helper::nv12_to_abgr(dy, sy, duv, suv, dst, w * 4, w as i32, h as i32)
+            });
+        }
+        let b = buf.to_i420();
+        self.pool
+            .picture(b.width(), b.height(), |dst| i420_into(&b, dst))
+    }
+
+    /// A smaller copy of a frame to show (at most `max` wide); the frame
+    /// itself when it is small already.
+    pub fn small(&mut self, buf: &mut I420Buffer, max: u32) -> Picture {
+        let (w, h) = (buf.width(), buf.height());
+        if w <= max {
+            return self.picture(buf);
+        }
+        let (ow, oh) = send_size(w, h, max);
+        self.picture(&buf.scale(ow as i32, oh as i32))
     }
 }
 
 /// A smaller copy of a frame to show (at most `max` wide); the frame itself
 /// when it is small already.
 pub fn small_picture(buf: &mut I420Buffer, max: u32) -> Picture {
-    let (w, h) = (buf.width(), buf.height());
-    if w <= max {
-        return i420_to_picture(buf);
-    }
-    let (ow, oh) = send_size(w, h, max);
-    i420_to_picture(&buf.scale(ow as i32, oh as i32))
+    Converter::new().small(buf, max)
 }
 
 /// A solid `w` x `h` picture with a light vertical bar at `bar` (test pictures).
@@ -326,7 +422,10 @@ pub fn start_feed(
     std::thread::Builder::new()
         .name("workboard-video".into())
         .spawn(move || {
-            let show = |p: Picture| preview(Some(p));
+            let convert = std::cell::RefCell::new(Converter::new());
+            let show = |buf: &mut I420Buffer| {
+                preview(Some(convert.borrow_mut().small(buf, PREVIEW_WIDTH)))
+            };
             match video {
                 // the camera's size
                 Video::Pattern(rgb) => {
@@ -368,9 +467,9 @@ fn send(
     source: &NativeVideoSource,
     mut buf: I420Buffer,
     started: Instant,
-    preview: &impl Fn(Picture),
+    preview: &impl Fn(&mut I420Buffer),
 ) {
-    preview(small_picture(&mut buf, PREVIEW_WIDTH));
+    preview(&mut buf);
     push(source, buf, started);
 }
 
@@ -442,7 +541,8 @@ pub fn start_preview(
         .spawn(move || {
             let limits = Limits::new(Kind::Camera);
             limits.set((width, FPS as u32));
-            let out = |buf: I420Buffer| show(Some(i420_to_picture(&buf)));
+            let convert = std::cell::RefCell::new(Converter::new());
+            let out = |buf: I420Buffer| show(Some(convert.borrow_mut().picture(&buf)));
             match video {
                 Video::Pattern(rgb) => run_pattern(rgb, width, &limits, &s, |buf, _| out(buf)),
                 Video::Camera => {
@@ -608,6 +708,54 @@ mod tests {
         assert!(i420_to_picture(&nv12_to_i420(&nv12, 64, 32, 640)).average()[0] > 200);
     }
 
+    /// Received frames become the same picture by any path, and pixels the
+    /// window let go of are filled again instead of new ones.
+    #[test]
+    fn received_frames_convert_in_place_and_reuse_pixels() {
+        use livekit::webrtc::prelude::NV12Buffer;
+        let src = pattern_i420(64, 36, [200, 30, 40], 10);
+        let mut c = Converter::new();
+        let a = c.picture(&src);
+        // the old way (a copy, then RGBA) gives the same
+        assert_eq!(
+            a.rgba(),
+            i420_to_picture(&(&src as &dyn VideoBuffer).to_i420()).rgba()
+        );
+        let held = a.image.clone();
+        drop(a);
+        // still held (by the window): another one
+        let b = c.picture(&src);
+        assert!(!Arc::ptr_eq(&b.image, &held));
+        drop(held);
+        drop(b);
+        // nobody holds them any more: filled again
+        let kept: Vec<*const ColorImage> = c.pool.kept.iter().map(Arc::as_ptr).collect();
+        let d = c.picture(&pattern_i420(64, 36, [30, 60, 210], 10));
+        assert!(kept.contains(&Arc::as_ptr(&d.image)));
+        assert!(d.average()[2] > 170, "{:?}", d.average());
+        // another size: new pixels, the old ones forgotten
+        let e = c.picture(&pattern_i420(32, 18, [30, 60, 210], 10));
+        assert_eq!(e.image.size, [32, 18]);
+        assert!(c.pool.kept.iter().all(|k| k.size == [32, 18]));
+        // NV12 (a hardware decoder's) is read where it is
+        let (y, u, v) = rgb_to_yuv(250, 20, 20);
+        let mut nv = NV12Buffer::new(64, 36);
+        let (_, suv) = nv.strides();
+        let (dy, duv) = nv.data_mut();
+        dy.fill(y);
+        for row in duv.chunks_mut(suv as usize) {
+            for px in row.chunks_exact_mut(2) {
+                px[0] = u;
+                px[1] = v;
+            }
+        }
+        let p = c.picture(&nv);
+        assert_eq!((p.width, p.height), (64, 36));
+        let via_i420 = i420_to_picture(&(&nv as &dyn VideoBuffer).to_i420());
+        assert_eq!(p.rgba(), via_i420.rgba());
+        assert!(p.average()[0] > 200, "{:?}", p.average());
+    }
+
     /// The camera backend is built in (Media Foundation on Windows): looking
     /// for cameras works, even on a computer that has none.
     #[test]
@@ -627,7 +775,7 @@ mod tests {
         assert!(a[0] > 170 && a[1] < 80, "{:?}", a);
         // the bar is white
         let i = ((10 * 1280 + 102) * 4) as usize;
-        assert!(full.rgba[i..i + 3].iter().all(|c| *c > 230));
+        assert!(full.rgba()[i..i + 3].iter().all(|c| *c > 230));
         // the preview is small
         let small = small_picture(&mut p, PREVIEW_WIDTH);
         assert_eq!((small.width, small.height), (320, 180));

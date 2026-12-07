@@ -207,6 +207,14 @@ impl App {
             .map(|a| a.id)
             .collect();
         let is_reply = |a: &Activity| a.parent.is_some_and(|p| p != a.id && ids.contains(&p));
+        // each comment's replies, in order, gathered once (not by going
+        // through the whole history for every comment)
+        let mut replies_of: HashMap<u64, Vec<&Activity>> = HashMap::new();
+        for r in task.activity.iter().filter(|r| r.comment) {
+            if let Some(p) = r.parent.filter(|p| *p != r.id) {
+                replies_of.entry(p).or_default().push(r);
+            }
+        }
         let mut acts: Vec<Act> = vec![];
         let mut shown = 0;
         for a in task.activity.iter().filter(|a| !is_reply(a)) {
@@ -236,17 +244,13 @@ impl App {
             }
             shown += 1;
             self.comment_card(ui, &t, a, &names, &mut editing, &mut acts);
-            let replies: Vec<&Activity> = task
-                .activity
-                .iter()
-                .filter(|r| r.comment && r.parent == Some(a.id) && r.id != a.id)
-                .collect();
+            let replies: &[&Activity] = replies_of.get(&a.id).map_or(&[], |v| v.as_slice());
             let reply_open = replying.as_ref().is_some_and(|(p, _)| *p == a.id);
             if !replies.is_empty() || reply_open {
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
                     ui.vertical(|ui| {
-                        for r in &replies {
+                        for r in replies {
                             self.comment_card(ui, &t, r, &names, &mut editing, &mut acts);
                         }
                         if let Some((_, text)) = replying.as_mut().filter(|(p, _)| *p == a.id) {

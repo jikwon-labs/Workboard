@@ -30,6 +30,9 @@ impl App {
             }
             self.prefs.show_closed = false;
         }
+        // cards scrolled out of view are widgets only for the accessibility
+        // tree or a menu open on one; otherwise they only hold their place
+        let named = accesskit_on(ui.ctx()) || any_menu_was_open(ui.ctx());
         let mut dropped: Option<(u64, usize)> = None;
         // a board others can look at too (live.rs): a place's, not one of
         // my own lists of tasks
@@ -163,6 +166,12 @@ impl App {
                                     .max_height(ui.available_height() - 60.0)
                                     .show(ui, |ui| {
                                         for &tid in &g.tasks {
+                                            if !named
+                                                && self.task(tid).is_some()
+                                                && board_card_hold(ui, tid, col_w - 16.0)
+                                            {
+                                                continue;
+                                            }
                                             let Some(name) =
                                                 self.task(tid).map(|x| format!("Card {}", x.name))
                                             else {
@@ -594,4 +603,22 @@ impl App {
         }
         rect
     }
+}
+
+/// Holds the place of card `tid` when it is out of its column's view (its
+/// height known from when it was drawn) and isn't being dragged: the room
+/// it takes, and no widget. False when it has to be drawn.
+fn board_card_hold(ui: &mut Ui, tid: u64, w: f32) -> bool {
+    let id = egui::Id::new(("card", tid));
+    let Some(h) = ui.data(|d| d.get_temp::<f32>(id.with("h"))) else {
+        return false;
+    };
+    let rect = Rect::from_min_size(ui.cursor().min, vec2(w, h));
+    if ui.is_rect_visible(rect) || ui.ctx().is_being_dragged(id) {
+        return false;
+    }
+    // as `board_card_by_id` places it (allocate_rect, then the gap)
+    ui.advance_cursor_after_rect(rect);
+    ui.add_space(6.0);
+    true
 }

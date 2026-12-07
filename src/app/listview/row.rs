@@ -26,9 +26,16 @@ impl App {
             let Some(task) = self.task(id) else {
                 return;
             };
-            let (name, parent) = (format!("Task {}", task.name), task.parent);
-            let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click_and_drag());
-            name_it(&resp, &name);
+            let parent = task.parent;
+            let rect = if self.row.named_offscreen {
+                let name = format!("Task {}", task.name);
+                let (rect, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click_and_drag());
+                name_it(&resp, &name);
+                rect
+            } else {
+                // the same room, without a widget no one can see or reach
+                ui.allocate_space(vec2(w, row_h)).1
+            };
             self.row.spots.push(super::listview::RowSpot {
                 id,
                 parent,

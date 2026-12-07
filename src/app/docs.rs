@@ -1178,19 +1178,66 @@ pub(super) fn draw_markdown(
     let mut old_toggle: Option<usize> = None;
     let mut open_task: Option<u64> = None;
     let kinds = line_kinds(body);
+    // where each line went when it was last drawn, to hold the place of a
+    // line out of view instead of laying it out (a long doc laid out every
+    // line on every frame). Only for the same text at the same width, and
+    // not while the accessibility tree is built: it reads every line.
+    let places_id = ui.id().with("md_places");
+    let places_key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        body.hash(&mut h);
+        ui.available_width().to_bits().hash(&mut h);
+        ui.ctx().pixels_per_point().to_bits().hash(&mut h);
+        h.finish()
+    };
+    let kept: Option<std::sync::Arc<MdPlaces>> = (!crate::widgets::accesskit_on(ui.ctx()))
+        .then(|| ui.data(|d| d.get_temp::<std::sync::Arc<MdPlaces>>(places_id)))
+        .flatten()
+        .filter(|p| p.key == places_key && p.lines.len() == kinds.len());
+    let mut places = MdPlaces {
+        key: places_key,
+        lines: vec![None; kinds.len()],
+    };
     for (ln, line) in body.split('\n').enumerate() {
         let (kind, start, pre) = kinds[ln];
         let top = ui.cursor().top();
+        // a line of code or text out of view: the room it took, and the
+        // ids its frame or row took, so what follows is placed and named
+        // as when it is drawn ([task:] links are left alone: their names
+        // can change)
+        let holdable = match kind {
+            LineKind::Code => true,
+            LineKind::Fence | LineKind::Divider | LineKind::Table => false,
+            _ => !line.trim().is_empty() && !line.contains("[task:"),
+        } && jump != Some(ln);
+        if holdable {
+            if let Some((off, size)) = kept.as_ref().and_then(|k| k.lines[ln]) {
+                let rect = Rect::from_min_size(ui.cursor().min + off, size);
+                if !ui.is_rect_visible(rect) {
+                    if kind == LineKind::Code {
+                        // a Frame takes two: its inside and its room
+                        ui.skip_ahead_auto_ids(1);
+                    }
+                    ui.advance_cursor_after_rect(rect);
+                    places.lines[ln] = Some((off, size));
+                    continue;
+                }
+            }
+        }
+        let at = ui.cursor().min;
+        let mut drawn: Option<Rect> = None;
         match kind {
             LineKind::Fence => continue,
             LineKind::Code => {
-                egui::Frame::new()
+                let r = egui::Frame::new()
                     .fill(t.column_bg)
                     .inner_margin(egui::Margin::symmetric(8, 2))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(line).monospace());
                     });
+                drawn = Some(r.response.rect);
             }
             LineKind::Divider => {
                 ui.separator();
@@ -1220,7 +1267,7 @@ pub(super) fn draw_markdown(
                     _ => (16.0, false),
                 };
                 let text = &line[byte_at(line, pre)..];
-                ui.horizontal_wrapped(|ui| {
+                let r = ui.horizontal_wrapped(|ui| {
                     // runs of text sit right next to each other
                     ui.spacing_mut().item_spacing.x = 0.0;
                     let mut rest = text;
@@ -1289,7 +1336,11 @@ pub(super) fn draw_markdown(
                         break;
                     }
                 });
+                drawn = Some(r.response.rect);
             }
+        }
+        if let (true, Some(r)) = (holdable, drawn) {
+            places.lines[ln] = Some((r.min - at, r.size()));
         }
         if jump == Some(ln) {
             let r = Rect::from_min_max(
@@ -1299,11 +1350,21 @@ pub(super) fn draw_markdown(
             ui.scroll_to_rect(r, Some(Align::TOP));
         }
     }
+    ui.data_mut(|d| d.insert_temp(places_id, std::sync::Arc::new(places)));
     MdClicks {
         toggle,
         old_toggle,
         open_task,
     }
+}
+
+/// Where the lines of drawn Markdown went (see `draw_markdown`): for each
+/// line that can be held in place, its offset from where it started and its
+/// size.
+struct MdPlaces {
+    /// The text, width and pixel size they were measured at.
+    key: u64,
+    lines: Vec<Option<(egui::Vec2, egui::Vec2)>>,
 }
 
 /// Whether a doc title is still the name it was made with: "Untitled"

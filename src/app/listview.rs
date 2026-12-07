@@ -802,6 +802,8 @@ impl App {
         self.list_keys(ui.ctx());
         self.row.order = self.row.spots.drain(..).map(|s| s.id).collect();
         self.row.groups.clear();
+        // a menu open on a row keeps its row a widget even out of view
+        self.row.named_offscreen = accesskit_on(ui.ctx()) || any_menu_was_open(ui.ctx());
         // the tasks by id: each row looks its task up when it's drawn, so
         // the list isn't copied on every frame
         let (groups, shown) = {

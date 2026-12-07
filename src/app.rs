@@ -1115,6 +1115,10 @@ struct RowUi {
     drag: Option<u64>,
     /// A List row being renamed in place: (task, new name).
     rename: Option<(u64, String)>,
+    /// Rows scrolled out of view are named widgets this frame (the
+    /// accessibility tree is being built: `widgets::accesskit_on`), or only
+    /// hold their place.
+    named_offscreen: bool,
 }
 
 /// Back and forward through the places visited.
@@ -3863,12 +3867,21 @@ impl App {
             );
             side_ui.add_space(4.0);
             let list = if tab == 0 { unscheduled } else { overdue };
+            // rows out of sight are widgets only for the accessibility tree
+            // or an open menu; otherwise they only hold their place
+            let named = accesskit_on(side_ui.ctx()) || any_menu_was_open(side_ui.ctx());
             egui::ScrollArea::vertical()
                 .id_salt("cal_side")
                 .auto_shrink([false, false])
                 .show(&mut side_ui, |ui| {
                     for task in list {
                         let w = ui.available_width();
+                        let next = Rect::from_min_size(ui.cursor().min, vec2(w, 30.0));
+                        if !named && !ui.is_rect_visible(next) {
+                            ui.allocate_space(vec2(w, 30.0));
+                            ui.add_space(4.0);
+                            continue;
+                        }
                         let (task_name, st) = self.cal_name_status(task.id);
                         let (r, resp) =
                             ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
@@ -4481,10 +4494,18 @@ impl App {
             .show(ui, |ui| {
                 let total: f32 = widths.iter().sum::<f32>() + 36.0;
                 self.table_header(ui, &cols, &widths, &fields, sort, total);
+                // rows out of sight are widgets only for the accessibility
+                // tree or an open menu; otherwise they only hold their place
+                let named = accesskit_on(ui.ctx()) || any_menu_was_open(ui.ctx());
                 for (n, &tid) in ids.iter().enumerate() {
-                    let (rr, resp) = ui.allocate_exact_size(vec2(total, 34.0), Sense::click());
                     // a row scrolled out of sight keeps its place, not drawn
                     let busy = renaming.as_ref().is_some_and(|(rid, _)| *rid == tid);
+                    let next = Rect::from_min_size(ui.cursor().min, vec2(total, 34.0));
+                    if !named && !busy && !ui.is_rect_visible(next) {
+                        ui.allocate_space(vec2(total, 34.0));
+                        continue;
+                    }
+                    let (rr, resp) = ui.allocate_exact_size(vec2(total, 34.0), Sense::click());
                     if !ui.is_rect_visible(rr) && !busy {
                         continue;
                     }

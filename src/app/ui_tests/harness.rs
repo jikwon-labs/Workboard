@@ -69,6 +69,14 @@ impl Ui1 {
         Self::build(w, h, data, false)
     }
 
+    /// A window of the usual size showing `data` with no accessibility
+    /// tree, as the app runs when no screen reader or other app reads it
+    /// (rows out of view then hold their place without widgets). `tree`
+    /// stays empty: find things by what is painted (`shapes`).
+    pub(super) fn without_accesskit(data: Data) -> Self {
+        Self::build_with(1440.0, 900.0, data, false, false)
+    }
+
     /// A window as the app on a Mac draws it: the app's own fonts (Korean
     /// glyphs included), two pixels per point, and its textures kept so it
     /// can be drawn to a picture (layout_audit.rs).
@@ -77,8 +85,14 @@ impl Ui1 {
     }
 
     fn build(w: f32, h: f32, data: Data, real: bool) -> Self {
+        Self::build_with(w, h, data, real, true)
+    }
+
+    fn build_with(w: f32, h: f32, data: Data, real: bool, accesskit: bool) -> Self {
         let ctx = egui::Context::default();
-        ctx.enable_accesskit();
+        if accesskit {
+            ctx.enable_accesskit();
+        }
         if real {
             crate::app::setup_fonts(&ctx);
         }

@@ -1904,3 +1904,108 @@ fn inline_add_task_row_fits_a_small_window() {
         }
     }
 }
+
+/// Rows, cards, unscheduled tasks and doc lines out of view hold their
+/// place without widgets of their own when no accessibility tree is built
+/// (how the app usually runs): the window looks exactly as with the tree,
+/// scrolled down and back up.
+#[test]
+fn views_look_the_same_without_the_accessibility_tree() {
+    let mut d = Data::seed();
+    let base: Vec<Task> = d
+        .tasks
+        .iter()
+        .filter(|t| t.parent.is_none())
+        .cloned()
+        .collect();
+    for i in 0..400usize {
+        let mut t = base[i % base.len()].clone();
+        t.id = 2_000_000 + i as u64;
+        t.name = format!("Extra task {i}{}", " longer".repeat(i % 5));
+        // every third one without a date, for the Calendar's Unscheduled
+        if i % 3 == 0 {
+            t.due = None;
+            t.start = None;
+        }
+        t.order = 10_000 + i as i64;
+        d.tasks.push(t);
+    }
+    let doc = d.docs[0].id;
+    d.docs[0].body = (0..600)
+        .map(|i| match i % 7 {
+            0 => format!("## Part {i}"),
+            1 => format!("- item {i} with **bold**"),
+            2 => "```\ncode line\n```".to_string(),
+            3 => format!("- [ ] to do {i}"),
+            4 => String::new(),
+            _ => format!(
+                "Line {i}: words enough to wrap across the page {}",
+                "and more ".repeat(i % 20)
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let task_view = |view: ViewKind| {
+        move |h: &mut Ui1| {
+            h.app.section = Section::Home;
+            h.app.loc = Location::Everything;
+            h.app.view = view;
+        }
+    };
+    let preview = move |h: &mut Ui1| {
+        h.app.section = Section::Docs;
+        h.app.doc_open = Some(doc);
+        h.settle();
+        h.app.doc_preview = true;
+    };
+    let cases: Vec<(&str, Box<dyn Fn(&mut Ui1)>, Pos2)> = vec![
+        (
+            "list",
+            Box::new(task_view(ViewKind::List)),
+            pos2(800.0, 500.0),
+        ),
+        (
+            "board",
+            Box::new(task_view(ViewKind::Board)),
+            pos2(420.0, 500.0),
+        ),
+        (
+            "table",
+            Box::new(task_view(ViewKind::Table)),
+            pos2(800.0, 500.0),
+        ),
+        (
+            "calendar's unscheduled",
+            Box::new(task_view(ViewKind::Calendar)),
+            pos2(1300.0, 500.0),
+        ),
+        ("doc", Box::new(preview), pos2(800.0, 500.0)),
+    ];
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
+    for (name, open, at) in cases {
+        let mut with = Ui1::with_data(d.clone());
+        let mut without = Ui1::without_accesskit(d.clone());
+        for (i, dy) in [-700.0, -700.0, -700.0, 400.0].into_iter().enumerate() {
+            for h in [&mut with, &mut without] {
+                if i == 0 {
+                    open(h);
+                    h.settle();
+                }
+                h.frame(vec![egui::Event::PointerMoved(at)]);
+                h.frame(vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, dy),
+                    modifiers: Default::default(),
+                }]);
+                h.settle();
+            }
+            let seen = with.texts_in(screen, Seen::Visible);
+            assert!(seen.len() > 10, "{name}: {seen:?}");
+            assert_eq!(
+                seen,
+                without.texts_in(screen, Seen::Visible),
+                "{name} after scroll {i}"
+            );
+        }
+    }
+}

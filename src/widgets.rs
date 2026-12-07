@@ -22,6 +22,15 @@ pub use menu::*;
 pub use paint::*;
 
 /// Names a custom-drawn control so screen readers (and the click tests) can find it.
+/// Whether this pass builds the window's accessibility tree (VoiceOver,
+/// another app reading the window, or a test). When it doesn't, rows
+/// scrolled out of view need no widget of their own: they only hold their
+/// place.
+pub fn accesskit_on(ctx: &egui::Context) -> bool {
+    ctx.accesskit_node_builder(egui::accesskit_root_id(), |_| ())
+        .is_some()
+}
+
 pub fn name_it(resp: &Response, label: &str) {
     let l = label.to_string();
     resp.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, l.clone()));

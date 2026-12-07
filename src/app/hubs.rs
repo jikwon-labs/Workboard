@@ -1650,6 +1650,34 @@ impl App {
             });
         ui.separator();
         let ids = self.data.extra.teams[ti].members.clone();
+        // each person's open tasks: how many, and the first six by name
+        // (the tasks themselves aren't copied, and are looked through once)
+        let live: Vec<&Task> = self
+            .data
+            .tasks
+            .iter()
+            .filter(|x| !self.data.is_closed(x) && self.data.task_live(x))
+            .collect();
+        let rows: Vec<(Member, usize, Vec<(u64, String)>)> = ids
+            .iter()
+            .filter_map(|id| {
+                let m = self.data.member(*id)?.clone();
+                let mut open: Vec<&Task> = live
+                    .iter()
+                    .copied()
+                    .filter(|x| x.assignees.contains(id))
+                    .collect();
+                // the soonest due first (overdue on top), undated last
+                open.sort_by_key(|x| (x.due.is_none(), x.due_moment()));
+                let first = open
+                    .iter()
+                    .take(6)
+                    .map(|x| (x.id, x.name.clone()))
+                    .collect();
+                Some((m, open.len(), first))
+            })
+            .collect();
+        drop(live);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -1657,47 +1685,31 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(24, 8))
                     .show(ui, |ui| {
                         ui.label(RichText::new(tr("What the team is working on")).size(15.0));
-                        for id in ids {
-                            let Some(m) = self.data.member(id).cloned() else {
-                                continue;
-                            };
-                            let mut open: Vec<Task> = self
-                                .data
-                                .tasks
-                                .iter()
-                                .filter(|x| {
-                                    x.assignees.contains(&id)
-                                        && !self.data.is_closed(x)
-                                        && self.data.task_live(x)
-                                })
-                                .cloned()
-                                .collect();
-                            // the soonest due first (overdue on top), undated last
-                            open.sort_by_key(|x| (x.due.is_none(), x.due_moment()));
+                        for (m, n_open, first) in rows {
                             ui.horizontal(|ui| {
                                 let (r, _) =
                                     ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
                                 paint_avatar(ui.painter(), r.center(), 11.0, &m, t.bg);
                                 ui.label(RichText::new(m.shown()).strong());
                                 ui.label(
-                                    RichText::new(if open.len() == 1 {
+                                    RichText::new(if n_open == 1 {
                                         tr("1 open task").to_string()
                                     } else {
-                                        trf!("{} open tasks", open.len())
+                                        trf!("{} open tasks", n_open)
                                     })
                                     .color(t.text2),
                                 );
                             });
-                            for task in open.iter().take(6) {
-                                if ui.link(format!("      {}", task.name)).clicked() {
-                                    self.actions.push(Action::Open(task.id));
+                            for (id, name) in &first {
+                                if ui.link(format!("      {}", name)).clicked() {
+                                    self.actions.push(Action::Open(*id));
                                 }
                             }
-                            if open.len() > 6 {
+                            if n_open > 6 {
                                 ui.label(
                                     RichText::new(format!(
                                         "      {}",
-                                        trf!("+{} more", open.len() - 6)
+                                        trf!("+{} more", n_open - 6)
                                     ))
                                     .small()
                                     .color(t.text3),

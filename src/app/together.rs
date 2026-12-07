@@ -286,18 +286,9 @@ pub(super) fn local_workspace_on(addr: &str, except: &str) -> Option<String> {
         .map(|e| e.file)
         .filter(|f| f != except)
         .find(|f| {
-            let path = if f == "data.json" {
-                Data::path()
-            } else {
-                Data::dir().join(f)
-            };
-            std::fs::read_to_string(path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            super::watch::shared_in(f)
                 .and_then(|v| {
-                    v.get("extra")?
-                        .get("shared")?
-                        .get("server")?
+                    v.get("server")?
                         .as_str()
                         .map(|a| wb_net::same_workspace(a, addr))
                 })

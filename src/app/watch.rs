@@ -34,6 +34,9 @@ use super::*;
 const LOOK_SECS: u64 = 30;
 /// How long a click waits for the workspace's copy to have the conversation.
 const OPEN_WAIT_SECS: u64 = 30;
+/// Workspace files larger than this are read on a worker thread (first
+/// frames shouldn't wait for many big files); smaller ones right away.
+const READ_HERE_MAX: u64 = 1 << 20;
 
 struct Watching {
     addr: String,
@@ -56,6 +59,9 @@ pub struct WatchRt {
     /// each workspace file's server and device (None: not on a server);
     /// files not open don't change, so this is read once per file
     cfgs: HashMap<String, Option<(String, String)>>,
+    /// big workspace files being read on a worker thread: done when this
+    /// hears (or the thread ends), and the list is looked at again
+    reading: Option<std::sync::mpsc::Receiver<()>>,
     /// a click for another workspace: what to open once it's open there
     then_open: Option<(String, std::time::Instant)>,
     /// how many notes came in (makes keys unique)
@@ -92,17 +98,78 @@ impl WatchRt {
     }
 }
 
-/// A workspace file's team server and device, from the file.
-fn read_cfg(file: &str) -> Option<(String, String)> {
-    let path = if file == "data.json" {
+/// A workspace file's team server and device, from its `extra.shared`.
+fn cfg_of(shared: Option<serde_json::Value>) -> Option<(String, String)> {
+    let cfg: crate::sync::SharedCfg = serde_json::from_value(shared?).ok()?;
+    Some((cfg.server?, cfg.device))
+}
+
+/// Where workspace `file` is kept.
+fn ws_path(file: &str) -> std::path::PathBuf {
+    if file == "data.json" {
         Data::path()
     } else {
         Data::dir().join(file)
+    }
+}
+
+/// A file's size and when it last changed: what `shared_in` goes by.
+type Stamp = (Option<std::time::SystemTime>, u64);
+
+/// `extra.shared` of each workspace file read so far, by path, with the
+/// file's stamp then.
+static SHARED: std::sync::Mutex<
+    Option<HashMap<std::path::PathBuf, (Stamp, Option<serde_json::Value>)>>,
+> = std::sync::Mutex::new(None);
+
+fn stamp(path: &std::path::Path) -> Option<Stamp> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok(), m.len()))
+}
+
+/// What workspace `file` says under `extra.shared` (where it is shared:
+/// the switch menu, the watchers and joining a team want it), as written;
+/// None when it says nothing there or can't be read. Only that part is
+/// kept while reading: the rest of the file (messages and all, often many
+/// MB) is skipped over, not built. Remembered until the file changes.
+pub(super) fn shared_in(file: &str) -> Option<serde_json::Value> {
+    #[derive(serde::Deserialize)]
+    struct Only {
+        extra: Option<Extra>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Extra {
+        shared: Option<serde_json::Value>,
+    }
+    let path = ws_path(file);
+    if let Some(known) = shared_known(&path) {
+        return known;
+    }
+    let before = stamp(&path)?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let shared = serde_json::from_str::<Only>(&text)
+        .ok()
+        .and_then(|o| o.extra?.shared);
+    // remembered only when the file didn't change while it was read
+    if stamp(&path) == Some(before) {
+        SHARED
+            .lock()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .insert(path, (before, shared.clone()));
+    }
+    shared
+}
+
+/// `shared_in` when it's known without reading the file: remembered and
+/// unchanged since, or no file there (Some(None)). None: it must be read.
+fn shared_known(path: &std::path::Path) -> Option<Option<serde_json::Value>> {
+    let Some(now) = stamp(path) else {
+        return Some(None);
     };
-    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    let cfg: crate::sync::SharedCfg =
-        serde_json::from_value(v.get("extra")?.get("shared")?.clone()).ok()?;
-    Some((cfg.server?, cfg.device))
+    let g = SHARED.lock().unwrap();
+    let (at, shared) = g.as_ref()?.get(path)?;
+    (*at == now).then(|| shared.clone())
 }
 
 /// What a click on a note from workspace `file` opens.
@@ -122,6 +189,13 @@ impl App {
     /// announce what they heard.
     pub(super) fn watch_tick(&mut self, ctx: Option<&egui::Context>) {
         self.watch_open_pending();
+        // big files read meanwhile: look at the list again with them
+        if let Some(rx) = &self.watch_rt.reading {
+            if !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+                self.watch_rt.reading = None;
+                self.watch_rt.looked_at = None;
+            }
+        }
         let key = (self.ws_file.clone(), super::together::token_gen());
         let due = self
             .watch_rt
@@ -202,30 +276,61 @@ impl App {
             });
         }
         let mut want: HashMap<String, (String, String, String)> = HashMap::new();
+        // big files not read yet: read on a worker thread, and until then
+        // whatever is kept for them stays
+        let mut unread_files: Vec<String> = vec![];
         for w in list {
             if w.file == self.ws_file {
                 continue;
             }
-            let cfg = self
-                .watch_rt
-                .cfgs
-                .entry(w.file.clone())
-                .or_insert_with(|| read_cfg(&w.file))
-                .clone();
+            let cfg = match self.watch_rt.cfgs.get(&w.file) {
+                Some(c) => c.clone(),
+                None => {
+                    let path = ws_path(&w.file);
+                    let small = stamp(&path).is_none_or(|(_, len)| len <= READ_HERE_MAX);
+                    if !small && shared_known(&path).is_none() {
+                        unread_files.push(w.file);
+                        continue;
+                    }
+                    let c = cfg_of(shared_in(&w.file));
+                    self.watch_rt.cfgs.insert(w.file.clone(), c.clone());
+                    c
+                }
+            };
             if let Some((addr, device)) = cfg {
                 want.insert(w.file, (addr, device, w.name));
             }
         }
+        if !unread_files.is_empty() && self.watch_rt.reading.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let files = unread_files.clone();
+            let ctx = ctx.cloned();
+            let _ = std::thread::Builder::new()
+                .name("workboard-watch-read".into())
+                .spawn(move || {
+                    for f in files {
+                        shared_in(&f);
+                    }
+                    let _ = tx.send(());
+                    if let Some(c) = ctx {
+                        c.request_repaint();
+                    }
+                });
+            self.watch_rt.reading = Some(rx);
+        }
+        let waiting = |file: &String| unread_files.contains(file);
         // a workspace opened, left the server or gone from this computer
         // has nothing waiting any more
         self.watch_rt
             .unread
-            .retain(|file, _| want.contains_key(file));
+            .retain(|file, _| want.contains_key(file) || waiting(file));
         self.watch_rt.on.retain(|file, w| {
-            want.get(file)
-                .is_some_and(|(a, d, _)| *a == w.addr && *d == w.device)
-                // turned away: tried again once the tokens change
-                && (w.watcher.is_some() || !tokens_changed)
+            waiting(file)
+                || (want
+                    .get(file)
+                    .is_some_and(|(a, d, _)| *a == w.addr && *d == w.device)
+                    // turned away: tried again once the tokens change
+                    && (w.watcher.is_some() || !tokens_changed))
         });
         for (file, (addr, device, name)) in want {
             if let Some(w) = self.watch_rt.on.get_mut(&file) {
@@ -332,5 +437,53 @@ impl App {
         } else if since.elapsed().as_secs() >= OPEN_WAIT_SECS {
             self.watch_rt.then_open = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_a_workspace_is_shared_is_read_again_once_its_file_changes() {
+        let _home = crate::app::tests::HOME_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = workboard_server::testing::temp_home("shared-in");
+        std::fs::create_dir_all(&home).unwrap();
+        crate::app::tests::point_home(&home);
+        std::fs::create_dir_all(Data::dir()).unwrap();
+        let path = Data::dir().join("workspace-x.json");
+        let write = |shared: &str, at: u64| {
+            let text = format!(
+                r#"{{"workspace":"X","channels":[{{"id":1,"messages":[{{"text":"hi"}}]}}],"extra":{{"theme":"dark","shared":{shared}}}}}"#
+            );
+            std::fs::write(&path, text).unwrap();
+            let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+                .unwrap();
+        };
+        write(
+            r#"{"folder":"","device":"d1","tag":3,"server":"10.0.0.1:8787"}"#,
+            1_000,
+        );
+        assert_eq!(
+            cfg_of(shared_in("workspace-x.json")),
+            Some(("10.0.0.1:8787".into(), "d1".into()))
+        );
+        // changed (another server, a longer file): read again
+        write(
+            r#"{"folder":"","device":"d22","tag":3,"server":"10.0.0.2:8787"}"#,
+            2_000,
+        );
+        assert_eq!(
+            cfg_of(shared_in("workspace-x.json")),
+            Some(("10.0.0.2:8787".into(), "d22".into()))
+        );
+        // not shared any more, or no such file: nothing
+        write("null", 3_000);
+        assert_eq!(shared_in("workspace-x.json"), None);
+        assert_eq!(shared_in("workspace-gone.json"), None);
+        let _ = std::fs::remove_dir_all(home);
     }
 }

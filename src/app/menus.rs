@@ -715,15 +715,8 @@ impl App {
         if let Some(p) = self.ws_places.get(file) {
             return p;
         }
-        let path = if file == "data.json" {
-            Data::path()
-        } else {
-            Data::dir().join(file)
-        };
-        let cfg: Option<crate::sync::SharedCfg> = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .and_then(|v| serde_json::from_value(v.get("extra")?.get("shared")?.clone()).ok());
+        let cfg: Option<crate::sync::SharedCfg> =
+            super::watch::shared_in(file).and_then(|v| serde_json::from_value(v).ok());
         let place = label(cfg.as_ref());
         self.ws_places.insert(file.to_string(), place);
         place

@@ -427,6 +427,9 @@ struct Canon {
     /// what is left out for each set of hidden items (`left_out`), worked
     /// out once for everyone who sees the same
     gone: Mutex<std::collections::HashMap<Vec<u64>, Arc<std::sync::OnceLock<Vec<u64>>>>>,
+    /// what is hidden from each member (`wb_sync::hidden_from`), worked out
+    /// once for all their connections
+    hidden: Mutex<std::collections::HashMap<u64, Arc<std::sync::OnceLock<Vec<u64>>>>>,
 }
 
 impl Canon {
@@ -444,7 +447,17 @@ impl Canon {
                 .collect(),
             made: Mutex::new(std::collections::HashMap::new()),
             gone: Mutex::new(std::collections::HashMap::new()),
+            hidden: Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    /// What is hidden from `member` in this revision, made once.
+    fn hidden_from(&self, member: u64) -> Vec<u64> {
+        let cell = self.hidden.locked().entry(member).or_default().clone();
+        cell.get_or_init(|| {
+            wb_sync::hidden_from(&self.data, member, self.managers.contains(&member))
+        })
+        .clone()
     }
 
     /// The message for `key`, made with `make` by the first connection
@@ -476,7 +489,7 @@ impl Canon {
     /// The whole copy `member` gets, and what is left out of it (`left_out`).
     fn update_for(&self, member: u64) -> (String, Vec<u64>) {
         // (copy_for, made once for each set of hidden items)
-        let hidden = wb_sync::hidden_from(&self.data, member, self.managers.contains(&member));
+        let hidden = self.hidden_from(member);
         if hidden.is_empty() {
             return (self.whole_json().to_string(), vec![]);
         }
@@ -502,7 +515,7 @@ impl Canon {
     /// this revision goes whole.
     fn delta_for(&self, member: u64, was_hidden: &[u64]) -> Option<(String, Vec<u64>)> {
         let delta = self.delta.as_ref()?;
-        let hidden = wb_sync::hidden_from(&self.data, member, self.managers.contains(&member));
+        let hidden = self.hidden_from(member);
         let gone = self.left_out(&hidden);
         let still: std::collections::HashSet<u64> = gone.iter().copied().collect();
         let back: Vec<u64> = was_hidden

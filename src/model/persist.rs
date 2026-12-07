@@ -147,7 +147,10 @@ impl Data {
     }
 
     pub fn load_file(file: &str) -> Option<Self> {
-        let s = std::fs::read_to_string(Self::dir().join(file)).ok()?;
+        let p = Self::dir().join(file);
+        // a copy of it still on its way to the disk lands first
+        writer::flush_path(&p);
+        let s = std::fs::read_to_string(p).ok()?;
         let mut d: Option<Data> = serde_json::from_str(&s).ok();
         match d.as_mut() {
             Some(d) => {
@@ -389,7 +392,19 @@ impl Data {
     /// serializing or the disk. A newer copy for the same file replaces one
     /// still waiting.
     pub fn save_later(self, p: PathBuf) {
-        writer::queue(p, self);
+        writer::queue(p, self, None);
+    }
+
+    /// `save_later`, stamping the copy's changes not stamped yet as made at
+    /// `stamp_at` (on the writer, off the screen's thread).
+    pub fn save_later_stamped(self, p: PathBuf, stamp_at: Option<i64>) {
+        writer::queue(p, self, stamp_at);
+    }
+
+    /// `save_to` for a copy of its own, stamped like `save_later_stamped`.
+    pub fn save_now_stamped(self, p: &Path, stamp_at: Option<i64>) {
+        writer::flush();
+        writer::write_owned(self, stamp_at, p);
     }
 
     /// Wait until every write queued by `save_later` is on disk.
@@ -477,6 +492,7 @@ impl Data {
     }
 
     pub fn load() -> Self {
+        writer::flush_path(&Self::path());
         if let Ok(s) = std::fs::read_to_string(Self::path()) {
             if let Ok(mut d) = serde_json::from_str::<Data>(&s) {
                 d.refill_hashes();

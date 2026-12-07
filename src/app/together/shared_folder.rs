@@ -3,52 +3,17 @@
 
 use super::*;
 
-/// A workspace as the app wrote it before fields left at their default were
-/// left out of the file (time entries' `member`, forms', whiteboards' and
-/// dashboards' `owner`, dashboards' `kind`), for `sync::carry_hashes`.
-pub(crate) fn legacy_shape(v: &serde_json::Value) -> serde_json::Value {
-    let mut v = v.clone();
-    let fill = |items: Option<&mut serde_json::Value>, keys: &[(&str, serde_json::Value)]| {
-        for it in items.and_then(|a| a.as_array_mut()).into_iter().flatten() {
-            if let Some(o) = it.as_object_mut() {
-                for (k, d) in keys {
-                    o.entry(k.to_string()).or_insert_with(|| d.clone());
-                }
-            }
-        }
-    };
-    for t in v
-        .get_mut("tasks")
-        .and_then(|a| a.as_array_mut())
-        .into_iter()
-        .flatten()
-    {
-        fill(t.get_mut("time_entries"), &[("member", 0.into())]);
-    }
-    if let Some(e) = v.get_mut("extra") {
-        fill(e.get_mut("forms"), &[("owner", 0.into())]);
-        fill(e.get_mut("whiteboards"), &[("owner", 0.into())]);
-        fill(
-            e.get_mut("dashboards"),
-            &[("owner", 0.into()), ("kind", "".into())],
-        );
-    }
-    v
-}
+pub(crate) use crate::model::legacy_shape;
 
-/// `App::stamp_now` for a workspace, as of `at` (milliseconds).
-pub(crate) fn stamp_data(data: &mut Data, at: i64) -> bool {
+/// `App::stamp_now` for a workspace, as of `at` (milliseconds), with the
+/// workspace as JSON it read, with empty bookkeeping (`extra.sync`).
+fn stamp_data_value(data: &mut Data, at: i64) -> (bool, serde_json::Value) {
     let mut meta = std::mem::take(&mut data.extra.sync);
     // stamping reads the shared items, not the bookkeeping
     let v = serde_json::to_value(&*data).unwrap_or_default();
-    if meta.v == 1 {
-        // fingerprints from before fields left at their default were
-        // left out of the file: the new shape alone isn't an edit
-        sync::carry_hashes(&mut meta, &legacy_shape(&v), &v);
-    }
-    let changed = sync::stamp(&v, &mut meta, at);
+    let (changed, _) = crate::model::stamp_value(&mut meta, &v, at);
     data.extra.sync = meta;
-    changed
+    (changed, v)
 }
 
 /// Whether two workspaces are the same apart from their change bookkeeping.
@@ -166,7 +131,7 @@ impl App {
             .unstamped
             .take()
             .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-        stamp_data(&mut self.data, at)
+        stamp_data_value(&mut self.data, at).0
     }
 
     pub(crate) fn write_shared(&mut self) {

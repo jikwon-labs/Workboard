@@ -6263,26 +6263,38 @@ impl App {
             .min(SAVE_AT_MOST.saturating_sub(first.elapsed()));
         if wait.is_zero() {
             self.save_due.set(None);
-            // the file keeps the changes' stamps: opening it after a crash
-            // mustn't take them as made then
-            self.stamp_pending();
-            self.data_to_save()
-                .save_later(Data::file_path(&self.ws_file));
+            self.save_queued();
         } else if let Some(ctx) = ctx {
             ctx.request_repaint_after(wait);
         }
+    }
+
+    /// Hand the open workspace to the background writer now, without
+    /// waiting for it (`save_now` waits).
+    pub(super) fn save_queued(&self) {
+        if !self.persist {
+            return;
+        }
+        self.save_due.set(None);
+        self.data_to_save()
+            .save_later_stamped(Data::file_path(&self.ws_file), self.save_stamp_at());
     }
 
     /// The workspace as it is saved: with the unsent messages (Drafts).
     fn data_to_save(&self) -> Data {
         let mut d = self.data.clone();
         d.extra.chat_drafts = self.chat_drafts();
-        // changes not stamped yet (saved right away, not by `save_tick`):
-        // stamped in the copy saved, as they will be in this one
-        if let (Some(at), Some(_)) = (self.sync_rt.unstamped, &d.extra.shared) {
-            together::stamp_data(&mut d, at);
-        }
         d
+    }
+
+    /// Changes not stamped yet are stamped in the copy saved, as made when
+    /// they were (this), as they will be in this one: the file keeps the
+    /// changes' stamps, so opening it after a crash doesn't take them as
+    /// made then. The writer stamps it, off the screen's thread.
+    fn save_stamp_at(&self) -> Option<i64> {
+        self.sync_rt
+            .unstamped
+            .filter(|_| self.data.extra.shared.is_some())
     }
 
     /// Every unsent message: the open boxes' and those put away (`Drafts`).
@@ -6377,11 +6389,8 @@ impl App {
             return;
         }
         self.save_due.set(None);
-        if self.ws_file == "data.json" {
-            self.data_to_save().save();
-        } else {
-            self.data_to_save().save_file(&self.ws_file);
-        }
+        self.data_to_save()
+            .save_now_stamped(&Data::file_path(&self.ws_file), self.save_stamp_at());
     }
 
     /// Quitting: stop my running timer cleanly so tracked time is kept (only

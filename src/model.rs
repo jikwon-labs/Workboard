@@ -35,20 +35,81 @@ pub const SLACK_MAP: &str = "extra.slack_map";
 /// See `Data::take_unreadable`.
 static UNREADABLE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
+/// A workspace as the app wrote it before fields left at their default were
+/// left out of the file (time entries' `member`, forms', whiteboards' and
+/// dashboards' `owner`, dashboards' `kind`), for `sync::carry_hashes`.
+pub(crate) fn legacy_shape(v: &serde_json::Value) -> serde_json::Value {
+    let mut v = v.clone();
+    let fill = |items: Option<&mut serde_json::Value>, keys: &[(&str, serde_json::Value)]| {
+        for it in items.and_then(|a| a.as_array_mut()).into_iter().flatten() {
+            if let Some(o) = it.as_object_mut() {
+                for (k, d) in keys {
+                    o.entry(k.to_string()).or_insert_with(|| d.clone());
+                }
+            }
+        }
+    };
+    for t in v
+        .get_mut("tasks")
+        .and_then(|a| a.as_array_mut())
+        .into_iter()
+        .flatten()
+    {
+        fill(t.get_mut("time_entries"), &[("member", 0.into())]);
+    }
+    if let Some(e) = v.get_mut("extra") {
+        fill(e.get_mut("forms"), &[("owner", 0.into())]);
+        fill(e.get_mut("whiteboards"), &[("owner", 0.into())]);
+        fill(
+            e.get_mut("dashboards"),
+            &[("owner", 0.into()), ("kind", "".into())],
+        );
+    }
+    v
+}
+
+/// Stamp a workspace's change bookkeeping (`meta`) for its content as JSON
+/// (`v`; any bookkeeping in it isn't read), as of `at` (milliseconds).
+/// (anything noted, whether `meta`'s fingerprints are then exactly what
+/// `v` gives).
+pub(crate) fn stamp_value(
+    meta: &mut crate::sync::SyncMeta,
+    v: &serde_json::Value,
+    at: i64,
+) -> (bool, bool) {
+    if meta.v == 1 {
+        // fingerprints from before fields left at their default were
+        // left out of the file: the new shape alone isn't an edit
+        crate::sync::carry_hashes(meta, &legacy_shape(v), v);
+    }
+    crate::sync::stamp_checked(v, meta, at)
+}
+
 /// Writes workspace files off the screen's thread. Saving a large workspace
 /// (turning it into text and writing it) takes long enough to be felt when
 /// it happens on every key press, so the app hands a copy to this writer
 /// instead and goes on drawing. Writes to one file keep their order: a newer
-/// copy waiting for the same file replaces the older one.
+/// copy waiting for the same file replaces the older one. A copy whose
+/// changes aren't stamped yet comes with when they were made, and is stamped
+/// here, off the screen's thread too.
 mod writer {
     use super::Data;
+    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::{Condvar, Mutex, OnceLock};
 
+    /// A copy to write: where, and when its changes not stamped yet were made.
+    struct Job {
+        path: PathBuf,
+        data: Data,
+        stamp_at: Option<i64>,
+    }
+
     #[derive(Default)]
     struct State {
-        waiting: Vec<(PathBuf, Data)>,
-        busy: bool,
+        waiting: Vec<Job>,
+        /// the files being written now
+        writing: Vec<PathBuf>,
     }
 
     struct Writer {
@@ -79,23 +140,33 @@ mod writer {
                 while g.waiting.is_empty() {
                     g = w.changed.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
-                g.busy = true;
-                std::mem::take(&mut g.waiting)
+                let batch = std::mem::take(&mut g.waiting);
+                g.writing = batch.iter().map(|j| j.path.clone()).collect();
+                batch
             };
-            for (p, d) in batch {
-                write(&d, &p);
+            for j in batch {
+                write_owned(j.data, j.stamp_at, &j.path);
             }
-            w.state.lock().unwrap_or_else(|e| e.into_inner()).busy = false;
+            w.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .writing
+                .clear();
             w.changed.notify_all();
         }
     }
 
-    pub(super) fn queue(p: PathBuf, d: Data) {
+    pub(super) fn queue(path: PathBuf, data: Data, stamp_at: Option<i64>) {
         let w = writer();
         let mut g = w.state.lock().unwrap_or_else(|e| e.into_inner());
-        match g.waiting.iter_mut().find(|(q, _)| *q == p) {
-            Some(slot) => slot.1 = d,
-            None => g.waiting.push((p, d)),
+        let job = Job {
+            path,
+            data,
+            stamp_at,
+        };
+        match g.waiting.iter_mut().find(|j| j.path == job.path) {
+            Some(slot) => *slot = job,
+            None => g.waiting.push(job),
         }
         drop(g);
         w.changed.notify_all();
@@ -108,7 +179,19 @@ mod writer {
             return;
         };
         let mut g = w.state.lock().unwrap_or_else(|e| e.into_inner());
-        while !g.waiting.is_empty() || g.busy {
+        while !g.waiting.is_empty() || !g.writing.is_empty() {
+            g = w.changed.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Wait until nothing for the file `p` is queued or being written:
+    /// before reading it, so a copy on its way isn't read as it was before.
+    pub(super) fn flush_path(p: &Path) {
+        let Some(w) = WRITER.get() else {
+            return;
+        };
+        let mut g = w.state.lock().unwrap_or_else(|e| e.into_inner());
+        while g.waiting.iter().any(|j| j.path == p) || g.writing.iter().any(|q| q == p) {
             g = w.changed.wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
@@ -119,18 +202,62 @@ mod writer {
     /// this computer's sync fingerprints are left out when opening the file
     /// can work them out again (`leave_out_hashes`).
     pub(super) fn write(d: &Data, p: &Path) {
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         let Ok(mut v) = serde_json::to_value(d) else {
             return;
         };
-        crate::sync::leave_out_hashes(&mut v);
-        if let Ok(s) = serde_json::to_vec(&v) {
-            let tmp = p.with_extension("json.tmp");
-            if std::fs::write(&tmp, s).is_ok() {
-                let _ = std::fs::rename(&tmp, p);
+        // the bookkeeping as it is, not read back out of the JSON
+        if crate::sync::hashes_current(&d.extra.sync, &v) {
+            if let Some(m) = v.pointer_mut("/extra/sync") {
+                crate::sync::leave_out_meta_hashes(m);
             }
+        }
+        put(&v, p);
+    }
+
+    /// `write` for a copy of its own, first stamped as of `stamp_at` when
+    /// that is given (as `App::stamp_now` would stamp it). The bookkeeping
+    /// goes into the JSON last, without the fingerprints when they are left
+    /// out, and is fingerprinted only once.
+    pub(super) fn write_owned(mut d: Data, stamp_at: Option<i64>, p: &Path) {
+        let mut meta = std::mem::take(&mut d.extra.sync);
+        let Ok(mut v) = serde_json::to_value(&d) else {
+            return;
+        };
+        drop(d);
+        let current = match stamp_at {
+            Some(at) => super::stamp_value(&mut meta, &v, at).1,
+            None => crate::sync::hashes_current(&meta, &v),
+        };
+        if current {
+            meta.hashes.clear();
+            meta.field_hashes.clear();
+            meta.parents.clear();
+            meta.value_hashes.clear();
+        }
+        let Ok(mut m) = serde_json::to_value(&meta) else {
+            return;
+        };
+        if current {
+            crate::sync::leave_out_meta_hashes(&mut m);
+        }
+        if let Some(e) = v.get_mut("extra").and_then(|e| e.as_object_mut()) {
+            e.insert("sync".into(), m);
+        }
+        put(&v, p);
+    }
+
+    fn put(v: &serde_json::Value, p: &Path) {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = p.with_extension("json.tmp");
+        let written = std::fs::File::create(&tmp).ok().and_then(|f| {
+            let mut out = std::io::BufWriter::with_capacity(1 << 16, f);
+            serde_json::to_writer(&mut out, v).ok()?;
+            out.flush().ok()
+        });
+        if written.is_some() {
+            let _ = std::fs::rename(&tmp, p);
         }
     }
 }

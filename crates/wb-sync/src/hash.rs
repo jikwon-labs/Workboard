@@ -16,18 +16,31 @@ pub fn leave_out_hashes(data: &mut Value) {
         return;
     };
     let meta = SyncMeta::deserialize(meta).unwrap_or_default();
-    // no fingerprints is itself news: nothing recorded yet
-    if meta.hashes.is_empty() || meta.value_hashes != value_hashes(data) {
+    if !hashes_current(&meta, data) {
         return;
+    }
+    if let Some(s) = data.pointer_mut("/extra/sync") {
+        leave_out_meta_hashes(s);
+    }
+}
+
+/// Whether `meta`'s fingerprints are exactly what `data` (a workspace; its
+/// own bookkeeping at "extra.sync", if any, isn't read) gives, so a saved
+/// file can leave them out (`leave_out_hashes`). No fingerprints is never
+/// that: it is itself news, nothing recorded yet.
+pub fn hashes_current(meta: &SyncMeta, data: &Value) -> bool {
+    if meta.hashes.is_empty() || meta.value_hashes != value_hashes(data) {
+        return false;
     }
     let all = hash_all(data);
-    if meta.hashes != all.hashes || meta.field_hashes != all.parts || meta.parents != all.parents {
-        return;
-    }
-    if let Some(s) = data
-        .pointer_mut("/extra/sync")
-        .and_then(|s| s.as_object_mut())
-    {
+    meta.hashes == all.hashes && meta.field_hashes == all.parts && meta.parents == all.parents
+}
+
+/// Bookkeeping as JSON (`meta`, a `SyncMeta`) without this computer's
+/// fingerprints, marked to have them worked out again on opening
+/// (`refill_hashes`): what `leave_out_hashes` leaves in a file.
+pub fn leave_out_meta_hashes(meta: &mut Value) {
+    if let Some(s) = meta.as_object_mut() {
         for k in ["hashes", "field_hashes", "parents", "value_hashes"] {
             s.remove(k);
         }

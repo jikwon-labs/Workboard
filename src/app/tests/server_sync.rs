@@ -2422,6 +2422,45 @@ fn a_poll_takes_votes_from_two_computers_at_once() {
     assert_eq!(poll_at(&a).unwrap().poll_counts(), vec![1, 0, 1]);
 }
 
+/// A change noted but not stamped yet is stamped in the copy saved, by the
+/// background writer (the open copy is stamped when it goes out): the file
+/// has the new stamp and, as they then match, leaves out the fingerprints.
+/// Opening the workspace waits for a copy of it still on its way.
+#[test]
+fn a_change_not_stamped_yet_is_stamped_in_the_saved_copy() {
+    let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = temp_home("home-stamp-save");
+    std::fs::create_dir_all(&home).unwrap();
+    super::point_home(&home);
+    let mut a = app();
+    a.persist = true;
+    // (opening the example workspace would clean it up and save it again)
+    a.data.extra.demo_removed = true;
+    a.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "d".into(),
+        tag: 1,
+        server: Some("127.0.0.1:1".into()),
+    });
+    a.sync_note_change();
+    let t = a.data.tasks[0].id;
+    let before = a.data.extra.sync.stamps[&t];
+    a.data.tasks[0].name = "Renamed".into();
+    a.data_changed();
+    a.sync_mark_change();
+    a.save_queued();
+    let opened = Data::load();
+    assert_eq!(opened.tasks[0].name, "Renamed");
+    assert!(opened.extra.sync.stamps[&t] > before, "stamped in the file");
+    let text = std::fs::read_to_string(Data::path()).unwrap();
+    assert!(text.contains("\"rehash\":true"));
+    assert_eq!(a.data.extra.sync.stamps[&t], before, "not yet here");
+    // stamped here the same way when it goes out
+    a.write_shared();
+    assert_eq!(a.data.extra.sync, opened.extra.sync);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A big synced workspace for `sync_perf`: the demo grown to about
 /// `WB_PERF_SCALE` (default 1) times 4000 tasks, 20 channels of 400
 /// messages and 200 docs, shared on a server.

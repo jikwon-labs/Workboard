@@ -366,3 +366,14 @@ pub fn stamp(data: &Value, meta: &mut SyncMeta, now: i64) -> bool {
     meta.value_hashes.extend(vh);
     noted || meta.v != v_before || meta.value_hashes != value_hashes_before
 }
+
+/// `stamp`, and also whether `meta`'s fingerprints are then exactly what
+/// `data` gives (`hashes_current`), without working them all out a second
+/// time: stamping leaves every item's fingerprints as `data` gives them, so
+/// only the shared settings' are left to compare (a part a newer version
+/// fingerprinted stays). (noted, current).
+pub fn stamp_checked(data: &Value, meta: &mut SyncMeta, now: i64) -> (bool, bool) {
+    let noted = stamp(data, meta, now);
+    let current = !meta.hashes.is_empty() && meta.value_hashes == value_hashes(data);
+    (noted, current)
+}

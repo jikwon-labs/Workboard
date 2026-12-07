@@ -2527,6 +2527,30 @@ fn an_app_from_before_polls_cannot_take_votes_away() {
     assert_eq!(votes_of(&b), json!({"2": [1]}));
 }
 
+/// After stamping, the fingerprints are what the copy gives: saving can
+/// leave them out without working them out again (`stamp_checked`), and
+/// says so exactly when `hashes_current` would.
+#[test]
+fn stamping_says_whether_its_fingerprints_are_the_copys() {
+    let mut v = ws(
+        json!([{"id": 1, "name": "a", "comments": [{"id": 2, "text": "x"}]}]),
+        json!([]),
+        &SyncMeta::default(),
+    );
+    let mut meta = SyncMeta::default();
+    let (noted, current) = stamp_checked(&v, &mut meta, 10);
+    assert!(noted && current);
+    assert!(hashes_current(&meta, &v));
+    v["tasks"][0]["name"] = json!("b");
+    assert!(!hashes_current(&meta, &v), "a change not recorded yet");
+    let (noted, current) = stamp_checked(&v, &mut meta, 20);
+    assert!(noted && current && hashes_current(&meta, &v));
+    // a shared setting fingerprinted by a newer version stays: not current
+    meta.value_hashes.insert("extra.future".into(), 1);
+    let (_, current) = stamp_checked(&v, &mut meta, 30);
+    assert!(!current && !hashes_current(&meta, &v));
+}
+
 /// A big shared copy for `delta_perf`: `WB_PERF_SCALE` (default 1) times
 /// 4000 tasks, 20 channels of 400 messages and 200 docs, stamped.
 fn big_copy() -> Value {

@@ -1756,7 +1756,11 @@ impl App {
                         .map(|m| m.shown().to_lowercase())
                         .min()
                 };
-                v.sort_by_key(|t| (key(t).is_none(), key(t), t.order));
+                // each task's key worked out once, not on every comparison
+                v.sort_by_cached_key(|t| {
+                    let k = key(t);
+                    (k.is_none(), k, t.order)
+                });
             }
         }
         if self.prefs.sort_desc && self.prefs.sort_by != SortBy::Manual {

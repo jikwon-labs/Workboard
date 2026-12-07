@@ -1916,13 +1916,13 @@ mod other_tests {
         let px: Vec<u8> = (0..2 * 3)
             .flat_map(|i| [i as u8 * 40, 10, 20, 255])
             .collect();
-        let png = other::png_of(2, 3, px.clone()).unwrap();
+        let png = super::png_of(2, 3, &px).unwrap();
         let back = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
             .unwrap()
             .into_rgba8();
         assert_eq!(back.dimensions(), (2, 3));
         assert_eq!(back.into_raw(), px);
-        assert!(other::png_of(5, 5, vec![0; 4]).is_none(), "too few pixels");
+        assert!(super::png_of(5, 5, &[0; 4]).is_none(), "too few pixels");
     }
 }
 

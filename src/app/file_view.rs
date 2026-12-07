@@ -9,10 +9,10 @@
 // list, each row with its own Finder button. The list lasts until X.
 
 use super::files::{ext_label, size_text, Transfer};
-use super::icons::{glyph_button, icon_button};
+use super::icons::{glyph_button, icon_button, line_icon};
 use super::*;
 use crate::media::Rgba;
-use crate::preview::{self, is_web_page, Block, Content, Kind, Sheet};
+use crate::preview::{self, is_web_page, Block, Content, Entry, Kind, Sheet};
 use egui::TextureHandle;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -619,6 +619,21 @@ impl App {
                         reading_column(ui, body, |ui| draw_blocks(ui, &t, blocks));
                     });
             }
+            Ok(Content::Archive {
+                entries,
+                files,
+                bytes,
+                cut,
+            }) => {
+                egui::ScrollArea::vertical()
+                    .id_salt(("file_archive", &v.att.file))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        reading_column(ui, body, |ui| {
+                            archive_list(ui, &t, entries, *files, *bytes, *cut)
+                        });
+                    });
+            }
         }
         v.content = Some(content);
     }
@@ -986,6 +1001,69 @@ fn draw_block(ui: &mut Ui, t: &Theme, b: &Block) {
             ui.add_space(6.0);
         }
         Block::Slide(_) => {}
+    }
+}
+
+/// A zip archive's folders and files, indented under their folders, each
+/// file's size at the right.
+fn archive_list(ui: &mut Ui, t: &Theme, entries: &[Entry], files: usize, bytes: u64, cut: bool) {
+    ui.label(
+        RichText::new(trf!("{} files, {} unpacked", files, size_text(bytes)))
+            .size(13.0)
+            .color(t.text3),
+    );
+    ui.add_space(10.0);
+    if entries.is_empty() {
+        ui.label(RichText::new(tr("This archive is empty.")).color(t.text3));
+        return;
+    }
+    let w = ui.available_width();
+    for e in entries {
+        let (row, _) = ui.allocate_exact_size(vec2(w, 28.0), Sense::hover());
+        let p = ui.painter();
+        let left = row.left() + 4.0 + e.depth as f32 * 20.0;
+        let icon = if e.size.is_none() {
+            Icon::Folder
+        } else {
+            Icon::Docs
+        };
+        line_icon(p, icon, pos2(left + 8.0, row.center().y), t.text2);
+        let size = e.size.map(size_text).unwrap_or_default();
+        let size_w = if size.is_empty() {
+            0.0
+        } else {
+            p.text(
+                pos2(row.right() - 4.0, row.center().y),
+                Align2::RIGHT_CENTER,
+                &size,
+                FontId::proportional(13.0),
+                t.text3,
+            )
+            .width()
+                + 12.0
+        };
+        let font = FontId::proportional(14.0);
+        let room = row.right() - 4.0 - size_w - (left + 24.0);
+        let shown = fit_text(p, &e.name, &font, room);
+        let r = p.text(
+            pos2(left + 24.0, row.center().y),
+            Align2::LEFT_CENTER,
+            &shown,
+            font,
+            if e.size.is_none() { t.text } else { t.text2 },
+        );
+        if shown != e.name {
+            ui.interact(
+                r,
+                ui.id().with(("zip_name", &e.name, e.depth)),
+                Sense::hover(),
+            )
+            .on_hover_text(&e.name);
+        }
+    }
+    if cut {
+        ui.add_space(12.0);
+        ui.label(RichText::new(tr("Only the first part of the list is shown.")).color(t.text3));
     }
 }
 

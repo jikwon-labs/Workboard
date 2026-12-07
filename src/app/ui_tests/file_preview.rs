@@ -116,20 +116,20 @@ fn files_the_app_cant_show_are_saved_and_listed_together() {
     let mut h = Ui1::new();
     h.click("general");
     let d = files_dir("other");
-    std::fs::write(d.join("ui-bundle.zip"), b"PK\x05\x06 not much").unwrap();
+    std::fs::write(d.join("ui-bundle.7z"), b"7z\xBC\xAF not much").unwrap();
     std::fs::write(d.join("ui-data.bin"), [0u8, 1, 2, 3]).unwrap();
-    send(&mut h, d.join("ui-bundle.zip"));
+    send(&mut h, d.join("ui-bundle.7z"));
     send(&mut h, d.join("ui-data.bin"));
-    let zip = downloaded("ui-bundle.zip");
+    let zip = downloaded("ui-bundle.7z");
     let bin = downloaded("ui-data.bin");
 
-    h.scroll_into_view("File ui-bundle.zip");
-    h.click("File ui-bundle.zip");
+    h.scroll_into_view("File ui-bundle.7z");
+    h.click("File ui-bundle.7z");
     h.app.apply_actions();
-    h.until("the zip saved", |_| zip.is_file());
+    h.until("the 7z saved", |_| zip.is_file());
     h.settle();
     assert!(h.app.file_view.is_none(), "nothing to show it with: saved");
-    assert!(h.has("Show ui-bundle.zip in Finder"));
+    assert!(h.has("Show ui-bundle.7z in Finder"));
     assert!(shows(&h, "Saved in Downloads"), "one file: where it went");
 
     h.scroll_into_view("File ui-data.bin");
@@ -140,11 +140,11 @@ fn files_the_app_cant_show_are_saved_and_listed_together() {
     assert!(shows(&h, "2 files downloaded"), "two files: a list");
     let (a, b) = (
         h.rect("Show ui-data.bin in Finder"),
-        h.rect("Show ui-bundle.zip in Finder"),
+        h.rect("Show ui-bundle.7z in Finder"),
     );
     assert!(a.top() < b.top(), "the newest on top");
     assert!((a.center().x - b.center().x).abs() < 1.0, "in one column");
-    h.click("Show ui-bundle.zip in Finder");
+    h.click("Show ui-bundle.7z in Finder");
     assert_eq!(h.app.downloads_revealed.as_ref(), Some(&zip));
     h.click("Close downloads");
     h.until("the card to go", |h| !h.has("Show ui-data.bin in Finder"));
@@ -206,6 +206,25 @@ fn a_csv_shows_as_a_table() {
     open(&mut h, "ui-people.csv");
     assert!(shows(&h, "Kim, J") && shows(&h, "Design") && shows(&h, "team"));
     assert!(!h.has("Sheet "), "one table: no tabs");
+}
+
+#[test]
+fn a_zip_shows_what_is_in_it() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let d = files_dir("zip");
+    fx::office(
+        &d.join("ui-erd.zip"),
+        &[
+            ("schema/tables.sql", "create table a();"),
+            ("readme.md", "hi"),
+        ],
+    );
+    send(&mut h, d.join("ui-erd.zip"));
+    open(&mut h, "ui-erd.zip");
+    assert!(shows(&h, "schema") && shows(&h, "tables.sql") && shows(&h, "readme.md"));
+    assert!(shows(&h, "2 files, 19 B unpacked"), "the count");
+    assert!(h.has("Download"), "it can still be saved");
 }
 
 #[test]
@@ -392,16 +411,16 @@ fn the_downloads_card_stays_above_the_message_box() {
     let mut h = Ui1::new();
     h.click("general");
     let d = files_dir("lift");
-    std::fs::write(d.join("ui-lift.zip"), b"PK\x05\x06 lift").unwrap();
-    send(&mut h, d.join("ui-lift.zip"));
-    let saved = downloaded("ui-lift.zip");
-    h.scroll_into_view("File ui-lift.zip");
-    h.click("File ui-lift.zip");
+    std::fs::write(d.join("ui-lift.7z"), b"7z\xBC\xAF lift").unwrap();
+    send(&mut h, d.join("ui-lift.7z"));
+    let saved = downloaded("ui-lift.7z");
+    h.scroll_into_view("File ui-lift.7z");
+    h.click("File ui-lift.7z");
     h.app.apply_actions();
     h.until("saved", |_| saved.is_file());
     h.settle();
     h.settle();
-    let card = h.rect("Show ui-lift.zip in Finder");
+    let card = h.rect("Show ui-lift.7z in Finder");
     let message_box = h.rect("Message composer");
     assert!(
         card.bottom() < message_box.top(),

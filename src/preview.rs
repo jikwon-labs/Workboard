@@ -11,6 +11,8 @@
 //                      them for the common formats
 //   Word (.docx)       headings, paragraphs, lists and tables
 //   PowerPoint (.pptx) each slide's title and text
+//   Zip archive        what's in it: folders and files with their sizes
+//                      (nothing is unpacked)
 //
 // Office files are zip archives of XML; a small reader below takes them apart
 // (tags, attributes, text and entities are all they need). Big files are cut
@@ -41,6 +43,7 @@ pub enum Kind {
     Sheet,
     Word,
     Slides,
+    Archive,
 }
 
 const TEXT_EXTS: [&str; 41] = [
@@ -66,6 +69,7 @@ pub fn kind_of(name: &str) -> Option<Kind> {
         "xlsx" | "xlsm" => Kind::Sheet,
         "docx" => Kind::Word,
         "pptx" => Kind::Slides,
+        "zip" => Kind::Archive,
         e if TEXT_EXTS.contains(&e) => Kind::Text,
         _ => return None,
     })
@@ -90,6 +94,23 @@ pub enum Content {
     Blocks(Vec<Block>),
     /// A PDF: each page's size in points (width, height), turned as shown.
     Pdf { pages: Vec<(f32, f32)> },
+    /// A zip archive's folders and files, each folder before what's in it;
+    /// `files` and `bytes` count all of them, `cut` when not all are listed.
+    Archive {
+        entries: Vec<Entry>,
+        files: usize,
+        bytes: u64,
+        cut: bool,
+    },
+}
+
+/// A folder or a file in an archive, `depth` folders down.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub depth: u8,
+    pub name: String,
+    /// Unpacked size; None for a folder.
+    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -135,6 +156,7 @@ pub fn load(path: &Path, kind: Kind) -> Result<Content, String> {
         Kind::Sheet => read_xlsx(path).map(Content::Sheets),
         Kind::Word => read_docx(path).map(Content::Blocks),
         Kind::Slides => read_pptx(path).map(Content::Blocks),
+        Kind::Archive => read_zip_list(path),
     }
 }
 
@@ -446,6 +468,82 @@ fn attrs_of(s: &str) -> Vec<(&str, String)> {
         rest = &after[close + 2..];
     }
     out
+}
+
+// ------------------------------------------------------------------ zip archives
+
+/// What's in a zip archive, as a tree: folders first, then files, each by
+/// name. Only the archive's list is read; nothing is unpacked, so a locked
+/// archive lists too. The Mac's own leftovers (__MACOSX, .DS_Store) are left
+/// out.
+fn read_zip_list(path: &Path) -> Result<Content, String> {
+    #[derive(Default)]
+    struct Folder {
+        folders: std::collections::BTreeMap<String, Folder>,
+        files: std::collections::BTreeMap<String, u64>,
+    }
+    let mut zip = open_zip(path)?;
+    let mut root = Folder::default();
+    let (mut files, mut bytes) = (0usize, 0u64);
+    for i in 0..zip.len() {
+        let Ok(f) = zip.by_index_raw(i) else {
+            continue;
+        };
+        // a name without the UTF-8 flag is in the Korean Windows code page
+        // when it was zipped on a Korean PC
+        let name = decode_text(f.name_raw(), false).replace('\\', "/");
+        let dir = f.is_dir() || name.ends_with('/');
+        let size = f.size();
+        drop(f);
+        let parts: Vec<&str> = name
+            .split('/')
+            .filter(|p| !p.is_empty() && *p != "." && *p != "..")
+            .collect();
+        let Some((last, folders)) = parts.split_last() else {
+            continue;
+        };
+        if parts[0] == "__MACOSX" || *last == ".DS_Store" {
+            continue;
+        }
+        let mut at = &mut root;
+        for p in folders {
+            at = at.folders.entry(p.to_string()).or_default();
+        }
+        if dir {
+            at.folders.entry(last.to_string()).or_default();
+        } else {
+            files += 1;
+            bytes = bytes.saturating_add(size);
+            at.files.insert(last.to_string(), size);
+        }
+    }
+    fn flatten(f: &Folder, depth: u8, out: &mut Vec<Entry>) {
+        for (name, sub) in &f.folders {
+            out.push(Entry {
+                depth,
+                name: name.clone(),
+                size: None,
+            });
+            flatten(sub, depth.saturating_add(1), out);
+        }
+        for (name, size) in &f.files {
+            out.push(Entry {
+                depth,
+                name: name.clone(),
+                size: Some(*size),
+            });
+        }
+    }
+    let mut entries = vec![];
+    flatten(&root, 0, &mut entries);
+    let cut = entries.len() > MAX_ROWS;
+    entries.truncate(MAX_ROWS);
+    Ok(Content::Archive {
+        entries,
+        files,
+        bytes,
+        cut,
+    })
 }
 
 // ------------------------------------------------------------------ Office files
@@ -1558,6 +1656,49 @@ pub(crate) mod tests {
             w.write_all(body.as_bytes()).unwrap();
         }
         w.finish().unwrap();
+    }
+
+    #[test]
+    fn a_zip_lists_its_folders_and_files_as_a_tree() {
+        let p = dir().join("bundle.zip");
+        office(
+            &p,
+            &[
+                ("top.txt", "12345"),
+                ("docs/b.txt", "ab"),
+                ("docs/a/c.md", "abc"),
+                ("__MACOSX/docs/._b.txt", "x"),
+                ("docs/.DS_Store", "x"),
+                ("보고서/요약.txt", "가"),
+            ],
+        );
+        assert_eq!(kind_of("Bundle.ZIP"), Some(Kind::Archive));
+        let Content::Archive {
+            entries,
+            files,
+            bytes,
+            cut,
+        } = load(&p, Kind::Archive).unwrap()
+        else {
+            panic!("not a list")
+        };
+        let shown: Vec<(u8, &str, Option<u64>)> = entries
+            .iter()
+            .map(|e| (e.depth, e.name.as_str(), e.size))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                (0, "docs", None),
+                (1, "a", None),
+                (2, "c.md", Some(3)),
+                (1, "b.txt", Some(2)),
+                (0, "보고서", None),
+                (1, "요약.txt", Some(3)),
+                (0, "top.txt", Some(5)),
+            ]
+        );
+        assert_eq!((files, bytes, cut), (4, 13, false));
     }
 
     #[test]

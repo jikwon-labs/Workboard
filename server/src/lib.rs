@@ -183,14 +183,57 @@ struct Inner {
     /// wrong link codes typed in this workspace: (how many, when the first
     /// of the current minute came)
     link_fails: (u32, i64),
-    /// what the team's copy held at the last broadcast, to send apps only
-    /// what changed since (`wb_sync::delta`)
-    summary: Option<wb_sync::Summary>,
     /// the revision and hour of the last backup check (`backup_now`), which
     /// found the backups up to date
     backed_up: Option<(u64, String)>,
+}
+
+/// The updates the connections are sent, made one revision after another
+/// (`Hub::order`). Locked after `Inner` (never the other way round): a
+/// revision takes it before letting go of `Inner`, so each goes out in
+/// turn, and a merge can let go of `Inner` while its update is made.
+#[derive(Default)]
+struct Order {
+    /// what the team's copy held at the last broadcast, to send apps only
+    /// what changed since (`wb_sync::delta`)
+    summary: Option<wb_sync::Summary>,
     /// what the recent revisions changed, for apps that reconnect
     catchup: Catchup,
+}
+
+/// A new revision of the team's copy whose update isn't made yet
+/// (`Hub::next_revision`, `Order::send`).
+struct NewRevision {
+    rev: u64,
+    /// the copy of that revision (None: no copy yet)
+    data: Option<Arc<Value>>,
+    /// it goes whole (a restore)
+    whole: bool,
+    /// owners and admins then
+    managers: Vec<u64>,
+}
+
+impl Order {
+    /// Make the update for `new` (what changed since the last one, unless
+    /// it goes whole) and send it to every connection.
+    fn send(&mut self, new: NewRevision, updates: &broadcast::Sender<Arc<Canon>>) {
+        let Some(c) = new.data else {
+            self.catchup.note(new.rev, None);
+            return;
+        };
+        let (delta, changes) = match self.summary.as_mut() {
+            Some(s) if !new.whole => {
+                let (d, ch) = wb_sync::delta_advance(s, &c);
+                (Some(d.unwrap_or_else(|| serde_json::json!({}))), Some(ch))
+            }
+            _ => {
+                self.summary = Some(wb_sync::Summary::of(&c));
+                (None, None)
+            }
+        };
+        self.catchup.note(new.rev, changes);
+        let _ = updates.send(Arc::new(Canon::new(c, new.rev, delta, new.managers)));
+    }
 }
 
 /// The most revisions `Catchup` keeps, and the most ids in them together:
@@ -451,18 +494,13 @@ struct Canon {
 }
 
 impl Canon {
-    fn new(data: Arc<Value>, rev: u64, delta: Option<Value>, saved: &Saved) -> Canon {
+    fn new(data: Arc<Value>, rev: u64, delta: Option<Value>, managers: Vec<u64>) -> Canon {
         Canon {
             json: std::sync::OnceLock::new(),
             data,
             rev,
             delta,
-            managers: saved
-                .roles
-                .iter()
-                .filter(|(_, r)| r.manages())
-                .map(|(m, _)| *m)
-                .collect(),
+            managers,
             made: Mutex::new(std::collections::HashMap::new()),
             gone: Mutex::new(std::collections::HashMap::new()),
             hidden: Mutex::new(std::collections::HashMap::new()),
@@ -637,6 +675,8 @@ struct Hub {
     /// Serialize disk snapshots with the email-invite commit (lock before inner).
     persistence: Mutex<()>,
     inner: Mutex<Inner>,
+    /// the updates made in turn (see `Order`)
+    order: Mutex<Order>,
     updates: broadcast::Sender<Arc<Canon>>,
     /// device ids whose access was just removed
     kicks: broadcast::Sender<Arc<Vec<String>>>,
@@ -776,8 +816,10 @@ impl Hub {
                 fails: Default::default(),
                 links: Default::default(),
                 link_fails: (0, 0),
-                summary: None,
                 backed_up: None,
+            }),
+            order: Mutex::new(Order {
+                summary: None,
                 catchup: Catchup {
                     from: Some(rev),
                     ..Default::default()
@@ -1082,35 +1124,43 @@ impl Hub {
     /// get what changed since the last revision, unless `whole` (a restore,
     /// after which apps send their whole copy back).
     fn broadcast_canon(&self, g: &mut Inner, whole: bool) {
+        let new = self.next_revision(g, whole);
+        self.order().send(new, &self.updates);
+    }
+
+    /// The team's copy changed: its next revision, whose update is made by
+    /// `Order::send` (with `order` taken before `g` is let go).
+    fn next_revision(&self, g: &mut Inner, whole: bool) -> NewRevision {
         g.saved.rev += 1;
         // the copies written out are of the last revision
         *self.snapshots.locked() = Snapshots::default();
         let now = std::time::Instant::now();
         let first = g.canon_due.map_or(now, |(first, _)| first);
         g.canon_due = Some((first, now));
-        let g = &mut *g;
-        let Some(c) = &g.canon else {
-            g.catchup.note(g.saved.rev, None);
-            return;
-        };
-        {
-            let (delta, changes) = match g.summary.as_mut() {
-                Some(s) if !whole => {
-                    let (d, ch) = wb_sync::delta_advance(s, c);
-                    (Some(d.unwrap_or_else(|| serde_json::json!({}))), Some(ch))
-                }
-                _ => {
-                    g.summary = Some(wb_sync::Summary::of(c));
-                    (None, None)
-                }
-            };
-            g.catchup.note(g.saved.rev, changes);
-            let _ = self.updates.send(Arc::new(Canon::new(
-                c.clone(),
-                g.saved.rev,
-                delta,
-                &g.saved,
-            )));
+        NewRevision {
+            rev: g.saved.rev,
+            data: g.canon.clone(),
+            whole,
+            managers: g
+                .saved
+                .roles
+                .iter()
+                .filter(|(_, r)| r.manages())
+                .map(|(m, _)| *m)
+                .collect(),
+        }
+    }
+
+    /// The updates made in turn, locked (see `Order`; like `state`, a
+    /// connection's task waiting for it lets the others on its thread go on).
+    fn order(&self) -> std::sync::MutexGuard<'_, Order> {
+        match self.order.try_lock() {
+            Ok(o) => o,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) if on_async_worker() => {
+                tokio::task::block_in_place(|| self.order.locked())
+            }
+            Err(std::sync::TryLockError::WouldBlock) => self.order.locked(),
         }
     }
 }

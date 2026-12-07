@@ -731,6 +731,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         root: home.to_path_buf(),
         id: None,
         persistence: Mutex::new(()),
+        order: Mutex::new(Default::default()),
         inner: Mutex::new(Inner {
             canon: canon.map(Arc::new),
             saved,
@@ -742,9 +743,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
             fails: Default::default(),
             links: Default::default(),
             link_fails: (0, 0),
-            summary: None,
             backed_up: None,
-            catchup: Default::default(),
         }),
         updates: broadcast::channel(64).0,
         kicks: broadcast::channel(16).0,
@@ -803,9 +802,7 @@ fn wrong_tries_are_forgotten_and_never_pile_up() {
         fails: Default::default(),
         links: Default::default(),
         link_fails: (0, 0),
-        summary: None,
         backed_up: None,
-        catchup: Default::default(),
     };
     let now = now_ms();
     // old tries no longer count and go
@@ -1871,12 +1868,7 @@ fn a_broadcast_is_made_once_for_people_who_see_the_same() {
         {"id": 12, "kind": "Channel", "private": true, "members": [1, 4]},
     ]});
     let delta = json!({"channels": [{"id": 12, "kind": "Channel", "private": true, "members": [1, 4], "name": "x"}]});
-    let c = Canon::new(
-        Arc::new(canon.clone()),
-        5,
-        Some(delta.clone()),
-        &Saved::default(),
-    );
+    let c = Canon::new(Arc::new(canon.clone()), 5, Some(delta.clone()), vec![]);
     // 2 and 3 aren't in channel 12; 1 and 4 are
     let (two, gone) = c.update_for(2);
     assert_eq!(c.update_for(3), (two.clone(), gone.clone()));
@@ -1905,7 +1897,7 @@ fn a_broadcast_is_made_once_for_people_who_see_the_same() {
     // one whose last copy left channel 12 out gets it back whole: its own
     let back = c.delta_for(4, &[12]).unwrap();
     assert_eq!(c.made.locked().len(), 4);
-    let fresh = Canon::new(Arc::new(canon.clone()), 5, Some(delta), &Saved::default());
+    let fresh = Canon::new(Arc::new(canon.clone()), 5, Some(delta), vec![]);
     assert_eq!(fresh.delta_for(4, &[12]).unwrap(), back);
 }
 

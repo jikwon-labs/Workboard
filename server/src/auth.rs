@@ -653,7 +653,9 @@ impl Hub {
                 g.saved.rev,
                 g.saved.accounts.get(&member).map(|a| a.email.clone()),
                 g.saved.role_of(member).manages(),
-                g.catchup.since(since, g.saved.rev)?,
+                // (every revision so far has its changes noted: each takes
+                // `order` before letting go of `g`)
+                self.order().catchup.since(since, g.saved.rev)?,
             )
         };
         let hidden = wb_sync::hidden_from(&canon, member, manages);

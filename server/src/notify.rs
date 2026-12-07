@@ -120,10 +120,16 @@ impl Hub {
                     jobs::run("hooks-out", move || hub.hooks_out(new));
                 }
             }
-            self.broadcast_canon(&mut g, false);
+            // the update is made after letting go of the workspace (it reads
+            // through the whole copy), in turn with the other revisions
+            let new = self.next_revision(&mut g, false);
+            let people_changed = member_ids(g.canon.as_deref()) != members_before;
+            let mut order = self.order();
+            drop(g);
+            order.send(new, &self.updates);
+            drop(order);
             // someone added or removed people: owners and admins see the new list
-            if member_ids(g.canon.as_deref()) != members_before {
-                drop(g);
+            if people_changed {
                 let _ = self.access.send(EVERYONE);
             }
         }

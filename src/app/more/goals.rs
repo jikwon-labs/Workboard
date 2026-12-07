@@ -448,12 +448,18 @@ impl App {
     }
 
     pub(crate) fn goal_row(&self, g: &Goal, day: NaiveDate) -> GoalRow {
-        let p = self.goal_progress(g);
+        let targets: Vec<TargetState> = g.targets.iter().map(|tg| self.target_state(tg)).collect();
+        // `goal_progress`, from the targets just worked out
+        let p = if targets.is_empty() {
+            0.0
+        } else {
+            targets.iter().map(|s| s.frac).sum::<f32>() / targets.len() as f32
+        };
         GoalRow {
             pct: pct_of(p),
             pace: g.pace(p, day),
             expect: g.time_used(day).map(pct_of),
-            targets: g.targets.iter().map(|tg| self.target_state(tg)).collect(),
+            targets,
             g: g.clone(),
         }
     }

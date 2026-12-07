@@ -229,7 +229,9 @@ pub(super) fn paint_badge(p: &egui::Painter, rect: Rect, name: &str, t: &Theme) 
     let (bg, fg) = kind_color(name, t);
     p.rect_filled(rect, 6.0, bg);
     let label = ext_label(name);
-    let size = if label.len() > 3 { 9.5 } else { 11.0 } * (rect.width() / 36.0).clamp(0.8, 1.4);
+    let size = crate::widgets::font_size(
+        if label.len() > 3 { 9.5 } else { 11.0 } * (rect.width() / 36.0).clamp(0.8, 1.4),
+    );
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,

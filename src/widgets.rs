@@ -31,6 +31,13 @@ pub fn accesskit_on(ctx: &egui::Context) -> bool {
         .is_some()
 }
 
+/// A font size worked out from a width, to the nearest half point: every
+/// size is a font of its own for egui (its letters drawn again into the
+/// font picture), and half a point is too little to see.
+pub fn font_size(x: f32) -> f32 {
+    (x * 2.0).round() / 2.0
+}
+
 pub fn name_it(resp: &Response, label: &str) {
     let l = label.to_string();
     resp.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, l.clone()));

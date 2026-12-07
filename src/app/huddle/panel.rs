@@ -520,7 +520,7 @@ impl App {
                     r.center(),
                     Align2::CENTER_CENTER,
                     initial(&shown_name),
-                    FontId::proportional((r.width() * 0.34).max(14.0)),
+                    FontId::proportional(crate::widgets::font_size((r.width() * 0.34).max(14.0))),
                     Color32::WHITE,
                 );
             }
@@ -578,7 +578,7 @@ impl App {
                 b.center(),
                 Align2::CENTER_CENTER,
                 HAND,
-                FontId::proportional(side * 0.6),
+                FontId::proportional(crate::widgets::font_size(side * 0.6)),
                 Color32::WHITE,
             );
         }
@@ -595,7 +595,7 @@ impl App {
             if t >= 1.0 {
                 continue;
             }
-            let size = (r.width() * 0.28).clamp(18.0, 40.0);
+            let size = crate::widgets::font_size((r.width() * 0.28).clamp(18.0, 40.0));
             // the first in the middle, more beside it
             let x = r.center().x + [0.0, -0.7, 0.7][n % 3] * size;
             let y = r.bottom() - size * 0.6 - t * r.height() * 0.6;

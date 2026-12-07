@@ -652,7 +652,8 @@ impl App {
         let value_size = if value_w22 <= value_room {
             22.0
         } else {
-            (22.0 * value_room / value_w22).max(14.0)
+            // (down to a half point: still fits, without a font for every width)
+            ((22.0 * value_room / value_w22 * 2.0).floor() / 2.0).max(14.0)
         };
         let right_w = 28.0
             + gap

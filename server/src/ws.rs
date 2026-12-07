@@ -78,6 +78,10 @@ pub(crate) async fn send(socket: &mut WebSocket, text: &str) -> bool {
     send_within(socket, text, send_wait(text.len())).await
 }
 
+/// A message from an app longer than this (bytes) is read on a blocking
+/// thread: reading a whole workspace takes a while.
+const BIG_MESSAGE: usize = 256 << 10;
+
 /// How long a message of `len` bytes may take to go out before its
 /// connection is given up: a minute, and a second more for every 64 KB (a
 /// whole workspace to a phone on a slow network). An app that stopped
@@ -1221,7 +1225,16 @@ pub(crate) async fn connection(mut socket: WebSocket, hub: Arc<Hub>, host: Optio
                 let Message::Text(t) = m else {
                     if matches!(m, Message::Close(_)) { break } else { continue }
                 };
-                if let Some(o) = me.answer(Msg::parse(t.as_str())).await {
+                // a big one (a whole workspace) is read away from the connections
+                let msg = if t.len() > BIG_MESSAGE {
+                    match tokio::task::spawn_blocking(move || Msg::parse(t.as_str())).await {
+                        Ok(msg) => msg,
+                        Err(_) => break,
+                    }
+                } else {
+                    Msg::parse(t.as_str())
+                };
+                if let Some(o) = me.answer(msg).await {
                     if !send(&mut socket, &o).await {
                         break;
                     }

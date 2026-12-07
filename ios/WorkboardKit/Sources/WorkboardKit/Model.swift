@@ -900,6 +900,16 @@ public struct WorkspaceView: Sendable {
 
     public static let empty = WorkspaceView(.object([:]))
 
+    /// The view of `data` without its conversations and docs (left empty):
+    /// for an edit that looks up only tasks, lists, statuses and people,
+    /// so it doesn't read every message of every conversation first.
+    static func withoutConversations(_ data: JSON) -> WorkspaceView {
+        guard case .object(var o) = data else { return WorkspaceView(data) }
+        o["channels"] = nil
+        o["docs"] = nil
+        return WorkspaceView(.object(o))
+    }
+
     /// status_ref and is_closed in src/model.rs over every space and list,
     /// archived ones too: a list's space's statuses (the defaults when no
     /// space has the list), the status by name, else the first one.

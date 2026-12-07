@@ -148,7 +148,7 @@ struct SpaceOverviewCards: View {
         let v = client.view
         let me = client.me ?? 0
         if OverviewCards.shows(d, "Recent") {
-            let items = Recent.items(d, lists: Set(space.allListIds)).prefix(8)
+            let items = Recent.items(d, view: v, lists: Set(space.allListIds)).prefix(8)
             Section {
                 if items.isEmpty {
                     Text("Your recently opened items will appear here.").font(.subheadline).foregroundStyle(.secondary)

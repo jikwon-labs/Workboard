@@ -422,7 +422,7 @@ public enum Lab: String, CaseIterable, Sendable {
     /// in before): what the Confetti option celebrates (src/app.rs, on a
     /// task's status changing). Their names, in order.
     public static func completed(before: JSON, after: JSON) -> [String] {
-        let was = WorkspaceView(before), now = WorkspaceView(after)
+        let was = WorkspaceView.withoutConversations(before), now = WorkspaceView.withoutConversations(after)
         var old: [UInt64: String] = [:]
         for t in was.tasks { old[t.id] = t.status }
         return now.tasks.compactMap { t in
@@ -464,7 +464,11 @@ public enum Recent {
     /// The recent items that still exist, and sit in `lists` when given (a
     /// doc: in the space of one of them).
     public static func items(_ data: JSON, lists: Set<UInt64>?) -> [Item] {
-        let v = WorkspaceView(data)
+        items(data, view: WorkspaceView(data), lists: lists)
+    }
+
+    /// The same with the view of `data` already made (the screens').
+    public static func items(_ data: JSON, view v: WorkspaceView, lists: Set<UInt64>?) -> [Item] {
         var out: [Item] = []
         for k in (data.at("extra.recent")?.array ?? []).compactMap(\.string) {
             let p = k.split(separator: ":")

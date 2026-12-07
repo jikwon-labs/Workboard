@@ -131,7 +131,7 @@ public enum Edits {
     /// on when it closes (roll_recurring in src/app/parity.rs).
     @discardableResult
     public static func setStatus(_ data: inout JSON, task: UInt64, to status: String, me: UInt64, ts: Int64, today: Date = Date()) -> Bool {
-        let view = WorkspaceView(data)
+        let view = WorkspaceView.withoutConversations(data)
         guard let t = view.tasks.first(where: { $0.id == task }), t.status != status else { return false }
         let sts = view.statuses(forList: t.listId)
         let was = view.status(of: t).kind
@@ -311,7 +311,7 @@ public enum Edits {
     /// Moves a task to its list's first closed status (or back to the first status).
     @discardableResult
     public static func setDone(_ data: inout JSON, task: UInt64, done: Bool, me: UInt64, ts: Int64, today: Date = Date()) -> Bool {
-        let view = WorkspaceView(data)
+        let view = WorkspaceView.withoutConversations(data)
         guard let t = view.tasks.first(where: { $0.id == task }) else { return false }
         let sts = view.statuses(forList: t.listId)
         let target = done ? (sts.first { $0.kind == .closed } ?? sts.first { $0.isClosed } ?? sts[sts.count - 1]) : sts[0]
@@ -349,7 +349,7 @@ public enum Edits {
     /// `status`: added from a Board column, the task starts in it (a name
     /// the list doesn't have falls back to the first status).
     public static func addTask(_ data: inout JSON, list: UInt64, name: String, assignees: [UInt64], parent: UInt64? = nil, status: String? = nil, due: String? = nil, me: UInt64, id: UInt64, ts: Int64) {
-        let view = WorkspaceView(data)
+        let view = WorkspaceView.withoutConversations(data)
         var activity: [JSON] = [["ts": .int(ts), "author": .id(me), "text": "created this task", "comment": false, "post": false]]
         for who in assignees where who != me {
             let name = view.member(who)?.name ?? ""
@@ -442,7 +442,7 @@ public enum Edits {
     /// Adds or removes one assignee, logged like the Mac app.
     @discardableResult
     public static func toggleAssignee(_ data: inout JSON, task: UInt64, member: UInt64, me: UInt64, ts: Int64) -> Bool {
-        let name = WorkspaceView(data).member(member)?.name ?? ""
+        let name = WorkspaceView.withoutConversations(data).member(member)?.name ?? ""
         return data.updateItem(at: "tasks", id: task) { j in
             var a = (j["assignees"]?.array ?? []).compactMap(\.uint)
             if let i = a.firstIndex(of: member) {

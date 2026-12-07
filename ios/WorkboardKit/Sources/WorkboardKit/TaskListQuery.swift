@@ -402,7 +402,7 @@ extension Edits {
         switch by {
         case .status:
             guard let st = g.status, let list = t["list_id"]?.uint,
-                  WorkspaceView(data).statuses(forList: list).contains(where: { $0.name == st }) else { return false }
+                  WorkspaceView.withoutConversations(data).statuses(forList: list).contains(where: { $0.name == st }) else { return false }
             return setStatus(&data, task: task, to: st, me: me, ts: ts, today: today)
         case .priority: return setPriority(&data, task: task, to: g.priority ?? 0, me: me, ts: ts)
         case .assignee: return setAssignees(&data, task: task, to: g.assignee.map { [$0] } ?? [], me: me, ts: ts)
@@ -556,7 +556,7 @@ extension Edits {
     /// The bulk bar's Status menu: tasks whose list has the status take it.
     @discardableResult
     public static func bulkStatus(_ data: inout JSON, tasks ids: [UInt64], to status: String, me: UInt64, ts: Int64, today: Date = Date()) -> Bool {
-        let v = WorkspaceView(data)
+        let v = WorkspaceView.withoutConversations(data)
         var changed = false
         for t in v.allTasks where ids.contains(t.id) && v.statuses(forList: t.listId).contains(where: { $0.name == status }) {
             changed = setStatus(&data, task: t.id, to: status, me: me, ts: ts, today: today) || changed

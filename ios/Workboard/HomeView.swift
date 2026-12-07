@@ -44,8 +44,10 @@ struct HomeView: View {
                 .accessibilityIdentifier("quickFind")
             }
             Section {
+                // my tasks sorted by day once, for Today's and Upcoming's numbers
+                let day = MyDay(client)
                 ForEach(places, id: \.self) { p in
-                    Button { nav.push(.place(p), from: column) } label: { row(p).contentShape(Rectangle()) }
+                    Button { nav.push(.place(p), from: column) } label: { row(p, day: day).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .hoverEffect(.highlight)
                         .accessibilityIdentifier("place-\(p.rawValue)")
@@ -93,17 +95,16 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder func row(_ p: Place) -> some View {
+    @ViewBuilder func row(_ p: Place, day: MyDay) -> some View {
         let me = client.me ?? 0
         let v = client.view
         switch p {
         case .inbox:
             PlaceRow(place: p, count: client.inboxItems(me: me).filter { $0.tab == .primary }.count)
         case .today:
-            let t = MyDay(client)
-            PlaceRow(place: p, count: t.todo.count + t.evening.count, badge: t.overdue, badgeColor: .red, overdue: true)
+            PlaceRow(place: p, count: day.todo.count + day.evening.count, badge: day.overdue, badgeColor: .red, overdue: true)
         case .upcoming:
-            PlaceRow(place: p, count: MyDay(client).later.count)
+            PlaceRow(place: p, count: day.later.count)
         case .chats:
             PlaceRow(place: p, badge: v.visibleChannels(me: me).reduce(0) { $0 + $1.unread(me: me) })
         case .ai, .docs, .tools:
@@ -281,13 +282,16 @@ struct UpcomingView: View {
         let today = dayString()
         let meetings = (client.data.map { client.view.meetings($0) } ?? []).filter { $0.date > today }
         let days = Array(Set(day.later.compactMap(\.due) + meetings.map(\.date))).sorted()
+        // each day's meetings and tasks, in their order, found once
+        let meetingsOn = Dictionary(grouping: meetings, by: \.date)
+        let tasksOn = Dictionary(grouping: day.later.filter { $0.due != nil }, by: { $0.due ?? "" })
         List {
             CalmTitle(place: .upcoming)
             ForEach(days, id: \.self) { d in
                 Section {
                     DayHeading(day: d).taskDrop(day: d, client: client)
-                    ForEach(meetings.filter { $0.date == d }) { m in MeetingLine(meeting: m) }
-                    ForEach(day.later.filter { $0.due == d }) { t in CalmTaskRow(task: t, tags: .timeOnly) }
+                    ForEach(meetingsOn[d] ?? []) { m in MeetingLine(meeting: m) }
+                    ForEach(tasksOn[d] ?? []) { t in CalmTaskRow(task: t, tags: .timeOnly) }
                 }
             }
             if !day.undated.isEmpty {

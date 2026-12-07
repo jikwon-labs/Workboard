@@ -2530,6 +2530,34 @@ fn slack_matches_are_the_only_shared_map() {
     assert_eq!(crate::sync::SHARED_MAPS, &[crate::model::SLACK_MAP]);
 }
 
+/// Leaving a workspace for another hands it to the background writer
+/// without waiting for the disk; coming straight back finds it as it was
+/// left (opening waits for a copy still on its way).
+#[test]
+fn switching_straight_back_finds_the_workspace_as_left() {
+    let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = temp_home("home-switch-back");
+    std::fs::create_dir_all(&home).unwrap();
+    super::point_home(&home);
+    let mut a = app();
+    a.persist = true;
+    a.data.extra.demo_removed = true;
+    a.save_now();
+    let owner = a.data.member(a.data.me).cloned().unwrap();
+    Data::blank("Side Biz", owner).save_file("workspace-side.json");
+    for round in 0..5 {
+        let name = format!("Left like this {round}");
+        a.data.tasks[0].name = name.clone();
+        a.dirty = true;
+        a.switch_workspace("workspace-side.json");
+        assert_eq!(a.ws_file, "workspace-side.json");
+        a.switch_workspace("data.json");
+        assert_eq!(a.ws_file, "data.json");
+        assert_eq!(a.data.tasks[0].name, name);
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A big synced workspace for `sync_perf`: the demo grown to about
 /// `WB_PERF_SCALE` (default 1) times 4000 tasks, 20 channels of 400
 /// messages and 200 docs, shared on a server.

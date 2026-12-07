@@ -212,6 +212,22 @@ pub fn i420_to_picture(buf: &I420Buffer) -> Picture {
     }
 }
 
+/// Turns received frames (whatever buffer the decoder gave) into pictures,
+/// one call's video track at a time.
+#[derive(Default)]
+pub struct Converter {}
+
+impl Converter {
+    pub fn new() -> Converter {
+        Converter::default()
+    }
+
+    /// The picture of a received frame.
+    pub fn picture(&mut self, buf: &dyn VideoBuffer) -> Picture {
+        i420_to_picture(&buf.to_i420())
+    }
+}
+
 /// A smaller copy of a frame to show (at most `max` wide); the frame itself
 /// when it is small already.
 pub fn small_picture(buf: &mut I420Buffer, max: u32) -> Picture {

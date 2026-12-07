@@ -478,12 +478,13 @@ async fn watch(
     let mut stream = NativeVideoStream::new(track.rtc_track());
     let gap = Duration::from_millis(1000 / fps);
     let mut last = std::time::Instant::now() - gap;
+    let mut convert = video::Converter::new();
     while let Some(frame) = stream.next().await {
         if last.elapsed() < gap {
             continue;
         }
         last = std::time::Instant::now();
-        let pic = video::i420_to_picture(&frame.buffer.to_i420());
+        let pic = convert.picture(&*frame.buffer);
         let mut g = pictures.lock().unwrap();
         if !alive.load(Ordering::SeqCst) {
             return;

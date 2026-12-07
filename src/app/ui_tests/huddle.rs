@@ -1416,3 +1416,39 @@ fn the_owner_gives_the_bot_an_icon_and_its_messages_show_it() {
     h.click("Save");
     assert!(h.app.data.extra.bot_icon.is_none());
 }
+
+/// How long the window takes to put received pictures on its textures
+/// (not run by `cargo test`):
+///   cargo test --release -p workboard --bin workboard perf_huddle -- --ignored --nocapture
+#[test]
+#[ignore]
+fn perf_huddle_textures() {
+    let mut h = Ui1::new();
+    let n = 100;
+    for (w, hh) in [(1280u32, 720u32), (1920, 1080)] {
+        let src = wb_voice::video::pattern_i420(w, hh, [200, 60, 60], 100);
+        // four videos, each with a new picture every frame
+        let keys = ["a", "b", "c", wb_voice::ME];
+        let mut spent = std::time::Duration::ZERO;
+        for i in 0..=n {
+            for k in keys {
+                let pic = std::sync::Arc::new(wb_voice::video::i420_to_picture(&src));
+                h.app.huddle.pictures.insert(k.to_string(), (pic, true));
+            }
+            let t = std::time::Instant::now();
+            h.app.huddle_textures(&h.ctx.clone());
+            // (the first round makes the textures)
+            if i > 0 {
+                spent += t.elapsed();
+            }
+        }
+        eprintln!(
+            "PERF huddle textures {}x{}: {:.3} ms/picture ({} frames x {} pictures)",
+            w,
+            hh,
+            spent.as_secs_f64() * 1000.0 / (n * keys.len()) as f64,
+            n,
+            keys.len()
+        );
+    }
+}

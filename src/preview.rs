@@ -5,6 +5,8 @@
 //
 //   PDF                pages drawn as pictures by the system (CoreGraphics on
 //                      macOS and iPad, Windows.Data.Pdf on Windows)
+//   SVG                drawn by resvg, shown like a one-page PDF; nothing
+//                      outside the file is loaded
 //   Markdown, text     the text (UTF-8, UTF-16 or the Korean Windows code page)
 //   CSV, TSV           a table
 //   Excel (.xlsx)      each sheet as a table, numbers and dates as Excel shows
@@ -49,6 +51,7 @@ pub enum Kind {
     Archive,
     Hwp,
     Hwpx,
+    Svg,
 }
 
 const TEXT_EXTS: [&str; 41] = [
@@ -77,6 +80,7 @@ pub fn kind_of(name: &str) -> Option<Kind> {
         "zip" => Kind::Archive,
         "hwp" => Kind::Hwp,
         "hwpx" => Kind::Hwpx,
+        "svg" => Kind::Svg,
         e if TEXT_EXTS.contains(&e) => Kind::Text,
         _ => return None,
     })
@@ -100,6 +104,7 @@ pub enum Content {
     /// A Word document's or a presentation's text.
     Blocks(Vec<Block>),
     /// A PDF: each page's size in points (width, height), turned as shown.
+    /// An SVG drawing is one page, its size in pixels.
     Pdf { pages: Vec<(f32, f32)> },
     /// A zip archive's folders and files, each folder before what's in it;
     /// `files` and `bytes` count all of them, `cut` when not all are listed.
@@ -166,21 +171,36 @@ pub fn load(path: &Path, kind: Kind) -> Result<Content, String> {
         Kind::Archive => read_zip_list(path),
         Kind::Hwp => hwp::read_hwp(path).map(Content::Blocks),
         Kind::Hwpx => hwp::read_hwpx(path).map(Content::Blocks),
+        Kind::Svg => svg::open(path).map(|t| Content::Pdf {
+            pages: vec![svg::size(&t)],
+        }),
     }
 }
 
-/// An open PDF, for drawing one page after another without opening the
-/// file each time (the preview's worker keeps one).
-pub struct PdfDoc(pdf::Doc);
+/// An open PDF or SVG drawing, for drawing one page after another without
+/// opening the file each time (the preview's worker keeps one).
+pub struct PageDoc(Pages);
 
-impl PdfDoc {
-    pub fn open(path: &Path) -> Result<PdfDoc, String> {
-        pdf::open(path).map(PdfDoc)
+enum Pages {
+    Pdf(pdf::Doc),
+    Svg(Box<resvg::usvg::Tree>),
+}
+
+impl PageDoc {
+    pub fn open(path: &Path, kind: Kind) -> Result<PageDoc, String> {
+        Ok(PageDoc(match kind {
+            Kind::Svg => Pages::Svg(Box::new(svg::open(path)?)),
+            _ => Pages::Pdf(pdf::open(path)?),
+        }))
     }
 
     /// Page `index` drawn `width` pixels wide on white.
     pub fn page(&self, index: usize, width: u32) -> Option<Rgba> {
-        self.0.render(index, width.clamp(16, 4096))
+        let width = width.clamp(16, 4096);
+        match &self.0 {
+            Pages::Pdf(d) => d.render(index, width),
+            Pages::Svg(t) => (index == 0).then(|| svg::render(t, width)).flatten(),
+        }
     }
 }
 
@@ -193,7 +213,80 @@ pub fn hwp_fixture(path: &Path) {
 /// One PDF page drawn `width` pixels wide on white.
 #[cfg(test)]
 pub fn pdf_page(path: &Path, index: usize, width: u32) -> Option<Rgba> {
-    PdfDoc::open(path).ok()?.page(index, width)
+    PageDoc::open(path, Kind::Pdf).ok()?.page(index, width)
+}
+
+// ------------------------------------------------------------------ SVG
+
+mod svg {
+    use super::{Path, Rgba, MAX_PART};
+    use resvg::{tiny_skia, usvg};
+    use std::io::Read;
+    use std::sync::{Arc, OnceLock};
+
+    /// The most pixels a drawing is drawn with (a very tall one is drawn
+    /// narrower rather than taking hundreds of megabytes).
+    const MAX_PIXELS: u64 = 32 << 20;
+
+    /// The system's fonts, for text in drawings; looked up once.
+    fn fonts() -> Arc<usvg::fontdb::Database> {
+        static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
+        DB.get_or_init(|| {
+            let mut db = usvg::fontdb::Database::new();
+            db.load_system_fonts();
+            Arc::new(db)
+        })
+        .clone()
+    }
+
+    pub fn open(path: &Path) -> Result<usvg::Tree, String> {
+        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut bytes = vec![];
+        f.take(MAX_PART)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let opt = usvg::Options {
+            fontdb: fonts(),
+            // pictures inside the file are drawn; a picture it points to
+            // elsewhere (a file on this computer, a web address) isn't
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _| None),
+            },
+            ..Default::default()
+        };
+        usvg::Tree::from_data(&bytes, &opt)
+            .map_err(|_| "This file is damaged or isn't what its name says.".into())
+    }
+
+    /// The drawing's size in pixels.
+    pub fn size(t: &usvg::Tree) -> (f32, f32) {
+        (t.size().width(), t.size().height())
+    }
+
+    /// The drawing `width` pixels wide (fewer when it is very tall), on white.
+    pub fn render(t: &usvg::Tree, width: u32) -> Option<Rgba> {
+        let (sw, sh) = size(t);
+        let mut scale = width as f32 / sw;
+        let pixels = (sw * scale) as u64 * (sh * scale).max(1.0) as u64;
+        if pixels > MAX_PIXELS {
+            scale *= (MAX_PIXELS as f32 / pixels as f32).sqrt();
+        }
+        let w = ((sw * scale).round() as u32).max(1);
+        let h = ((sh * scale).round() as u32).max(1);
+        let mut pm = tiny_skia::Pixmap::new(w, h)?;
+        pm.fill(tiny_skia::Color::WHITE);
+        resvg::render(
+            t,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut pm.as_mut(),
+        );
+        Some(Rgba {
+            w,
+            h,
+            px: pm.take(),
+        })
+    }
 }
 
 // ------------------------------------------------------------------ text
@@ -1675,6 +1768,42 @@ pub(crate) mod tests {
             w.write_all(body.as_bytes()).unwrap();
         }
         w.finish().unwrap();
+    }
+
+    #[test]
+    fn an_svg_is_one_page_drawn_on_white_without_outside_pictures() {
+        let p = dir().join("box.svg");
+        std::fs::write(
+            &p,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100">
+            <rect x="0" y="0" width="100" height="100" fill="#ff0000"/>
+            <image x="100" y="0" width="100" height="100" xlink:href="/etc/passwd"/>
+            </svg>"##,
+        )
+        .unwrap();
+        assert_eq!(kind_of("Logo.SVG"), Some(Kind::Svg));
+        assert_eq!(
+            load(&p, Kind::Svg).unwrap(),
+            Content::Pdf {
+                pages: vec![(200.0, 100.0)]
+            }
+        );
+        let doc = PageDoc::open(&p, Kind::Svg).unwrap();
+        let img = doc.page(0, 400).unwrap();
+        assert_eq!((img.w, img.h), (400, 200));
+        let px = |x: u32, y: u32| {
+            let i = ((y * img.w + x) * 4) as usize;
+            [img.px[i], img.px[i + 1], img.px[i + 2], img.px[i + 3]]
+        };
+        assert_eq!(px(50, 100), [255, 0, 0, 255], "the red square");
+        assert_eq!(
+            px(300, 100),
+            [255, 255, 255, 255],
+            "white, no outside picture"
+        );
+        assert!(doc.page(1, 400).is_none(), "one page");
+        std::fs::write(dir().join("bad.svg"), "not svg").unwrap();
+        assert!(load(&dir().join("bad.svg"), Kind::Svg).is_err());
     }
 
     #[test]

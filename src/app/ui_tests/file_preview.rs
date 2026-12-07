@@ -338,6 +338,37 @@ fn a_pdf_shows_its_pages_and_zooms() {
 }
 
 #[test]
+fn an_svg_shows_as_a_drawing_at_its_own_size_and_zooms() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let d = files_dir("svg");
+    std::fs::write(
+        d.join("ui-icon.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="red"/></svg>"#,
+    )
+    .unwrap();
+    send(&mut h, d.join("ui-icon.svg"));
+    open(&mut h, "ui-icon.svg");
+    h.until("the drawing drawn", |h| {
+        h.app.file_view.as_ref().unwrap().pages_drawn() == 1
+    });
+    let r = h.rect("Drawing");
+    assert!(
+        (r.width() - 240.0).abs() < 1.0 && (r.height() - 120.0).abs() < 1.0,
+        "its own size: {:?}",
+        r
+    );
+    assert!(
+        h.texts().iter().any(|t| t.ends_with("240 \u{00D7} 120")),
+        "its size by the name"
+    );
+    assert!(!shows(&h, "1 / 1"), "no page count");
+    h.click("Zoom in");
+    h.settle();
+    assert!(h.rect("Drawing").width() > 290.0);
+}
+
+#[test]
 fn a_file_on_a_task_opens_over_the_task_and_esc_closes_only_the_file() {
     let mut h = Ui1::new();
     let start = h.app.section;

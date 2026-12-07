@@ -45,6 +45,8 @@ encoding_rs = "0.8"
 # deflated (src/preview/hwp.rs); flate2 with the backend zip already uses
 cfb = "0.10"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# .svg files previewed in the app, drawn without a browser (src/preview.rs)
+resvg = "0.45"
 # video frames handed to egui as they are (media::Rgba::into_color_image);
 # egui's Color32 is bytemuck's Pod through wb-voice's epaint feature
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }

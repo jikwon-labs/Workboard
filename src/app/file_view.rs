@@ -1,8 +1,9 @@
-// A file opened inside the app, as Slack shows one: clicking a PDF, a
-// Markdown or text file, a CSV, an Excel workbook, a Word document or a
-// presentation in a message (or on a task) opens it over the window, read
-// by src/preview.rs on a worker thread. Its header can save it to Downloads
-// and show it in Finder. Files the app can't show are saved as before.
+// A file opened inside the app, as Slack shows one: clicking a PDF, an SVG
+// drawing, a Markdown or text file, a CSV, an Excel workbook, a Word or 한글
+// document, a presentation or a zip in a message (or on a task) opens it
+// over the window, read by src/preview.rs on a worker thread. Its header
+// can save it to Downloads and show it in Finder; a web page's also opens
+// it in the browser. Files the app can't show are saved as before.
 //
 // Saving a file shows the downloads card at the bottom right: one file is a
 // card with its name, "Show in Finder" and X; more files make it a short
@@ -59,11 +60,11 @@ impl Worker {
                 let ok = loaded.is_ok();
                 let _ = tx.send(Msg::Loaded(loaded));
                 ctx.request_repaint();
-                if kind != Kind::Pdf || !ok {
+                if !matches!(kind, Kind::Pdf | Kind::Svg) || !ok {
                     return;
                 }
-                // the PDF stays open while pages are asked for
-                let Ok(doc) = preview::PdfDoc::open(&path) else {
+                // the PDF or drawing stays open while pages are asked for
+                let Ok(doc) = preview::PageDoc::open(&path, kind) else {
                     return;
                 };
                 // pages wanted, the latest asked last: those are the ones in
@@ -320,7 +321,7 @@ impl App {
         }
         let local = v.path.clone();
         // a file read before needs the worker again only for PDF pages
-        if v.worker.is_none() && (v.content.is_none() || v.kind == Kind::Pdf) {
+        if v.worker.is_none() && (v.content.is_none() || matches!(v.kind, Kind::Pdf | Kind::Svg)) {
             if let Some(path) = &local {
                 v.worker = Some(Worker::start(path.clone(), v.kind, ctx.clone()));
             } else {
@@ -459,12 +460,14 @@ impl App {
                             if zout.clicked() {
                                 v.zoom = (v.zoom / 1.25).max(MIN_ZOOM);
                             }
-                            ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(format!("{} / {}", v.page_now + 1, n))
-                                    .size(13.0)
-                                    .color(t.text3),
-                            );
+                            if v.kind == Kind::Pdf {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(format!("{} / {}", v.page_now + 1, n))
+                                        .size(13.0)
+                                        .color(t.text3),
+                                );
+                            }
                         }
                         ui.add_space(8.0);
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -477,8 +480,18 @@ impl App {
                                 .truncate(),
                             );
                             let mut about = vec![ext_label(&v.att.name), size_text(v.att.bytes)];
-                            if let Some(Ok(Content::Pdf { pages })) = &v.content {
-                                about.push(trf!("{} pages", pages.len()));
+                            match &v.content {
+                                Some(Ok(Content::Pdf { pages })) if v.kind == Kind::Pdf => {
+                                    about.push(trf!("{} pages", pages.len()));
+                                }
+                                Some(Ok(Content::Pdf { pages })) => {
+                                    about.push(format!(
+                                        "{} \u{00D7} {}",
+                                        pages[0].0.round(),
+                                        pages[0].1.round()
+                                    ));
+                                }
+                                _ => {}
                             }
                             ui.add(
                                 egui::Label::new(
@@ -645,7 +658,16 @@ impl App {
         let gap = 16.0;
         ui.painter().rect_filled(body, 0.0, self.t().column_bg);
         let ppp = ui.ctx().pixels_per_point();
-        let w = ((body.width() - 48.0).min(PAGE_W) * v.zoom).max(120.0);
+        // a drawing at its own size (a small icon not blown up to the
+        // window's width), at most the window's width at 100%
+        let fit = if v.kind == Kind::Svg {
+            pages.first().map_or(PAGE_W, |p| {
+                p.0.max(160.0).min((body.width() - 48.0).max(160.0))
+            })
+        } else {
+            (body.width() - 48.0).min(PAGE_W)
+        };
+        let w = (fit * v.zoom).max(120.0);
         let heights: Vec<f32> = pages.iter().map(|(pw, ph)| w * ph / pw).collect();
         let total: f32 = heights.iter().sum::<f32>() + gap * (pages.len() + 1) as f32;
         let content_w = (w + 48.0).max(body.width() - 2.0);
@@ -700,12 +722,13 @@ impl App {
                             }
                         }
                         let resp = ui.interact(r, ui.id().with(("pdf_page", i)), Sense::hover());
+                        let name = if v.kind == Kind::Svg {
+                            "Drawing".to_string()
+                        } else {
+                            format!("Page {}", i + 1)
+                        };
                         resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Image,
-                                true,
-                                format!("Page {}", i + 1),
-                            )
+                            egui::WidgetInfo::labeled(egui::WidgetType::Image, true, &name)
                         });
                     }
                     y += h + gap;

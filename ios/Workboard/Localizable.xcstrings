@@ -1018,6 +1018,16 @@
         }
       }
     },
+    "Add ${name} due ${due}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${name} 추가, 마감 ${due}"
+          }
+        }
+      }
+    },
     "Add %lld subtasks": {
       "localizations": {
         "ko": {
@@ -1045,6 +1055,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "열 추가 (사용자 지정 필드)"
+          }
+        }
+      }
+    },
+    "Add a task": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 추가"
           }
         }
       }
@@ -1236,6 +1256,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 님이 추가"
+          }
+        }
+      }
+    },
+    "Adds a task assigned to you in Workboard and opens it.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard 에 나에게 맡긴 작업을 추가하고 엽니다."
           }
         }
       }
@@ -3246,6 +3276,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이어 쓰기"
+          }
+        }
+      }
+    },
+    "Conversation": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화"
           }
         }
       }
@@ -5542,6 +5582,36 @@
         }
       }
     },
+    "Join a huddle": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 들어가기"
+          }
+        }
+      }
+    },
+    "Join the huddle in ${conversation}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${conversation} 허들 들어가기"
+          }
+        }
+      }
+    },
+    "Leave huddle": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 나가기"
+          }
+        }
+      }
+    },
     "Make subtask of": {
       "extractionState": "manual",
       "localizations": {
@@ -5553,6 +5623,16 @@
         }
       }
     },
+    "Mute or unmute": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마이크 끄기·켜기"
+          }
+        }
+      }
+    },
     "Next task": {
       "extractionState": "manual",
       "localizations": {
@@ -5560,6 +5640,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "다음 작업"
+          }
+        }
+      }
+    },
+    "Opens your tasks due today in Workboard.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard 에서 오늘 마감인 내 작업을 엽니다."
           }
         }
       }
@@ -7739,6 +7829,16 @@
         }
       }
     },
+    "Show today": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘 할 일 보기"
+          }
+        }
+      }
+    },
     "Shows the link when left empty": {
       "extractionState": "manual",
       "localizations": {
@@ -7856,6 +7956,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "시작됨"
+          }
+        }
+      }
+    },
+    "Starts or joins the huddle in a conversation in Workboard.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard 의 대화에서 허들을 시작하거나 들어갑니다."
           }
         }
       }
@@ -8175,6 +8285,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "팀 구조를 한눈에 봅니다"
+          }
+        }
+      }
+    },
+    "What's the task?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어떤 작업인가요?"
+          }
+        }
+      }
+    },
+    "Which conversation?": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어느 대화인가요?"
           }
         }
       }

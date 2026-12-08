@@ -31,11 +31,14 @@ ios/
     Tests/WorkboardKitTests/   단위·통합 테스트 127개
   Workboard/               SwiftUI 앱(화면, 통화, 알림)
   WorkboardBroadcast/      화면 공유 확장(ReplayKit 방송 업로드, 아래 "화면 공유")
+  WorkboardWidgets/        위젯 확장(오늘·안 읽음 위젯, 허들 Live Activity, 아래 "위젯")
+  WorkboardShared/         앱과 위젯 확장이 같이 쓰는 코드(앱 그룹 폴더, 허들 Live Activity 형식)
   WorkboardUITests/        시뮬레이터에서 앱을 직접 조작하는 UI 테스트 24개
   Workboard.xcodeproj      손으로 쓴 프로젝트(폴더 동기화 그룹, objectVersion 77)
   Config/Info.plist        ATS 예외, 마이크·카메라 문구, 백그라운드 모드, workboard:// URL 스킴
   Config/Workboard.entitlements  푸시와 앱 그룹(`CODE_SIGN_ENTITLEMENTS` 에 연결됨, 아래 "알림"·"화면 공유" 참고)
   Config/WorkboardBroadcast-Info.plist, WorkboardBroadcast.entitlements  화면 공유 확장의 Info.plist·앱 그룹
+  Config/WorkboardWidgets-Info.plist, WorkboardWidgets.entitlements  위젯 확장의 Info.plist·앱 그룹
   scripts/make_ios_icon.swift  앱 아이콘 생성
   screenshots/             시뮬레이터 스크린샷(라이트·다크)
 ```
@@ -659,3 +662,23 @@ cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --sec
 - **번들 ID와 서명 팀:** 2026-11-16 에 정했다. `com.seojigwon.workboard`, 팀 `K6599UJ4KM`("푸시 설정" 참고).
 - **스크린샷을 레포에 넣을지:** `ios/screenshots/`. 맥 앱의 `/shots` 는 `.gitignore` 에 있다.
 - **livekit-server 를 어디서 시험할지:** 서버 세션의 Mac mini 에서 할지, 이 맥에 설치해서 할지.
+
+## 위젯, 허들 Live Activity, 단축어 (2026-12-08)
+
+**위젯** (`ios/WorkboardWidgets`, 번들 ID `<앱>.widgets`). 오늘(작은·중간·큰, 잠금 화면 세 가지)과 안 읽음(작은, 잠금 화면 세 가지) 두 종류다. 위젯은 서버에 붙지 않는다. 앱이 작업공간을 볼 때마다(`Notifier.scan`, 조용한 푸시의 `settle`) `WidgetBridge` 가 요약(`WidgetSnapshot`, WorkboardKit)을 앱 그룹 폴더의 `widget.json` 에 쓰고, 달라졌을 때만 `WidgetCenter.reloadAllTimelines()` 를 부른다.
+
+- 요약에는 일주일 안에 마감인 내 열린 작업(지난 것 포함, 최대 30개), 앱 아이콘 숫자(`Notify.badge`), 대화 목록이 들어 있다. 위젯이 그릴 때 그날 기준으로 "오늘"과 "지남"을 다시 센다. 그래서 앱을 열지 않은 채 날이 바뀌어도 맞다. 자정과 오늘 마감 시각마다 다시 그린다.
+- 앱 그룹 이름은 두 Info.plist 의 `WBAppGroup`(`group.$(WB_BUNDLE_ID)`)에서 읽는다(`WorkboardShared/AppGroup.swift`).
+- 누르면 `workboard://open/today`, `workboard://open/inbox`, `workboard://task/ID` 로 앱이 그곳을 연다(`Nav.openURL`). `WidgetLinksUITests` 가 확인한다.
+
+**허들 Live Activity.** 허들 통화에 들어가면 `CallManager` 가 잠금 화면과 Dynamic Island 에 대화 이름, 사람 수, 경과 시간, 마이크·나가기 버튼을 띄운다(`HuddleLiveActivity.swift`). 버튼은 `LiveActivityIntent` 라서 앱 안에서 돌고 `HuddleControls` 로 허들에 전해진다. 허들이 오디오로 앱을 깨워 두므로 갱신은 앱이 직접 하고 푸시는 쓰지 않는다. 앱이 허들 중에 꺼졌다 다시 켜지면 남은 것을 지운다. 처음 한 번 iOS 가 "실시간 현황을 허용하겠습니까?" 를 묻는다.
+
+**단축어·Siri** (`AppIntents.swift`). "작업 추가"(이름, 마감일 선택; 마지막에 고른 목록 또는 첫 목록에 나에게 맡김), "오늘 할 일 보기", "허들 들어가기"(대화 고르기) 세 가지다. 모두 앱을 열고(`openAppWhenRun`) 앱이 준비되면(`AppBridge.ready`) 실행한다. 한국어 문구는 `AppShortcuts.xcstrings`.
+
+**허들 알림.** 아이폰이 `call_in` 으로 자기가 들어간 허들을 서버에 알리고, `calls` 로 누가 어느 허들에 있는지 받는다(`LiveCalls.swift`, 맥과 같은 메시지). 그래서:
+
+- 내가 이미 들어가 있는 허들(이 폰이든 맥이든)은 울리지 않는다. 서버는 그 폰에 푸시를 보내지 않고(`server/src/notify.rs`), 앱 알림도 거른다(`Notify.withoutJoinedCalls`, 맥은 `notify_scan`).
+- 이미 진행 중인 허들에 아이폰으로 들어가면 "허들을 시작했습니다" 카드를 다시 올리지 않는다. 예전에는 다시 올려서 대화방 사람들이 또 울렸다.
+
+시뮬레이터에서 확인한 것: 요약 파일 내용(작업 3개, 안 읽음 1, 대화 3개), 위젯 갤러리의 한국어 오늘 위젯, 실제 LiveKit 허들(`livekit-server --dev` + `wb-fake-server --port 18790 --livekit-dev`)에서 잠금 화면의 Live Activity.
+

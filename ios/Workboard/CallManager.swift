@@ -64,6 +64,10 @@ final class CallManager {
     @ObservationIgnored private let callKit = CallKitController()
     /// The connection the huddle is told to (`SyncClient.callIn`).
     @ObservationIgnored private weak var client: SyncClient?
+    /// The huddle on the Lock Screen and in the Dynamic Island.
+    @ObservationIgnored private let live = HuddleLiveActivity()
+    /// Its title, for the Live Activity.
+    @ObservationIgnored private var title = ""
     @ObservationIgnored private var watcher: RoomWatcher?
     /// Tells `refreshScreens` when a shared screen's size becomes known or changes.
     @ObservationIgnored private lazy var sizes = TrackSizes { [weak self] in self?.refreshScreens() }
@@ -95,6 +99,20 @@ final class CallManager {
 
     init() {
         callKit.actions = self
+        HuddleLiveActivity.endLeftovers()
+        HuddleControls.shared.toggleMute = { [weak self] in await self?.toggleMic() }
+        HuddleControls.shared.leave = { [weak self] in await self?.leave() }
+    }
+
+    /// People in the call, me included (not the meeting-notes recorder).
+    private var people: Int {
+        1 + room.remoteParticipants.values.filter { !HuddleRecord.isRecorder($0.identity?.stringValue ?? "") }.count
+    }
+
+    /// The Live Activity follows who is in the call and my microphone.
+    private func refreshLive() {
+        guard phase == .inCall else { return }
+        live.update(people: people, muted: !micOn)
     }
 
     /// Start or join the huddle in a channel. `announce` posts the Mac
@@ -132,6 +150,7 @@ final class CallManager {
             return nil
         }
         let title = client.view.channels.first { $0.id == ch }.map { client.view.title(of: $0, me: client.me ?? 0) } ?? "Huddle"
+        self.title = client.view.channels.first { $0.id == ch && $0.kind != .direct } != nil ? "# \(title)" : title
         record = RecordState(canRecord: grant.record)
         let viaCallKit = await callKit.start(title: title, channel: ch, video: video)
         do {
@@ -146,6 +165,7 @@ final class CallManager {
             } onJoin: { [weak self, weak r] who in
                 guard let self, let r, r === self.room else { return }
                 self.refreshRecorder()
+                self.refreshLive()
                 // someone new hears from you that your hand is up
                 if self.handUp { Task { await self.send(.hand(true), to: [who]) } }
             } onLeave: { [weak self, weak r] who in
@@ -153,6 +173,7 @@ final class CallManager {
                 self.signals.left(who)
                 self.refreshScreens()
                 self.refreshRecorder()
+                self.refreshLive()
             } onTracks: { [weak self, weak r] in
                 guard let self, let r, r === self.room else { return }
                 self.refreshScreens()
@@ -166,6 +187,7 @@ final class CallManager {
             // ring everyone in the conversation again
             let going = !client.huddleMembers(in: ch).isEmpty
             client.callIn(ch)
+            live.start(channel: ch, title: self.title, people: people, muted: !micOn)
             if announce && !going {
                 client.edit { d, me in Edits.postHuddle(&d, channel: ch, me: me, id: client.newId(), ts: nowTs()) }
             }
@@ -191,6 +213,7 @@ final class CallManager {
 
     private func applyMic(_ on: Bool) async {
         micOn = on
+        refreshLive()
         if phase == .inCall { try? await room.localParticipant.setMicrophone(enabled: on) }
     }
 
@@ -293,6 +316,7 @@ final class CallManager {
         guard phase == .inCall else { return }
         callKit.reportEnded(failed: error != nil)
         client?.callIn(nil)
+        live.end()
         channel = nil
         cameraOn = false
         micOn = true
@@ -316,6 +340,7 @@ final class CallManager {
     private func hangUp() async {
         let r = room
         if phase == .inCall { client?.callIn(nil) }
+        live.end()
         phase = .idle
         channel = nil
         showCall = false

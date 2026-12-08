@@ -1,0 +1,207 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%lld": {},
+    "%lld due today": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘 마감 %lld개"
+          }
+        }
+      }
+    },
+    "%lld in the huddle": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld명 참여 중"
+          }
+        }
+      }
+    },
+    "%lld more": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld개 더"
+          }
+        }
+      }
+    },
+    "%lld overdue": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld개 지남"
+          }
+        }
+      }
+    },
+    "%lld unread": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "안 읽음 %lld개"
+          }
+        }
+      }
+    },
+    "All caught up": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모두 읽음"
+          }
+        }
+      }
+    },
+    "App Store screenshots": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Store 스크린샷"
+          }
+        }
+      }
+    },
+    "Check pricing page copy": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "요금 페이지 문구 확인"
+          }
+        }
+      }
+    },
+    "Leave": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "나가기"
+          }
+        }
+      }
+    },
+    "Leave huddle": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 나가기"
+          }
+        }
+      }
+    },
+    "Mute": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마이크 끄기"
+          }
+        }
+      }
+    },
+    "Mute or unmute": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마이크 끄기·켜기"
+          }
+        }
+      }
+    },
+    "Nothing due today": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘 마감 없음"
+          }
+        }
+      }
+    },
+    "Open Workboard to sign in": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard 를 열어 로그인하세요"
+          }
+        }
+      }
+    },
+    "Today": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘"
+          }
+        }
+      }
+    },
+    "Unmute": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마이크 켜기"
+          }
+        }
+      }
+    },
+    "Unread": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "안 읽음"
+          }
+        }
+      }
+    },
+    "What's waiting for you: the number on the app's icon.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "확인할 것: 앱 아이콘의 숫자입니다."
+          }
+        }
+      }
+    },
+    "Write the launch post": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "출시 글 쓰기"
+          }
+        }
+      }
+    },
+    "Your tasks due today, overdue ones first.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘 마감인 내 작업. 지난 것부터 보여 줍니다."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

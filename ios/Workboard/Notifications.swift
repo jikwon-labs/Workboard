@@ -258,6 +258,7 @@ final class Notifier {
             deliver(fresh, view: client.view)
         }
         updateBadge(data, view: client.view, me: me, inbox: inbox)
+        WidgetBridge.update(client: client, inbox: inbox)
         Task { await clearRead(data) }
         scheduleClock(client: client)
     }
@@ -266,7 +267,9 @@ final class Notifier {
     /// push): the icon's number and the notifications follow.
     func settle(client: SyncClient) async {
         guard let data = client.data, let me = client.me else { return }
-        updateBadge(data, view: client.view, me: me, inbox: client.inboxItems(me: me))
+        let inbox = client.inboxItems(me: me)
+        updateBadge(data, view: client.view, me: me, inbox: inbox)
+        WidgetBridge.update(client: client, inbox: inbox)
         await clearRead(data)
     }
 

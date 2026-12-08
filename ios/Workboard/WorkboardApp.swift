@@ -133,6 +133,7 @@ struct WorkboardApp: App {
         let (c, n, w) = (client, notifier, windows)
         let huddle = calls
         n.huddleHere = { huddle.isActive ? huddle.channel : nil }
+        AppBridge.shared.ready(client: c, nav: { w.key }, calls: huddle)
         c.onUpdate = { n.scanSoon(client: c, nav: w.key) }
         n.scan(client: c, nav: w.key) // the first look only remembers what is there
         appDelegate.currentChannel = { w.key.currentChannel }
@@ -289,6 +290,20 @@ final class Nav {
     /// A link opened from outside the app or tapped in it: an invite (for
     /// RootView to act on), or a link to one thing in the workspace.
     func openURL(_ s: String) {
+        // the widgets' links: a place, or a conversation (the huddle's Live Activity)
+        if let rest = s.lowercased().split(separator: "?").first.map(String.init), rest.hasPrefix("workboard://open/") || rest.hasPrefix("workboard://chat/") {
+            let tail = String(rest.dropFirst("workboard://".count))
+            let parts = tail.split(separator: "/").map(String.init)
+            if parts.count == 2 {
+                if parts[0] == "open", let p = Place(rawValue: parts[1]) {
+                    showSettings = false
+                    path = [.place(p)]
+                } else if parts[0] == "chat", let ch = UInt64(parts[1]) {
+                    open(channel: ch, parent: nil)
+                }
+            }
+            return
+        }
         if let link = InviteLink.parse(s) {
             openedLink = link
         } else if let item = ItemLink.parse(s) {

@@ -1,0 +1,66 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Add a task in ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}에 작업 추가"
+          }
+        }
+      }
+    },
+    "Join a huddle in ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName} 허들 들어가기"
+          }
+        }
+      }
+    },
+    "New ${applicationName} task": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName} 새 작업"
+          }
+        }
+      }
+    },
+    "Show today in ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName} 오늘 할 일 보여줘"
+          }
+        }
+      }
+    },
+    "Start a ${applicationName} huddle": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName} 허들 시작"
+          }
+        }
+      }
+    },
+    "What's due today in ${applicationName}": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${applicationName}에서 오늘 할 일"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -44,6 +44,13 @@
 	<array>
 		<string>com.seojigwon.workboard.open</string>
 	</array>
+	<!-- the huddle on the Lock Screen and in the Dynamic Island
+	     (HuddleLiveActivity.swift) -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<!-- the folder shared with the widgets (ios/WorkboardShared/AppGroup.swift) -->
+	<key>WBAppGroup</key>
+	<string>group.$(WB_BUNDLE_ID)</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Workboard connects to your team's server on your network.</string>
 </dict>

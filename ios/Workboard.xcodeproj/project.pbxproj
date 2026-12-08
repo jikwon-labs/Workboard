@@ -461,7 +461,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.47;
+				MARKETING_VERSION = 0.1.48;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(WB_BUNDLE_ID)";
 				DEVELOPMENT_TEAM = K6599UJ4KM;
 				CODE_SIGN_ENTITLEMENTS = Config/Workboard.entitlements;
@@ -493,7 +493,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.47;
+				MARKETING_VERSION = 0.1.48;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(WB_BUNDLE_ID)";
 				DEVELOPMENT_TEAM = K6599UJ4KM;
 				CODE_SIGN_ENTITLEMENTS = Config/Workboard.entitlements;
@@ -510,7 +510,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.1.47;
+				MARKETING_VERSION = 0.1.48;
 				PRODUCT_BUNDLE_IDENTIFIER = com.seojigwon.workboard.uitests;
 				DEVELOPMENT_TEAM = K6599UJ4KM;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -526,7 +526,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.1.47;
+				MARKETING_VERSION = 0.1.48;
 				PRODUCT_BUNDLE_IDENTIFIER = com.seojigwon.workboard.uitests;
 				DEVELOPMENT_TEAM = K6599UJ4KM;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -551,7 +551,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.47;
+				MARKETING_VERSION = 0.1.48;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(WB_BUNDLE_ID).broadcast";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -576,7 +576,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.47;
+				MARKETING_VERSION = 0.1.48;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(WB_BUNDLE_ID).broadcast";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -601,7 +601,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.47;
+				MARKETING_VERSION = 0.1.48;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(WB_BUNDLE_ID).widgets";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -626,7 +626,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.47;
+				MARKETING_VERSION = 0.1.48;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(WB_BUNDLE_ID).widgets";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

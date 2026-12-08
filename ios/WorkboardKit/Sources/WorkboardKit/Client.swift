@@ -234,6 +234,10 @@ public final class SyncClient {
     public private(set) var pushesSent = 0
     /// Who is connected to the server now (its `presence`), for "@here".
     public internal(set) var online: Set<UInt64> = []
+    /// The huddles going on and who is in them (the server's `calls`).
+    public internal(set) var calls: [LiveCall] = []
+    /// The huddle this phone is in, told to the server (`callIn`).
+    @ObservationIgnored var callWant: UInt64?
     /// My messages the server keeps to post later (nil until it answered).
     public internal(set) var scheduled: [ScheduledItem]?
     /// The server's webhooks (owners and admins) and slash commands.
@@ -864,6 +868,8 @@ public final class SyncClient {
             }
             storage.save(settings)
             trashFollowsMe()
+            // the server forgets a connection's huddle when it ends
+            if let ch = callWant { send(.callIn(channel: ch), on: ws) }
             // only what changed since the copy this phone has (Hello.have):
             // what the server had then, with that
             let caughtUp: (part: JSON, summary: SyncSummary)? = {
@@ -930,6 +936,8 @@ public final class SyncClient {
             handleAdmin(m)
         case let .presence(list):
             online = Set(list)
+        case let .calls(list):
+            calls = list
         case let .integrationList(h, c):
             hooks = h.compactMap(HookItem.init)
             commands = c.compactMap(CommandItem.init)

@@ -143,6 +143,10 @@ public enum ClientMessage: Equatable, Sendable {
     /// this phone's notification choices (NotifyPrefs.forServer).
     case pushToken(token: String, platform: String, env: String, workspace: String? = nil, prefs: JSON? = nil)
     case callJoin(channel: UInt64)
+    /// This connection's person is in the huddle of `channel` now (nil: in
+    /// none): wb_net::Msg::CallIn, sent on joining, leaving and after every
+    /// welcome (LiveCalls.swift).
+    case callIn(channel: UInt64?)
     /// Start (`on`) or stop recording a conversation's huddle for meeting
     /// notes (server/src/notes.rs); `lang` is the language to write them in.
     case callRecord(channel: UInt64, on: Bool, lang: String = "")
@@ -225,6 +229,10 @@ public enum ClientMessage: Equatable, Sendable {
             return .object(o)
         case let .callJoin(channel):
             return ["type": "call_join", "channel": .id(channel)]
+        case let .callIn(channel):
+            var o: [String: JSON] = ["type": "call_in"]
+            if let channel { o["channel"] = .id(channel) }
+            return .object(o)
         case let .callRecord(channel, on, lang):
             var o: [String: JSON] = ["type": "call_record", "channel": .id(channel), "on": .bool(on)]
             if !lang.isEmpty { o["lang"] = .string(lang) }
@@ -302,6 +310,8 @@ public enum ClientMessage: Equatable, Sendable {
         case "call_join":
             guard let ch = j["channel"]?.uint else { return nil }
             self = .callJoin(channel: ch)
+        case "call_in":
+            self = .callIn(channel: j["channel"]?.uint)
         case "call_record":
             guard let ch = j["channel"]?.uint, let on = j["on"]?.bool else { return nil }
             self = .callRecord(channel: ch, on: on, lang: j["lang"]?.string ?? "")
@@ -422,6 +432,8 @@ public enum ServerMessage: Equatable, Sendable {
     case restored(name: String)
     /// Who is connected now (members), sent to everyone when it changes.
     case presence([UInt64])
+    /// The huddles going on and who is in them (wb_net::Msg::Calls).
+    case calls([LiveCall])
     /// My scheduled messages (wb_net::ScheduledMsg as JSON), soonest first.
     case scheduled([JSON])
     /// My reading state and notification choices as the server keeps them
@@ -503,6 +515,8 @@ public enum ServerMessage: Equatable, Sendable {
             return ["type": "restored", "name": .string(name)]
         case let .presence(online):
             return ["type": "presence", "online": .array(online.map(JSON.id))]
+        case let .calls(calls):
+            return ["type": "calls", "calls": .array(calls.map(\.json))]
         case let .scheduled(items):
             return ["type": "scheduled", "items": .array(items)]
         case let .mine(data):
@@ -596,6 +610,8 @@ public enum ServerMessage: Equatable, Sendable {
             self = .restored(name: j["name"]?.string ?? "")
         case "presence":
             self = .presence((j["online"]?.array ?? []).compactMap(\.uint))
+        case "calls":
+            self = .calls((j["calls"]?.array ?? []).compactMap(LiveCall.init))
         case "scheduled":
             self = .scheduled(j["items"]?.array ?? [])
         case "mine":

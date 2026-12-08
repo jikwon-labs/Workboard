@@ -83,6 +83,8 @@ final class ProtocolGoldenTests: XCTestCase {
             "push_token": .pushToken(token: "apns-token", platform: "ios", env: "production", workspace: "macmini:8787", prefs: prefs.forServer(lang: "ko")),
             "push_token_stop": .pushToken(token: "", platform: "ios", env: "development"),
             "call_join": .callJoin(channel: 301),
+            "call_in": .callIn(channel: 301),
+            "call_in_left": .callIn(channel: nil),
             "call_record": .callRecord(channel: 301, on: true, lang: "ko"),
             "typing": .typing(channel: 301, thread: 5001),
             "here": .here(page: .doc(401), at: HerePoint(120.5, 48.25), say: "Look here"),

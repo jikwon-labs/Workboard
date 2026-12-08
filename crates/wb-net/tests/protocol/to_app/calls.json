@@ -1,0 +1,17 @@
+{
+  "type": "calls",
+  "calls": [
+    {
+      "channel": 301,
+      "members": [
+        1,
+        2
+      ]
+    },
+    {
+      "members": [
+        3
+      ]
+    }
+  ]
+}

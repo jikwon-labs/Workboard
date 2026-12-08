@@ -231,6 +231,9 @@ public final class FakeServer: @unchecked Sendable {
         /// The page this app said it's on (`here`), told to the others as
         /// left when the connection goes.
         var herePage: HerePage?
+        /// The huddle this app said it is in (`call_in`), forgotten when
+        /// the connection goes.
+        var inCall: UInt64?
         init(_ c: NWConnection) { conn = c }
     }
 
@@ -406,6 +409,16 @@ public final class FakeServer: @unchecked Sendable {
         hereGone(p)
         p.conn.cancel()
         peers[ObjectIdentifier(p.conn)] = nil
+        if p.inCall != nil { broadcast(.calls(liveCalls)) }
+    }
+
+    /// Who is in which huddle (Hub::calls_for, without hiding any).
+    var liveCalls: [LiveCall] {
+        var by: [UInt64: Set<UInt64>] = [:]
+        for q in peers.values {
+            if let ch = q.inCall, let m = q.member { by[ch, default: []].insert(m) }
+        }
+        return by.keys.sorted().map { LiveCall(channel: $0, members: by[$0]!.sorted()) }
     }
 
     func read(_ p: Peer) {
@@ -498,6 +511,11 @@ public final class FakeServer: @unchecked Sendable {
             typing(ch, thread: thread, from: p)
         case let .here(page, at, say):
             here(page, at: at, say: say, from: p)
+        case let .callIn(channel):
+            if p.inCall != channel {
+                p.inCall = channel
+                broadcast(.calls(liveCalls))
+            }
         case let .mine(sent):
             // Hub::take_mine: merged, and to all of this person's connections
             // (what stays on a device, `collected`, isn't kept)
@@ -603,6 +621,7 @@ public final class FakeServer: @unchecked Sendable {
             caughtUp += 1
         }
         send(.welcome(w), to: p)
+        send(.calls(liveCalls), to: p)
         send(.mine(mines[p.member ?? 0] ?? [:]), to: p)
         aiWelcome(p)
     }

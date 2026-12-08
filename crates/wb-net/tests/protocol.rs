@@ -244,6 +244,8 @@ fn to_server() -> Vec<(&'static str, Msg)> {
             },
         ),
         ("call_join", Msg::CallJoin { channel: 301 }),
+        ("call_in", Msg::CallIn { channel: Some(301) }),
+        ("call_in_left", Msg::CallIn { channel: None }),
         (
             "typing",
             Msg::Typing {
@@ -515,6 +517,21 @@ fn to_app() -> Vec<(&'static str, Msg)> {
             },
         ),
         ("presence", Msg::Presence { online: vec![1, 3] }),
+        (
+            "calls",
+            Msg::Calls {
+                calls: vec![
+                    wb_net::LiveCall {
+                        channel: Some(301),
+                        members: vec![1, 2],
+                    },
+                    wb_net::LiveCall {
+                        channel: None,
+                        members: vec![3],
+                    },
+                ],
+            },
+        ),
         (
             "scheduled",
             Msg::Scheduled {

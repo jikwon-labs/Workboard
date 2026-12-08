@@ -4658,6 +4658,61 @@ fn away_apps_hear_of_tasks_and_reactions_in_their_language() {
     assert_eq!(fake.to(&ann).len(), 3, "each told once");
 }
 
+/// A huddle started where I already am on another app (my Mac) doesn't
+/// ring my away iPhone; once I leave it, the next one does.
+#[test]
+fn a_huddle_i_am_already_in_doesnt_ring_my_phone() {
+    let home = TempHome::new("push-in-call");
+    let fake = Arc::new(FakePush::default());
+    let opts = || workboard_server::Options {
+        push: Some(fake.clone()),
+        ..Default::default()
+    };
+    let server = Server::start_with(&home, 0, opts());
+    let port = server.port;
+    let (mut a, mut b) = two_apps(port);
+    let ann = "a7".repeat(32);
+    let prefs = wb_net::PushPrefs {
+        huddles: Some(true),
+        lang: Some("en".into()),
+        ..Default::default()
+    };
+    phone_with(&mut a, port, 1, &ann, &home, Some(prefs));
+    let huddle = |id: u64| {
+        move |d: &mut Value| {
+            d["channels"][0]["messages"].as_array_mut().unwrap().push(json!({
+                "id": id, "author": 2, "text": "Started a huddle", "ts": now() / 1000, "call": "room"
+            }));
+        }
+    };
+    // Ann is in #general's huddle on her Mac: Bo's huddle there stays quiet
+    a.client.send(Msg::CallIn { channel: Some(10) });
+    a.until("Ann's Mac is in the huddle", |a| {
+        a.calls
+            .as_deref()
+            .is_some_and(|c| c.iter().any(|c| c.channel == Some(10) && c.members == [1]))
+    });
+    b.change(huddle(700));
+    a.wait("the huddle message at Ann's Mac", |d| {
+        d["channels"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == 700)
+    });
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(fake.to(&ann).is_empty(), "no ring while Ann is in it");
+    // she leaves: the next huddle rings her phone
+    a.client.send(Msg::CallIn { channel: None });
+    a.until("Ann's Mac left the huddle", |a| {
+        a.calls.as_deref() == Some(&[])
+    });
+    b.change(huddle(701));
+    wait_for("the huddle pushed to Ann", || fake.to(&ann).len() == 1);
+    assert_eq!(fake.to(&ann)[0]["kind"], json!("huddle"));
+    server.stop();
+}
+
 #[test]
 fn iphones_get_pushes_for_dms_mentions_and_their_threads_while_away() {
     let home = TempHome::new("push");

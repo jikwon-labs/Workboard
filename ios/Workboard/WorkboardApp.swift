@@ -131,6 +131,8 @@ struct WorkboardApp: App {
         windows.wired = true
         KeyFocus.shared.start()
         let (c, n, w) = (client, notifier, windows)
+        let huddle = calls
+        n.huddleHere = { huddle.isActive ? huddle.channel : nil }
         c.onUpdate = { n.scanSoon(client: c, nav: w.key) }
         n.scan(client: c, nav: w.key) // the first look only remembers what is there
         appDelegate.currentChannel = { w.key.currentChannel }

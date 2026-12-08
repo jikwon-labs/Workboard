@@ -182,7 +182,14 @@ impl Hub {
                     let mine: Vec<(push::Kind, Value)> = notes
                         .iter()
                         .filter(|n| n.member == d.member)
-                        .filter_map(|n| push::device_payload(n, prefs, now))
+                        .filter_map(|n| {
+                            let (kind, p) = push::device_payload(n, prefs, now)?;
+                            // a huddle they are already in on another app
+                            // doesn't ring their phone
+                            let joined =
+                                kind == push::Kind::Huddle && self.in_call(n.member, n.channel);
+                            (!joined).then_some((kind, p))
+                        })
                         .collect();
                     push::batch_words(mine, Lang::of(prefs.lang.as_deref()))
                 }

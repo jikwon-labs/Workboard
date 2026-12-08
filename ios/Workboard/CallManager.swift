@@ -62,6 +62,8 @@ final class CallManager {
     var isActive: Bool { phase == .joining || phase == .inCall }
 
     @ObservationIgnored private let callKit = CallKitController()
+    /// The connection the huddle is told to (`SyncClient.callIn`).
+    @ObservationIgnored private weak var client: SyncClient?
     @ObservationIgnored private var watcher: RoomWatcher?
     /// Tells `refreshScreens` when a shared screen's size becomes known or changes.
     @ObservationIgnored private lazy var sizes = TrackSizes { [weak self] in self?.refreshScreens() }
@@ -105,6 +107,7 @@ final class CallManager {
             return nil
         }
         channel = ch
+        self.client = client
         phase = .joining
         showCall = true
         cameraOn = video
@@ -159,7 +162,11 @@ final class CallManager {
             try await r.connect(url: grant.url, token: grant.token)
             phase = .inCall
             callKit.reportConnected()
-            if announce {
+            // joining a huddle already going on: no second card, which would
+            // ring everyone in the conversation again
+            let going = !client.huddleMembers(in: ch).isEmpty
+            client.callIn(ch)
+            if announce && !going {
                 client.edit { d, me in Edits.postHuddle(&d, channel: ch, me: me, id: client.newId(), ts: nowTs()) }
             }
             try? await r.localParticipant.setMicrophone(enabled: micOn)
@@ -285,6 +292,7 @@ final class CallManager {
     private func dropped(_ error: LiveKitError?) {
         guard phase == .inCall else { return }
         callKit.reportEnded(failed: error != nil)
+        client?.callIn(nil)
         channel = nil
         cameraOn = false
         micOn = true
@@ -307,6 +315,7 @@ final class CallManager {
 
     private func hangUp() async {
         let r = room
+        if phase == .inCall { client?.callIn(nil) }
         phase = .idle
         channel = nil
         showCall = false

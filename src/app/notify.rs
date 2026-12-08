@@ -687,6 +687,12 @@ impl App {
         if catch_up {
             fresh.retain(|n| n.kind == Kind::Huddle);
         }
+        // a huddle I'm in already, here or on my phone, doesn't ring (it
+        // stays seen, so it doesn't ring once I leave either)
+        if let Some(ch) = self.huddle_of(self.data.me).flatten() {
+            let target = format!("chat:{}", ch);
+            fresh.retain(|n| !(n.kind == Kind::Huddle && n.target == target));
+        }
         // what I'm looking at right now isn't news
         let focused = !self.notify_rt.away;
         fresh.retain(|n| {

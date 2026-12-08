@@ -384,6 +384,16 @@ impl Hub {
         }
     }
 
+    /// Whether `member` is in the huddle of `channel` now, on any of their
+    /// apps: a phone isn't told of a huddle they already joined elsewhere.
+    pub(crate) fn in_call(&self, member: u64, channel: u64) -> bool {
+        self.in_calls
+            .by_conn
+            .locked()
+            .values()
+            .any(|(m, c)| *m == member && *c == channel)
+    }
+
     /// The huddles going on, as someone whose copy leaves out `hidden` may
     /// see them: by conversation, each one's people in order; the people
     /// in ones they can't see together, without the conversation.

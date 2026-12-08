@@ -166,6 +166,41 @@ fn a_reply_in_my_thread_is_announced_with_the_thread() {
     assert_eq!(a.notify_rt.sent[0].target, format!("chat:{}:{}", g, mine));
 }
 
+/// A huddle started where I already am on my phone (the server's list of
+/// huddles says so) doesn't ring the Mac; one elsewhere still does.
+#[test]
+fn a_huddle_i_am_in_on_my_phone_does_not_ring() {
+    let mut a = app();
+    let dm = dm_with_alex(&a);
+    let me = a.data.me;
+    a.sync_rt.calls = Some(vec![wb_net::LiveCall {
+        channel: Some(dm),
+        members: vec![me, 2],
+    }]);
+    let id = post(&mut a, dm, 2, "Started a huddle");
+    let call_of = |a: &mut App, id: u64| {
+        a.data
+            .channels
+            .iter_mut()
+            .find(|c| c.id == dm)
+            .unwrap()
+            .messages
+            .iter_mut()
+            .find(|m| m.id == id)
+            .unwrap()
+            .call = Some(format!("workboard-huddle:{}", dm));
+    };
+    call_of(&mut a, id);
+    a.notify_scan();
+    assert!(a.notify_rt.sent.is_empty(), "no ring while I'm in it");
+    // I left on the phone: the next one rings
+    a.sync_rt.calls = Some(vec![]);
+    let id = post(&mut a, dm, 2, "Started a huddle");
+    call_of(&mut a, id);
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Huddle]);
+}
+
 #[test]
 fn a_huddle_rings_but_an_old_one_does_not() {
     let mut a = app();

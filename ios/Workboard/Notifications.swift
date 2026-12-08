@@ -140,6 +140,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 final class Notifier {
     enum Permission { case unknown, allowed, denied }
     private(set) var permission: Permission = .unknown
+    /// The conversation whose huddle this phone is in (CallManager), set by
+    /// the app: a huddle I'm in makes no notification.
+    @ObservationIgnored var huddleHere: () -> UInt64? = { nil }
 
     func refresh() async {
         let s = await UNUserNotificationCenter.current().notificationSettings()
@@ -234,6 +237,8 @@ final class Notifier {
         let found = Notify.candidates(data, prefs: prefs, me: me, manager: manager, inbox: inbox, since: since)
         let all = Notify.candidates(data, prefs: .everything, me: me, manager: manager, inbox: inbox, everyTask: true, since: since, keysOnly: true).map(\.key)
         var fresh = told.fresh(found, all: all, workspace: client.pushKey, now: now)
+        // a huddle I'm in already (here or on my Mac) doesn't ring
+        fresh = Notify.withoutJoinedCalls(fresh, calls: client.calls, me: me, here: huddleHere())
         let active = UIApplication.shared.applicationState == .active
         fresh.removeAll { active && visible($0.target, nav: nav) }
         // back after being away (opened, brought forward, reconnected): what

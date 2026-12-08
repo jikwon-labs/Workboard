@@ -260,10 +260,11 @@ impl App {
                     let target = format!("chat:{}", c.id);
                     if m.call.is_some() {
                         if n.huddles {
-                            let title = if dm {
-                                trf!("{} is calling you", who)
+                            let title = trf!("{} started a huddle", who);
+                            let body = if dm {
+                                tr("Join from the conversation").to_string()
                             } else {
-                                trf!("{} started a huddle in {}", who, place)
+                                trf!("Join in {}", place)
                             };
                             add(
                                 &mut out,
@@ -273,7 +274,7 @@ impl App {
                                     key,
                                     kind: Kind::Huddle,
                                     title,
-                                    body: tr("Join from the conversation").into(),
+                                    body,
                                     target,
                                 },
                             );

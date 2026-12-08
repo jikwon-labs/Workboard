@@ -1092,7 +1092,7 @@ pub fn chat_words(
         }
         if c.dm {
             return Some((
-                t("{} is calling you", &[&c.who]),
+                t("{} started a huddle", &[&c.who]),
                 t("Join from the conversation", &[]),
                 Kind::Huddle,
             ));
@@ -1101,8 +1101,8 @@ pub fn chat_words(
             return None;
         }
         return Some((
-            t("{} started a huddle in {}", &[&c.who, &place]),
-            t("Join from the conversation", &[]),
+            t("{} started a huddle", &[&c.who]),
+            t("Join in {}", &[&place]),
             Kind::Huddle,
         ));
     }

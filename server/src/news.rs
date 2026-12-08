@@ -1002,8 +1002,8 @@ mod tests {
                     "@Alex Kim ready?".into()
                 ),
                 (
-                    "Bo Lee님이 # general에서 허들을 시작했습니다".into(),
-                    "대화에서 참여하세요".into()
+                    "Bo Lee님이 허들을 시작했습니다".into(),
+                    "# general에서 참여하세요".into()
                 ),
                 ("Bo Lee".into(), "사진을 보냈습니다".into()),
             ]

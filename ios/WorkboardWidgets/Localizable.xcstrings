@@ -152,6 +152,16 @@
         }
       }
     },
+    "Today's tasks": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘 할 일"
+          }
+        }
+      }
+    },
     "Unmute": {
       "localizations": {
         "ko": {
@@ -192,12 +202,12 @@
         }
       }
     },
-    "Your tasks due today, overdue ones first.": {
+    "Your tasks due today, overdue ones first, and what's unread.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "오늘 마감인 내 작업. 지난 것부터 보여 줍니다."
+            "value": "오늘 마감인 내 작업(지난 것부터)과 안 읽은 알림 수를 보여 줍니다."
           }
         }
       }

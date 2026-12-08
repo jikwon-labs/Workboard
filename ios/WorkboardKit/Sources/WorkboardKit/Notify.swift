@@ -352,8 +352,8 @@ public enum Notify {
                     let from = m["workboard_bot"]?.bool == true ? botName : (m["bot"]?.string ?? who(author))
                     if m["call"]?.string != nil {
                         if n.huddles {
-                            add(Note(key: key, kind: .huddle, title: dm ? "\(from) is calling you" : "\(from) started a huddle in \(place)",
-                                     body: "Join from the conversation", target: .channel(cid, thread: nil), ts: ts, who: from, subject: dm ? "" : place))
+                            add(Note(key: key, kind: .huddle, title: "\(from) started a huddle",
+                                     body: dm ? "Join from the conversation" : "Join in \(place)", target: .channel(cid, thread: nil), ts: ts, who: from, subject: dm ? "" : place))
                         }
                     } else if dm {
                         if n.direct { add(Note(key: key, kind: .direct, title: from, body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from)) }

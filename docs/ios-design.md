@@ -665,7 +665,7 @@ cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --sec
 
 ## 위젯, 허들 Live Activity, 단축어 (2026-12-08)
 
-**위젯** (`ios/WorkboardWidgets`, 번들 ID `<앱>.widgets`). 오늘(작은·중간·큰, 잠금 화면 세 가지)과 안 읽음(작은, 잠금 화면 세 가지) 두 종류다. 위젯은 서버에 붙지 않는다. 앱이 작업공간을 볼 때마다(`Notifier.scan`, 조용한 푸시의 `settle`) `WidgetBridge` 가 요약(`WidgetSnapshot`, WorkboardKit)을 앱 그룹 폴더의 `widget.json` 에 쓰고, 달라졌을 때만 `WidgetCenter.reloadAllTimelines()` 를 부른다.
+**위젯** (`ios/WorkboardWidgets`, 번들 ID `<앱>.widgets`). 오늘 할 일(작은·중간·큰, 잠금 화면 세 가지)과 안 읽음(작은, 잠금 화면 세 가지) 두 종류다. 오늘 할 일 위젯은 안 읽은 알림이 있으면 그 수도 같이 보여 준다(홈 화면은 오른쪽 위 "안 읽음 N개", 누르면 받은 편지함; 잠금 화면은 트레이 아이콘과 숫자). 위젯은 서버에 붙지 않는다. 앱이 작업공간을 볼 때마다(`Notifier.scan`, 조용한 푸시의 `settle`) `WidgetBridge` 가 요약(`WidgetSnapshot`, WorkboardKit)을 앱 그룹 폴더의 `widget.json` 에 쓰고, 달라졌을 때만 `WidgetCenter.reloadAllTimelines()` 를 부른다.
 
 - 요약에는 일주일 안에 마감인 내 열린 작업(지난 것 포함, 최대 30개), 앱 아이콘 숫자(`Notify.badge`), 대화 목록이 들어 있다. 위젯이 그릴 때 그날 기준으로 "오늘"과 "지남"을 다시 센다. 그래서 앱을 열지 않은 채 날이 바뀌어도 맞다. 자정과 오늘 마감 시각마다 다시 그린다.
 - 앱 그룹 이름은 두 Info.plist 의 `WBAppGroup`(`group.$(WB_BUNDLE_ID)`)에서 읽는다(`WorkboardShared/AppGroup.swift`).
@@ -678,6 +678,7 @@ cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --sec
 **허들 알림.** 아이폰이 `call_in` 으로 자기가 들어간 허들을 서버에 알리고, `calls` 로 누가 어느 허들에 있는지 받는다(`LiveCalls.swift`, 맥과 같은 메시지). 그래서:
 
 - 내가 이미 들어가 있는 허들(이 폰이든 맥이든)은 울리지 않는다. 서버는 그 폰에 푸시를 보내지 않고(`server/src/notify.rs`), 앱 알림도 거른다(`Notify.withoutJoinedCalls`, 맥은 `notify_scan`).
+- 알림 문구는 "OO님이 허들을 시작했습니다", 본문은 "# general에서 참여하세요"(1:1 대화는 "대화에서 참여하세요"). 서버 푸시, 아이폰, 맥이 같은 문구다.
 - 이미 진행 중인 허들에 아이폰으로 들어가면 "허들을 시작했습니다" 카드를 다시 올리지 않는다. 예전에는 다시 올려서 대화방 사람들이 또 울렸다.
 
 시뮬레이터에서 확인한 것: 요약 파일 내용(작업 3개, 안 읽음 1, 대화 3개), 위젯 갤러리의 한국어 오늘 위젯, 실제 LiveKit 허들(`livekit-server --dev` + `wb-fake-server --port 18790 --livekit-dev`)에서 잠금 화면의 Live Activity.

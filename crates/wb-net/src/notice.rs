@@ -36,11 +36,8 @@ impl Lang {
 /// English template -> Korean, as the Mac app's tables have them.
 pub const KO: &[(&str, &str)] = &[
     ("{} in {}", "{}님 · {}"),
-    ("{} is calling you", "{}님이 통화를 걸었습니다"),
-    (
-        "{} started a huddle in {}",
-        "{}님이 {}에서 허들을 시작했습니다",
-    ),
+    ("{} started a huddle", "{}님이 허들을 시작했습니다"),
+    ("Join in {}", "{}에서 참여하세요"),
     ("Join from the conversation", "대화에서 참여하세요"),
     (
         "{} reacted {} to your message",

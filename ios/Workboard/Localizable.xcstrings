@@ -171,16 +171,6 @@
         }
       }
     },
-    "%@ is calling you": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ 님이 전화합니다"
-          }
-        }
-      }
-    },
     "%@ is signed out on every device, and their invite code and password stop working.": {
       "localizations": {
         "ko": {
@@ -301,12 +291,12 @@
         }
       }
     },
-    "%@ started a huddle in %@": {
+    "%@ started a huddle": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 님이 %2$@에서 허들을 시작했습니다"
+            "value": "%@님이 허들을 시작했습니다"
           }
         }
       }
@@ -5588,6 +5578,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "허들 들어가기"
+          }
+        }
+      }
+    },
+    "Join in %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서 참여하세요"
           }
         }
       }

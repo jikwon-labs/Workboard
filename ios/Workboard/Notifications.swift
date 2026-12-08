@@ -331,7 +331,7 @@ final class Notifier {
         switch n.kind {
         case .direct: return n.who
         case .channel: return String(localized: "\(n.who) in \(n.subject)")
-        case .huddle: return n.subject.isEmpty ? String(localized: "\(n.who) is calling you") : String(localized: "\(n.who) started a huddle in \(n.subject)")
+        case .huddle: return String(localized: "\(n.who) started a huddle")
         case .reaction: return String(localized: "\(n.who) reacted \(n.subject) to your message")
         case .mention: return String(localized: "\(n.who) mentioned you in \(n.subject)")
         case .keyword: return String(localized: "\(n.who) said \"\(n.word)\" in \(n.subject)")
@@ -347,7 +347,7 @@ final class Notifier {
     func body(_ n: Note) -> String {
         switch n.kind {
         case .taskChange: return History.line(who: n.who, text: n.subject)
-        case .huddle: return String(localized: "Join from the conversation")
+        case .huddle: return n.subject.isEmpty ? String(localized: "Join from the conversation") : String(localized: "Join in \(n.subject)")
         case .member: return String(localized: "Say hello in a direct message")
         default:
             switch n.body {

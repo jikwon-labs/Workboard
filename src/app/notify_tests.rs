@@ -218,7 +218,8 @@ fn a_huddle_rings_but_an_old_one_does_not() {
         .call = Some(format!("workboard-huddle:{}", dm));
     a.notify_scan();
     assert_eq!(kinds(&a), vec![Kind::Huddle]);
-    assert_eq!(a.notify_rt.sent[0].title, "Alex Kim is calling you");
+    assert_eq!(a.notify_rt.sent[0].title, "Alex Kim started a huddle");
+    assert_eq!(a.notify_rt.sent[0].body, "Join from the conversation");
     // one from ten minutes ago is probably over
     let old = a.data.new_id();
     let mut m = msg(old, 2, "Started a huddle", now_ts() - 600);

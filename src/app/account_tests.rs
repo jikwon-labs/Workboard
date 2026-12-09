@@ -27,6 +27,7 @@ fn accounts_sign_in_anywhere_and_invites_go_out_by_mail() {
         How::Claim {
             email: "owner@team.io".into(),
             password: "owner-pass-1".into(),
+            key: String::new(),
         },
     )
     .unwrap();
@@ -196,6 +197,7 @@ fn sign_in_fields_become_the_hello() {
     let s = How::Claim {
         email: "".into(),
         password: "".into(),
+        key: String::new(),
     }
     .sign_in("d1", 7);
     assert_eq!(
@@ -228,6 +230,7 @@ fn logging_out_sends_what_is_left_deletes_the_copy_and_signing_in_brings_it_back
         How::Claim {
             email: "owner@team.io".into(),
             password: "owner-pass-1".into(),
+            key: String::new(),
         },
     )
     .unwrap();
@@ -313,6 +316,7 @@ fn a_second_workspace_goes_on_the_same_server_and_opens_anywhere() {
         How::Claim {
             email: "owner@team.io".into(),
             password: "owner-pass-1".into(),
+            key: String::new(),
         },
     )
     .unwrap();
@@ -435,6 +439,7 @@ fn the_owner_deletes_a_second_workspace_and_every_computer_loses_it() {
         How::Claim {
             email: "owner@team.io".into(),
             password: "owner-pass-1".into(),
+            key: String::new(),
         },
     )
     .unwrap();
@@ -549,6 +554,7 @@ fn a_message_in_a_workspace_not_open_is_announced_and_opens_it() {
         How::Claim {
             email: "owner@team.io".into(),
             password: "owner-pass-1".into(),
+            key: String::new(),
         },
     )
     .unwrap();

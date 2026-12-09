@@ -1392,6 +1392,7 @@ fn work_together_shows_a_code_that_signs_a_phone_in_as_me() {
             together::How::Claim {
                 email: "owner@team.io".into(),
                 password: "owner-pass-1".into(),
+                key: String::new(),
             },
         )
         .unwrap();

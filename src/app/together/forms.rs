@@ -615,6 +615,7 @@ impl App {
                         Mode::NewServer => How::Claim {
                             email: form.email.clone(),
                             password: form.password.clone(),
+                            key: String::new(),
                         },
                     });
                 }

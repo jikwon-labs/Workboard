@@ -42,6 +42,7 @@ pub use conn::{trust_certificate, Conn};
 pub use http::{
     create_workspace, delete_workspace, download, download_update, forgot_password,
     list_workspaces, name_ok, remote_size, sha256_file, update_text, upload, Auth, FileError,
+    NewWorkspace,
 };
 pub use protocol::*;
 pub use watch::{Caught, Watch, Watcher};

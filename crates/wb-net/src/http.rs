@@ -668,23 +668,44 @@ fn answer_error(status: u16, json: &str) -> String {
         })
 }
 
+/// A workspace POST /workspaces made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NewWorkspace {
+    /// its address (`workspace_addr`)
+    pub addr: String,
+    /// what proves to the server that the app setting it up is the one
+    /// that made it: sent as the claim hello's `password` ("" from a
+    /// server from before it)
+    pub key: String,
+}
+
 /// Make a new workspace on the server `addr` is on (POST /workspaces), as
-/// the person signed in with `auth` to the workspace at `addr`. Its address
-/// (`workspace_addr`); the app then sets it up as an empty server, signing
-/// in with that person's email.
-pub fn create_workspace(addr: &str, auth: &Auth) -> Result<String, String> {
+/// the person signed in with `auth` to the workspace at `addr`. The app
+/// then sets it up as an empty server, signing in with that person's email
+/// and the key.
+pub fn create_workspace(addr: &str, auth: &Auth) -> Result<NewWorkspace, String> {
     let base = crate::server_part(addr);
     // the token is checked against every workspace on the server
     let (status, json) = post_json(&base, "/workspaces", Some(auth), &serde_json::json!({}))?;
     if status != 200 {
         return Err(answer_error(status, &json));
     }
-    let id = serde_json::from_str::<serde_json::Value>(json.trim())
-        .ok()
-        .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(|i| i.to_string()))
+    let v = serde_json::from_str::<serde_json::Value>(json.trim()).unwrap_or_default();
+    let id = v
+        .get("id")
+        .and_then(|i| i.as_str())
+        .map(|i| i.to_string())
         .filter(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
         .ok_or("The server's answer didn't make sense.")?;
-    Ok(crate::workspace_addr(addr, &id))
+    let key = v
+        .get("claim")
+        .and_then(|k| k.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Ok(NewWorkspace {
+        addr: crate::workspace_addr(addr, &id),
+        key,
+    })
 }
 
 /// Delete the workspace at `addr` from its server (DELETE /w/<id>), as its

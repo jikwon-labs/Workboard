@@ -103,13 +103,14 @@ impl App {
             }
         };
         let m = self.making_ws.take().expect("checked above");
-        let addr = match answer {
+        let made = match answer {
             Ok(a) => a,
             Err(e) => {
                 self.toast(trf!("Couldn't make the workspace: {}", server_text(&e)));
                 return;
             }
         };
+        let addr = made.addr;
         let before = self.ws_file.clone();
         self.create_workspace(&m.name, &m.apps, &[], &m.role);
         if self.ws_file == before {
@@ -119,9 +120,11 @@ impl App {
         if let Some(me) = self.data.members.iter_mut().find(|x| x.id == self.data.me) {
             me.email = m.email.clone();
         }
+        // with the key the server gave, which proves it is me
         let how = How::Claim {
             email: m.email,
             password: String::new(),
+            key: made.key,
         };
         if let Err(e) = self.connect_with(&addr, how) {
             self.toast(server_text(&e));
@@ -602,6 +605,7 @@ impl App {
             How::Claim {
                 email: String::new(),
                 password: String::new(),
+                key: String::new(),
             }
         } else {
             How::Invite {

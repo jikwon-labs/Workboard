@@ -14,10 +14,12 @@
 //
 //   POST /workspaces        Authorization: Bearer <device>:<token>, a device
 //                           of an owner or admin of the first workspace.
-//                           -> {"id"}: a new, empty workspace. Its owner is
-//                           whoever claims it with the account (email) of
-//                           the person who made it; they keep the password
-//                           they already have.
+//                           -> {"id", "claim"}: a new, empty workspace. Its
+//                           owner is whoever claims it with the account
+//                           (email) of the person who made it and, as the
+//                           hello's password, the "claim" key or that
+//                           account's password; they keep the password they
+//                           already have.
 //   POST /auth/workspaces   {"email", "password"} -> {"workspaces": [{"id",
 //                           "name"}]}: every workspace that account signs in
 //                           to ("" is the first one). Wrong tries count as
@@ -222,8 +224,9 @@ impl Registry {
         ))
     }
 
-    /// A new, empty workspace that `owner`'s account sets up.
-    fn create(&self, owner: Account) -> Result<String, String> {
+    /// A new, empty workspace that `owner`'s account sets up: its id, and
+    /// the key the app that asked for it sets it up with (see `claim`).
+    fn create(&self, owner: Account) -> Result<(String, String), String> {
         let mut others = self.others.locked();
         if others.len() >= MAX_WORKSPACES {
             return Err(format!(
@@ -248,14 +251,19 @@ impl Registry {
             self.everyone.clone(),
         )
         .map_err(|e| format!("Couldn't make the workspace: {}", e))?;
+        let key = hex(&random_bytes::<16>());
         {
             let mut g = hub.state();
             g.saved.seed = Some(owner);
+            g.saved.seed_key = Some(SeedKey {
+                hash: hash_token(&key),
+                made: now_ms(),
+            });
             g.dirty = true;
         }
         hub.flush();
         others.insert(id.clone(), Arc::new(hub));
-        Ok(id)
+        Ok((id, key))
     }
 
     /// The workspaces `email` and `password` sign in to: (id, name), "" for
@@ -474,9 +482,9 @@ async fn create_route(State(r): State<Arc<Registry>>, headers: axum::http::Heade
     };
     let r2 = r.clone();
     match tokio::task::spawn_blocking(move || r2.create(owner)).await {
-        Ok(Ok(id)) => {
+        Ok(Ok((id, key))) => {
             println!("made workspace {}", id);
-            Json(json!({ "id": id })).into_response()
+            Json(json!({ "id": id, "claim": key })).into_response()
         }
         Ok(Err(why)) => (StatusCode::CONFLICT, Json(json!({ "error": why }))).into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),

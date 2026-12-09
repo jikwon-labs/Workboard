@@ -207,6 +207,7 @@ pub const T: &[(&str, &str)] = &[
     ("This server already keeps {} workspaces, the most it can.", "이 서버에는 이미 워크스페이스가 {}개 있어 더 만들 수 없습니다."),
     ("Only the owner or an admin of this server's first workspace can make a new workspace on it.", "이 서버에 새 워크스페이스는 서버 첫 워크스페이스의 소유자나 관리자만 만들 수 있습니다."),
     ("This workspace is being set up by someone else.", "다른 사람이 이 워크스페이스를 설정하고 있습니다."),
+    ("Update Workboard, then make the workspace again.", "Workboard를 업데이트한 뒤 워크스페이스를 다시 만드세요."),
     ("This server has too many computers and phones signed in right now. Try again later.", "지금 이 서버에 로그인한 컴퓨터와 휴대폰이 너무 많습니다. 나중에 다시 시도하세요."),
     ("There's no such workspace on this server.", "이 서버에는 그런 워크스페이스가 없습니다."),
     ("Looking up your workspaces...", "내 워크스페이스를 찾는 중..."),

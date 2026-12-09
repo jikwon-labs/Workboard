@@ -7487,13 +7487,15 @@ fn only_the_first_workspaces_owner_or_admins_make_workspaces() {
         role: Role::Admin,
     });
     b.until("Bo is admin", |b| b.role == Some(Role::Admin));
-    let addr2 = wb_net::create_workspace(&addr, &auth(&b)).unwrap();
+    let made = wb_net::create_workspace(&addr, &auth(&b)).unwrap();
+    let addr2 = made.addr.clone();
     let mut b2 = App::start_at(
         &addr2,
         stamped(second_workspace()),
         SignIn {
             claim: Some(1),
             email: Some("bo@team.io".into()),
+            password: Some(made.key),
             ..Default::default()
         },
     );
@@ -7544,8 +7546,10 @@ fn one_server_keeps_several_workspaces_apart() {
         token: "nope".into(),
     };
     assert!(wb_net::create_workspace(&addr, &bad).is_err());
-    let addr2 = wb_net::create_workspace(&addr, &auth(&a)).unwrap();
+    let made = wb_net::create_workspace(&addr, &auth(&a)).unwrap();
+    let addr2 = made.addr.clone();
     assert!(addr2.starts_with(&format!("{}/w/", addr)), "{}", addr2);
+    assert_eq!(made.key.len(), 32);
     let id = addr2.rsplit('/').next().unwrap().to_string();
     assert!(home.join("workspaces").join(&id).is_dir());
 
@@ -7560,14 +7564,27 @@ fn one_server_keeps_several_workspaces_apart() {
         },
     );
     assert!(refused_with(&mut other, "someone else refused").contains("someone else"));
+    // nor with Ann's email and a guessed key
+    let mut guess = App::start_at(
+        &addr2,
+        stamped(second_workspace()),
+        SignIn {
+            claim: Some(1),
+            email: Some("ann@team.io".into()),
+            password: Some("0123456789abcdef0123456789abcdef".into()),
+            ..Default::default()
+        },
+    );
+    assert!(refused_with(&mut guess, "a guessed key refused").contains("don't match"));
 
-    // Ann sets it up with the account she has: no new password
+    // Ann sets it up with the account she has and the key: no new password
     let mut a2 = App::start_at(
         &addr2,
         stamped(second_workspace()),
         SignIn {
             claim: Some(1),
             email: Some("ann@team.io".into()),
+            password: Some(made.key.clone()),
             ..Default::default()
         },
     );
@@ -7685,7 +7702,7 @@ fn one_server_keeps_several_workspaces_apart() {
     // after a restart both are there and the apps get back in
     let token2 = a2.token.clone().unwrap();
     let device2 = a2.device.clone();
-    drop((a, a2, b, b2, cy, other));
+    drop((a, a2, b, b2, cy, other, guess));
     server.stop();
     let server = Server::start_at(&home, port);
     let mut again = App::start_at(
@@ -7742,13 +7759,15 @@ fn someone_in_another_workspace_of_the_server_still_shows_online() {
     );
     a.until("A sees Bo online", |a| a.online.as_deref() == Some(&[1, 2]));
     // Ann makes a second workspace; Bo isn't in it
-    let addr2 = wb_net::create_workspace(&addr, &auth(&a)).unwrap();
+    let made = wb_net::create_workspace(&addr, &auth(&a)).unwrap();
+    let addr2 = made.addr.clone();
     let mut a2 = App::start_at(
         &addr2,
         stamped(second_workspace()),
         SignIn {
             claim: Some(1),
             email: Some("ann@team.io".into()),
+            password: Some(made.key),
             ..Default::default()
         },
     );
@@ -7799,7 +7818,8 @@ fn an_owner_deletes_a_workspace_and_it_can_come_back() {
     // the server's first workspace can't be deleted
     assert!(wb_net::delete_workspace(&addr, &auth(&a)).is_err());
 
-    let addr2 = wb_net::create_workspace(&addr, &auth(&a)).unwrap();
+    let made = wb_net::create_workspace(&addr, &auth(&a)).unwrap();
+    let addr2 = made.addr.clone();
     let id = addr2.rsplit('/').next().unwrap().to_string();
     let mut a2 = App::start_at(
         &addr2,
@@ -7807,6 +7827,7 @@ fn an_owner_deletes_a_workspace_and_it_can_come_back() {
         SignIn {
             claim: Some(1),
             email: Some("ann@team.io".into()),
+            password: Some(made.key),
             ..Default::default()
         },
     );

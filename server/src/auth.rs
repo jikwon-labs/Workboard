@@ -6,6 +6,10 @@ use super::*;
 /// A device signed in: (member, role, tag, new token).
 pub(crate) type Signed = (u64, Role, u16, Option<String>);
 
+/// How long after POST /workspaces made a workspace an app from before
+/// `Saved::seed_key` may set it up with its maker's email alone.
+pub(crate) const SEED_GRACE_MS: i64 = 10 * 60_000;
+
 /// Why a hello that signs in no way that works is turned away.
 const HAS_WORKSPACE: &str = "This server already has a workspace. Sign in with your email and password, or ask its owner or an admin for an invite code.";
 
@@ -26,6 +30,14 @@ impl Hub {
         }
         if let Some(code) = given(&h.link_code) {
             return self.sign_in_with_link(h, code);
+        }
+        // setting up a workspace made with POST /workspaces: the password
+        // proves it is its maker (see claim), it signs in to no account here
+        if let Some(member) = h
+            .claim
+            .filter(|_| h.password.is_some() && self.state().canon.is_none())
+        {
+            return self.claim(h, member);
         }
         if let (Some(email), Some(pw)) = (given(&h.email), h.password.as_deref()) {
             let (g, member) = self.check_password(email, pw)?;
@@ -227,23 +239,82 @@ impl Hub {
 
     /// Setting up an empty server: `member` of the workspace the app brings
     /// becomes its owner.
+    ///
+    /// A workspace made with POST /workspaces (`Saved::seed`) is for the
+    /// person who made it: the hello has their email, and as its password
+    /// the key POST /workspaces gave their app (`Saved::seed_key`) or their
+    /// account's password. Apps from before the key send neither; they set
+    /// the workspace up right after making it, so they are let in for
+    /// SEED_GRACE_MS after it was made.
     fn claim(&self, h: &Hello, member: u64) -> Result<Signed, String> {
         let device = h.device.as_str();
-        let _slot = match h.new_password {
-            Some(_) => Some(HashSlot::take(&self.hashing)?),
-            None => None,
+        let email = given(&h.email).unwrap_or("");
+        let proof = h.password.as_deref().filter(|p| !p.is_empty());
+        let (seed, key) = {
+            let g = self.state();
+            (g.saved.seed.clone(), g.saved.seed_key.clone())
         };
+        let by_key = match (&key, proof) {
+            (Some(k), Some(p)) => same(&k.hash, &hash_token(p)),
+            _ => false,
+        };
+        // the password is hashed outside the lock, counted as a wrong try
+        // until it proves right (as signing in)
+        let check_password = seed.is_some() && proof.is_some() && !by_key;
+        let _slot = if h.new_password.is_some() || check_password {
+            Some(HashSlot::take(&self.hashing)?)
+        } else {
+            None
+        };
+        if check_password {
+            let mut g = self.state();
+            if let Some(why) = g.locked(email) {
+                return Err(why);
+            }
+            g.failed(email);
+        }
+        let by_password =
+            check_password && seed.as_ref().zip(proof).is_some_and(|(s, p)| s.check(p));
         let hashed = h
             .new_password
             .as_deref()
             .filter(|pw| password_problem(pw).is_none())
             .map(|pw| Account::new("", pw));
         let mut g = self.state();
+        if by_password {
+            g.fails.remove(&norm_email(email));
+        }
         // a server that once had a workspace (its revision moved past 0)
         // but lost workspace.json is never up for grabs: its owner brings
         // the workspace back with `workboard-server restore`.
         if g.canon.is_none() && g.saved.rev > 0 {
             return Err("This server lost its workspace file. Ask its owner to restore a backup on the server (workboard-server restore).".into());
+        }
+        // its maker, proven before anything below signs a claim out
+        if g.canon.is_none() {
+            if let Some(s) = g.saved.seed.clone() {
+                if !same(&norm_email(email), &norm_email(&s.email)) {
+                    return Err("This workspace is being set up by someone else.".into());
+                }
+                // (what was checked is still what the workspace keeps)
+                let unchanged = seed.as_ref() == Some(&s) && g.saved.seed_key == key;
+                let fresh = g
+                    .saved
+                    .seed_key
+                    .as_ref()
+                    .is_some_and(|k| now_ms() - k.made < SEED_GRACE_MS);
+                let proven = unchanged && (by_key || by_password);
+                if !proven {
+                    if proof.is_some() {
+                        return Err(
+                            "That email and password don't match an account on this server.".into(),
+                        );
+                    }
+                    if !fresh {
+                        return Err("Update Workboard, then make the workspace again.".into());
+                    }
+                }
+            }
         }
         // only the very first claim wins: two people setting up the same
         // empty server at once must not end up with their workspaces merged.
@@ -276,21 +347,17 @@ impl Hub {
             }
         }
         if g.canon.is_none() && g.saved.devices.is_empty() {
-            // a workspace made with POST /workspaces is for the person
-            // who made it: they sign in to it with the account they
-            // already have on this server (registry.rs)
+            // a workspace made with POST /workspaces: its maker signs in to
+            // it with the account they already have on this server
+            // (registry.rs). The seed stays until the workspace comes
+            // (notify.rs), so a claim that never brings it is proven again.
             if let Some(seed) = g.saved.seed.clone() {
-                let email = given(&h.email).unwrap_or("");
-                if !same(&norm_email(email), &norm_email(&seed.email)) {
-                    return Err("This workspace is being set up by someone else.".into());
-                }
-                g.saved.seed = None;
                 if h.new_password.is_none() {
                     g.saved.accounts.insert(member, seed);
                 }
             }
             if let Some(pw) = h.new_password.as_deref() {
-                let email = given(&h.email).unwrap_or("").trim().to_string();
+                let email = email.trim().to_string();
                 if let Some(why) = g.saved.account_problem(member, &email, pw) {
                     return Err(why);
                 }

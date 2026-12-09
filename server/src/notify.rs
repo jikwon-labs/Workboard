@@ -67,6 +67,10 @@ impl Hub {
                     label_role(&mut data, m, Role::Owner);
                 }
                 g.canon = Some(Arc::new(data));
+                // set up: what proved its maker is done with (auth.rs claim)
+                g.saved.seed = None;
+                g.saved.seed_key = None;
+                g.dirty = true;
                 true
             }
             Some(c) => {

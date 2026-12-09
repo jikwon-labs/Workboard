@@ -59,8 +59,14 @@ pub enum How {
         password: String,
     },
     /// An empty server: this workspace goes up and I become the owner,
-    /// with an account when an email and password are given.
-    Claim { email: String, password: String },
+    /// with an account when an email and password are given. `key`: what
+    /// POST /workspaces gave for a workspace made that way, which proves
+    /// to the server that this is the person who made it.
+    Claim {
+        email: String,
+        password: String,
+        key: String,
+    },
 }
 
 impl How {
@@ -95,10 +101,15 @@ impl How {
                 si.reset_code = text(code);
                 si.new_password = pass(password);
             }
-            How::Claim { email, password } => {
+            How::Claim {
+                email,
+                password,
+                key,
+            } => {
                 si.claim = Some(me);
                 si.email = text(email);
                 si.new_password = pass(password);
+                si.password = pass(key);
             }
         }
         si
@@ -304,7 +315,7 @@ pub(super) fn local_workspace_on(addr: &str, except: &str) -> Option<String> {
 /// its address. Kept outside SyncRt, which starts over when the workspace
 /// changes.
 pub struct MakingWs {
-    rx: std::sync::mpsc::Receiver<Result<String, String>>,
+    rx: std::sync::mpsc::Receiver<Result<wb_net::NewWorkspace, String>>,
     name: String,
     apps: Vec<String>,
     invite: Vec<String>,

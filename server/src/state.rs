@@ -60,6 +60,15 @@ impl Account {
     }
 }
 
+/// The key that sets up a workspace made with POST /workspaces.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SeedKey {
+    /// sha256 of the key (the key itself only goes to the app)
+    pub hash: String,
+    /// when the workspace was made (milliseconds)
+    pub made: i64,
+}
+
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 #[serde(default)]
 pub struct Saved {
@@ -78,6 +87,11 @@ pub struct Saved {
     /// account of the person who made it, which becomes the owner's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<Account>,
+    /// With `seed`: the key POST /workspaces gave the app that made it,
+    /// which that app signs in with to set it up (or the person types
+    /// their password). Both stay until the workspace comes up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed_key: Option<SeedKey>,
     /// Members who have ever signed in here (kept after Revoke). A code
     /// signs in as its person, so admins may make one only for someone who
     /// never came in (see admin_may_invite).

@@ -40,6 +40,7 @@ fn an_mcp_key_made_in_settings_writes_what_the_app_reads() {
             together::How::Claim {
                 email: "owner@team.io".into(),
                 password: "owner-pass-1".into(),
+                key: String::new(),
             },
         )
         .unwrap();

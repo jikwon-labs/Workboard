@@ -22,6 +22,7 @@ fn on_ai_server(answer: &str) -> (Ui1, TestServer, Arc<FakeClaude>) {
             together::How::Claim {
                 email: "owner@team.io".into(),
                 password: "owner-pass-1".into(),
+                key: String::new(),
             },
         )
         .unwrap();
@@ -904,6 +905,7 @@ fn the_owner_turns_ai_on_and_off_with_a_key_in_settings() {
             together::How::Claim {
                 email: "owner@team.io".into(),
                 password: "owner-pass-1".into(),
+                key: String::new(),
             },
         )
         .unwrap();

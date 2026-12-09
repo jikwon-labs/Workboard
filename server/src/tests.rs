@@ -1176,6 +1176,93 @@ fn tries_made_at_once_still_stop_at_the_limit() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A workspace made with POST /workspaces is set up only by its maker:
+/// with their email and the key the server gave their app, or their
+/// password. An app from before the key gets in with the email alone only
+/// right after making it, and nobody who can't prove it takes over a claim
+/// that never brought its workspace.
+#[test]
+fn only_the_maker_sets_up_a_workspace_made_on_the_server() {
+    let home = std::env::temp_dir().join(format!("wb-seed-{:x}", wb_sync::random_u64()));
+    let made_ago = |ms: i64| {
+        let mut saved = Saved::default();
+        saved.seed = Some(Account::new("ann@team.io", "ann-secret-1"));
+        saved.seed_key = Some(SeedKey {
+            hash: hash_token("the-key"),
+            made: now_ms() - ms,
+        });
+        Arc::new(test_hub(&home, None, saved))
+    };
+    let claim = |device: &str, email: &str, password: Option<&str>| Hello {
+        claim: Some(1),
+        email: Some(email.into()),
+        password: password.map(str::to_string),
+        ..hello(device)
+    };
+    let late = auth::SEED_GRACE_MS + 60_000;
+    // an app from before the key, right after making it
+    assert!(made_ago(60_000)
+        .sign_in(&claim("mac", "ann@team.io", None))
+        .is_ok());
+    // later, it needs the key or the password
+    let hub = made_ago(late);
+    let refused = hub.sign_in(&claim("mac", "ann@team.io", None)).unwrap_err();
+    assert!(refused.contains("Update Workboard"), "{refused}");
+    let refused = hub
+        .sign_in(&claim("mac", "ann@team.io", Some("wrong-pass-1")))
+        .unwrap_err();
+    assert!(refused.contains("don't match"), "{refused}");
+    assert_eq!(hub.state().fails.get("ann@team.io").map(|f| f.0), Some(1));
+    let refused = hub
+        .sign_in(&claim("mac", "bo@team.io", Some("the-key")))
+        .unwrap_err();
+    assert!(refused.contains("someone else"), "{refused}");
+    let (member, role, _, _) = hub
+        .sign_in(&claim("mac", "ANN@team.io", Some("ann-secret-1")))
+        .unwrap();
+    assert_eq!((member, role), (1, Role::Owner));
+    assert!(hub.state().saved.accounts[&1].check("ann-secret-1"));
+    assert!(
+        hub.state().fails.is_empty(),
+        "the right password doesn't count"
+    );
+    // with the key; the claim never brings its workspace and goes stale
+    let hub = made_ago(late);
+    assert!(hub
+        .sign_in(&claim("mac", "ann@team.io", Some("the-key")))
+        .is_ok());
+    hub.state()
+        .saved
+        .devices
+        .values_mut()
+        .for_each(|d| d.created -= 3_600_000);
+    for (email, password) in [
+        ("bo@team.io", Some("the-key")),
+        ("ann@team.io", None),
+        ("ann@team.io", Some("a-guess-123")),
+    ] {
+        assert!(hub.sign_in(&claim("stranger", email, password)).is_err());
+        assert!(
+            hub.state().saved.devices.contains_key("mac"),
+            "Ann's claim stays"
+        );
+    }
+    assert!(hub
+        .sign_in(&claim("phone", "ann@team.io", Some("the-key")))
+        .is_ok());
+    // once the workspace comes up, what proved its maker is gone
+    hub.push(
+        1,
+        "phone",
+        json!({"members": [{"id": 1}], "extra": {"sync": {}}}),
+    );
+    let g = hub.state();
+    assert!(g.canon.is_some());
+    assert!(g.saved.seed.is_none() && g.saved.seed_key.is_none());
+    drop(g);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn a_server_that_had_a_workspace_is_never_claimed_again() {
     let home = std::env::temp_dir().join(format!("wb-claimed-{:x}", wb_sync::random_u64()));

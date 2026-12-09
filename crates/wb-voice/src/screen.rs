@@ -92,10 +92,13 @@ pub fn ask() -> bool {
 /// Open System Settings at the Screen Recording page (macOS; elsewhere there
 /// is no such setting, and it does nothing).
 pub fn open_settings() {
+    // waited for on a thread, or it stays behind as a zombie process
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-        .spawn();
+    std::thread::spawn(|| {
+        let _ = std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+            .status();
+    });
 }
 
 /// The displays (main one first) and windows that can be shared.

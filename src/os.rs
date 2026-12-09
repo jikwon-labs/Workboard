@@ -476,17 +476,62 @@ pub fn open_path(p: impl AsRef<std::ffi::OsStr>) {
         }
     }
     #[cfg(all(target_os = "macos", not(test)))]
-    let _ = std::process::Command::new("open").arg(p).spawn();
+    {
+        let mut c = std::process::Command::new("open");
+        c.arg(p);
+        run_detached(c);
+    }
+    // the shell itself, not `cmd /C start`: cmd reads & ^ % in a path (a
+    // folder named "AT&T") as its own and would run the rest as a command
     #[cfg(all(windows, not(test)))]
     {
-        // `start` treats its first quoted argument as a window title
-        let _ = quiet_command("cmd")
-            .args(["/C", "start", ""])
-            .arg(p)
-            .spawn();
+        let p = p.to_os_string();
+        std::thread::spawn(move || shell_open(&p));
     }
     #[cfg(not(any(target_os = "macos", target_os = "ios", windows, test)))]
-    let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+    {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(p);
+        run_detached(c);
+    }
+}
+
+/// Runs `c` and waits for it on a thread of its own: a program started and
+/// never waited for stays behind as a zombie process (macOS, Linux) for as
+/// long as the app runs, one more for every file opened.
+#[cfg(not(any(target_os = "ios", test)))]
+fn run_detached(mut c: std::process::Command) {
+    std::thread::spawn(move || {
+        let _ = c.status();
+    });
+}
+
+/// Opens a file, folder or address with what Windows uses for it
+/// (ShellExecuteW, as File Explorer does). It can take a moment (a network
+/// folder), so it runs off the screen's thread.
+#[cfg(all(windows, not(test)))]
+fn shell_open(p: &std::ffi::OsStr) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide: Vec<u16> = p.encode_wide().chain(Some(0)).collect();
+    unsafe {
+        // some file types' handlers need COM on the calling thread
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let _ = ShellExecuteW(
+            HWND::default(),
+            PCWSTR::null(),
+            PCWSTR(wide.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -699,14 +744,22 @@ pub fn open_notification_settings() {
 pub fn reveal_path(p: &Path) {
     #[cfg(target_os = "ios")]
     ios::share_file(p);
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg("-R").arg(p).spawn();
-    #[cfg(windows)]
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        let mut c = std::process::Command::new("open");
+        c.arg("-R").arg(p);
+        run_detached(c);
+    }
+    #[cfg(all(windows, not(test)))]
     {
         let mut arg = std::ffi::OsString::from("/select,");
         arg.push(p);
-        let _ = std::process::Command::new("explorer").arg(arg).spawn();
+        let mut c = std::process::Command::new("explorer");
+        c.arg(arg);
+        run_detached(c);
     }
+    #[cfg(all(any(target_os = "macos", windows), test))]
+    let _ = p;
     #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     if let Some(dir) = p.parent() {
         open_path(dir);

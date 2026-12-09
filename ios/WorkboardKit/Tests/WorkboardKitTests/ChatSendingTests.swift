@@ -89,6 +89,17 @@ final class ChatSendingTests: XCTestCase {
         XCTAssertNotNil(raw(d, 301, 900))
     }
 
+    /// Send now of a scheduled reply whose thread was deleted posts it in
+    /// the conversation, as the Mac app and the server do.
+    func testAScheduledReplyWhoseThreadIsGonePostsInTheConversation() {
+        var d = SampleWorkspace.make()
+        let reply = ScheduledItem(id: 960, channel: 301, parent: 12345, text: "late answer", at: 99)
+        XCTAssertTrue(Edits.postScheduled(&d, reply, me: 1, ts: 100))
+        XCTAssertEqual(channel(d, 301).messages.last?.id, 960)
+        XCTAssertEqual(channel(d, 301).messages.last?.text, "late answer")
+        XCTAssertFalse(Edits.postScheduled(&d, ScheduledItem(id: 961, channel: 999, parent: 1, text: "x", at: 99), me: 1, ts: 100))
+    }
+
     func testScheduledItemsPostAndTravel() {
         var d = SampleWorkspace.make()
         let item = ScheduledItem(id: 950, channel: 301, text: "good morning", at: 99, mentions: [2])

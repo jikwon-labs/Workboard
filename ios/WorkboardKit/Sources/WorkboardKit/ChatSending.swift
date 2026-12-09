@@ -111,10 +111,13 @@ extension Edits {
         }
     }
 
-    /// Post a scheduled message now, as written (Send now).
+    /// Post a scheduled message now, as written (Send now). A reply whose
+    /// thread was deleted meanwhile goes to the conversation itself, as the
+    /// Mac app and the team server post it.
     @discardableResult
     public static func postScheduled(_ data: inout JSON, _ item: ScheduledItem, me: UInt64, ts: Int64) -> Bool {
-        if let p = item.parent {
+        let c = (data["channels"]?.array ?? []).first { $0["id"]?.uint == item.channel }
+        if let p = item.parent, (c?["messages"]?.array ?? []).contains(where: { $0["id"]?.uint == p }) {
             var done = false
             data.updateItem(at: "channels", id: item.channel) { c in
                 done = c.updateItem(at: "messages", id: p) { m in

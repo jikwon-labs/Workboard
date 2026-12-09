@@ -4271,7 +4271,7 @@ fn github_subscriptions_post_pull_requests_from_connected_installations() {
     // subscribed again; then the app is uninstalled from the organization
     github_command(&mut a, "subscribe chagok-teams/web", "");
     a.wait("subscribed again", |d| {
-        text_has(d, "Subscribed to chagok-teams/web.")
+        text_has(d, "Subscribed to chagok-teams/web: pull requests, issues.")
     });
     gh_event(
         port,

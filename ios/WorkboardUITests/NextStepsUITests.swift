@@ -69,6 +69,25 @@ final class NextStepsUITests: WorkboardUITestCase {
         a.buttons["Close"].tap()
     }
 
+    func testLeavingWhileJoiningStaysOut() {
+        let a = launchApp(["-wbReset", "YES", "-wbServer", signInServer])
+        join(a, member: 2, email: "alex@example.test", password: "alex-password-1")
+        openPlace(a, "chats")
+        a.buttons["channel-301"].tap()
+        let huddle = a.buttons["huddleButton"]
+        _ = huddle.waitForExistence(timeout: 5)
+        // the server takes a while to hand out the huddle's token
+        _ = admin("late-answer?secs=4")
+        huddle.tap()
+        XCTAssertTrue(a.descendants(matching: .any)["callJoining"].waitForExistence(timeout: 5))
+        a.buttons["callLeave"].tap()
+        // the token comes after Leave: the app doesn't go on into the call
+        // (which, with no LiveKit server here, would end in a failure)
+        sleep(8)
+        XCTAssertFalse(a.descendants(matching: .any)["callFailed"].exists, "left while joining: no call attempt after the token came")
+        XCTAssertFalse(a.descendants(matching: .any)["callJoining"].exists)
+    }
+
     func testHuddleWithoutCallServerPostsLinkCall() {
         let a = launchFresh(["-wbOpen", "channel:302"])
         let huddle = a.buttons["huddleButton"]

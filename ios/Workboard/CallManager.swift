@@ -69,6 +69,10 @@ final class CallManager {
     /// Its title, for the Live Activity.
     @ObservationIgnored private var title = ""
     @ObservationIgnored private var watcher: RoomWatcher?
+    /// Counts join attempts. Leave (or a dismissed failure) moves it on, so
+    /// a `start` still waiting on the server, CallKit or LiveKit sees it was
+    /// left and stops instead of joining the call anyway.
+    @ObservationIgnored private var attempt = 0
     /// Tells `refreshScreens` when a shared screen's size becomes known or changes.
     @ObservationIgnored private lazy var sizes = TrackSizes { [weak self] in self?.refreshScreens() }
 
@@ -124,6 +128,10 @@ final class CallManager {
             showCall = true
             return nil
         }
+        attempt += 1
+        let mine = attempt
+        // false once Leave was pressed while joining (or another join began)
+        func current() -> Bool { attempt == mine && phase == .joining && channel == ch }
         channel = ch
         self.client = client
         phase = .joining
@@ -132,6 +140,8 @@ final class CallManager {
         let grant: CallGrant
         do {
             grant = try await client.requestCall(channel: ch)
+        } catch where !current() {
+            return nil
         } catch CallError.notAvailable {
             showCall = false
             phase = .idle
@@ -152,7 +162,12 @@ final class CallManager {
         let title = client.view.channels.first { $0.id == ch }.map { client.view.title(of: $0, me: client.me ?? 0) } ?? "Huddle"
         self.title = client.view.channels.first { $0.id == ch && $0.kind != .direct } != nil ? "# \(title)" : title
         record = RecordState(canRecord: grant.record)
+        guard current() else { return nil }
         let viaCallKit = await callKit.start(title: title, channel: ch, video: video)
+        guard current() else {
+            if viaCallKit { callKit.reportEnded(failed: false) }
+            return nil
+        }
         do {
             let r = Room(roomOptions: Self.roomOptions)
             room = r
@@ -181,6 +196,12 @@ final class CallManager {
             watcher = w
             r.add(delegate: w)
             try await r.connect(url: grant.url, token: grant.token)
+            guard current() else {
+                // left while connecting: out again, before the mic goes on
+                await r.disconnect()
+                if viaCallKit { callKit.reportEnded(failed: false) }
+                return nil
+            }
             phase = .inCall
             callKit.reportConnected()
             // joining a huddle already going on: no second card, which would
@@ -192,11 +213,17 @@ final class CallManager {
                 client.edit { d, me in Edits.postHuddle(&d, channel: ch, me: me, id: client.newId(), ts: nowTs()) }
             }
             try? await r.localParticipant.setMicrophone(enabled: micOn)
+            guard attempt == mine, phase == .inCall else { return nil }
             if video { try? await r.localParticipant.setCamera(enabled: true) }
+            guard attempt == mine, phase == .inCall else { return nil }
             // someone may already be sharing, or recording
             refreshScreens()
             refreshRecorder()
         } catch {
+            guard current() else {
+                if viaCallKit { callKit.reportEnded(failed: false) }
+                return nil
+            }
             if viaCallKit { callKit.reportEnded(failed: true) }
             phase = .failed("Couldn't join the huddle. Is the call server running? (\(error.localizedDescription))")
         }
@@ -339,6 +366,7 @@ final class CallManager {
 
     private func hangUp() async {
         let r = room
+        attempt += 1
         if phase == .inCall { client?.callIn(nil) }
         live.end()
         phase = .idle
@@ -364,6 +392,7 @@ final class CallManager {
 
     func dismissFailure() {
         if case .failed = phase {
+            attempt += 1
             phase = .idle
             channel = nil
             showCall = false

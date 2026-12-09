@@ -228,7 +228,7 @@ extension FakeServer {
                 }
                 respond(p, 200, ["found": .bool(found)])
             case "/admin/late-answer":
-                // the next access or backup request is answered after secs
+                // the next access or backup request, or huddle token, is answered after secs
                 let secs = comps?.queryItems?.first { $0.name == "secs" }?.value.flatMap(Double.init) ?? 30
                 lateAnswer = secs
                 respond(p, 200, ["ok": true])
@@ -316,6 +316,12 @@ extension FakeServer {
 
     private func answerCallJoin(_ ch: UInt64, from p: Peer) {
         func deny(_ why: String) { send(.error(code: ServerErrorCode.denied.rawValue, message: why, channel: ch), to: p) }
+        // /admin/late-answer holds the token too (leaving while still joining)
+        if let secs = lateAnswer {
+            lateAnswer = nil
+            log("answering in \(secs)s")
+            hold(p, for: secs)
+        }
         guard let lk = livekit else { return deny("Voice huddles aren't set up on this server yet.") }
         guard let snap = snapshot else { return deny("There's no workspace on the server yet.") }
         let view = WorkspaceView(snap)

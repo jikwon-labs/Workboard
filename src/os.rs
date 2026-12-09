@@ -738,6 +738,40 @@ pub fn open_notification_settings() {
     open_path("ms-settings:notifications");
 }
 
+/// The connected screens (left, top, right, bottom, in points), for
+/// `winstate::place`; None where the system isn't asked. Windows only:
+/// macOS moves a window that would open where no screen shows it by
+/// itself. Asked before the window opens, while the app doesn't yet
+/// tell Windows it handles screen scaling, so the places come scaled
+/// the way egui's points are.
+#[cfg(windows)]
+pub fn screens() -> Option<Vec<[f32; 4]>> {
+    use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+    unsafe extern "system" fn each(_: HMONITOR, _: HDC, r: *mut RECT, out: LPARAM) -> BOOL {
+        let out = &mut *(out.0 as *mut Vec<[f32; 4]>);
+        if let Some(r) = r.as_ref() {
+            out.push([r.left as f32, r.top as f32, r.right as f32, r.bottom as f32]);
+        }
+        BOOL(1)
+    }
+    let mut out: Vec<[f32; 4]> = vec![];
+    let ok = unsafe {
+        EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(each),
+            LPARAM(&mut out as *mut Vec<[f32; 4]> as isize),
+        )
+    };
+    (ok.as_bool() && !out.is_empty()).then_some(out)
+}
+
+#[cfg(not(windows))]
+pub fn screens() -> Option<Vec<[f32; 4]>> {
+    None
+}
+
 /// Show a file selected in Finder (macOS) or File Explorer (Windows); on
 /// iPad, which has no such thing for an app's files, offer it to share
 /// (save to Files, AirDrop, another app); on other systems open its folder.

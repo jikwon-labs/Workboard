@@ -79,8 +79,8 @@ fn main() -> eframe::Result<()> {
         .with_fullsize_content_view(true)
         .with_title_shown(false)
         .with_titlebar_shown(false);
-    if let Some(k) = kept {
-        viewport = viewport.with_position([k.x, k.y]);
+    if let Some(pos) = kept.as_ref().and_then(winstate::place) {
+        viewport = viewport.with_position(pos);
     }
     if shot {
         viewport = viewport.with_active(false);

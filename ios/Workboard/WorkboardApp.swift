@@ -115,6 +115,13 @@ struct WorkboardApp: App {
                 if p == .background { saveInBackground() } else if p == .inactive { client.flushSoon {} }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in client.flushSnapshot() }
+            // signed out here or by the server: the account's widgets, icon
+            // number, clock notices and huddle go with it
+            .onChange(of: client.needsSignIn) { _, out in
+                guard out else { return }
+                notifier.signedOut()
+                if calls.isActive { Task { await calls.leave() } }
+            }
     }
 
     func saveInBackground() {

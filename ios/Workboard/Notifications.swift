@@ -219,6 +219,9 @@ final class Notifier {
     /// the icon's number and the clock notices up to date.
     func scan(client: SyncClient, nav: Nav) {
         self.client = client
+        // signed out (or signed out by the server): nothing of the account
+        // that was here stays on the icon, the widgets or the clock
+        if client.needsSignIn || client.me == nil { return signedOut() }
         // choices made on my other devices (my Mac) come with the workspace
         if let synced = client.syncedNotifyPrefs {
             if synced != prefs {
@@ -270,10 +273,23 @@ final class Notifier {
         scheduleClock(client: client)
     }
 
+    /// Signed out: the widgets show "sign in", the icon has no number and
+    /// the clock notices (tasks due, meetings, goals) are taken away.
+    func signedOut() {
+        WidgetBridge.clear()
+        UNUserNotificationCenter.current().setBadgeCount(0)
+        guard scheduledClock != [] else { return }
+        scheduledClock = []
+        UNUserNotificationCenter.current().getPendingNotificationRequests { reqs in
+            let old = reqs.map(\.identifier).filter { $0.hasPrefix("clock-") }
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: old)
+        }
+    }
+
     /// My reading state changed while the app is in the background (a quiet
     /// push): the icon's number and the notifications follow.
     func settle(client: SyncClient) async {
-        guard let data = client.data, let me = client.me else { return }
+        guard !client.needsSignIn, let data = client.data, let me = client.me else { return }
         let inbox = client.inboxItems(me: me)
         updateBadge(data, view: client.view, me: me, inbox: inbox)
         WidgetBridge.update(client: client, inbox: inbox)

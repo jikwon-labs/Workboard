@@ -65,6 +65,7 @@ final class AppBridge {
     /// The conversations to pick from: the open workspace's, or the widget
     /// summary's when the app hasn't opened it yet.
     func conversations() -> [WidgetSnapshot.Conversation] {
+        if client?.needsSignIn == true { return [] }
         if let c = client, let me = c.me, c.data != nil {
             return WidgetSnapshot.make(view: c.view, data: c.data!, me: me, workspace: "", day: dayString()).conversations
         }

@@ -12,13 +12,21 @@ enum WidgetBridge {
     private static var last: WidgetSnapshot?
 
     static func update(client: SyncClient, inbox: [InboxItem]?) {
-        guard let folder = AppGroup.folder else { return }
-        let s: WidgetSnapshot
-        if let data = client.data, let me = client.me {
-            s = WidgetSnapshot.make(view: client.view, data: data, me: me, workspace: workspaceName(client), inbox: inbox, day: dayString())
+        if !client.needsSignIn, let data = client.data, let me = client.me {
+            write(WidgetSnapshot.make(view: client.view, data: data, me: me, workspace: workspaceName(client), inbox: inbox, day: dayString()))
         } else {
-            s = .empty
+            write(.empty)
         }
+    }
+
+    /// Signed out: the widgets (and Shortcuts' list of conversations) show
+    /// nothing of the account that was here.
+    static func clear() {
+        write(.empty)
+    }
+
+    private static func write(_ s: WidgetSnapshot) {
+        guard let folder = AppGroup.folder else { return }
         if s == last { return }
         last = s
         do {

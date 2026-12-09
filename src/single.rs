@@ -1,8 +1,14 @@
-// One app per data folder on Windows. macOS starts an app only once by
-// itself and hands it the links opened later (src/links.rs); Windows starts
-// a new copy each time, and two copies would write the same data.json and
-// sign-in tokens. So the first copy keeps a named pipe open for its data
-// folder. A copy started later hands its arguments (a workboard:// link)
+// One app per data folder: two copies would write the same data.json and
+// sign-in tokens, and each would save its own workspace over the other's.
+//
+// macOS starts an app bundle only once by itself and hands it the links
+// opened later (src/links.rs), but a second copy of the bundle, `open -n`,
+// or a `cargo run` beside the installed app still start a second copy. So
+// the first copy holds a lock on a file in its data folder (with its process
+// id in it); a later copy brings that one forward and ends.
+//
+// Windows starts a new copy each time. So the first copy keeps a named pipe
+// open for its data folder. A copy started later hands its arguments (a workboard:// link)
 // through the pipe and ends; the first one opens the link and comes forward.
 //
 // A named pipe rather than a named mutex or a localhost port: it carries the
@@ -28,7 +34,127 @@ pub fn start() -> Start {
         pipe::start(&pipe_name(&crate::model::Data::dir()), &args, received)
     }
     #[cfg(not(windows))]
-    Start::Run
+    {
+        let dir = crate::model::Data::dir();
+        match lock::claim(&dir) {
+            lock::Claim::First | lock::Claim::NoLock => Start::Run,
+            lock::Claim::Taken(pid) => {
+                eprintln!(
+                    "workboard: already running for {} (process {:?}); ending",
+                    dir.display(),
+                    pid
+                );
+                if !pid.is_some_and(lock::bring_forward) {
+                    lock::tell_running();
+                }
+                Start::Handed
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod lock {
+    use std::fs::{File, OpenOptions};
+    use std::io::{Read, Seek, Write};
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    /// The lock this copy holds, kept open until it ends.
+    static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
+
+    #[derive(Debug, PartialEq)]
+    pub enum Claim {
+        /// This copy holds the folder's lock now.
+        First,
+        /// Another copy holds it: its process id, when it wrote one.
+        Taken(Option<i32>),
+        /// The lock file couldn't be made (a folder that can't be written):
+        /// start as before.
+        NoLock,
+    }
+
+    /// Hold the lock for the data folder `dir`, or say who does.
+    pub fn claim(dir: &Path) -> Claim {
+        let _ = std::fs::create_dir_all(dir);
+        let Ok(mut f) = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("workboard.lock"))
+        else {
+            return Claim::NoLock;
+        };
+        match f.try_lock() {
+            Ok(()) => {
+                let _ = f.set_len(0);
+                let _ = f.rewind();
+                let _ = write!(f, "{}", std::process::id());
+                let _ = f.flush();
+                HELD.lock().unwrap_or_else(|e| e.into_inner()).push(f);
+                Claim::First
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let mut s = String::new();
+                let _ = f.read_to_string(&mut s);
+                Claim::Taken(s.trim().parse().ok())
+            }
+            Err(std::fs::TryLockError::Error(_)) => Claim::NoLock,
+        }
+    }
+
+    /// Lets go of the lock this copy holds (tests).
+    #[cfg(test)]
+    pub fn release() {
+        HELD.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// Brings the copy with process id `pid` to the front. False when it
+    /// couldn't be.
+    #[cfg(target_os = "macos")]
+    #[allow(unexpected_cfgs)]
+    pub fn bring_forward(pid: i32) -> bool {
+        use objc::runtime::{Object, BOOL, NO};
+        use objc::{class, msg_send, sel, sel_impl};
+        unsafe {
+            let app: *mut Object = msg_send![
+                class!(NSRunningApplication),
+                runningApplicationWithProcessIdentifier: pid
+            ];
+            if app.is_null() {
+                return false;
+            }
+            // NSApplicationActivateAllWindows
+            let ok: BOOL = msg_send![app, activateWithOptions: 1usize];
+            ok != NO
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn bring_forward(_pid: i32) -> bool {
+        false
+    }
+
+    /// Says the app is already open, when the open copy couldn't be
+    /// brought forward.
+    pub fn tell_running() {
+        let choice = crate::model::Data::language();
+        crate::i18n::set_lang(crate::i18n::resolve(choice));
+        let msg = crate::i18n::tr(
+            "Workboard is already open with this data folder. Use the window that is open.",
+        );
+        eprintln!("workboard: {}", msg);
+        #[cfg(target_os = "macos")]
+        {
+            let _ = rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Info)
+                .set_title("Workboard")
+                .set_description(msg)
+                .set_buttons(rfd::MessageButtons::Ok)
+                .show();
+        }
+    }
 }
 
 /// A later copy's arguments arrived: open its link and come forward.
@@ -335,6 +461,26 @@ mod tests {
             ))
         );
         assert_ne!(real, pipe_name(std::path::Path::new(r"C:\scratch\wbhome")));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_second_copy_for_the_same_data_folder_is_turned_away() {
+        let dir = workboard_server::testing::temp_home("single-lock");
+        assert_eq!(lock::claim(&dir), lock::Claim::First);
+        assert_eq!(
+            lock::claim(&dir),
+            lock::Claim::Taken(Some(std::process::id() as i32)),
+            "the first copy's process is named"
+        );
+        // another data folder is another app
+        let other = workboard_server::testing::temp_home("single-lock-other");
+        assert_eq!(lock::claim(&other), lock::Claim::First);
+        lock::release();
+        assert_eq!(lock::claim(&dir), lock::Claim::First, "free once it ends");
+        lock::release();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     #[test]

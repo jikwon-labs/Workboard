@@ -343,6 +343,15 @@ impl Line {
     }
 }
 
+/// How long a send may make no progress before the connection counts as
+/// lost: after a network change a big push could otherwise sit in a send
+/// for minutes, with no pings and the app still showing it connected.
+pub(crate) const WRITE_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_secs(15)
+};
+
 pub(crate) fn connect(addr: &str) -> Result<WebSocket<Conn>, End> {
     let (host, port, url) = server_url(addr).map_err(End::Lost)?;
     let stream =
@@ -350,6 +359,11 @@ pub(crate) fn connect(addr: &str) -> Result<WebSocket<Conn>, End> {
     stream
         .tcp()
         .set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| End::Lost(e.to_string()))?;
+    // (kept for the whole connection: a send that times out ends it)
+    stream
+        .tcp()
+        .set_write_timeout(Some(WRITE_TIMEOUT))
         .map_err(|e| End::Lost(e.to_string()))?;
     let cfg = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))

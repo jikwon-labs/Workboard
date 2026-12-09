@@ -1151,3 +1151,58 @@ fn a_reconnect_says_which_copy_it_has_and_takes_either_answer() {
     assert_eq!(have(hellos.recv_timeout(t).unwrap()), None);
     assert_eq!(have(hellos.recv_timeout(t).unwrap()), None);
 }
+
+/// A server that stops taking what the app sends (the network changed
+/// under a big push): the send gives up after `WRITE_TIMEOUT` and the app
+/// hears the connection is lost, instead of showing it connected while
+/// the send sits there for minutes.
+#[test]
+fn a_send_the_server_never_takes_counts_as_a_lost_connection() {
+    use std::time::{Duration, Instant};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (sock, _) = listener.accept().unwrap();
+        let mut ws = tungstenite::accept(sock).unwrap();
+        // the hello, then a welcome, then nothing more is read
+        let _ = ws.read();
+        let _ = ws.send(tungstenite::Message::text(welcome(None, 1, None).to_json()));
+        std::thread::sleep(Duration::from_secs(60));
+        drop(ws);
+    });
+    let client = Client::start(
+        &format!("ws://127.0.0.1:{}", port),
+        SignIn {
+            device: "d".into(),
+            token: Some("t".into()),
+            full_copies: true,
+            ..Default::default()
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut connected = false;
+    while !connected {
+        assert!(Instant::now() < deadline, "never welcomed");
+        connected = client
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::Status(Status::Connected)));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // far more than the socket buffers hold
+    client.push(json!({"workspace": "x".repeat(64 << 20)}));
+    let pushed = Instant::now();
+    let deadline = pushed + crate::client::WRITE_TIMEOUT + Duration::from_secs(20);
+    loop {
+        assert!(Instant::now() < deadline, "still sending");
+        if client
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::Status(Status::Reconnecting(_))))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

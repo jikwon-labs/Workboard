@@ -238,9 +238,9 @@ impl App {
     }
 
     pub(super) fn go_back(&mut self) {
-        // pages deleted since are dropped from the history
+        // pages deleted or archived since are dropped from the history
         while let Some(prev) = self.nav.back.pop() {
-            if !self.nav_spot_exists(&prev) {
+            if !self.nav_spot_open(&prev) {
                 continue;
             }
             self.nav.fwd.push(self.nav_spot());
@@ -252,7 +252,7 @@ impl App {
 
     pub(super) fn go_forward(&mut self) {
         while let Some(next) = self.nav.fwd.pop() {
-            if !self.nav_spot_exists(&next) {
+            if !self.nav_spot_open(&next) {
                 continue;
             }
             self.nav.back.push(self.nav_spot());

@@ -2172,3 +2172,39 @@ fn shortcuts_list_names_cmd_arrows_for_back_and_forward() {
         keys
     );
 }
+
+/// Back and Forward skip a List archived since (as they skip a deleted
+/// one): it isn't in the sidebar any more, so going back to it showed a
+/// page you can't otherwise reach.
+#[test]
+fn back_and_forward_skip_a_list_archived_since() {
+    let mut h = Ui1::new();
+    let start = h.app.loc;
+    let Location::List(lid) = start else {
+        panic!("starts on a List: {:?}", start)
+    };
+    h.click("Inbox");
+    h.click("My Tasks");
+    let mine = h.app.loc;
+    assert_ne!(mine, Location::Inbox);
+    // the first List is archived meanwhile (by a teammate, say)
+    for s in &mut h.app.data.spaces {
+        for l in s
+            .lists
+            .iter_mut()
+            .chain(s.folders.iter_mut().flat_map(|f| f.lists.iter_mut()))
+        {
+            if l.id == lid {
+                l.archived = true;
+            }
+        }
+    }
+    h.app.data_changed();
+    h.settle();
+    h.click("Go back");
+    assert_eq!(h.app.loc, Location::Inbox);
+    h.click("Go back");
+    assert_eq!(h.app.loc, Location::Inbox, "the archived List is skipped");
+    h.click("Go forward");
+    assert_eq!(h.app.loc, mine);
+}

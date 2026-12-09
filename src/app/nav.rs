@@ -650,6 +650,12 @@ impl App {
         }
     }
 
+    /// A history entry can be gone back to: its page still exists, and its
+    /// place shows in the sidebar (not archived, nor hidden from me).
+    pub(super) fn nav_spot_open(&self, s: &NavSpot) -> bool {
+        self.nav_spot_exists(s) && self.location_shown(s.loc)
+    }
+
     /// Shows a history entry.
     pub(super) fn show_nav_spot(&mut self, s: NavSpot) {
         self.section = s.section;

@@ -803,7 +803,7 @@ impl App {
             return;
         };
         // gone or archived there since (a team workspace changes while closed)
-        if !self.nav_spot_exists(&spot) || !self.location_shown(spot.loc) {
+        if !self.nav_spot_open(&spot) {
             return;
         }
         self.show_nav_spot(spot);

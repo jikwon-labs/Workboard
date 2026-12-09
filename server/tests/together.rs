@@ -4744,7 +4744,8 @@ fn iphones_get_pushes_for_dms_mentions_and_their_threads_while_away() {
     assert!((now() / 1000 - ts).abs() < 60, "the message's time: {}", ts);
     assert_eq!(
         sent[0].2,
-        json!({"aps": {"alert": {"title": "Ann", "body": "lunch?"}, "sound": "default", "thread-id": "ch-20"}, "channel": 20, "id": 21, "ts": ts})
+        json!({"aps": {"alert": {"title": "Ann", "body": "lunch?"}, "sound": "default", "thread-id": "ch-20", "mutable-content": 1},
+               "channel": 20, "id": 21, "ts": ts, "from": {"id": 1, "name": "Ann"}})
     );
 
     // in a channel only who is mentioned; a message without mentions notifies no one
@@ -4757,6 +4758,9 @@ fn iphones_get_pushes_for_dms_mentions_and_their_threads_while_away() {
         fake.to(&ann)[0]["aps"]["alert"],
         json!({"title": "Bo in #general", "body": "@Ann can you look"})
     );
+    // who wrote it and where, for the iPhone's photo and "#general"
+    assert_eq!(fake.to(&ann)[0]["from"]["id"], 2);
+    assert_eq!(fake.to(&ann)[0]["place"], "#general");
     assert_eq!(fake.to(&bo).len(), 1, "Bo wrote it");
 
     // a reply in Ann's thread (message 11 is hers): Ann's phone, with the thread

@@ -399,7 +399,11 @@ impl App {
                         .map(|x| fmt_when(x.date_naive(), Some(x.time())))
                         .unwrap_or_default();
                     if !when.is_empty() {
-                        ui.label(RichText::new(format!("| {when}")).size(12.5).color(t.text3));
+                        ui.label(
+                            RichText::new(["|", &when].join(" "))
+                                .size(12.5)
+                                .color(t.text3),
+                        );
                     }
                 });
             })

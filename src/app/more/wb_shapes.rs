@@ -8,7 +8,7 @@
 
 use super::wb_erd::{self, row_mid_y, TABLE_W};
 use super::wb_panels::{bar_sep, card};
-use super::whiteboard::{snap_note, NoteGuide, WbUndo, WbView, WB_COLORS};
+use super::whiteboard::{snap_note, Fields, NoteGuide, WbUndo, WbView, WB_COLORS};
 use super::*;
 use crate::app::icons::paint_plus;
 use egui::{Pos2, Response};
@@ -997,7 +997,7 @@ impl App {
                 .shapes
                 .iter()
                 .filter(|s| ids.contains(&s.id))
-                .map(|s| WbUndo::ShapeWas(s.clone()))
+                .map(|s| WbUndo::ShapeWas(s.clone(), SH_POS))
                 .collect();
             let starts = wb
                 .shapes
@@ -1071,7 +1071,7 @@ impl App {
             });
             if still
                 && matches!(self.sweep.wb.undo.last(),
-                            Some((w, WbUndo::ShapeWas(_) | WbUndo::Many(_))) if *w == wid)
+                            Some((w, WbUndo::ShapeWas(..) | WbUndo::Many(_))) if *w == wid)
             {
                 self.sweep.wb.undo.pop();
             }
@@ -1293,11 +1293,11 @@ impl App {
                 let wb = &mut self.data.extra.whiteboards[wi];
                 let mut was = vec![];
                 for s in wb.shapes.iter_mut().filter(|s| shape_set.contains(&s.id)) {
-                    was.push(WbUndo::ShapeWas(s.clone()));
+                    was.push(WbUndo::ShapeWas(s.clone(), SH_COLOR));
                     s.color = c;
                 }
                 for l in wb.lines.iter_mut().filter(|l| line_set.contains(&l.id)) {
-                    was.push(WbUndo::LineWas(l.clone()));
+                    was.push(WbUndo::LineWas(l.clone(), LN_COLOR));
                     l.color = c;
                 }
                 self.sweep.wb.did(wid, WbUndo::Many(was));
@@ -1333,10 +1333,13 @@ impl App {
                 _ => s.pos[1] = bb.bottom() - s.size[1],
             }
             if s.pos != old {
-                was.push(WbUndo::ShapeWas(WbShape {
-                    pos: old,
-                    ..s.clone()
-                }));
+                was.push(WbUndo::ShapeWas(
+                    WbShape {
+                        pos: old,
+                        ..s.clone()
+                    },
+                    SH_POS,
+                ));
             }
         }
         if !was.is_empty() {
@@ -1514,7 +1517,9 @@ impl App {
             // the corner follows the pointer from where the drag took it
             // (the handle is a little off the corner)
             if h.drag_started_by(egui::PointerButton::Primary) {
-                self.sweep.wb.did(wid, WbUndo::ShapeWas(s.clone()));
+                self.sweep
+                    .wb
+                    .did(wid, WbUndo::ShapeWas(s.clone(), SH_POS | SH_SIZE));
                 let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(corner);
                 ui.data_mut(|d| d.insert_temp(h.id, from - corner));
             }
@@ -1646,7 +1651,7 @@ impl App {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
             if h.drag_started_by(egui::PointerButton::Primary) {
-                self.sweep.wb.did(wid, WbUndo::LineWas(l.clone()));
+                self.sweep.wb.did(wid, WbUndo::LineWas(l.clone(), LN_ENDS));
             }
             if h.dragged_by(egui::PointerButton::Primary) {
                 if let Some(at) = h.interact_pointer_pos() {
@@ -1920,8 +1925,12 @@ impl App {
             .iter_mut()
             .find(|s| s.id == id)
         {
-            self.sweep.wb.did(wid, WbUndo::ShapeWas(s.clone()));
+            let was = s.clone();
             f(s);
+            let changed = shape_fields(&was, s);
+            if changed != 0 {
+                self.sweep.wb.did(wid, WbUndo::ShapeWas(was, changed));
+            }
             self.dirty = true;
         }
     }
@@ -1933,8 +1942,12 @@ impl App {
             .iter_mut()
             .find(|l| l.id == id)
         {
-            self.sweep.wb.did(wid, WbUndo::LineWas(l.clone()));
+            let was = l.clone();
             f(l);
+            let changed = line_fields(&was, l);
+            if changed != 0 {
+                self.sweep.wb.did(wid, WbUndo::LineWas(was, changed));
+            }
             // what the next line drawn with the Line tool looks like
             self.sweep.wb.line_style = WbLineStyle {
                 elbow: l.elbow,
@@ -2051,9 +2064,13 @@ impl App {
         else {
             return;
         };
-        self.sweep.wb.did(wid, WbUndo::ShapeWas(s.clone()));
+        let was = s.clone();
         s.text.push('\n');
         s.size[1] = wb_erd::table_height(&s.text);
+        let changed = shape_fields(&was, s);
+        if changed != 0 {
+            self.sweep.wb.did(wid, WbUndo::ShapeWas(was, changed));
+        }
         let row = wb_erd::table_columns(&s.text).len();
         self.sweep.wb.edit = Some((wid, id, true));
         self.sweep.wb.row = row;
@@ -2617,6 +2634,108 @@ pub(crate) fn styled_line(
     l
 }
 
+// The fields of a shape (SH_*) and of a line (LN_*) an undo step can put
+// back. Their words never are: the text typed since stays (typing isn't a
+// step of its own).
+pub(crate) const SH_POS: Fields = 1;
+pub(crate) const SH_SIZE: Fields = 1 << 1;
+pub(crate) const SH_KIND: Fields = 1 << 2;
+pub(crate) const SH_COLOR: Fields = 1 << 3;
+pub(crate) const SH_FILLED: Fields = 1 << 4;
+pub(crate) const SH_ALIGN: Fields = 1 << 5;
+/// Where its two ends are.
+pub(crate) const LN_ENDS: Fields = 1;
+/// The shapes (and table rows) its ends are tied to.
+pub(crate) const LN_TIES: Fields = 1 << 1;
+pub(crate) const LN_COLOR: Fields = 1 << 2;
+pub(crate) const LN_ELBOW: Fields = 1 << 3;
+pub(crate) const LN_DASHED: Fields = 1 << 4;
+pub(crate) const LN_ARROW: Fields = 1 << 5;
+/// How it starts and ends.
+pub(crate) const LN_CAPS: Fields = 1 << 6;
+
+/// The fields that differ between two versions of a shape.
+pub(crate) fn shape_fields(a: &WbShape, b: &WbShape) -> Fields {
+    [
+        (a.pos != b.pos, SH_POS),
+        (a.size != b.size, SH_SIZE),
+        (a.kind != b.kind, SH_KIND),
+        (a.color != b.color, SH_COLOR),
+        (a.filled != b.filled, SH_FILLED),
+        (a.align != b.align, SH_ALIGN),
+    ]
+    .into_iter()
+    .filter(|(d, _)| *d)
+    .fold(0, |f, (_, bit)| f | bit)
+}
+
+/// Fields `f` of `from` into `s`; the rest of `s` stays.
+fn put_shape_fields(s: &mut WbShape, from: &WbShape, f: Fields) {
+    if f & SH_POS != 0 {
+        s.pos = from.pos;
+    }
+    if f & SH_SIZE != 0 {
+        s.size = from.size;
+    }
+    if f & SH_KIND != 0 {
+        s.kind = from.kind.clone();
+    }
+    if f & SH_COLOR != 0 {
+        s.color = from.color;
+    }
+    if f & SH_FILLED != 0 {
+        s.filled = from.filled;
+    }
+    if f & SH_ALIGN != 0 {
+        s.align = from.align.clone();
+    }
+}
+
+/// The fields that differ between two versions of a line.
+pub(crate) fn line_fields(a: &WbLine, b: &WbLine) -> Fields {
+    [
+        (a.a != b.a || a.b != b.b, LN_ENDS),
+        (
+            (a.from, a.to, a.from_row, a.to_row) != (b.from, b.to, b.from_row, b.to_row),
+            LN_TIES,
+        ),
+        (a.color != b.color, LN_COLOR),
+        (a.elbow != b.elbow, LN_ELBOW),
+        (a.dashed != b.dashed, LN_DASHED),
+        (a.arrow != b.arrow, LN_ARROW),
+        (a.start != b.start || a.end != b.end, LN_CAPS),
+    ]
+    .into_iter()
+    .filter(|(d, _)| *d)
+    .fold(0, |f, (_, bit)| f | bit)
+}
+
+/// Fields `f` of `from` into `l`; the rest of `l` stays.
+fn put_line_fields(l: &mut WbLine, from: &WbLine, f: Fields) {
+    if f & LN_ENDS != 0 {
+        (l.a, l.b) = (from.a, from.b);
+    }
+    if f & LN_TIES != 0 {
+        (l.from, l.to, l.from_row, l.to_row) = (from.from, from.to, from.from_row, from.to_row);
+    }
+    if f & LN_COLOR != 0 {
+        l.color = from.color;
+    }
+    if f & LN_ELBOW != 0 {
+        l.elbow = from.elbow;
+    }
+    if f & LN_DASHED != 0 {
+        l.dashed = from.dashed;
+    }
+    if f & LN_ARROW != 0 {
+        l.arrow = from.arrow;
+    }
+    if f & LN_CAPS != 0 {
+        l.start = from.start.clone();
+        l.end = from.end.clone();
+    }
+}
+
 /// Takes back one of the shape and line steps on `wb`, giving the step that
 /// puts it back again, or None when nothing changed. By id, like the rest of
 /// the board's Undo: what a teammate changed or took away meanwhile is left
@@ -2654,19 +2773,17 @@ pub(crate) fn undo_shapes(wb: &mut Whiteboard, op: WbUndo) -> Option<WbUndo> {
             }
             (!back_s.is_empty() || !back_l.is_empty()).then(|| WbUndo::Added(back_s, back_l))
         }
-        WbUndo::ShapeWas(old) => {
+        WbUndo::ShapeWas(old, f) => {
             let s = wb.shapes.iter_mut().find(|s| s.id == old.id)?;
-            // the text typed since stays
             let now = s.clone();
-            *s = WbShape {
-                text: now.text.clone(),
-                ..old
-            };
-            Some(WbUndo::ShapeWas(now))
+            put_shape_fields(s, &old, f);
+            Some(WbUndo::ShapeWas(now, f))
         }
-        WbUndo::LineWas(old) => {
+        WbUndo::LineWas(old, f) => {
             let l = wb.lines.iter_mut().find(|l| l.id == old.id)?;
-            Some(WbUndo::LineWas(std::mem::replace(l, old)))
+            let now = l.clone();
+            put_line_fields(l, &old, f);
+            Some(WbUndo::LineWas(now, f))
         }
         WbUndo::NoteResized(id, size) => {
             let n = wb.notes.iter_mut().find(|n| n.id == id)?;

@@ -1447,6 +1447,63 @@ fn a_line_is_picked_restyled_and_deleted() {
     assert_eq!(h.app.sweep.wb.sel, None);
 }
 
+/// Undo takes back only what its step changed: the words typed on a line
+/// after dashing it stay (Undo put the whole line back as it was, words
+/// gone), and so does a colour a teammate gave a shape meanwhile.
+#[test]
+fn undo_takes_back_only_what_its_step_changed() {
+    let mut h = Ui1::new();
+    let wid = template_board(&mut h, "Flow Chart");
+    let mid = on_screen(&h, [220.0, 152.0]);
+    h.click_at(mid);
+    let was = board_of(&h, wid).lines[0].clone();
+    h.click("Dashed line");
+    h.click("Line text");
+    h.type_text("yes");
+    h.key(egui::Key::Escape);
+    h.settle();
+    let l = board_of(&h, wid).lines[0].clone();
+    assert!(l.dashed && !was.dashed);
+    assert_eq!(l.text, "yes");
+    cmd_key(&mut h, egui::Key::Z);
+    let l = board_of(&h, wid).lines[0].clone();
+    assert!(!l.dashed, "the dashes are taken back");
+    assert_eq!(l.text, "yes", "the words typed since stay");
+    // and Redo dashes it again, words still there
+    let shift_cmd = egui::Modifiers {
+        command: true,
+        mac_cmd: true,
+        shift: true,
+        ..Default::default()
+    };
+    h.key_with(egui::Key::Z, shift_cmd);
+    let l = board_of(&h, wid).lines[0].clone();
+    assert!(l.dashed);
+    assert_eq!(l.text, "yes");
+
+    // a shape filled here while a teammate gave it another colour
+    h.click("Shape Step");
+    h.click("Fill shape");
+    let theirs = crate::app::more::WB_COLORS[4];
+    let wi = h
+        .app
+        .data
+        .extra
+        .whiteboards
+        .iter()
+        .position(|w| w.id == wid)
+        .unwrap();
+    for s in h.app.data.extra.whiteboards[wi].shapes.iter_mut() {
+        if s.text == "Step" {
+            s.color = theirs;
+        }
+    }
+    h.click("Undo");
+    let s = shape(&board_of(&h, wid), "Step").clone();
+    assert!(!s.filled, "my fill is taken back");
+    assert_eq!(s.color, theirs, "their colour stays");
+}
+
 /// The Shape tool puts the chosen shape where the board is clicked, ready
 /// to type in; the Line tool joins two shapes with a drag, in the style set
 /// on its bar.

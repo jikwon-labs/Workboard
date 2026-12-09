@@ -41,6 +41,9 @@ pub(crate) fn note_fill(t: &Theme, c: [u8; 3]) -> Color32 {
     mix(t.bg, rgb(c), if t.dark { 0.42 } else { 0.32 })
 }
 
+/// Which fields of a shape or line one undo step changed (bits).
+pub type Fields = u16;
+
 /// What the whiteboard's Undo takes back, newest last. Only my own actions
 /// are kept here, by the id of the stroke or note, so a teammate's stroke
 /// or note merged in meanwhile is never the one taken back.
@@ -64,10 +67,13 @@ pub enum WbUndo {
     /// I deleted these shapes and lines; each sat at this place in its
     /// list when it was taken out.
     Removed(Vec<(usize, WbShape)>, Vec<(usize, WbLine)>),
-    /// I moved, resized or restyled this shape; this is how it was.
-    ShapeWas(WbShape),
-    /// I moved an end of or restyled this line; this is how it was.
-    LineWas(WbLine),
+    /// I moved, resized or restyled this shape; this is how it was, and
+    /// which of its fields the step changed (`wb_shapes::SH_*`): Undo puts
+    /// back only those.
+    ShapeWas(WbShape, Fields),
+    /// I moved an end of or restyled this line; this is how it was, and
+    /// which fields the step changed (`wb_shapes::LN_*`).
+    LineWas(WbLine, Fields),
     /// Several steps taken at once (shapes moved together, recoloured
     /// together); Undo takes them all back.
     Many(Vec<WbUndo>),

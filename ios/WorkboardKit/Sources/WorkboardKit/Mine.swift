@@ -227,6 +227,26 @@ public enum Mine {
         return .object(o)
     }
 
+    /// The part of `state` that `base` doesn't have (wb_sync::mine::changes):
+    /// the read positions, rows and settings whose entry differs,
+    /// `replies_seen` when it differs, and parts from a newer app that
+    /// differ. Merging it into anything is the same as merging all of
+    /// `state`, as far as `base` goes there already, so a device sends only
+    /// this instead of its whole state each time. `collected` is never in it.
+    public static func changes(_ state: JSON, _ base: JSON) -> JSON {
+        var out: [String: JSON] = [:]
+        for (k, v) in state.object ?? [:] where k != collectedKey {
+            let had = base[k]
+            if k != "replies_seen", let entries = v.object, let old = had?.object {
+                let diff = entries.filter { old[$0.key] != $0.value }
+                if !diff.isEmpty { out[k] = .object(diff) }
+            } else if had != v {
+                out[k] = v
+            }
+        }
+        return .object(out)
+    }
+
     /// Put `other` into `base`; on a tie `base` keeps its own. True when it changed.
     @discardableResult
     public static func merge(_ base: inout JSON, _ other: JSON) -> Bool {
@@ -440,8 +460,9 @@ extension SyncClient {
         d.set("extra.mine_sync", merged)
         let changed = d != data
         if changed { data = d; refresh() }
-        // what the server lacks (what stays here, `collected`, aside)
-        if Mine.sendable(merged) != theirs, let ws = socket { for p in Mine.split(merged) { send(.mine(data: p), on: ws) } }
+        // only what the server lacks (what stays here, `collected`, aside):
+        // also what a send that never arrived (the connection broke) had
+        if let ws = socket { for p in Mine.split(Mine.changes(merged, theirs)) { send(.mine(data: p), on: ws) } }
         // read or cleared elsewhere: the icon's number and the choices follow
         if changed { onUpdate() }
     }
@@ -478,7 +499,9 @@ extension SyncClient {
         let known = d.at("extra.mine_sync") ?? [:]
         let out = Mine.collect(Mine.view(of: d, me: me), known: known, now: nowMs())
         guard out != known else { return }
-        for p in Mine.split(out) { send(.mine(data: p), on: ws) }
+        // only what changed: the server merges entry by entry (and has the
+        // rest, or gets it back after the next welcome; see takeMine)
+        for p in Mine.split(Mine.changes(out, known)) { send(.mine(data: p), on: ws) }
         d.set("extra.mine_sync", out)
         data = d
     }

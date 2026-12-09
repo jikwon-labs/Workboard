@@ -89,6 +89,10 @@ public final class FakeServer: @unchecked Sendable {
     /// Each member's own reading state (server/src/mine.rs), by member (0
     /// without sign-in).
     var mines: [UInt64: JSON] = [:]
+    var mineLog: [(device: String, data: JSON)] = []
+    /// Tests: every `mine` message that came in, with the device that sent it.
+    public var minesTaken: [(device: String, data: JSON)] { queue.sync { mineLog } }
+    public func forgetMinesTaken() { queue.sync { mineLog = [] } }
     /// Each member's MCP keys (server/src/mcp.rs; nothing answers at /mcp here).
     public var mcpKeys: [UInt64: [McpKeyItem]] = [:]
     var nextMcpKey: UInt64 = 1
@@ -523,12 +527,17 @@ public final class FakeServer: @unchecked Sendable {
             // Hub::take_mine: merged, and to all of this person's connections
             // (what stays on a device, `collected`, isn't kept)
             let data = Mine.sendable(sent)
+            mineLog.append((p.device ?? "", sent))
             let who = p.member ?? 0
             var kept = mines[who] ?? [:]
             if Mine.merge(&kept, data) {
                 mines[who] = kept
                 // apps that take parts: what came in (it merges the same)
                 for q in peers.values where q.welcomed && (q.member ?? 0) == who { send(q.mineParts ? .minePart(data) : .mine(kept), to: q) }
+            } else if p.mineParts {
+                // only the entries sent that the server has newer (as the real one)
+                let stale = Mine.changes(Self.entries(of: kept, sent: data), data)
+                if stale.object?.isEmpty == false { send(.minePart(stale), to: p) }
             } else if kept != data {
                 send(.mine(kept), to: p)
             }
@@ -867,5 +876,21 @@ extension FakeServer {
         }
         let keys = (mcpKeys[who] ?? []).sorted { $0.created > $1.created }.map(\.json)
         send(.mcpKeyList(keys: keys, token: token), to: p)
+    }
+}
+
+extension FakeServer {
+    /// The entries of `state` that `sent` names (entries_of in server/src/mine.rs).
+    static func entries(of state: JSON, sent: JSON) -> JSON {
+        var out: [String: JSON] = [:]
+        for (k, v) in sent.object ?? [:] {
+            guard let have = state[k] else { continue }
+            if k != "replies_seen", let entries = v.object, let theirs = have.object {
+                out[k] = .object(theirs.filter { entries[$0.key] != nil })
+            } else {
+                out[k] = have
+            }
+        }
+        return .object(out)
     }
 }

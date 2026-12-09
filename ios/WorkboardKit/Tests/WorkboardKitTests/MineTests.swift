@@ -46,6 +46,75 @@ final class MineTests: FakeServerTestCase {
         XCTAssertEqual(Mine.collect(v, known: [:], now: 1000).at("set.muted_until.at"), 0)
     }
 
+    /// only_what_changed_merges_like_the_whole_state in crates/wb-sync/src/mine.rs.
+    func testOnlyWhatChangedMergesLikeTheWholeState() {
+        var mac = MineView()
+        mac.inboxCleared = ["a"]
+        mac.inboxLater = ["b"]
+        mac.repliesRead = ["r1"]
+        mac.read[10] = 500
+        mac.read[11] = 600
+        mac.settings["muted_until"] = 0
+        let known = Mine.collect(mac, known: ["replies_seen": 0], now: 1000)
+        var server: JSON = [:]
+        Mine.merge(&server, known)
+        var phone = MineView()
+        phone.read[11] = 650
+        phone.inboxCleared = ["b"]
+        Mine.merge(&server, Mine.collect(phone, known: known, now: 1500))
+        mac.inboxCleared = []
+        mac.repliesRead = ["r1", "r2"]
+        mac.read[10] = 550
+        mac.settings["muted_until"] = 99
+        mac.repliesSeen = 7
+        let state = Mine.collect(mac, known: known, now: 2000)
+        let part = Mine.changes(state, known)
+        XCTAssertNil(part.at("read.11"))
+        XCTAssertNil(part.at("inbox.b"))
+        XCTAssertEqual(part.at("read.10.ts"), 550)
+        XCTAssertEqual(part["replies_seen"], 7)
+        XCTAssertNil(part[Mine.collectedKey])
+        var whole = server, partly = server
+        XCTAssertTrue(Mine.merge(&whole, state))
+        XCTAssertTrue(Mine.merge(&partly, part))
+        XCTAssertEqual(whole, partly)
+        XCTAssertEqual(Mine.changes(state, state), [:])
+        XCTAssertEqual(Mine.changes(state, [:]), Mine.sendable(state))
+    }
+
+    /// What one device read reaches my other one, which sends nothing back
+    /// (it used to answer every mine_part with its whole reading state), and
+    /// a change goes as just that change.
+    func testAMinePartIsNotAnsweredWithTheWholeState() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make(), requireSignIn: true)
+        let url = try await start(server)
+        defer { server.stop() }
+        let phone = device(url)
+        await until("sign-in screen") { phone.needsSignIn }
+        phone.signIn(.invite(code: server.invite(member: 1), email: nil, newPassword: nil))
+        let ipad = device(url)
+        await until("sign-in screen") { ipad.needsSignIn }
+        ipad.signIn(.invite(code: server.invite(member: 1), email: nil, newPassword: nil))
+        await until("both signed in as me") { phone.canEdit && ipad.canEdit && phone.mineOK && ipad.mineOK }
+        // read a few conversations on the phone first, so there's a state to resend
+        phone.editLocal { d in
+            for ch: UInt64 in [301, 302] { Edits.markRead(&d, channel: ch, ts: 3_000_000_000) }
+        }
+        await until("the iPad has it") { ipad.view.channels.first { $0.id == 302 }?.lastRead == 3_000_000_000 }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        server.forgetMinesTaken()
+
+        ipad.editLocal { Edits.markRead(&$0, channel: 301, ts: 4_000_000_000) }
+        await until("the phone takes it") { phone.view.channels.first { $0.id == 301 }?.lastRead == 4_000_000_000 }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let taken = server.minesTaken
+        XCTAssertEqual(taken.filter { $0.device == phone.settings.device }.count, 0, "the phone answered with \(taken)")
+        let fromIpad = taken.filter { $0.device == ipad.settings.device }.map(\.data)
+        XCTAssertEqual(fromIpad.count, 1)
+        XCTAssertEqual(fromIpad.first?.object?.keys.sorted(), ["read"])
+        XCTAssertEqual(fromIpad.first?.at("read")?.object?.keys.sorted(), ["301"])
+    }
+
     func testMarkUnreadHoldsAndNewerPartsPassAlong() {
         var mac = MineView(); mac.read[10] = 900
         let known = Mine.collect(mac, known: ["replies_seen": 0], now: 1000)

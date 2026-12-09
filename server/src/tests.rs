@@ -605,6 +605,12 @@ fn webhooks_stay_out_of_conversations_their_setter_cant_see() {
         .unwrap();
     hub.add_hook(2, out_hook(10, "https://ok.example/general"))
         .unwrap();
+    // the list shows each one only the webhooks of conversations they see
+    // (an incoming one's address would post there)
+    let listed =
+        |who: u64| -> Vec<u64> { hub.integrations(who).0.iter().map(|h| h.channel).collect() };
+    assert_eq!(listed(1), [11, 10]);
+    assert_eq!(listed(2), [12, 10]);
     // Bo leaves the private channel
     {
         let mut g = hub.state();

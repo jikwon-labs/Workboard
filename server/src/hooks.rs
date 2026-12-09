@@ -120,14 +120,20 @@ pub fn command_name(name: &str) -> Option<String> {
 }
 
 impl Hub {
-    /// The webhooks (for owners and admins) and slash commands `member`
-    /// gets: /github too when the server has GitHub set up (github.rs) and
-    /// no command of that name was added.
+    /// The webhooks (for owners and admins, of the conversations they can
+    /// see: an incoming one's address posts there) and slash commands
+    /// `member` gets: /github too when the server has GitHub set up
+    /// (github.rs) and no command of that name was added.
     pub(crate) fn integrations(&self, member: u64) -> (Vec<HookInfo>, Vec<CommandInfo>) {
         let g = self.state();
         let manages = g.saved.role_of(member).manages();
         let hooks = if manages {
-            g.saved.hooks.clone()
+            g.saved
+                .hooks
+                .iter()
+                .filter(|h| sees_channel(g.canon.as_deref(), h.channel, member))
+                .cloned()
+                .collect()
         } else {
             vec![]
         };

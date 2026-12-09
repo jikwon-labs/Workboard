@@ -510,6 +510,37 @@ fn requests_wait_while_reconnecting_but_pings_and_pushes_do_not() {
     queue(&mut q, Msg::Push { data: Value::Null });
     queue(&mut q, Msg::BackupList);
     assert_eq!(q, vec![Msg::CallJoin { channel: 1 }, Msg::BackupList]);
+    // every request someone made waits (not only some), what is only
+    // about this moment or asked again on every welcome doesn't
+    q.clear();
+    let made = [
+        Msg::Unschedule { id: 3 },
+        Msg::HookRemove { token: "h".into() },
+        Msg::McpKeyRemove { id: 5 },
+        Msg::GithubConnect,
+        Msg::CreateLinkCode,
+    ];
+    for m in made.iter().cloned() {
+        queue(&mut q, m);
+    }
+    for m in [
+        Msg::Typing {
+            channel: 1,
+            member: None,
+            thread: None,
+        },
+        Msg::CallIn { channel: None },
+        Msg::ScheduledList,
+        Msg::Integrations,
+        Msg::McpKeys,
+        Msg::GithubGet,
+        Msg::AiStop { id: 1 },
+        Msg::Pong,
+    ] {
+        queue(&mut q, m);
+    }
+    assert_eq!(q, made.to_vec());
+    q.clear();
     for _ in 0..MAX_QUEUED {
         queue(&mut q, Msg::AccessList);
     }
@@ -528,6 +559,9 @@ fn a_failed_send_is_repeated_only_when_twice_does_no_harm() {
         },
         Msg::CallJoin { channel: 1 },
         Msg::BackupList,
+        Msg::Unschedule { id: 3 },
+        Msg::HookRemove { token: "h".into() },
+        Msg::GithubConnect,
     ] {
         assert_eq!(send_failed(m.clone(), &mut q), None);
         assert_eq!(q[0], m, "goes again first thing after reconnecting");
@@ -546,6 +580,11 @@ fn a_failed_send_is_repeated_only_when_twice_does_no_harm() {
             password: "x".into(),
             old_password: None,
         },
+        Msg::McpKeyAdd {
+            name: "k".into(),
+            write: false,
+        },
+        Msg::CreateLinkCode,
     ] {
         assert_eq!(
             send_failed(m, &mut q),

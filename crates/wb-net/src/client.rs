@@ -524,6 +524,9 @@ fn run(
                 );
                 let _ = ws.close(None);
                 let _ = ws.flush();
+                // what was waiting to go and is only about this moment
+                // (typing, a pointer) is over; requests wait for the next
+                queued.retain(|m| m.waits_for_connection());
                 end
             }
             Err(e) => e,

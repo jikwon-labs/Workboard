@@ -1110,33 +1110,54 @@ impl Msg {
         }
     }
 
-    /// A request that waits for the connection while reconnecting (pushes
-    /// don't: the newest copy goes after every welcome anyway).
+    /// A request that waits for the connection while reconnecting, and
+    /// goes once the server lets this computer in again: every request
+    /// someone made (a scheduled message, a webhook, a slash command...),
+    /// so none is lost without a word. Not the ones that are only about
+    /// this moment or that the app sends again after every welcome anyway:
+    /// pushes (the newest copy goes then), pings, typing, pointers, which
+    /// huddle this person is in, the push token, the reading state, the
+    /// lists asked for on welcome, and AI requests (the app fails those
+    /// itself when the connection goes).
     pub(crate) fn waits_for_connection(&self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Msg::CreateInvite { .. }
-                | Msg::SetPassword { .. }
-                | Msg::SetRole { .. }
-                | Msg::Revoke { .. }
-                | Msg::AccessList
-                | Msg::BackupList
-                | Msg::Restore { .. }
-                | Msg::CallJoin { .. }
-                | Msg::AiKeyGet
-                | Msg::SetAiKey { .. }
+            Msg::Hello { .. }
+                | Msg::Push { .. }
+                | Msg::Resync
+                | Msg::Ping
+                | Msg::Pong
+                | Msg::PushToken { .. }
+                | Msg::Typing { .. }
+                | Msg::Here { .. }
+                | Msg::CallIn { .. }
+                | Msg::Mine { .. }
+                | Msg::MinePart { .. }
+                | Msg::ScheduledList
+                | Msg::Integrations
+                | Msg::McpKeys
+                | Msg::GithubGet
+                | Msg::Ai { .. }
+                | Msg::AiStop { .. }
         )
     }
 
     /// A request that does the same thing when the server gets it twice.
     /// The others (a restore, a new invite code that replaces the last one,
-    /// a password change) aren't sent again by themselves after a send
+    /// a password change, a new webhook or MCP key, a slash command run, a
+    /// new phone sign-in code) aren't sent again by themselves after a send
     /// failed, since the first one may have reached the server anyway.
     pub(crate) fn safe_to_resend(&self) -> bool {
         self.waits_for_connection()
             && !matches!(
                 self,
-                Msg::CreateInvite { .. } | Msg::SetPassword { .. } | Msg::Restore { .. }
+                Msg::CreateInvite { .. }
+                    | Msg::SetPassword { .. }
+                    | Msg::Restore { .. }
+                    | Msg::HookAdd { .. }
+                    | Msg::McpKeyAdd { .. }
+                    | Msg::Command { .. }
+                    | Msg::CreateLinkCode
             )
     }
 }

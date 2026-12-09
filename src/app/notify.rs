@@ -743,10 +743,41 @@ impl App {
     pub(super) fn target_visible(&self, target: &str) -> bool {
         let mut p = target.split(':');
         match (p.next(), p.next().and_then(|x| x.parse::<u64>().ok())) {
-            (Some("chat"), Some(ch)) => self.section == Section::Chat && self.chat.open == Some(ch),
+            (Some("chat"), Some(ch)) => {
+                let open = self.section == Section::Chat
+                    && self
+                        .chat
+                        .open
+                        .is_some_and(|o| self.same_conversation(o, ch));
+                match p.next().and_then(|x| x.parse::<u64>().ok()) {
+                    // a thread's: only that thread open, beside its
+                    // conversation or in a window of its own
+                    Some(thread) => {
+                        self.chat.thread_open == Some(thread)
+                            && (open
+                                || self
+                                    .chat
+                                    .thread_window
+                                    .is_some_and(|w| self.same_conversation(w, ch)))
+                    }
+                    None => open,
+                }
+            }
             (Some("task"), Some(id)) => self.open_task == Some(id),
             _ => false,
         }
+    }
+
+    /// Whether conversation `shown` shows channel `ch`: it is `ch`, or `ch`
+    /// is a duplicate copy of the same direct message shown in it.
+    fn same_conversation(&self, shown: u64, ch: u64) -> bool {
+        shown == ch
+            || self
+                .data
+                .channels
+                .iter()
+                .find(|c| c.id == shown)
+                .is_some_and(|c| self.conversation(c).iter().any(|d| d.id == ch))
     }
 
     /// Whether the small window shows what a notice opens, and is looked
@@ -758,17 +789,16 @@ impl App {
         else {
             return false;
         };
+        // it shows no threads, only how many replies they have
+        if p.next().is_some() {
+            return false;
+        }
         let Some(m) = self.mini.channel else {
             return false;
         };
         (self.mini.focused || !self.notify_rt.away)
             && !self.mini.minimized
-            && self
-                .data
-                .channels
-                .iter()
-                .find(|c| c.id == m)
-                .is_some_and(|c| self.conversation(c).iter().any(|d| d.id == ch))
+            && self.same_conversation(m, ch)
     }
 
     /// No notifications at `ts`: paused by hand ("Mute notifications") or

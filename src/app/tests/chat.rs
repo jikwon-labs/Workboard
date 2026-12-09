@@ -2190,3 +2190,60 @@ fn a_reply_sent_to_the_channel_too_edits_and_deletes_with_its_copy() {
         .replies
         .is_empty());
 }
+
+/// A teammate's message in #general, added as if it just came in, and a
+/// look for news.
+fn news_in_general(a: &mut App, parent: Option<u64>, text: &str, mentions: Vec<u64>) -> u64 {
+    let g = channel_id(a, "general");
+    let id = a.data.new_id();
+    let mut m = test_msg(id, 2, text, now_ts());
+    m.mentions = mentions;
+    let c = a.data.channels.iter_mut().find(|c| c.id == g).unwrap();
+    match parent {
+        Some(p) => c
+            .messages
+            .iter_mut()
+            .find(|x| x.id == p)
+            .unwrap()
+            .replies
+            .push(m),
+        None => c.messages.push(m),
+    }
+    a.notify_rt.pending = true;
+    a.notify_tick(None);
+    id
+}
+
+/// A mention in a thread of the conversation I'm looking at is still news
+/// while that thread isn't open; with it open it isn't.
+#[test]
+fn a_thread_mention_in_the_open_conversation_notifies_unless_the_thread_is_open() {
+    use crate::app::notify::Kind;
+    let mut a = app();
+    let me = a.data.me;
+    let g = channel_id(&a, "general");
+    let pid = news_in_general(&mut a, None, "Plan for Friday", vec![]);
+    a.notify_rt.away = false;
+    a.section = Section::Chat;
+    a.chat.open = Some(g);
+    a.chat.thread_open = None;
+    a.notify_tick(None);
+    a.notify_rt.sent.clear();
+    news_in_general(&mut a, Some(pid), "can you check this?", vec![me]);
+    assert!(
+        a.notify_rt
+            .sent
+            .iter()
+            .any(|n| n.kind == Kind::Mention && n.target == format!("chat:{}:{}", g, pid)),
+        "{:?}",
+        a.notify_rt.sent
+    );
+    // a plain message in the conversation on screen isn't news
+    a.notify_rt.sent.clear();
+    news_in_general(&mut a, None, "@Me look here", vec![me]);
+    assert!(a.notify_rt.sent.is_empty(), "{:?}", a.notify_rt.sent);
+    // nor a mention in the thread that is open
+    a.chat.thread_open = Some(pid);
+    news_in_general(&mut a, Some(pid), "and this one?", vec![me]);
+    assert!(a.notify_rt.sent.is_empty(), "{:?}", a.notify_rt.sent);
+}

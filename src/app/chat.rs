@@ -532,6 +532,8 @@ pub(super) fn emoji_grid(ui: &mut Ui) -> Option<&'static str> {
 
 /// How long a message gone to stays lit up, in seconds.
 const FLASH_SECS: f64 = 2.0;
+/// Under the message in the list whose thread is open: a faint yellow.
+pub(super) const THREAD_OPEN_BG: Color32 = Color32::from_rgba_premultiplied(0x1f, 0x1b, 0x0d, 0x1f);
 
 /// The thread panel's width until it is dragged wider or narrower.
 const THREAD_W: f32 = 360.0;
@@ -3519,6 +3521,10 @@ impl App {
                         if self.chat.find_lit.as_ref().is_some_and(|l| l.q.is_empty() && l.at.is_some_and(|a| a.0 == m.id)) {
                             let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
                             ui.painter().set(light, egui::Shape::rect_filled(row.expand2(vec2(6.0, 2.0)), 6.0, FOUND_AT_BG.gamma_multiply(0.3)));
+                        } else if self.chat.thread_open == Some(m.id) && !self.chat.flash.is_some_and(|(c, f, _)| c == cid && f == m.id) {
+                            // the message whose thread is open stays faintly lit
+                            let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
+                            ui.painter().set(light, egui::Shape::rect_filled(row.expand2(vec2(6.0, 2.0)), 6.0, THREAD_OPEN_BG));
                         }
                         let h = ui.cursor().top() - top;
                         ui.data_mut(|d| d.insert_temp(h_id, (h, key)));

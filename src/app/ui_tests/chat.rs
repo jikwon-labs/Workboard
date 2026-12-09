@@ -114,6 +114,44 @@ fn click_message_replies_opens_thread() {
     assert!(h.app.chat.thread_open.is_some(), "the thread panel opens");
 }
 
+/// While its thread is open, the message in the channel's list has a faint
+/// yellow background; closing the thread takes it away.
+#[test]
+fn the_message_whose_thread_is_open_is_lit_in_the_list() {
+    let mut h = Ui1::new();
+    h.click("general");
+    h.click("1 reply");
+    let tid = h.app.chat.thread_open.expect("the thread opens");
+    let text = h
+        .app
+        .data
+        .channels
+        .iter()
+        .flat_map(|c| &c.messages)
+        .find(|m| m.id == tid)
+        .map(|m| m.text.clone())
+        .unwrap();
+    let first_line = text.lines().next().unwrap().to_string();
+    let lit = |h: &Ui1| {
+        let in_list = h
+            .painted_text(&first_line)
+            .into_iter()
+            .map(|(r, _)| r)
+            .min_by(|a, b| a.left().total_cmp(&b.left()))
+            .expect("the message in the list");
+        h.shapes.iter().any(|c| match &c.shape {
+            egui::Shape::Rect(r) => {
+                r.fill == crate::app::chat::THREAD_OPEN_BG && r.rect.contains(in_list.center())
+            }
+            _ => false,
+        })
+    };
+    assert!(lit(&h), "lit while its thread is open");
+    h.click("Close thread");
+    assert!(h.app.chat.thread_open.is_none());
+    assert!(!lit(&h), "not lit once the thread is closed");
+}
+
 /// The "Last reply ..." time and the repliers' faces beside "1 reply" open
 /// the thread too, like Slack's whole row.
 #[test]

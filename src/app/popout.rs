@@ -554,14 +554,17 @@ impl App {
         }
     }
 
-    /// The doc whose editing version history follows (doc_versions.rs):
-    /// the main window's, else the one in a window of its own.
-    pub(super) fn doc_being_edited(&self) -> Option<u64> {
-        self.doc_open.or_else(|| {
-            self.pop.wins.iter().find_map(|w| match w.what {
-                Pop::Doc(id) => Some(id),
-                _ => None,
-            })
-        })
+    /// The docs whose editing version history follows (doc_versions.rs):
+    /// the main window's and those in windows of their own.
+    pub(super) fn docs_being_edited(&self) -> Vec<u64> {
+        let mut v: Vec<u64> = self.doc_open.into_iter().collect();
+        for w in &self.pop.wins {
+            if let Pop::Doc(id) = w.what {
+                if !v.contains(&id) {
+                    v.push(id);
+                }
+            }
+        }
+        v
     }
 }

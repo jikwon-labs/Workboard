@@ -1,4 +1,4 @@
-// Version history on the Mac: noticing when the open doc is being edited
+// Version history on the Mac: noticing when an open doc is being edited
 // here, so a version is kept when the editing stops (`doc_versions_tick`)
 // or a teammate's change replaces it (`doc_versions_after_merge`), and the
 // Version history dialog that lists the versions, shows one read-only and
@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// The open doc, as this app last saw it (`App::doc_session`).
+/// An open doc, as this app last saw it (`App::doc_session`).
 pub(super) struct DocSession {
     /// The workspace file it belongs to: opening another workspace drops it.
     ws: String,
@@ -27,33 +27,40 @@ pub(super) struct DocVersionsUi {
 }
 
 impl App {
-    /// Once a frame, after the screen is drawn: notice the open doc being
-    /// changed here (it no longer reads what it did) and keep the text it
-    /// started from; keep the new text as a version once nothing changed
-    /// for `DOC_VERSION_GAP`, or another doc is opened.
+    /// Once a frame, after the screen is drawn: notice an open doc (in the
+    /// main window or one of its own) being changed here (it no longer
+    /// reads what it did) and keep the text it started from; keep the new
+    /// text as a version once nothing changed for `DOC_VERSION_GAP`, or
+    /// the doc is closed.
     pub(super) fn doc_versions_tick(&mut self, ctx: Option<&egui::Context>) {
         let now = now_ts();
-        let open = self
-            .doc_being_edited()
+        let open: Vec<u64> = self
+            .docs_being_edited()
+            .into_iter()
             .filter(|d| self.data.docs.iter().any(|x| x.id == *d))
-            .filter(|d| self.doc_level(*d) >= crate::sync::Level::Edit);
-        if let Some(s) = self.doc_session.take() {
+            .filter(|d| self.doc_level(*d) >= crate::sync::Level::Edit)
+            .collect();
+        for s in std::mem::take(&mut self.doc_session) {
             if s.ws != self.ws_file {
                 // another workspace: its doc isn't this one's
-            } else if Some(s.doc) != open {
+            } else if !open.contains(&s.doc) {
                 self.finish_doc_session(&s);
             } else {
-                self.doc_session = Some(s);
+                self.doc_session.push(s);
             }
         }
-        let Some(doc) = open else {
-            return;
-        };
+        for doc in open {
+            self.doc_version_tick_one(doc, now, ctx);
+        }
+    }
+
+    /// `doc_versions_tick` for one open doc.
+    fn doc_version_tick_one(&mut self, doc: u64, now: i64, ctx: Option<&egui::Context>) {
         let Some(d) = self.data.docs.iter().find(|d| d.id == doc) else {
             return;
         };
-        let Some(s) = self.doc_session.as_mut() else {
-            self.doc_session = Some(DocSession {
+        let Some(s) = self.doc_session.iter_mut().find(|s| s.doc == doc) else {
+            self.doc_session.push(DocSession {
                 ws: self.ws_file.clone(),
                 doc,
                 title: d.title.clone(),
@@ -86,7 +93,7 @@ impl App {
         }
     }
 
-    /// The editing of a doc is over (another doc opened, the app quitting):
+    /// The editing of a doc is over (it was closed, the app quitting):
     /// what was written is kept as a version.
     fn finish_doc_session(&mut self, s: &DocSession) {
         if let Some(last) = s.last {
@@ -96,49 +103,48 @@ impl App {
         }
     }
 
-    /// Before quitting: the doc being edited keeps its version now.
+    /// Before quitting: the docs being edited keep their versions now.
     pub(super) fn finish_doc_editing(&mut self) {
-        if let Some(s) = self.doc_session.take() {
+        for s in std::mem::take(&mut self.doc_session) {
             if s.ws == self.ws_file {
                 self.finish_doc_session(&s);
             }
         }
     }
 
-    /// The text of the doc being edited here, before a merge.
-    pub(super) fn doc_versions_before_merge(&self) -> Option<(u64, String, String)> {
-        let s = self.doc_session.as_ref().filter(|s| s.ws == self.ws_file)?;
-        s.last?;
-        let d = self.data.docs.iter().find(|d| d.id == s.doc)?;
-        Some((d.id, d.title.clone(), d.body.clone()))
+    /// The text of each doc being edited here, before a merge.
+    pub(super) fn doc_versions_before_merge(&self) -> Vec<(u64, String, String)> {
+        self.doc_session
+            .iter()
+            .filter(|s| s.ws == self.ws_file && s.last.is_some())
+            .filter_map(|s| self.data.docs.iter().find(|d| d.id == s.doc))
+            .map(|d| (d.id, d.title.clone(), d.body.clone()))
+            .collect()
     }
 
-    /// After a merge: when teammates' changes replaced the text of the doc
+    /// After a merge: when teammates' changes replaced the text of a doc
     /// being edited here (`before`), what was written is kept as a version
     /// first, so it can be brought back; the doc then counts as not being
     /// edited, and what came in is where the next edit starts from.
-    pub(super) fn doc_versions_after_merge(&mut self, before: Option<(u64, String, String)>) {
-        let ws = &self.ws_file;
-        let Some(s) = self.doc_session.as_mut().filter(|s| &s.ws == ws) else {
-            return;
-        };
-        let Some(d) = self.data.docs.iter().find(|d| d.id == s.doc) else {
-            return;
-        };
-        if d.reads(&s.title, &s.body) {
-            return;
+    pub(super) fn doc_versions_after_merge(&mut self, before: Vec<(u64, String, String)>) {
+        let me = self.data.me;
+        let mut kept = false;
+        for s in self.doc_session.iter_mut().filter(|s| s.ws == self.ws_file) {
+            let Some(d) = self.data.docs.iter().find(|d| d.id == s.doc) else {
+                continue;
+            };
+            if d.reads(&s.title, &s.body) {
+                continue;
+            }
+            let editing = s.last.take();
+            s.title = d.title.clone();
+            s.body = d.body.clone();
+            let mine = before.iter().find(|(doc, ..)| *doc == s.doc);
+            if let (Some(last), Some((doc, title, body))) = (editing, mine) {
+                kept |= self.data.keep_doc_text(*doc, me, last, title, body);
+            }
         }
-        let editing = s.last.take();
-        s.title = d.title.clone();
-        s.body = d.body.clone();
-        let (Some(last), Some((doc, title, body))) = (editing, before) else {
-            return;
-        };
-        if doc == s.doc
-            && self
-                .data
-                .keep_doc_text(doc, self.data.me, last, &title, &body)
-        {
+        if kept {
             self.sync_mark_change();
             self.save_soon();
         }
@@ -365,12 +371,19 @@ impl App {
     /// Tests: the doc being edited was last changed `secs` earlier, as if
     /// that much time had gone by since.
     pub(super) fn age_doc_edit(&mut self, secs: i64) {
-        if let Some(l) = self.doc_session.as_mut().and_then(|s| s.last.as_mut()) {
+        for l in self.doc_session.iter_mut().filter_map(|s| s.last.as_mut()) {
             *l -= secs;
         }
     }
 
     pub(super) fn doc_editing(&self) -> bool {
-        self.doc_session.as_ref().is_some_and(|s| s.last.is_some())
+        self.doc_session.iter().any(|s| s.last.is_some())
+    }
+
+    /// Tests: whether doc `id` is being edited.
+    pub(super) fn doc_editing_one(&self, id: u64) -> bool {
+        self.doc_session
+            .iter()
+            .any(|s| s.doc == id && s.last.is_some())
     }
 }

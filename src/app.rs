@@ -693,9 +693,9 @@ pub struct App {
     /// like `dirty`, but only what's worked out from docs is made again
     /// (`docs_gen`), not the Inbox, unread counts and the rest.
     doc_dirty: bool,
-    /// The open doc as last seen, and whether it is being edited here
-    /// (doc_versions.rs).
-    doc_session: Option<doc_versions::DocSession>,
+    /// The open docs (main window and windows of their own) as last seen,
+    /// and whether each is being edited here (doc_versions.rs).
+    doc_session: Vec<doc_versions::DocSession>,
     persist: bool,
     /// Changes not saved yet: when the first and the latest of them were
     /// made (see `save_tick`).
@@ -1408,7 +1408,7 @@ impl App {
             tag_text: String::new(),
             dirty: false,
             doc_dirty: false,
-            doc_session: None,
+            doc_session: Vec::new(),
             persist,
             save_due: std::cell::Cell::new(None),
             data_gen: std::cell::Cell::new(0),

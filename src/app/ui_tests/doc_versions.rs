@@ -78,7 +78,7 @@ fn a_doc_written_before_versions_keeps_its_text_when_first_edited() {
     let d = h.app.data.docs.iter_mut().find(|d| d.id == id).unwrap();
     d.body = "Old text".into();
     d.updated = 1000;
-    h.app.doc_session = None;
+    h.app.doc_session.clear();
     h.settle();
     h.type_text("!");
     let v = versions(&h, id);
@@ -135,4 +135,32 @@ fn a_view_only_doc_offers_no_restore() {
     h.click(&format!("Doc version {}", older));
     assert!(h.has("Version text"));
     assert!(!h.has("Restore this version"));
+}
+
+#[test]
+fn a_doc_in_its_own_window_keeps_versions_while_another_is_open_in_main() {
+    let mut h = Ui1::new();
+    h.app.section = Section::Docs;
+    let b = h.new_doc_focused();
+    h.type_text("Popped");
+    h.app.age_doc_edit(3 * DOC_VERSION_GAP);
+    h.settle();
+    h.click("Open in new window");
+    assert!(h.app.popped(crate::app::popout::Pop::Doc(b)));
+    // another doc open in the main window
+    let a = h.new_doc_focused();
+    assert_eq!(h.app.doc_open, Some(a));
+    let before = versions(&h, b).len();
+    // typed in the window of its own
+    h.ctx
+        .memory_mut(|m| m.request_focus(egui::Id::new(("doc_body", b))));
+    h.settle();
+    h.type_text(" more");
+    assert_eq!(h.doc_body(b), "Popped more");
+    assert!(h.app.doc_editing_one(b));
+    h.app.age_doc_edit(DOC_VERSION_GAP + 1);
+    h.settle();
+    let v = versions(&h, b);
+    assert_eq!(v.len(), before + 1, "a version of the popped-out doc");
+    assert_eq!(v[0].body, "Popped more");
 }

@@ -2,7 +2,10 @@
 //
 // Each opens the app (openAppWhenRun) and does its work there through
 // `AppBridge`, which the app fills in once its first window is up (wire in
-// WorkboardApp.swift). An action that comes before that waits for it.
+// WorkboardApp.swift). An action that comes before that waits for it, and
+// for the workspace to be open (the saved copy is read after the window is
+// up), and a huddle for the connection; when that doesn't come in time, or
+// the action can't be done, it fails with a reason Siri and Shortcuts show.
 // The phrases Siri knows are in `WorkboardShortcuts`, in English and Korean
 // (AppShortcuts.xcstrings).
 
@@ -18,24 +21,44 @@ final class AppBridge {
     var client: SyncClient?
     var nav: (() -> Nav)?
     var calls: CallManager?
-    /// Actions that came before the app was ready.
-    private var waiting: [@MainActor (SyncClient, Nav, CallManager) async -> Void] = []
 
-    /// The app is ready: run what waited.
+    /// What an action needs before it runs.
+    enum Need {
+        /// the window only (opening a screen)
+        case window
+        /// the workspace open
+        case workspace
+        /// the workspace open and the server connected (a huddle)
+        case connection
+    }
+
+    /// How long an action waits for what it needs: Siri gives up on an
+    /// action before long.
+    static let patience: Duration = .seconds(15)
+
+    /// The app is ready.
     func ready(client: SyncClient, nav: @escaping () -> Nav, calls: CallManager) {
         self.client = client
         self.nav = nav
         self.calls = calls
-        let w = waiting
-        waiting = []
-        Task { for f in w { await f(client, nav(), calls) } }
     }
 
-    func run(_ f: @escaping @MainActor (SyncClient, Nav, CallManager) async -> Void) async {
-        if let client, let nav, let calls {
-            await f(client, nav(), calls)
-        } else {
-            waiting.append(f)
+    /// Run `f` once the app has what it needs, or fail with why not.
+    func run(_ need: Need = .workspace, _ f: @escaping @MainActor (SyncClient, Nav, CallManager) async throws -> Void) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + Self.patience
+        while true {
+            if let client, let nav, let calls {
+                if need != .window, client.needsSignIn || client.settings.server.isEmpty { throw ShortcutProblem.signedOut }
+                let open = client.data != nil && client.me != nil
+                if need == .window || open && (need == .workspace || client.state.isConnected) {
+                    return try await f(client, nav(), calls)
+                }
+                if clock.now >= deadline { throw open ? ShortcutProblem.offline : ShortcutProblem.notOpen }
+            } else if clock.now >= deadline {
+                throw ShortcutProblem.notOpen
+            }
+            try await Task.sleep(for: .milliseconds(150))
         }
     }
 
@@ -46,6 +69,27 @@ final class AppBridge {
             return WidgetSnapshot.make(view: c.view, data: c.data!, me: me, workspace: "", day: dayString()).conversations
         }
         return AppGroup.folder.flatMap(WidgetSnapshot.read(from:))?.conversations ?? []
+    }
+}
+
+/// Why a Shortcuts action couldn't be done, as Siri and Shortcuts say it.
+enum ShortcutProblem: Error, CustomLocalizedStringResourceConvertible {
+    case notOpen
+    case signedOut
+    case offline
+    case noList
+    case notAdded
+    case huddleFailed
+
+    var localizedStringResource: LocalizedStringResource {
+        switch self {
+        case .notOpen: "Workboard couldn't open your workspace in time. Try again."
+        case .signedOut: "Sign in to Workboard first."
+        case .offline: "Workboard can't reach the server. Try again when you're back online."
+        case .noList: "There's no list you can add tasks to."
+        case .notAdded: "Workboard couldn't add the task."
+        case .huddleFailed: "Workboard couldn't join the huddle."
+        }
     }
 }
 
@@ -70,14 +114,15 @@ struct AddTaskIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         let (text, day) = (name.trimmingCharacters(in: .whitespacesAndNewlines), due.map { dayString($0) })
         guard !text.isEmpty else { return .result() }
-        await AppBridge.shared.run { client, nav, _ in
-            guard let list = Self.list(client) else { return }
+        try await AppBridge.shared.run { client, nav, _ in
+            guard let list = Self.list(client) else { throw ShortcutProblem.noList }
             let id = client.newId()
             let ok = client.edit { data, me in
                 Edits.addTask(&data, list: list, name: text, assignees: [me], me: me, id: id, ts: nowTs())
                 if let day { Edits.setDue(&data, task: id, to: day, me: me, ts: nowTs()) }
             }
-            if ok { nav.open(task: id) }
+            guard ok else { throw ShortcutProblem.notAdded }
+            nav.open(task: id)
         }
         return .result()
     }
@@ -101,7 +146,7 @@ struct ShowTodayIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        await AppBridge.shared.run { _, nav, _ in nav.openURL("workboard://open/today") }
+        try await AppBridge.shared.run(.window) { _, nav, _ in nav.openURL("workboard://open/today") }
         return .result()
     }
 }
@@ -160,9 +205,11 @@ struct JoinHuddleIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let ch = conversation.channel else { return .result() }
-        await AppBridge.shared.run { client, nav, calls in
+        try await AppBridge.shared.run(.connection) { client, nav, calls in
             nav.open(channel: ch, parent: nil)
             _ = await calls.start(channel: ch, client: client)
+            // (the huddle screen shows why)
+            if case .failed = calls.phase { throw ShortcutProblem.huddleFailed }
         }
         return .result()
     }

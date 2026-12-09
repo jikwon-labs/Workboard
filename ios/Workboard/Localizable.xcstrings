@@ -7850,6 +7850,16 @@
         }
       }
     },
+    "Sign in to Workboard first.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 Workboard에 로그인하세요."
+          }
+        }
+      }
+    },
     "Sort": {
       "extractionState": "manual",
       "localizations": {
@@ -8124,6 +8134,16 @@
         }
       }
     },
+    "There's no list you can add tasks to.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업을 추가할 수 있는 목록이 없습니다."
+          }
+        }
+      }
+    },
     "This week": {
       "extractionState": "manual",
       "localizations": {
@@ -8327,6 +8347,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "위키"
+          }
+        }
+      }
+    },
+    "Workboard can't reach the server. Try again when you're back online.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard가 서버에 연결할 수 없습니다. 다시 온라인이 되면 해 보세요."
+          }
+        }
+      }
+    },
+    "Workboard couldn't add the task.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard가 작업을 추가하지 못했습니다."
+          }
+        }
+      }
+    },
+    "Workboard couldn't join the huddle.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard가 허들에 참여하지 못했습니다."
+          }
+        }
+      }
+    },
+    "Workboard couldn't open your workspace in time. Try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard가 제때 작업공간을 열지 못했습니다. 다시 해 보세요."
           }
         }
       }

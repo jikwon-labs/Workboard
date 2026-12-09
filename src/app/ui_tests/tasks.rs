@@ -2257,3 +2257,37 @@ fn subtask_names_use_the_room_up_to_the_assignees() {
     let (name, _) = h.painted_text("Pick hero image")[0];
     assert!(name.right() <= who.left(), "{name:?} before {who:?}");
 }
+
+#[test]
+fn a_checklist_rename_stays_on_its_item_when_a_teammate_removes_an_earlier_one() {
+    let mut h = Ui1::new();
+    let id = open_design_task(&mut h);
+    h.click("Sketch three options");
+    assert!(h.has("Checklist item name"));
+    // a teammate's change takes the first item away
+    let first = h.app.task(id).unwrap().checklist[0].text.clone();
+    let t = h.app.data.tasks.iter_mut().find(|t| t.id == id).unwrap();
+    t.checklist.remove(0);
+    h.app.dirty = true;
+    h.settle();
+    h.type_text(" now");
+    h.key(egui::Key::Enter);
+    h.app.apply_actions();
+    let names: Vec<String> = h
+        .app
+        .task(id)
+        .unwrap()
+        .checklist
+        .iter()
+        .map(|c| c.text.clone())
+        .collect();
+    assert!(!names.contains(&first));
+    assert!(
+        names.contains(&"Sketch three options now".to_string()),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"Share with the team".to_string()),
+        "{names:?}"
+    );
+}

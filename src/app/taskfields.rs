@@ -578,7 +578,17 @@ impl App {
     pub(super) fn checklist_rows(&mut self, ui: &mut Ui, t: &Theme, id: egui::Id, task: &mut Task) {
         let tid = task.id;
         let edit_id = id.with(("ck_edit", tid));
-        let mut editing: Option<usize> = ui.data(|d| d.get_temp(edit_id)).unwrap_or(None);
+        // the item being renamed, and its text as of the last frame: a
+        // teammate's change can take an earlier item away, and the index
+        // alone would then rename (or, left empty, remove) the next one
+        let was: Option<(usize, String)> = ui.data(|d| d.get_temp(edit_id)).unwrap_or(None);
+        let mut editing: Option<usize> = was.and_then(|(i, text)| {
+            if task.checklist.get(i).is_some_and(|c| c.text == text) {
+                Some(i)
+            } else {
+                task.checklist.iter().position(|c| c.text == text)
+            }
+        });
         let members: Vec<Member> = self
             .data
             .members
@@ -736,7 +746,9 @@ impl App {
             task.checklist.remove(i);
             editing = None;
         }
-        ui.data_mut(|d| d.insert_temp(edit_id, editing));
+        let keep: Option<(usize, String)> =
+            editing.and_then(|i| Some((i, task.checklist.get(i)?.text.clone())));
+        ui.data_mut(|d| d.insert_temp(edit_id, keep));
     }
 
     /// Tasks this one waits on, tasks waiting on it, and linked tasks (both

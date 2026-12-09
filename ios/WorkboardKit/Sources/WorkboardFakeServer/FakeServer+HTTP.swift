@@ -307,6 +307,14 @@ extension FakeServer {
 
     /// call_join, like Hub::call in server/src/lib.rs.
     func callJoin(_ ch: UInt64, from p: Peer) {
+        if let secs = callAnswerDelay {
+            queue.asyncAfter(deadline: .now() + secs) { [self] in answerCallJoin(ch, from: p) }
+            return
+        }
+        answerCallJoin(ch, from: p)
+    }
+
+    private func answerCallJoin(_ ch: UInt64, from p: Peer) {
         func deny(_ why: String) { send(.error(code: ServerErrorCode.denied.rawValue, message: why, channel: ch), to: p) }
         guard let lk = livekit else { return deny("Voice huddles aren't set up on this server yet.") }
         guard let snap = snapshot else { return deny("There's no workspace on the server yet.") }

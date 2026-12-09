@@ -351,7 +351,10 @@ public final class SyncClient {
     /// `serverSummary` and `rev`.
     @ObservationIgnored private var serverRun: (epoch: Int64, server: String)?
     /// call_join requests waiting for the server's answer, by channel.
-    @ObservationIgnored private var pendingCalls: [UInt64: [CheckedContinuation<CallGrant, Error>]] = [:]
+    /// Huddle requests waiting for the server, per channel; the number tells
+    /// each request apart, so a request's own timer ends only that one.
+    @ObservationIgnored private var pendingCalls: [UInt64: [(ask: UInt64, cont: CheckedContinuation<CallGrant, Error>)]] = [:]
+    @ObservationIgnored private var lastCallAsk: UInt64 = 0
     /// Servers whose push unregister is running now (Push.swift).
     @ObservationIgnored var unregistering: Set<String> = []
     /// Where pictures and videos are kept on this device (tests use their own).
@@ -1286,28 +1289,39 @@ public final class SyncClient {
             pushNow()
         }
         send(.callJoin(channel: channel), on: ws)
+        lastCallAsk += 1
+        let ask = lastCallAsk
         let timeout = callTimeout
-        let gen = generation
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-            guard let self, self.generation == gen else { return }
-            self.finishCall(channel, .failure(CallError.noAnswer))
+            // only this request gives up: a newer one for the same channel
+            // keeps its own time (each is taken out of the list as it is
+            // answered, so none is resumed twice)
+            self?.giveUpCall(channel, ask: ask)
         }
         return try await withCheckedThrowingContinuation { cont in
-            pendingCalls[channel, default: []].append(cont)
+            pendingCalls[channel, default: []].append((ask, cont))
         }
     }
 
+    /// The server's answer for a channel ends every request waiting on it.
     private func finishCall(_ channel: UInt64, _ result: Result<CallGrant, Error>) {
         guard let waiting = pendingCalls.removeValue(forKey: channel) else { return }
-        for c in waiting { c.resume(with: result) }
+        for w in waiting { w.cont.resume(with: result) }
+    }
+
+    private func giveUpCall(_ channel: UInt64, ask: UInt64) {
+        guard var waiting = pendingCalls[channel], let i = waiting.firstIndex(where: { $0.ask == ask }) else { return }
+        let w = waiting.remove(at: i)
+        pendingCalls[channel] = waiting.isEmpty ? nil : waiting
+        w.cont.resume(throwing: CallError.noAnswer)
     }
 
     private func failCalls() {
         let all = pendingCalls
         pendingCalls = [:]
         for (_, waiting) in all {
-            for c in waiting { c.resume(throwing: CallError.offline) }
+            for w in waiting { w.cont.resume(throwing: CallError.offline) }
         }
     }
 

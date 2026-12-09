@@ -52,6 +52,32 @@ final class CallTests: FakeServerTestCase {
         XCTAssertNil(c.notice, "a call refusal is the huddle's business, not a notice")
     }
 
+    func testAnOlderRequestsTimerLeavesANewerRequestWaiting() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make(), livekit: .dev)
+        let port = try await server.start(port: 0)
+        defer { server.stop() }
+        server.answerCallsLate(after: 0.8)
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.setMe(1)
+        c.setServer("ws://127.0.0.1:\(port)")
+        await until("connected") { c.state.isConnected }
+
+        c.callTimeout = 0.3
+        let first = Task { try await c.requestCall(channel: 301) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        c.callTimeout = 5
+        let second = Task { try await c.requestCall(channel: 301) }
+        do {
+            _ = try await first.value
+            XCTFail("expected noAnswer")
+        } catch let e as CallError { XCTAssertEqual(e, .noAnswer) }
+        // the first one's 0.3 s used to end the second too; it waits for
+        // the server's answer instead
+        let grant = try await second.value
+        XCTAssertEqual(grant.room, "wb-301")
+        XCTAssertTrue(c.state.isConnected)
+    }
+
     func testServerWithoutLiveKitMeansLinkCall() async throws {
         let server = FakeServer(snapshot: SampleWorkspace.make())
         let port = try await server.start(port: 0)

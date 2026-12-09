@@ -171,6 +171,9 @@ public final class FakeServer: @unchecked Sendable {
     /// nothing else reaches that connection meanwhile (the real server
     /// handles a connection's messages one at a time).
     public func lateNextAnswer(after secs: TimeInterval) { queue.sync { lateAnswer = secs } }
+    var callAnswerDelay: TimeInterval?
+    /// Tests: answer each call_join `secs` later (nil answers at once).
+    public func answerCallsLate(after secs: TimeInterval?) { queue.sync { callAnswerDelay = secs } }
     /// Tests: how many resync requests came in.
     public var resyncs: Int { queue.sync { resyncCount } }
     /// What /auth/forgot answers for "mail" (false: this server can't send email).

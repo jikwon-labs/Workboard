@@ -120,7 +120,6 @@ struct GoalDetailView: View {
             EmptyNote(title: "This goal is gone", systemImage: "target")
         }
     }
-
 }
 
 /// A goal's target, held by its id while a row, sheet or keyboard edits

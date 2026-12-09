@@ -5,9 +5,10 @@
 ## 동작
 
 - **올라오는 것:** 구독은 기능(feature) 단위로 켠다. 기능 이름 없이 구독하면 `pulls` 와 `issues` 가 켜지고, `reviews` 는 이름을 붙여야 켜진다(Slack 의 GitHub 앱과 같은 방식).
-  - `pulls`(기본): 풀 리퀘스트 열림, 다시 열림, 리뷰 준비됨(draft 에서 바뀜), 머지됨, 머지 없이 닫힘. 머지와 그냥 닫힘은 제목 줄이 다르다("풀 리퀘스트 머지됨" / "풀 리퀘스트 머지 없이 닫힘"). draft 로 열린 PR 은 리뷰 준비가 될 때 한 번 올라오고, 리뷰 준비 전에 닫힌 draft 는 올리지 않는다.
-  - `issues`(기본): 이슈 열림, 닫힘, 다시 열림.
+  - `pulls`(기본): 풀 리퀘스트 생성, 머지, 머지 없이 닫힘 세 가지. draft 로 열린 PR 은 리뷰 준비가 될 때 "생성" 으로 한 번 올라오고, 리뷰 준비 전에 닫힌 draft 는 올리지 않는다. 다시 열림은 올리지 않는다.
+  - `issues`(기본): 이슈 생성, 닫힘.
   - `reviews`(따로 켬): 리뷰 제출 중 승인, 변경 요청, 내용이 있는 댓글 리뷰. 줄 댓글에 단 답글처럼 내용 없는 댓글 리뷰는 올리지 않는다.
+- **모양:** 메시지는 GitHub 마크 아이콘 아래 Slack 의 GitHub 앱처럼 카드로 보인다. 왼쪽 색 막대(생성 초록, 머지·끝난 이슈 보라, 머지 없이 닫힌 PR 빨강), "풀 리퀘스트 생성 · 누구", 링크인 `#번호 제목`, 생성일 때 설명 앞부분(300자), 저장소 이름. 서버가 메시지에 `github` 카드(kind, item, repo, number, title, url, by, body)를 붙이고, 카드를 모르는 예전 앱은 함께 저장된 글자를 보여 준다.
 - **누가:** 소유자·관리자가 GitHub 를 연결하고 채널을 구독·해지한다. 채널을 볼 수 있는 사람은 누구나 `/github subscribe list` 로 구독 목록을 본다. 알림 메시지는 구독한 사람 이름으로, "GitHub" 라는 이름 아래 올라간다. 문구는 구독한 사람의 앱 언어(한국어·영어)를 따른다.
 - **명령:** `/github subscribe owner/repo`(github.com 주소도 된다), `/github subscribe owner/repo reviews`(리뷰 더 켜기, 이미 켠 기능은 그대로), `/github unsubscribe owner/repo`(구독 끊기), `/github unsubscribe owner/repo issues`(그 기능만 끄기, 남은 기능이 없으면 구독도 끊긴다), `/github subscribe list`. 앱 추가 > GitHub 창에서도 구독 목록을 보고 해지할 수 있다.
 - **이미 만든 구독:** 이슈가 기본값이 되기 전에 만든 구독(`pulls` 하나)은 서버가 새 버전으로 처음 시작할 때 한 번 `pulls, issues` 로 바뀐다. 머지·닫힘은 `pulls` 에 들어 있어 따로 할 일이 없다. 리뷰는 기본값이 아니므로 받으려면 채널에서 `/github subscribe owner/repo reviews` 를 친다. 새 버전 이후 `pulls` 만 골라 만든 구독은 다시 바뀌지 않는다.

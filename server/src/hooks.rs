@@ -173,13 +173,10 @@ impl Hub {
             return Err("An outgoing webhook needs a web address (https://...).".into());
         }
         let mut g = self.state();
-        let exists = g.canon.as_deref().is_some_and(|c| {
-            wb_sync::json::array_at(c, "channels")
-                .iter()
-                .any(|x| wb_sync::json::u64_field(x, "id") == Some(hook.channel))
-        });
-        if !exists {
-            return Err("That channel isn't there.".into());
+        // a DM or private channel they aren't in is closed to them too: an
+        // outgoing webhook there would send them everything said in it
+        if !sees_channel(g.canon.as_deref(), hook.channel, member) {
+            return Err("That conversation isn't there for you.".into());
         }
         if g.saved.hooks.len() >= MAX_HOOKS {
             return Err("There are too many webhooks.".into());
@@ -377,13 +374,26 @@ impl Hub {
 
     /// After a merge: send the new messages of channels with outgoing
     /// webhooks to them (on the job threads, in order for each webhook).
+    /// Only webhooks whose setter still manages the workspace and can see
+    /// the channel now: people leave private channels after setting one up.
     pub(crate) fn hooks_out(self: &Arc<Self>, new: Vec<(u64, Value)>) {
         let (hooks, canon) = {
             let g = self.state();
             if !g.saved.hooks.iter().any(|h| h.kind == "out") {
                 return;
             }
-            (g.saved.hooks.clone(), g.canon.clone())
+            let hooks: Vec<HookInfo> = g
+                .saved
+                .hooks
+                .iter()
+                .filter(|h| {
+                    h.kind == "out"
+                        && g.saved.role_of(h.creator).manages()
+                        && sees_channel(g.canon.as_deref(), h.channel, h.creator)
+                })
+                .cloned()
+                .collect();
+            (hooks, g.canon.clone())
         };
         let Some(canon) = canon else { return };
         for (ch, m) in new {
@@ -392,7 +402,7 @@ impl Hub {
                 continue;
             }
             let text = wb_sync::json::text_field(&m, "text");
-            for h in hooks.iter().filter(|h| h.kind == "out" && h.channel == ch) {
+            for h in hooks.iter().filter(|h| h.channel == ch) {
                 if !h.trigger.is_empty() && !text.trim_start().starts_with(&h.trigger) {
                     continue;
                 }

@@ -1008,16 +1008,6 @@ impl Hub {
     }
 }
 
-/// Whether `member` can see channel `ch` (a channel, not a DM they're out of).
-fn sees_channel(canon: Option<&Value>, ch: u64, member: u64) -> bool {
-    canon.is_some_and(|c| {
-        wb_sync::json::array_at(c, "channels")
-            .iter()
-            .find(|x| wb_sync::json::u64_field(x, "id") == Some(ch))
-            .is_some_and(|x| !wb_sync::closed_to(x, member))
-    })
-}
-
 pub(crate) fn routes(r: Arc<registry::Registry>) -> Router {
     Router::new()
         .route("/github/events", axum::routing::post(events_route))

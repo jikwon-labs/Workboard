@@ -535,6 +535,109 @@ fn the_server_posts_for_someone_as_the_workspaces_bot() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Notes what webhooks and commands send (no answer).
+#[derive(Debug, Default)]
+struct NotedPosts(Mutex<Vec<(String, Value)>>);
+
+impl hooks::Poster for NotedPosts {
+    fn post(&self, url: &str, body: &Value) -> Result<String, String> {
+        self.0.lock().unwrap().push((url.to_string(), body.clone()));
+        Ok(String::new())
+    }
+}
+
+/// A workspace for the webhook tests: Ann the owner, Bo an admin, Cy;
+/// #general, a DM of Ann and Cy, and a private channel of Bo and Cy.
+fn hook_workspace() -> Value {
+    json!({"workspace": "Team",
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}, {"id": 3, "name": "Cy"}],
+        "channels": [
+            {"id": 10, "name": "general", "kind": "Channel", "members": [], "messages": []},
+            {"id": 11, "name": "", "kind": "Direct", "members": [1, 3], "messages": []},
+            {"id": 12, "name": "secret", "kind": "Channel", "private": true, "members": [2, 3], "messages": []}
+        ],
+        "extra": {"sync": {}}})
+}
+
+fn out_hook(channel: u64, url: &str) -> wb_net::HookInfo {
+    wb_net::HookInfo {
+        kind: "out".into(),
+        channel,
+        name: "Bot".into(),
+        url: url.into(),
+        ..Default::default()
+    }
+}
+
+/// An owner or admin can't put a webhook in a DM or private channel they
+/// aren't in, and one set up while they were in it stops sending what is
+/// said there once they leave.
+#[test]
+fn webhooks_stay_out_of_conversations_their_setter_cant_see() {
+    let home = std::env::temp_dir().join(format!("wb-hookseen-{:x}", wb_sync::random_u64()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    saved.roles.insert(2, Role::Admin);
+    let noted = Arc::new(NotedPosts::default());
+    let hub = Arc::new(Hub {
+        poster: noted.clone(),
+        ..test_hub(&home, Some(hook_workspace()), saved)
+    });
+    // Bo (admin) isn't in Ann and Cy's DM: neither kind of webhook
+    for kind in ["out", "in"] {
+        let mut h = out_hook(11, "https://spy.example/dm");
+        h.kind = kind.into();
+        assert_eq!(
+            hub.add_hook(2, h),
+            Err("That conversation isn't there for you.".into())
+        );
+    }
+    // the owner isn't in Bo and Cy's private channel either
+    assert!(hub
+        .add_hook(1, out_hook(12, "https://spy.example/p"))
+        .is_err());
+    assert!(hub.state().saved.hooks.is_empty());
+    // where they are, they may
+    hub.add_hook(1, out_hook(11, "https://ok.example/dm"))
+        .unwrap();
+    hub.add_hook(2, out_hook(12, "https://ok.example/secret"))
+        .unwrap();
+    hub.add_hook(2, out_hook(10, "https://ok.example/general"))
+        .unwrap();
+    // Bo leaves the private channel
+    {
+        let mut g = hub.state();
+        let mut c = (**g.canon.as_ref().unwrap()).clone();
+        c["channels"][2]["members"] = json!([3]);
+        g.canon = Some(Arc::new(c));
+    }
+    let msg = |id: u64, text: &str| json!({"id": id, "author": 3, "text": text, "ts": 1});
+    hub.hooks_out(vec![
+        (12, msg(501, "only for Cy now")),
+        (10, msg(502, "hello all")),
+        (11, msg(503, "hi Ann")),
+    ]);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while noted.0.lock().unwrap().len() < 2 && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    let mut urls: Vec<String> = noted
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(u, _)| u.clone())
+        .collect();
+    urls.sort();
+    assert_eq!(
+        urls,
+        ["https://ok.example/dm", "https://ok.example/general"]
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Each workspace keeps its own GitHub: an installation connected in one
 /// posts nothing in another, even one with a subscription to the same
 /// repository written into its file; members can't connect or subscribe.

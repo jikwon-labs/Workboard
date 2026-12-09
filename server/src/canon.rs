@@ -44,6 +44,18 @@ pub(crate) fn shown_name(canon: Option<&Value>, member: u64) -> String {
         .unwrap_or_default()
 }
 
+/// Whether `member` can see channel `ch`: it is there, and isn't a DM or
+/// private channel they are out of (whatever their role: owners and admins
+/// don't read conversations they aren't in).
+pub(crate) fn sees_channel(canon: Option<&Value>, ch: u64, member: u64) -> bool {
+    canon.is_some_and(|c| {
+        wb_sync::json::array_at(c, "channels")
+            .iter()
+            .find(|x| wb_sync::json::u64_field(x, "id") == Some(ch))
+            .is_some_and(|x| !wb_sync::closed_to(x, member))
+    })
+}
+
 pub(crate) fn member_exists(canon: Option<&Value>, member: u64) -> bool {
     member_record(canon, member).is_some()
 }

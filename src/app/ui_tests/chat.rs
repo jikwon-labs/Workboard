@@ -5514,6 +5514,69 @@ fn find_bar_finds_words_across_bold_marks() {
     assert_eq!(lit(&h, FOUND_AT_BG).concat(), "Hello world");
 }
 
+/// Edit on a scheduled message keeps what the box holds (the message goes
+/// below it), also for another conversation's saved draft; a scheduled
+/// thread reply goes back into its thread's box.
+#[test]
+fn editing_a_scheduled_message_keeps_the_draft_and_its_thread() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    let pid = last_in(&h, cid).id;
+    let other = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.kind == ChannelKind::Channel && c.id != cid)
+        .unwrap()
+        .id;
+    let item = |h: &mut Ui1, ch: u64, parent: Option<u64>, text: &str| wb_net::ScheduledMsg {
+        id: h.app.data.new_id(),
+        channel: ch,
+        parent,
+        text: text.into(),
+        at: now_ts() + 3600,
+        mentions: vec![],
+    };
+    // the open box's text stays
+    h.click("Message composer");
+    h.type_text("half a thought");
+    let a = item(&mut h, cid, None, "standup notes");
+    h.app.data.extra.scheduled.push(a.clone());
+    h.click("Scheduled messages");
+    h.click(&format!("Edit {}", a.id));
+    h.settle();
+    assert_eq!(h.app.chat.channel.text, "half a thought\n\nstandup notes");
+    // another conversation's saved draft stays too
+    h.app.chat.channel.text.clear();
+    h.app.chat.open = Some(other);
+    h.settle();
+    h.app.chat.channel.text = "for the other room".into();
+    h.app.chat.open = Some(cid);
+    h.settle();
+    let b = item(&mut h, other, None, "later there");
+    h.app.data.extra.scheduled.push(b.clone());
+    h.click("Scheduled messages");
+    h.click(&format!("Edit {}", b.id));
+    h.settle();
+    assert_eq!(h.app.chat.open, Some(other));
+    assert_eq!(h.app.chat.channel.text, "for the other room\n\nlater there");
+    // a thread reply: into the thread's box, the conversation's box untouched
+    h.app.chat.channel.text.clear();
+    h.app.chat.open = Some(cid);
+    h.settle();
+    let c = item(&mut h, cid, Some(pid), "in the thread");
+    h.app.data.extra.scheduled.push(c.clone());
+    h.click("Scheduled messages");
+    h.click(&format!("Edit {}", c.id));
+    h.settle();
+    assert_eq!(h.app.chat.open, Some(cid));
+    assert_eq!(h.app.chat.thread_open, Some(pid));
+    assert_eq!(h.app.chat.thread.text, "in the thread");
+    assert_eq!(h.app.chat.channel.text, "");
+}
+
 /// A scheduled reply whose thread was deleted before its time goes to the
 /// conversation itself, said so, rather than nowhere.
 #[test]

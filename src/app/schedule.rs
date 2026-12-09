@@ -160,6 +160,41 @@ impl App {
         self.fetch_preview(item.channel, item.id, &item.text);
     }
 
+    /// Puts a scheduled message back into the box it was written in, to
+    /// change and send or schedule again: its conversation's, or its
+    /// thread's for a reply (while the thread is still there). Whatever that
+    /// box already holds stays, with the message below it.
+    pub(super) fn edit_scheduled(&mut self, item: &ScheduledMsg) {
+        self.section = Section::Chat;
+        self.chat.open = Some(item.channel);
+        let thread = item.parent.filter(|p| self.thread_exists(item.channel, *p));
+        match thread {
+            Some(p) => self.show_thread(item.channel, Some(p)),
+            None => self.leave_thread(),
+        }
+        let (drafts, open, key) = match thread {
+            Some(p) => (&mut self.drafts.thread.text, &mut self.chat.thread.text, p),
+            None => (
+                &mut self.drafts.chat.text,
+                &mut self.chat.channel.text,
+                item.channel,
+            ),
+        };
+        // the box showing that place now, or what it keeps for it
+        let draft = if drafts.on == Some(key) {
+            open
+        } else {
+            drafts.saved.entry(key).or_default()
+        };
+        if draft.trim().is_empty() {
+            *draft = item.text.clone();
+        } else {
+            draft.push_str("\n\n");
+            draft.push_str(&item.text);
+            self.toast(tr("Added below the message you were writing"));
+        }
+    }
+
     /// Without a server: post this computer's scheduled messages whose
     /// time has come.
     pub(super) fn scheduled_tick(&mut self) {
@@ -249,19 +284,8 @@ impl App {
                 }
             }
             Some((1, item)) => {
-                // back into its conversation's box, to change and send or schedule again
                 self.unschedule(item.id);
-                self.section = Section::Chat;
-                self.chat.open = Some(item.channel);
-                self.leave_thread();
-                self.drafts
-                    .chat
-                    .text
-                    .saved
-                    .insert(item.channel, item.text.clone());
-                if self.drafts.chat.text.on == Some(item.channel) {
-                    self.chat.channel.text = item.text;
-                }
+                self.edit_scheduled(&item);
                 return true;
             }
             Some((_, item)) => self.unschedule(item.id),

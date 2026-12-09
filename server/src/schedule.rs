@@ -112,7 +112,20 @@ impl Hub {
         for w in due {
             let copy = {
                 let g = self.state();
-                g.canon.as_deref().and_then(|c| with_message(c, &w, now))
+                g.canon.as_deref().and_then(|c| {
+                    with_message(c, &w, now).or_else(|| {
+                        // a reply whose thread was deleted meanwhile goes to
+                        // the conversation itself, as the apps send it then
+                        let lone = Waiting {
+                            member: w.member,
+                            item: ScheduledMsg {
+                                parent: None,
+                                ..w.item.clone()
+                            },
+                        };
+                        thread_gone(c, &w.item).then(|| with_message(c, &lone, now))?
+                    })
+                })
             };
             match copy {
                 Some(c) => {
@@ -135,6 +148,22 @@ fn list_of(all: &[Waiting], member: u64) -> Vec<ScheduledMsg> {
         .collect();
     v.sort_by_key(|i| (i.at, i.id));
     v
+}
+
+/// Whether `item` replies to a message no longer in its conversation
+/// (which is still there).
+fn thread_gone(canon: &Value, item: &ScheduledMsg) -> bool {
+    let Some(p) = item.parent else {
+        return false;
+    };
+    wb_sync::json::array_at(canon, "channels")
+        .iter()
+        .find(|x| wb_sync::json::id_of(x) == Some(item.channel))
+        .is_some_and(|ch| {
+            !wb_sync::json::array_at(ch, "messages")
+                .iter()
+                .any(|m| wb_sync::json::id_of(m) == Some(p))
+        })
 }
 
 /// `w`'s message posted (at `now`, seconds), as an app sends a new message:

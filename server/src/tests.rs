@@ -2691,6 +2691,58 @@ fn a_posted_message_merges_as_if_the_whole_copy_came_with_it() {
     }
 }
 
+/// A scheduled thread reply whose thread was deleted before its time goes
+/// to the conversation as a normal message, as the apps send it then; one
+/// whose conversation is gone is still dropped.
+#[test]
+fn a_scheduled_reply_whose_thread_is_gone_goes_to_the_conversation() {
+    let home = std::env::temp_dir().join(format!("wb-lostthread-{:x}", wb_sync::random_u64()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut canon = hook_workspace();
+    canon["channels"][0]["messages"] = json!([{"id": 50, "author": 1, "text": "kept", "ts": 5}]);
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let at = now_ms() / 1000 - 1;
+    for (id, channel, parent) in [
+        (901, 10, Some(40)),
+        (902, 10, Some(50)),
+        (903, 77, Some(40)),
+    ] {
+        saved.scheduled.push(schedule::Waiting {
+            member: 1,
+            item: wb_net::ScheduledMsg {
+                id,
+                channel,
+                parent,
+                text: format!("later {id}"),
+                at,
+                mentions: vec![],
+            },
+        });
+    }
+    let hub = Arc::new(test_hub(&home, Some(canon), saved));
+    hub.post_due();
+    let g = hub.state();
+    assert!(g.saved.scheduled.is_empty());
+    let c = g.canon.as_deref().unwrap();
+    let general = &c["channels"][0]["messages"];
+    let top: Vec<u64> = general
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["id"].as_u64())
+        .collect();
+    assert_eq!(top, [50, 901], "{general}");
+    assert_eq!(general[1]["text"], "later 901");
+    assert_eq!(
+        general[0]["replies"][0]["id"], 902,
+        "a live thread still gets its reply"
+    );
+    assert!(!c.to_string().contains("later 903"));
+    drop(g);
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// What changed after a revision can be told for the revisions kept, not
 /// for older ones, and not across one that went whole (a restore).
 #[test]

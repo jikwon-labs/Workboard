@@ -36,6 +36,10 @@ pub struct DeletingWs {
     /// the workspace file it is for (it may no longer be open)
     file: String,
     name: String,
+    /// its sign-in (server, device): forgotten once it's deleted, even when
+    /// another workspace was opened meanwhile
+    addr: String,
+    device: String,
 }
 
 impl App {
@@ -180,18 +184,20 @@ impl App {
         };
         let (tx, rx) = std::sync::mpsc::channel();
         let auth = wb_net::Auth {
-            device: cfg.device,
+            device: cfg.device.clone(),
             token,
         };
-        let addr = addr.to_string();
+        let to = addr.to_string();
         std::thread::spawn(move || {
-            let _ = tx.send(wb_net::delete_workspace(&addr, &auth));
+            let _ = tx.send(wb_net::delete_workspace(&to, &auth));
             ctx.request_repaint();
         });
         self.deleting_ws = Some(DeletingWs {
             rx,
             file: self.ws_file.clone(),
             name: self.data.workspace.clone(),
+            addr: addr.to_string(),
+            device: cfg.device,
         });
     }
 
@@ -217,7 +223,8 @@ impl App {
                     self.leave_deleted_workspace();
                     self.modal = None;
                 } else {
-                    // another one opened meanwhile: only the file goes
+                    // another one opened meanwhile: its file and sign-in go
+                    super::together::forget_token(&d.addr, &d.device);
                     self.remove_workspace_file(&d.file);
                 }
                 self.toast(trf!("Deleted {}", d.name));
@@ -314,5 +321,34 @@ impl App {
         self.login = Some(super::login::LoginScreen::start(
             &super::login::last_server(),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The server's yes to a delete that comes after another workspace was
+    /// opened: the deleted one's sign-in goes with its file (it stayed in
+    /// the Keychain before).
+    #[test]
+    fn a_delete_answered_after_switching_forgets_its_sign_in() {
+        let mut a = App::build(None, Some(Data::seed()));
+        let (addr, device) = ("127.0.0.1:1/w/gone", "dev-deleted");
+        super::super::together::save_token(addr, device, "token-1");
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        a.deleting_ws = Some(DeletingWs {
+            rx,
+            file: "workspace-deleted.json".into(),
+            name: "Gone".into(),
+            addr: addr.into(),
+            device: device.into(),
+        });
+        assert_ne!(a.ws_file, "workspace-deleted.json");
+        a.deleting_ws_tick();
+        assert!(a.deleting_ws.is_none());
+        assert!(load_token(addr, device).is_none());
+        assert_eq!(a.toast.as_ref().map(|t| t.0.as_str()), Some("Deleted Gone"));
     }
 }

@@ -173,7 +173,12 @@ fn history_ko(text: &str) -> Option<String> {
     ];
     for (en, ko) in LINES {
         if let Some(vals) = match_pattern(en, text) {
-            let vals: Vec<String> = vals.iter().map(|v| history_value(v)).collect();
+            let kinds = history_kinds(en);
+            let vals: Vec<String> = vals
+                .iter()
+                .enumerate()
+                .map(|(i, v)| history_value(kinds.get(i).copied(), v))
+                .collect();
             return Some(particles(&fill(ko, &vals)));
         }
     }
@@ -185,44 +190,61 @@ pub use wb_net::notice::particles;
 
 use wb_net::notice::match_pattern;
 
+use wb_net::notice::{history_date, history_kinds, HistoryDate, HistoryValue};
+
 /// A value inside a history line: default statuses, priorities, repeats and
-/// the dates `fmt_date` wrote ("Today", "Nov 16", "11/16/25") in Korean.
-fn history_value(v: &str) -> String {
-    // a date with a time ("Nov 16 at 2:30 PM")
-    if let Some((day, time)) = v.rsplit_once(" at ") {
-        if let Ok(t) = chrono::NaiveTime::parse_from_str(time, "%I:%M %p") {
-            return format!("{} {}", history_value(day), t.text("%-I:%M %p"));
+/// the dates `fmt_date` wrote ("Today", "Nov 16", "11/16/25") in Korean
+/// (`kind`: which of them the line has there, see `history_kinds`).
+/// Anything else, a name someone gave, stays as it is, even one that
+/// reads like a day or a word the app translates.
+fn history_value(kind: Option<HistoryValue>, v: &str) -> String {
+    match kind {
+        Some(HistoryValue::Status) => {
+            let low = v.to_lowercase();
+            if matches!(low.as_str(), "to do" | "in progress" | "complete") {
+                return tr(&low).to_string();
+            }
         }
+        Some(HistoryValue::Priority) => {
+            if matches!(v, "Urgent" | "High" | "Normal" | "Low" | "None") {
+                return tr(v).to_string();
+            }
+            if v.eq_ignore_ascii_case("none") {
+                return tr("None").to_string();
+            }
+        }
+        Some(HistoryValue::Repeat) => {
+            let low = v.to_lowercase();
+            let cap: String = low
+                .chars()
+                .take(1)
+                .flat_map(|c| c.to_uppercase())
+                .chain(low.chars().skip(1))
+                .collect();
+            if matches!(cap.as_str(), "Daily" | "Weekly" | "Monthly" | "Yearly") {
+                return tr(&cap).to_string();
+            }
+        }
+        Some(HistoryValue::Date) => {
+            if let Some((d, time)) = history_date(v) {
+                let day = match d {
+                    HistoryDate::Word(w) => tr(w).to_string(),
+                    // (only a day name: nothing else in it to replace)
+                    HistoryDate::Weekday { .. } => {
+                        names(v.split(" at ").next().unwrap_or(v).into())
+                    }
+                    HistoryDate::MonthDay(d) => d.text("%b %-d"),
+                    HistoryDate::Full(d) => d.text("%-m/%-d/%y"),
+                };
+                return match time {
+                    Some(t) => format!("{} {}", day, t.text("%-I:%M %p")),
+                    None => day,
+                };
+            }
+        }
+        None => {}
     }
-    let low = v.to_lowercase();
-    if matches!(low.as_str(), "to do" | "in progress" | "complete") {
-        return tr(&low).to_string();
-    }
-    if low == "none" {
-        return tr("None").to_string();
-    }
-    let cap: String = low
-        .chars()
-        .take(1)
-        .flat_map(|c| c.to_uppercase())
-        .chain(low.chars().skip(1))
-        .collect();
-    if matches!(cap.as_str(), "Daily" | "Weekly" | "Monthly" | "Yearly") {
-        return tr(&cap).to_string();
-    }
-    let t = tr(v);
-    if t != v {
-        return t.to_string();
-    }
-    let year = chrono::Local::now().format("%Y").to_string();
-    if let Ok(d) = chrono::NaiveDate::parse_from_str(&format!("{} {}", v, year), "%b %d %Y") {
-        return d.text("%b %-d");
-    }
-    if let Ok(d) = chrono::NaiveDate::parse_from_str(v, "%m/%d/%y") {
-        return d.text("%-m/%-d/%y");
-    }
-    // a day name such as "Mon"
-    names(v.to_string())
+    v.to_string()
 }
 
 /// Whether the Korean table has `s` (for the coverage test).
@@ -370,6 +392,12 @@ mod tests {
             "changed due date to none",
             "removed assignee Kim",
             "removed assignee Alex",
+            "removed assignee Monica",
+            "removed assignee PM Sunny",
+            "changed status from Monitoring to Sunday",
+            "changed due date to Feb 29",
+            "changed due date to Sun at 9:05 AM",
+            "changed due date to Sunset",
         ] {
             assert_eq!(
                 wb_net::notice::history_line(wb_net::notice::Lang::Ko, "Bo", line),
@@ -445,6 +473,33 @@ mod tests {
         assert_eq!(
             history_line("Alex", "Automation ran: move to Sprint 2"),
             "Alex님이 자동화로 Sprint 2로 옮겼습니다"
+        );
+        // names people gave stay as they are: not read as a day, AM / PM or
+        // a word of the interface
+        assert_eq!(
+            history_line("Alex", "added tag PM review"),
+            "Alex님이 태그 PM review을(를) 추가했습니다"
+        );
+        assert_eq!(
+            history_line("Alex", "moved this task to Monitoring"),
+            "Alex님이 이 작업을 Monitoring(으)로 옮겼습니다"
+        );
+        assert_eq!(
+            history_line("Alex", "added tag Today"),
+            "Alex님이 태그 Today를 추가했습니다"
+        );
+        assert_eq!(
+            history_line("Alex", "renamed this task to \"Sunset Wed\""),
+            "Alex님이 작업 이름을 바꿨습니다: \"Sunset Wed\""
+        );
+        // Feb 29 reads in any year, and a day name with a time
+        assert_eq!(
+            history_line("Alex", "changed due date to Feb 29"),
+            "Alex님이 마감일을 2월 29일로 변경했습니다"
+        );
+        assert_eq!(
+            history_line("Alex", "changed due date to Wed at 2:30 PM"),
+            "Alex님이 마감일을 수 오후 2:30으로 변경했습니다"
         );
         assert_eq!(
             history_line("Alex", "made this a top-level task"),

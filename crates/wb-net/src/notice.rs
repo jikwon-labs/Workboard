@@ -247,7 +247,12 @@ pub fn history_line(lang: Lang, who: &str, text: &str) -> String {
     if lang == Lang::Ko {
         for (en, ko) in HISTORY_KO {
             if let Some(vals) = match_pattern(en, text) {
-                let vals: Vec<String> = vals.iter().map(|v| history_value(v)).collect();
+                let kinds = history_kinds(en);
+                let vals: Vec<String> = vals
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| history_value(kinds.get(i).copied(), v))
+                    .collect();
                 return format!("{}님이 {}", who, particles(&fill(ko, &vals)));
             }
         }
@@ -255,66 +260,167 @@ pub fn history_line(lang: Lang, who: &str, text: &str) -> String {
     format!("{} {}", who, text)
 }
 
-/// A value inside a history line in Korean: default statuses, priorities,
-/// repeats and the dates the app wrote ("Today", "Nov 16", "11/16/25").
-fn history_value(v: &str) -> String {
-    let ko = Lang::Ko;
-    // a date with a time ("Nov 16 at 2:30 PM")
-    if let Some((day, time)) = v.rsplit_once(" at ") {
-        if let Ok(t) = chrono::NaiveTime::parse_from_str(time, "%I:%M %p") {
-            return format!(
-                "{} {}",
-                history_value(day),
-                names(t.format("%p %-I:%M").to_string())
-            );
-        }
-    }
-    let low = v.to_lowercase();
-    if matches!(low.as_str(), "to do" | "in progress" | "complete") {
-        return tr(ko, &low).to_string();
-    }
-    if low == "none" {
-        return tr(ko, "None").to_string();
-    }
-    let cap: String = low
-        .chars()
-        .take(1)
-        .flat_map(|c| c.to_uppercase())
-        .chain(low.chars().skip(1))
-        .collect();
-    if matches!(cap.as_str(), "Daily" | "Weekly" | "Monthly" | "Yearly") {
-        return tr(ko, &cap).to_string();
-    }
-    let t = tr(ko, v);
-    if t != v {
-        return t.to_string();
-    }
-    let year = chrono::Local::now().format("%Y").to_string();
-    if let Ok(d) = chrono::NaiveDate::parse_from_str(&format!("{} {}", v, year), "%b %d %Y") {
-        return d.format("%-m월 %-d일").to_string();
-    }
-    if let Ok(d) = chrono::NaiveDate::parse_from_str(v, "%m/%d/%y") {
-        return d.format("%y. %-m. %-d.").to_string();
-    }
-    // a day name such as "Mon"
-    names(v.to_string())
+/// What the app writes into a {} of a task history line, when it isn't a
+/// name someone gave (a task, list, tag, person...), which stays as it is
+/// in every language.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HistoryValue {
+    /// A status: the default ones are translated, names people chose not.
+    Status,
+    /// A priority ("Urgent", "None").
+    Priority,
+    /// A date as `fmt_date` writes it (see `history_date`).
+    Date,
+    /// How a task repeats ("Weekly").
+    Repeat,
 }
 
-/// Day names and AM / PM in Korean (chrono writes them in English).
-fn names(s: String) -> String {
-    const DAYS: [(&str, &str, &str); 7] = [
-        ("Monday", "Mon", "월"),
-        ("Tuesday", "Tue", "화"),
-        ("Wednesday", "Wed", "수"),
-        ("Thursday", "Thu", "목"),
-        ("Friday", "Fri", "금"),
-        ("Saturday", "Sat", "토"),
-        ("Sunday", "Sun", "일"),
-    ];
-    let mut s = s;
-    for (long, short, ko) in DAYS {
-        s = s.replace(long, &format!("{}요일", ko)).replace(short, ko);
+/// The kinds of the {} values of history line `pattern` (English), in
+/// order; values beyond them (and every value of the other lines) are names
+/// people gave. The app's `crate::i18n::history_line` reads the same.
+pub fn history_kinds(pattern: &str) -> &'static [HistoryValue] {
+    use HistoryValue::*;
+    match pattern {
+        "changed status from {} to {}" => &[Status, Status],
+        "set priority to {}" | "Automation ran: set priority to {}" => &[Priority],
+        "changed due date to {}" | "changed start date to {}" => &[Date],
+        "completed a {} repeat; next due {}" => &[Repeat, Date],
+        _ => &[],
     }
+}
+
+/// A date as the app writes it in task history (`fmt_date`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HistoryDate {
+    /// "Today", "Tomorrow", "Yesterday" or "None" (no date)
+    Word(&'static str),
+    /// a day name, short ("Mon") or not ("Monday")
+    Weekday { short: &'static str, long: bool },
+    /// "Nov 16": the year is a leap one, so "Feb 29" reads too
+    MonthDay(chrono::NaiveDate),
+    /// "11/16/25"
+    Full(chrono::NaiveDate),
+}
+
+/// The day names the app writes, short ones first.
+pub const DAY_NAMES: [(&str, &str); 7] = [
+    ("Mon", "Monday"),
+    ("Tue", "Tuesday"),
+    ("Wed", "Wednesday"),
+    ("Thu", "Thursday"),
+    ("Fri", "Friday"),
+    ("Sat", "Saturday"),
+    ("Sun", "Sunday"),
+];
+
+/// `v` read as a history date, with its time of day when it has one ("Nov
+/// 16 at 2:30 PM"). None for anything else.
+pub fn history_date(v: &str) -> Option<(HistoryDate, Option<chrono::NaiveTime>)> {
+    if let Some((day, time)) = v.rsplit_once(" at ") {
+        let t = chrono::NaiveTime::parse_from_str(time, "%I:%M %p").ok()?;
+        return Some((history_date(day).filter(|d| d.1.is_none())?.0, Some(t)));
+    }
+    for w in ["Today", "Tomorrow", "Yesterday"] {
+        if v == w {
+            return Some((HistoryDate::Word(w), None));
+        }
+    }
+    if v.eq_ignore_ascii_case("none") {
+        return Some((HistoryDate::Word("None"), None));
+    }
+    for (short, long) in DAY_NAMES {
+        if v == short || v == long {
+            return Some((
+                HistoryDate::Weekday {
+                    short,
+                    long: v == long,
+                },
+                None,
+            ));
+        }
+    }
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(&format!("{} 2000", v), "%b %d %Y") {
+        return Some((HistoryDate::MonthDay(d), None));
+    }
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(v, "%m/%d/%y") {
+        return Some((HistoryDate::Full(d), None));
+    }
+    None
+}
+
+/// A value inside a history line in Korean: default statuses, priorities,
+/// repeats and the dates the app wrote ("Today", "Nov 16", "11/16/25");
+/// anything else (a name someone gave) as it is.
+fn history_value(kind: Option<HistoryValue>, v: &str) -> String {
+    let ko = Lang::Ko;
+    match kind {
+        Some(HistoryValue::Status) => {
+            let low = v.to_lowercase();
+            if matches!(low.as_str(), "to do" | "in progress" | "complete") {
+                return tr(ko, &low).to_string();
+            }
+        }
+        Some(HistoryValue::Priority) => {
+            if matches!(v, "Urgent" | "High" | "Normal" | "Low" | "None") {
+                return tr(ko, v).to_string();
+            }
+            if v.eq_ignore_ascii_case("none") {
+                return tr(ko, "None").to_string();
+            }
+        }
+        Some(HistoryValue::Repeat) => {
+            let low = v.to_lowercase();
+            let cap: String = low
+                .chars()
+                .take(1)
+                .flat_map(|c| c.to_uppercase())
+                .chain(low.chars().skip(1))
+                .collect();
+            if matches!(cap.as_str(), "Daily" | "Weekly" | "Monthly" | "Yearly") {
+                return tr(ko, &cap).to_string();
+            }
+        }
+        Some(HistoryValue::Date) => {
+            if let Some((d, time)) = history_date(v) {
+                let day = match d {
+                    HistoryDate::Word(w) => tr(ko, w).to_string(),
+                    HistoryDate::Weekday { short, long } => {
+                        let k = day_ko(short);
+                        if long {
+                            format!("{}요일", k)
+                        } else {
+                            k.to_string()
+                        }
+                    }
+                    HistoryDate::MonthDay(d) => d.format("%-m월 %-d일").to_string(),
+                    HistoryDate::Full(d) => d.format("%y. %-m. %-d.").to_string(),
+                };
+                return match time {
+                    Some(t) => format!("{} {}", day, am_pm(t.format("%p %-I:%M").to_string())),
+                    None => day,
+                };
+            }
+        }
+        None => {}
+    }
+    v.to_string()
+}
+
+/// The Korean of a short day name ("Mon" -> "월").
+fn day_ko(short: &str) -> &'static str {
+    match short {
+        "Mon" => "월",
+        "Tue" => "화",
+        "Wed" => "수",
+        "Thu" => "목",
+        "Fri" => "금",
+        "Sat" => "토",
+        _ => "일",
+    }
+}
+
+/// AM / PM in Korean, in a time chrono wrote.
+fn am_pm(s: String) -> String {
     s.replace("AM", "오전").replace("PM", "오후")
 }
 
@@ -344,6 +450,40 @@ mod tests {
             history_line(Lang::En, "Bo", "set priority to High"),
             "Bo set priority to High"
         );
+        // names people gave stay as they are, even when they look like a
+        // day, AM / PM or a word the app translates
+        for (line, want) in [
+            (
+                "removed assignee Monica",
+                "Bo님이 담당자 Monica를 제거했습니다",
+            ),
+            (
+                "removed assignee PM Sunny",
+                "Bo님이 담당자 PM Sunny를 제거했습니다",
+            ),
+            (
+                "removed assignee Today",
+                "Bo님이 담당자 Today를 제거했습니다",
+            ),
+            (
+                "changed status from Monitoring to High",
+                "Bo님이 상태를 Monitoring에서 High(으)로 변경했습니다",
+            ),
+            (
+                "changed due date to Sunset",
+                "Bo님이 마감일을 Sunset(으)로 변경했습니다",
+            ),
+            (
+                "changed due date to Feb 29 at 9:05 AM",
+                "Bo님이 마감일을 2월 29일 오전 9:05로 변경했습니다",
+            ),
+            (
+                "changed due date to Sun",
+                "Bo님이 마감일을 일로 변경했습니다",
+            ),
+        ] {
+            assert_eq!(history_line(Lang::Ko, "Bo", line), want);
+        }
         assert_eq!(Lang::of(Some("ko-KR")), Lang::Ko);
         assert_eq!(Lang::of(None), Lang::En);
     }

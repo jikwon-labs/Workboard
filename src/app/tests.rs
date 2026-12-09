@@ -3214,3 +3214,62 @@ fn table_sorts_status_across_spaces_and_skips_nan() {
     let got: Vec<&str> = tasks.iter().map(|t| t.custom[&fid].as_str()).collect();
     assert_eq!(&got[..3], &["1", "2", "3"]);
 }
+
+#[test]
+fn a_task_put_under_one_in_another_space_brings_its_subtasks_and_stays_closed() {
+    let mut a = app();
+    // the second space calls its closed status something else
+    let s1 = a.data.spaces[1].id;
+    let mut sts = a.data.spaces[0].statuses.clone();
+    let closed = sts
+        .iter_mut()
+        .find(|s| s.kind == StatusKind::Closed)
+        .unwrap();
+    let closed_here = closed.name.clone();
+    closed.name = "shipped".into();
+    a.data
+        .spaces
+        .iter_mut()
+        .find(|s| s.id == s1)
+        .unwrap()
+        .statuses = sts;
+    let from = a.data.spaces[0].lists[0].id;
+    let to = a.data.spaces[1].lists[0].id;
+    let p = add_task(&mut a, to, "Parent");
+    let c = add_task(&mut a, from, "Child");
+    a.apply(Action::Add {
+        list: from,
+        name: "Grandchild".into(),
+        status: None,
+        priority: 0,
+        assignees: vec![],
+        due: None,
+        parent: Some(c),
+        open: false,
+    });
+    let g = a
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.name == "Grandchild")
+        .unwrap()
+        .id;
+    a.data.tasks.iter_mut().find(|t| t.id == c).unwrap().status = closed_here;
+    a.set_relation(c, TaskPick::Parent, p);
+    let t = a.task(c).unwrap();
+    assert_eq!((t.parent, t.list_id), (Some(p), to));
+    assert_eq!(t.status, "shipped", "a closed task stays closed");
+    let gc = a.task(g).unwrap();
+    assert_eq!(
+        (gc.parent, gc.list_id),
+        (Some(c), to),
+        "its subtask follows"
+    );
+    // dropped on another List's group: the same
+    let mut e = a.task(c).unwrap().clone();
+    e.list_id = from;
+    a.apply(Action::Replace(e));
+    assert_eq!(a.task(c).unwrap().list_id, from);
+    assert_eq!(a.task(g).unwrap().list_id, from);
+    assert!(a.data.is_closed(a.task(c).unwrap()));
+}

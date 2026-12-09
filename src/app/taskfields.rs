@@ -837,16 +837,21 @@ impl App {
             TaskPick::Blocking => (other, tid, format!("is waiting on {}", name(self, tid))),
             TaskPick::Linked => (tid, other, format!("linked {}", name(self, other))),
         };
-        let target_list = self.task(target).map(|t| t.list_id).unwrap_or(0);
+        if matches!(mode, TaskPick::Parent | TaskPick::Child) {
+            // a subtask lives in its parent's List: it moves there with its
+            // own subtasks, its status made one that List has
+            let target_list = self.task(target).map(|t| t.list_id).unwrap_or(0);
+            if self.task(on).is_some_and(|t| t.list_id != target_list)
+                && !self.move_tasks_quietly(&[on], target_list)
+            {
+                return;
+            }
+        }
         let Some(t) = self.data.tasks.iter_mut().find(|t| t.id == on) else {
             return;
         };
         match mode {
-            TaskPick::Parent | TaskPick::Child => {
-                t.parent = Some(target);
-                // a subtask lives in its parent's List
-                t.list_id = target_list;
-            }
+            TaskPick::Parent | TaskPick::Child => t.parent = Some(target),
             TaskPick::WaitingOn | TaskPick::Blocking => {
                 if !t.waiting_on.contains(&target) {
                     t.waiting_on.push(target);

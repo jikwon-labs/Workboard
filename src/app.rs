@@ -2377,8 +2377,17 @@ impl App {
             self.roll_recurring(&old, &mut new);
             new.updated = now_ts();
             let nid = new.id;
+            // put in another List (dropped on a List group): it goes as
+            // Move takes it, with its subtasks and a status that List has
+            let to_list = (new.list_id != old.list_id).then_some(new.list_id);
+            if to_list.is_some() {
+                new.list_id = old.list_id;
+            }
             self.data.tasks[idx] = new;
             self.dirty = true;
+            if let Some(l) = to_list {
+                self.move_tasks_quietly(&[nid], l);
+            }
             if let Some(l) = move_to {
                 self.move_tasks(&[nid], l);
             }

@@ -24,10 +24,25 @@ fn shell_checklist_icon(p: &egui::Painter, c: Pos2, color: Color32) {
 
 impl App {
     /// Moves tasks (and their subtasks) to another list; statuses that list
-    /// does not have fall back to its first status.
+    /// does not have fall back to its first status of the same kind (a
+    /// closed task stays closed), else its first status.
     pub(crate) fn move_tasks(&mut self, ids: &[u64], list: u64) {
-        if self.data.space_of_list(list).is_none() {
+        if !self.move_tasks_quietly(ids, list) {
             return;
+        }
+        let lname = self.data.list_name(list);
+        self.toast(if ids.len() == 1 {
+            trf!("Moved to {}", lname)
+        } else {
+            trf!("Moved {} tasks to {}", ids.len(), lname)
+        });
+    }
+
+    /// `move_tasks` without the note; false when there is no such list or
+    /// the move isn't mine to make (then the reason is shown).
+    pub(crate) fn move_tasks_quietly(&mut self, ids: &[u64], list: u64) -> bool {
+        if self.data.space_of_list(list).is_none() {
+            return false;
         }
         // Edit is needed where they are and where they go (sharing.rs)
         let to = self.data.space_of_list(list).map(|s| s.id);
@@ -40,7 +55,7 @@ impl App {
         });
         if let Some(why) = why {
             self.toast(tr(why));
-            return;
+            return false;
         }
         let statuses = self.data.statuses_for_list(list);
         let lname = self.data.list_name(list);
@@ -59,13 +74,23 @@ impl App {
             );
             i += 1;
         }
+        // what each status is where the task is now
+        let kinds: HashMap<u64, StatusKind> = self
+            .data
+            .tasks
+            .iter()
+            .filter(|t| all.contains(&t.id))
+            .map(|t| (t.id, self.data.status_ref(t).kind))
+            .collect();
         for t in self.data.tasks.iter_mut().filter(|t| all.contains(&t.id)) {
             if t.list_id == list {
                 continue;
             }
             t.list_id = list;
             if !statuses.iter().any(|s| s.name == t.status) {
-                t.status = statuses[0].name.clone();
+                let kind = kinds.get(&t.id);
+                let same = statuses.iter().find(|s| Some(&s.kind) == kind);
+                t.status = same.unwrap_or(&statuses[0]).name.clone();
             }
             if ids.contains(&t.id) {
                 t.activity.push(Activity {
@@ -83,11 +108,7 @@ impl App {
             t.updated = now_ts();
         }
         self.dirty = true;
-        self.toast(if ids.len() == 1 {
-            trf!("Moved to {}", lname)
-        } else {
-            trf!("Moved {} tasks to {}", ids.len(), lname)
-        });
+        true
     }
 
     /// Copies a task with its subtasks; returns the copy's id.

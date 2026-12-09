@@ -129,7 +129,10 @@ public enum SlashCommands {
         var what = w[..<(n - 3)].joined(separator: " ")
         if what.hasPrefix("me ") { what.removeFirst(3) }
         what = what.trimmingCharacters(in: .whitespaces)
-        return what.isEmpty ? nil : (what, count * secs)
+        // a count too big to be a time (it would overflow when added to now) asks again
+        let (total, over) = count.multipliedReportingOverflow(by: secs)
+        guard !over, !Int64(Date().timeIntervalSince1970).addingReportingOverflow(total).overflow else { return nil }
+        return what.isEmpty ? nil : (what, total)
     }
 
     /// The commands the "/" list offers for what is typed: (name, description).

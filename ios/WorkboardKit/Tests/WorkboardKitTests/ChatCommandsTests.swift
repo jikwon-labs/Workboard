@@ -14,6 +14,10 @@ final class ChatCommandsTests: XCTestCase {
         XCTAssertEqual(SlashCommands.parse("/MUTE", commands: []), P.mute)
         XCTAssertEqual(SlashCommands.parse("/remind me to call Sam in 30 minutes", commands: []), P.remind("to call Sam", seconds: 1800))
         XCTAssertEqual(SlashCommands.parse("/remind sometime", commands: []), P.remindHelp)
+        // too far away to count used to overflow and crash; now it asks again
+        XCTAssertEqual(SlashCommands.parse("/remind x in 99999999999999999 days", commands: []), P.remindHelp)
+        XCTAssertEqual(SlashCommands.parse("/remind x in 9223372036854775807 minutes", commands: []), P.remindHelp)
+        XCTAssertEqual(SlashCommands.parse("/remind x in 153722867280912930 minutes", commands: []), P.remindHelp)
         XCTAssertEqual(SlashCommands.parse("/deploy v2", commands: [deploy]), P.server(name: "deploy", text: "v2", known: true))
         XCTAssertEqual(SlashCommands.parse("/nope", commands: [deploy]), P.server(name: "nope", text: "", known: false))
         XCTAssertEqual(SlashCommands.parse("/usr/bin is full", commands: []), P.plain)

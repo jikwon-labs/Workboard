@@ -810,11 +810,13 @@ impl App {
             return;
         }
         if n.desktop {
+            let from = self.note_sender(&note);
             crate::notifier::post(
                 &note.title,
                 &note.body,
                 &note.target,
                 n.sound && note.kind != Kind::Connection,
+                from.as_ref(),
             );
         }
         match note.kind {
@@ -823,6 +825,49 @@ impl App {
             Kind::Direct | Kind::Mention | Kind::Huddle => crate::notifier::bounce(false),
             _ => {}
         }
+    }
+
+    /// Who a message's notice is from, for a banner with their photo and
+    /// the channel under their name (src/notifier.rs `Sender`): direct
+    /// messages, channel messages, mentions, keywords and thread replies,
+    /// whose key is "chat:CH:MSG". The same people and conversations as the
+    /// team server's pushes (server/src/push.rs `sender_card`, the
+    /// notification extension's MessageSender), so both make one thread.
+    pub(super) fn note_sender(&self, note: &Note) -> Option<crate::notifier::Sender> {
+        if !matches!(
+            note.kind,
+            Kind::Direct | Kind::Channel | Kind::Mention | Kind::Reply
+        ) {
+            return None;
+        }
+        let mut parts = note.key.strip_prefix("chat:")?.split(':');
+        let ch: u64 = parts.next()?.parse().ok()?;
+        let id: u64 = parts.next()?.parse().ok()?;
+        let c = self.data.channels.iter().find(|c| c.id == ch)?;
+        let m = c
+            .messages
+            .iter()
+            .flat_map(|m| std::iter::once(m).chain(m.replies.iter()))
+            .find(|m| m.id == id)?;
+        let ws = super::push::ws_key(&self.ws_file).unwrap_or_default();
+        let (person, name, photo) = match self.data.bot_of(m) {
+            Some(bot) => (format!("{}/bot-{}", ws, bot), bot, None),
+            None => (
+                format!("{}/member-{}", ws, m.author),
+                self.who(m.author),
+                self.data
+                    .member(m.author)
+                    .and_then(|p| p.photo.as_ref())
+                    .and_then(|a| self.files.local(&a.file)),
+            ),
+        };
+        Some(crate::notifier::Sender {
+            person,
+            name,
+            photo,
+            place: (c.kind == ChannelKind::Channel).then(|| format!("#{}", c.name)),
+            conversation: format!("{}/ch-{}", ws, ch),
+        })
     }
 
     fn dm_target(&self, target: &str) -> bool {

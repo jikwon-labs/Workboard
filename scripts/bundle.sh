@@ -14,6 +14,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 VERSION="${WB_VERSION:-$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' Cargo.toml | head -1)}"
 if [ -z "$VERSION" ]; then echo "Cargo.toml 에서 버전을 읽지 못했다" >&2; exit 1; fi
 BUILD="${WB_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
+# 앱과 알림 확장이 같이 쓰는 폴더(팀원 사진). Resources/*.entitlements 의 그룹과 같아야 한다.
+GROUP=K6599UJ4KM.local.workboard.app
 
 scripts/fetch-sparkle.sh
 cargo build --release
@@ -78,6 +80,48 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <dict>
     <key>NSAllowsArbitraryLoads</key><true/>
   </dict>
+  <!-- 메시지 알림을 보낸 사람의 사진과 "#채널" 로 띄운다(슬랙처럼, src/notifier.rs Sender).
+       팀원 사진은 알림 확장과 같이 쓰는 앱 그룹 폴더에 복사해 둔다(src/os.rs shared_folder). -->
+  <key>NSUserActivityTypes</key><array><string>INSendMessageIntent</string></array>
+  <key>WBAppGroup</key><string>$GROUP</string>
+</dict>
+</plist>
+PLIST
+
+# 알림 확장: 앱이 꺼져 있을 때 서버 푸시(server/src/push.rs)를 보낸 사람 사진과 "#채널" 로 바꾼다.
+# iPhone 앱의 확장(ios/WorkboardNotifications)과 같은 Swift 코드를 WorkboardKit 없이 컴파일한다.
+# macOS 12 부터 쓰는 API 라 그 아래 macOS 에서는 확장이 없는 것처럼 예전 모양으로 뜬다.
+NSE="$APP/Contents/PlugIns/WorkboardNotifications.appex"
+mkdir -p "$NSE/Contents/MacOS"
+xcrun swiftc -O -parse-as-library -module-name WorkboardNotifications \
+  -target "$(uname -m)-apple-macos12" \
+  -Xlinker -e -Xlinker _NSExtensionMain -framework UserNotifications -framework Intents \
+  ios/WorkboardNotifications/NotificationService.swift \
+  ios/WorkboardShared/MessageNotification.swift \
+  ios/WorkboardShared/AppGroup.swift \
+  ios/WorkboardKit/Sources/WorkboardKit/MessageSender.swift \
+  -o "$NSE/Contents/MacOS/WorkboardNotifications"
+cat > "$NSE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>WorkboardNotifications</string>
+  <key>CFBundleDisplayName</key><string>Workboard</string>
+  <key>CFBundleIdentifier</key><string>local.workboard.app.notifications</string>
+  <key>CFBundleExecutable</key><string>WorkboardNotifications</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.usernotifications.service</string>
+    <key>NSExtensionPrincipalClass</key><string>WorkboardNotifications.NotificationService</string>
+  </dict>
+  <key>NSUserActivityTypes</key><array><string>INSendMessageIntent</string></array>
+  <key>WBAppGroup</key><string>$GROUP</string>
 </dict>
 </plist>
 PLIST
@@ -97,6 +141,8 @@ if security find-identity -v -p codesigning | grep -qF "$ID"; then
   for part in "${SPARKLE_PARTS[@]}"; do
     codesign --force --options runtime --timestamp --sign "$ID" "$part"
   done
+  # 알림 확장: 샌드박스(앱 확장은 필수)와 앱 그룹만. 팀 ID 로 시작하는 그룹이라 프로필이 필요 없다.
+  codesign --force --options runtime --timestamp --entitlements Resources/WorkboardNotifications.entitlements --sign "$ID" "$NSE"
   # 푸시 권한을 허락하는 Developer ID 프로필(Apple 개발자 계정의 "Workboard Mac Developer ID", 2031-08 만료).
   # 이 인증서(K6599UJ4KM)로 서명할 때만 맞는다. 다른 SIGN_IDENTITY 로는 앱이 실행되지 않는다.
   cp Resources/Workboard.provisionprofile "$APP/Contents/embedded.provisionprofile"
@@ -108,6 +154,7 @@ else
   for part in "${SPARKLE_PARTS[@]}"; do
     codesign --force --sign - "$part" >/dev/null 2>&1 || true
   done
+  codesign --force --sign - --entitlements Resources/WorkboardNotifications.entitlements "$NSE" >/dev/null 2>&1 || true
   codesign --force --sign - "$APP" >/dev/null 2>&1 || true
   SIGNED_WITH_ID=0
 fi

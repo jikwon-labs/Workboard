@@ -367,6 +367,7 @@ impl App {
                     &tr("Notifications are working."),
                     "inbox",
                     sound,
+                    None,
                 );
             }
             self.toast(if cfg!(target_os = "ios") {

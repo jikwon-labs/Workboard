@@ -13,6 +13,10 @@
 // small copy of each teammate's photo in the folder it shares with its
 // extensions (`avatarFile`), and a push whose photo isn't there yet shows the
 // name's initials.
+//
+// This file stands on its own (Foundation only): the Mac app's notification
+// extension is compiled from it without the rest of WorkboardKit
+// (scripts/bundle.sh, mac/WorkboardNotifications).
 
 import Foundation
 
@@ -31,7 +35,7 @@ public struct MessageSender: Equatable, Sendable {
     public init(member: UInt64?, name: String, photo: String?, place: String?, channel: UInt64?, workspace: String) {
         self.member = member
         self.name = name
-        self.photo = photo.flatMap { FileAPI.isFileName($0) ? $0 : nil }
+        self.photo = photo.flatMap { Self.isFileName($0) ? $0 : nil }
         self.place = place.flatMap { $0.isEmpty ? nil : $0 }
         self.channel = channel
         self.workspace = workspace
@@ -68,6 +72,12 @@ public struct MessageSender: Equatable, Sendable {
     /// How large the shared copy of a photo is (pixels a side): the
     /// notification draws it at about 40 points.
     public static let avatarSide = 180
+
+    /// A file's name on the server: a sha256 in lowercase hex
+    /// (FileAPI.isFileName), so never a path.
+    static func isFileName(_ s: String) -> Bool {
+        s.count == 64 && s.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
 
     static func number(_ v: Any?) -> UInt64? {
         if let n = v as? NSNumber { return n.uint64Value }

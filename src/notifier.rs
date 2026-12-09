@@ -46,6 +46,23 @@ pub struct Planned {
     pub sound: bool,
 }
 
+/// Who a message's banner is from: macOS and iPadOS show their photo in place
+/// of the app's icon and the channel under their name, as Slack's
+/// (a communication notification, the same as the pushes the notification
+/// extension styles: ios/WorkboardShared/MessageNotification.swift).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sender {
+    /// the same person each time: "WS/member-ID", or "WS/bot-NAME"
+    pub person: String,
+    pub name: String,
+    /// their photo on this computer
+    pub photo: Option<std::path::PathBuf>,
+    /// "#general" for a channel; None in a direct message
+    pub place: Option<String>,
+    /// the same conversation each time: "WS/ch-ID"
+    pub conversation: String,
+}
+
 /// The identifier macOS keeps a planned banner under.
 pub const PLANNED_PREFIX: &str = "wb-clock-";
 
@@ -60,14 +77,17 @@ pub fn schedule(list: &[Planned], old: &[String], wait: bool) {
 }
 
 /// Banners ask for permission once, the first time one (or a Dock badge) is
-/// needed.
-pub fn post(title: &str, body: &str, target: &str, sound: bool) {
+/// needed. `from`: a message's sender (`Sender`); Windows shows the title.
+pub fn post(title: &str, body: &str, target: &str, sound: bool, from: Option<&Sender>) {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    apple::post(title, body, target, sound);
+    apple::post(title, body, target, sound, from);
     #[cfg(windows)]
-    win::post(title, body, target, sound);
+    {
+        let _ = from;
+        win::post(title, body, target, sound);
+    }
     #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
-    let _ = (title, body, target, sound);
+    let _ = (title, body, target, sound, from);
 }
 
 /// Ask Apple for this Mac's push token (once; the installed app only).
@@ -276,7 +296,7 @@ mod apple {
         c
     }
 
-    pub fn post(title: &str, body: &str, target: &str, sound: bool) {
+    pub fn post(title: &str, body: &str, target: &str, sound: bool, from: Option<&super::Sender>) {
         if !on_main_thread() {
             return;
         }
@@ -298,10 +318,109 @@ mod apple {
             }
             let uuid: *mut Object = msg_send![class!(NSUUID), UUID];
             let id: *mut Object = msg_send![uuid, UUIDString];
-            let req: *mut Object = msg_send![class!(UNNotificationRequest), requestWithIdentifier: id content: content trigger: null_mut::<Object>()];
-            let _: () = msg_send![c, addNotificationRequest: req withCompletionHandler: null_mut::<Object>()];
-            let _: () = msg_send![content, release];
+            match from.and_then(|f| message_intent(content, f, body)) {
+                Some(intent) => {
+                    // told to the system first, then shown as that message;
+                    // without the capability (an unsigned build) the banner
+                    // shows as it was
+                    let id: *mut Object = msg_send![id, retain];
+                    let interaction: *mut Object = msg_send![class!(INInteraction), alloc];
+                    let interaction: *mut Object = msg_send![interaction, initWithIntent: intent response: null_mut::<Object>()];
+                    // INInteractionDirectionIncoming
+                    let _: () = msg_send![interaction, setDirection: 2isize];
+                    let show = ConcreteBlock::new(move |_err: *mut Object| {
+                        let mut err: *mut Object = null_mut();
+                        let styled: *mut Object = msg_send![content, contentByUpdatingWithProvider: intent error: &mut err];
+                        let shown = if styled.is_null() { content } else { styled };
+                        let req: *mut Object = msg_send![class!(UNNotificationRequest), requestWithIdentifier: id content: shown trigger: null_mut::<Object>()];
+                        let c: *mut Object = msg_send![class!(UNUserNotificationCenter), currentNotificationCenter];
+                        let _: () = msg_send![c, addNotificationRequest: req withCompletionHandler: null_mut::<Object>()];
+                        let _: () = msg_send![content, release];
+                        let _: () = msg_send![intent, release];
+                        let _: () = msg_send![id, release];
+                    })
+                    .copy();
+                    let _: () = msg_send![interaction, donateInteractionWithCompletion: &*show];
+                    let _: () = msg_send![interaction, release];
+                }
+                None => {
+                    let req: *mut Object = msg_send![class!(UNNotificationRequest), requestWithIdentifier: id content: content trigger: null_mut::<Object>()];
+                    let _: () = msg_send![c, addNotificationRequest: req withCompletionHandler: null_mut::<Object>()];
+                    let _: () = msg_send![content, release];
+                }
+            }
         }
+    }
+
+    #[link(name = "Intents", kind = "framework")]
+    extern "C" {}
+
+    /// The message `from` sent, for a communication notification (an
+    /// INSendMessageIntent, retained), as the notification extension makes
+    /// it (ios/WorkboardShared/MessageNotification.swift). Sets the title to
+    /// the sender's name, and on macOS the channel under it. None where the
+    /// system has no Intents (macOS 11).
+    unsafe fn message_intent(
+        content: *mut Object,
+        from: &super::Sender,
+        body: &str,
+    ) -> Option<*mut Object> {
+        let intent_class = Class::get("INSendMessageIntent")?;
+        let can: BOOL =
+            msg_send![content, respondsToSelector: sel!(contentByUpdatingWithProvider:error:)];
+        if can != YES {
+            return None;
+        }
+        let image: *mut Object = match from.photo.as_ref().and_then(|p| std::fs::read(p).ok()) {
+            Some(bytes) if !bytes.is_empty() => {
+                let data: *mut Object =
+                    msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()];
+                msg_send![class!(INImage), imageWithImageData: data]
+            }
+            _ => null_mut(),
+        };
+        let handle: *mut Object = msg_send![class!(INPersonHandle), alloc];
+        // INPersonHandleTypeUnknown
+        let handle: *mut Object = msg_send![handle, initWithValue: ns(&from.person) type: 0isize];
+        let person: *mut Object = msg_send![class!(INPerson), alloc];
+        let person: *mut Object = msg_send![person, initWithPersonHandle: handle nameComponents: null_mut::<Object>() displayName: ns(&from.name) image: image contactIdentifier: null_mut::<Object>() customIdentifier: ns(&from.person)];
+        let _: () = msg_send![handle, release];
+        let mut recipients: *mut Object = null_mut();
+        let mut group: *mut Object = null_mut();
+        if let Some(place) = &from.place {
+            if cfg!(target_os = "macos") {
+                // macOS can't give a group its picture: the channel goes
+                // under the sender's name, the photo stays the sender's
+                let _: () = msg_send![content, setSubtitle: ns(place)];
+            } else {
+                // a group conversation (its name under the sender's) needs
+                // more than one recipient
+                let me_handle: *mut Object = msg_send![class!(INPersonHandle), alloc];
+                let me_handle: *mut Object = msg_send![me_handle, initWithValue: ns(&format!("{}/me", from.conversation)) type: 0isize];
+                let me: *mut Object = msg_send![class!(INPerson), alloc];
+                let me: *mut Object = msg_send![me, initWithPersonHandle: me_handle nameComponents: null_mut::<Object>() displayName: null_mut::<Object>() image: null_mut::<Object>() contactIdentifier: null_mut::<Object>() customIdentifier: null_mut::<Object>() isMe: YES];
+                let _: () = msg_send![me_handle, release];
+                recipients = msg_send![class!(NSArray), arrayWithObjects: [me, person].as_ptr() count: 2usize];
+                let _: () = msg_send![me, release];
+                let g: *mut Object = msg_send![class!(INSpeakableString), alloc];
+                group = msg_send![g, initWithSpokenPhrase: ns(place)];
+            }
+        }
+        let intent: *mut Object = msg_send![intent_class, alloc];
+        // INOutgoingMessageTypeOutgoingMessageText
+        let intent: *mut Object = msg_send![intent, initWithRecipients: recipients outgoingMessageType: 1isize content: ns(body) speakableGroupName: group conversationIdentifier: ns(&from.conversation) serviceName: null_mut::<Object>() sender: person attachments: null_mut::<Object>()];
+        #[cfg(target_os = "ios")]
+        if !group.is_null() && !image.is_null() {
+            // the group's picture: the sender's, as Slack does
+            let _: () =
+                msg_send![intent, setImage: image forParameterNamed: ns("speakableGroupName")];
+        }
+        if !group.is_null() {
+            let _: () = msg_send![group, release];
+        }
+        let _: () = msg_send![person, release];
+        let _: () = msg_send![content, setTitle: ns(&from.name)];
+        (!intent.is_null()).then_some(intent)
     }
 
     pub fn schedule(list: &[super::Planned], old: &[String], wait: bool) {

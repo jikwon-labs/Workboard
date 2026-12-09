@@ -1219,18 +1219,61 @@ pub fn ios_font_files() -> Vec<String> {
     }
 }
 
-/// iPad: the folder the app shares with its extensions (the app group
-/// group.<bundle id>), where the notification extension finds members'
-/// photos (`App::share_profile_photos`). None elsewhere, and in a build
-/// signed without the group.
+/// The folder the app shares with its notification extension, where the
+/// extension finds members' photos (`App::share_profile_photos`).
+/// iPad: the app group group.<bundle id>. Mac: the group Info.plist names
+/// under WBAppGroup (scripts/bundle.sh, K6599UJ4KM.local.workboard.app), so
+/// only the installed app has one, not `cargo run` or the tests. None
+/// elsewhere, and in a build signed without the group.
 pub fn shared_folder() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "ios")]
     {
         ios::shared_folder()
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        mac_shared_folder()
+    }
+    #[cfg(not(any(target_os = "ios", all(target_os = "macos", not(test)))))]
     {
         None
+    }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn mac_shared_folder() -> Option<std::path::PathBuf> {
+    use objc::runtime::Object;
+    use objc::{class, msg_send, sel, sel_impl};
+    let text = |s: *mut Object| -> Option<String> {
+        if s.is_null() {
+            return None;
+        }
+        // SAFETY: an NSString's UTF-8 copy, alive while `s` is
+        let p: *const std::os::raw::c_char = unsafe { msg_send![s, UTF8String] };
+        (!p.is_null()).then(|| {
+            unsafe { std::ffi::CStr::from_ptr(p) }
+                .to_string_lossy()
+                .into_owned()
+        })
+    };
+    // SAFETY: NSBundle and NSFileManager, read only
+    unsafe {
+        let bundle: *mut Object = msg_send![class!(NSBundle), mainBundle];
+        if bundle.is_null() {
+            return None;
+        }
+        let key: *mut Object =
+            msg_send![class!(NSString), stringWithUTF8String: c"WBAppGroup".as_ptr()];
+        let group: *mut Object = msg_send![bundle, objectForInfoDictionaryKey: key];
+        let group = text(group)?;
+        let fm: *mut Object = msg_send![class!(NSFileManager), defaultManager];
+        let id = std::ffi::CString::new(group).ok()?;
+        let id: *mut Object = msg_send![class!(NSString), stringWithUTF8String: id.as_ptr()];
+        let url: *mut Object = msg_send![fm, containerURLForSecurityApplicationGroupIdentifier: id];
+        if url.is_null() {
+            return None;
+        }
+        text(msg_send![url, path]).map(std::path::PathBuf::from)
     }
 }
 

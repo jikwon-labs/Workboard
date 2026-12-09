@@ -473,11 +473,11 @@ impl App {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(AVATAR_TEXTURES), map));
     }
 
-    /// iPad: a copy of each member's photo, once it's here, in the folder
-    /// the app shares with its notification extension (os::shared_folder),
-    /// so a message's push shows the sender's photo as Slack's do (the
-    /// iPhone app's ios/WorkboardNotifications, built into this app too).
-    /// Does nothing elsewhere.
+    /// iPad and the installed Mac app: a copy of each member's photo, once
+    /// it's here, in the folder the app shares with its notification
+    /// extension (os::shared_folder), so a message's push shows the sender's
+    /// photo as Slack's do (the iPhone app's ios/WorkboardNotifications,
+    /// built into both). Does nothing elsewhere.
     pub(super) fn share_profile_photos(&self) {
         thread_local! {
             static SHARED: std::cell::RefCell<(Option<PathBuf>, HashSet<String>)> =

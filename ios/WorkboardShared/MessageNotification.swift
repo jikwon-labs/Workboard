@@ -5,6 +5,9 @@
 // (ios/WorkboardNotifications) and by the app for its own notifications
 // (Notifier.post). Who it's from: MessageSender (WorkboardKit).
 //
+// The Mac app's notification extension is built from this file too
+// (scripts/bundle.sh), without WorkboardKit: MessageSender comes along.
+//
 // The photo comes from the folder the app shares with its extensions
 // (`avatars`), where the app keeps a small copy of each teammate's photo
 // (AvatarBridge); the extension never goes to the server for it.
@@ -17,7 +20,9 @@
 import Foundation
 import Intents
 import UserNotifications
+#if canImport(WorkboardKit)
 import WorkboardKit
+#endif
 
 enum MessageNotification {
     /// The shared copies of teammates' photos; nil without the app group.
@@ -35,6 +40,13 @@ enum MessageNotification {
                               displayName: sender.name, image: image, contactIdentifier: nil, customIdentifier: sender.person)
         var recipients: [INPerson]?
         var group: INSpeakableString?
+        let base = (content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
+        #if os(macOS)
+        // macOS can't give a group conversation the sender's picture (it has
+        // no setImage(_:forParameterNamed:)): a channel's message shows as
+        // the sender's own, with the channel on the line under their name
+        if let place = sender.place { base.subtitle = place }
+        #else
         if let place = sender.place {
             // a channel: iOS makes it a group conversation (its name under the
             // sender's) only with more than one recipient
@@ -43,17 +55,19 @@ enum MessageNotification {
             recipients = [me, person]
             group = INSpeakableString(spokenPhrase: place)
         }
+        #endif
         let intent = INSendMessageIntent(recipients: recipients, outgoingMessageType: .outgoingMessageText, content: content.body,
                                          speakableGroupName: group, conversationIdentifier: sender.conversation,
                                          serviceName: nil, sender: person, attachments: nil)
+        #if !os(macOS)
         // a group shows the group's picture: the sender's, as Slack does
         if group != nil, let image { intent.setImage(image, forParameterNamed: \.speakableGroupName) }
+        #endif
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .incoming
         try? await interaction.donate()
         // the sender's name on top (not "Bo in #general": the channel is
         // already under it)
-        let base = (content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
         base.title = sender.name
         do {
             return try base.updating(from: intent)

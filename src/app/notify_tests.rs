@@ -1349,6 +1349,46 @@ fn a_summary_says_who_and_what() {
     assert!(a.toast.as_ref().unwrap().0.contains("Alex Kim: message"));
 }
 
+/// A message's banner names its sender for the photo and "#channel" (as
+/// Slack's), in the same people and conversations as the server's pushes.
+#[test]
+fn a_message_banner_knows_its_sender_and_channel() {
+    let mut a = app();
+    let ws = super::push::ws_key(&a.ws_file).unwrap();
+    let dm = dm_with_alex(&a);
+    post(&mut a, dm, 2, "hi");
+    let g = channel_id(&a, "general");
+    post(&mut a, g, 3, "@Me can you check this?");
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Direct, Kind::Mention]);
+    let from = a.note_sender(&a.notify_rt.sent[0]).unwrap();
+    assert_eq!(from.name, "Alex Kim");
+    assert_eq!(from.person, format!("{}/member-2", ws));
+    assert_eq!(from.conversation, format!("{}/ch-{}", ws, dm));
+    assert_eq!(from.place, None);
+    // no photo on this computer: the name's initials
+    assert_eq!(from.photo, None);
+    let from = a.note_sender(&a.notify_rt.sent[1]).unwrap();
+    assert_eq!(from.person, format!("{}/member-3", ws));
+    assert_eq!(from.place.as_deref(), Some("#general"));
+    // a bot posts under its own name
+    a.data.extra.notify.set_channel_mode(g, "all");
+    let id = post(&mut a, g, 3, "Build passed");
+    let ch = a.data.channels.iter_mut().find(|c| c.id == g).unwrap();
+    ch.messages.iter_mut().find(|m| m.id == id).unwrap().bot = Some("CI".into());
+    a.notify_scan();
+    let from = a.note_sender(a.notify_rt.sent.last().unwrap()).unwrap();
+    assert_eq!(
+        (from.name.as_str(), from.person),
+        ("CI", format!("{}/bot-CI", ws))
+    );
+    // other notices have no sender
+    let task = my_task(&mut a, "Ship it");
+    teammate_line(&mut a, task, 3, "done", true);
+    a.notify_scan();
+    assert_eq!(a.note_sender(a.notify_rt.sent.last().unwrap()), None);
+}
+
 /// A banner the server pushed while the app was quit (push.rs): a click
 /// opens the conversation, in this workspace or in the one it names.
 #[test]

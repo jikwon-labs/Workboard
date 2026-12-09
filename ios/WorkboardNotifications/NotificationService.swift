@@ -5,7 +5,9 @@
 // See docs/ios-design.md, "알림".
 
 import UserNotifications
+#if canImport(WorkboardKit)
 import WorkboardKit
+#endif
 
 final class NotificationService: UNNotificationServiceExtension {
     private let lock = NSLock()

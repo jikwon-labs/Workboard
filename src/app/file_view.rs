@@ -121,6 +121,10 @@ pub(super) struct FileView {
     widths: HashMap<usize, Vec<f32>>,
     /// The file in the cache under its ending, once it's there.
     path: Option<PathBuf>,
+    /// A text file laid out, with the width, colour and screen scale it
+    /// was laid out for: up to 1 MB of text was copied and hashed by egui
+    /// every frame to find the same layout again.
+    text_galley: Option<((u32, Color32, u32), std::sync::Arc<egui::Galley>)>,
 }
 
 impl FileView {
@@ -137,7 +141,16 @@ impl FileView {
             sheet: 0,
             widths: HashMap::new(),
             path: None,
+            text_galley: None,
         }
+    }
+
+    /// The text file's layout kept between frames, if any.
+    #[cfg(test)]
+    pub fn text_layout(&self) -> Option<*const egui::Galley> {
+        self.text_galley
+            .as_ref()
+            .map(|(_, g)| std::sync::Arc::as_ptr(g))
     }
 
     /// How many PDF pages are drawn now.
@@ -151,6 +164,7 @@ impl FileView {
         self.worker = None;
         self.asked.clear();
         self.pages.clear();
+        self.text_galley = None;
     }
 
     /// What the worker has sent since the last frame.
@@ -617,15 +631,33 @@ impl App {
                                 let clicks = docs::draw_markdown(ui, &t, text, None, None);
                                 docs::apply_checks(text, &clicks);
                             } else {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(text.as_str())
+                                let key = (
+                                    ui.available_width().to_bits(),
+                                    t.text,
+                                    ui.ctx().pixels_per_point().to_bits(),
+                                );
+                                let galley = match &v.text_galley {
+                                    Some((k, g)) if *k == key => g.clone(),
+                                    _ => {
+                                        let rich = RichText::new(text.as_str())
                                             .monospace()
                                             .size(13.0)
-                                            .color(t.text),
-                                    )
-                                    .wrap(),
-                                );
+                                            .color(t.text);
+                                        let mut job = egui::WidgetText::from(rich)
+                                            .into_layout_job(
+                                                ui.style(),
+                                                egui::FontSelection::Default,
+                                                ui.text_valign(),
+                                            );
+                                        job.wrap.max_width = ui.available_width();
+                                        job.halign = ui.layout().horizontal_placement();
+                                        job.justify = ui.layout().horizontal_justify();
+                                        let g = ui.fonts(|f| f.layout_job(job));
+                                        v.text_galley = Some((key, g.clone()));
+                                        g
+                                    }
+                                };
+                                ui.add(egui::Label::new(galley));
                             }
                             if cut {
                                 ui.add_space(12.0);

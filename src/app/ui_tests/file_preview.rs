@@ -313,6 +313,11 @@ fn a_web_page_shows_its_code_and_opens_in_the_browser() {
     open(&mut h, "ui-notes.txt");
     assert!(shows(&h, "plain\n"));
     assert!(!h.has("Open in browser"));
+    // laid out once, not again each frame
+    let laid = h.app.file_view.as_ref().unwrap().text_layout();
+    assert!(laid.is_some());
+    h.frame(vec![]);
+    assert_eq!(h.app.file_view.as_ref().unwrap().text_layout(), laid);
 }
 
 #[test]

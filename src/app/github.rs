@@ -207,3 +207,57 @@ impl App {
         false
     }
 }
+
+/// The name the server posts GitHub's messages under (server/src/github.rs
+/// `BOT`): those show GitHub's mark in place of the subscriber's photo.
+pub(super) const GITHUB_BOT: &str = "GitHub";
+
+/// Whether `m` is one of GitHub's: a subscription's pull request, issue or
+/// review, or the answer to a "/github" command.
+pub(super) fn is_github(m: &Message) -> bool {
+    !m.workboard_bot && m.bot.as_deref() == Some(GITHUB_BOT)
+}
+
+/// GitHub's mark (Octicons' mark-github, MIT, github.com/primer/octicons),
+/// white so it can be drawn on GitHub's dark square.
+const MARK_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="#ffffff" d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.530 16 8.030 16 3.610 12.406 0 7.984 0 3.563 0 0 3.610 0 8.031a7.880 7.880 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.250c-.219.094-.5.156-.75.156-1.031 0-1.640-.562-2.078-1.609-.172-.422-.360-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.250.860.313.452.640.655 1.031.655s.641-.140 1-.5c.266-.265.470-.5.657-.656"/></svg>"##;
+
+/// How many pixels a side the mark is drawn with once (it is shown at about
+/// 20 points, twice that on a Retina screen, so this stays sharp).
+const MARK_PX: u32 = 96;
+
+/// The mark as a texture, drawn from `MARK_SVG` the first time it is shown.
+fn mark_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::new("github-mark");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_str(MARK_SVG, &usvg::Options::default()).ok()?;
+    let mut pm = tiny_skia::Pixmap::new(MARK_PX, MARK_PX)?;
+    let scale = MARK_PX as f32 / tree.size().width();
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pm.as_mut(),
+    );
+    // tiny-skia keeps premultiplied colour, as egui wants
+    let img =
+        egui::ColorImage::from_rgba_premultiplied([MARK_PX as usize, MARK_PX as usize], pm.data());
+    let tex = ctx.load_texture("github-mark", img, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    Some(tex)
+}
+
+/// GitHub's app icon `side` points a side at `c`: its white mark on a dark
+/// rounded square, as Slack shows GitHub's messages.
+pub(super) fn paint_github_icon(ui: &Ui, c: egui::Pos2, side: f32) {
+    let r = Rect::from_center_size(c, vec2(side, side));
+    let p = ui.painter();
+    p.rect_filled(r, side * 0.22, Color32::from_rgb(0x24, 0x29, 0x2f));
+    if let Some(tex) = mark_texture(ui.ctx()) {
+        let m = Rect::from_center_size(c, vec2(side * 0.66, side * 0.66));
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        p.image(tex.id(), m, uv, Color32::WHITE);
+    }
+}

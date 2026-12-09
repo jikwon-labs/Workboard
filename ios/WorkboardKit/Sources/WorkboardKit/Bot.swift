@@ -55,6 +55,15 @@ extension MessageView {
         if let bot { return "bot:" + bot }
         return String(author)
     }
+
+    /// The name the team server posts GitHub's messages under
+    /// (server/src/github.rs `BOT`).
+    public static let gitHubBot = "GitHub"
+
+    /// One of GitHub's: a subscription's pull request, issue or review, or
+    /// the answer to "/github". It shows GitHub's mark in place of the
+    /// subscriber's photo (is_github on the Mac).
+    public var isGitHub: Bool { !workboardBot && bot == Self.gitHubBot }
 }
 
 extension WorkspaceView {

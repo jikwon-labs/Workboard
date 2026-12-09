@@ -787,6 +787,8 @@ struct MessageRow: View {
                 Color.clear.frame(width: 36, height: 1)
             } else if message.workboardBot {
                 BotIcon(client.view.botIcon, size: 36)
+            } else if message.isGitHub {
+                GitHubIcon(size: 36)
             } else {
                 Avatar(member: author, size: 36)
             }

@@ -4904,6 +4904,9 @@ impl App {
                 // the app's
                 let icon = self.data.extra.bot_icon.as_ref();
                 super::menus::paint_bot_icon(ui, ar.center(), 26.0, icon);
+            } else if super::github::is_github(m) {
+                // GitHub's messages show GitHub, not whoever subscribed
+                super::github::paint_github_icon(ui, ar.center(), 26.0);
             } else if let Some(au) = self.data.member(m.author) {
                 paint_avatar(ui.painter(), ar.center(), 13.0, au, t.bg);
                 if let Some(p) = person {

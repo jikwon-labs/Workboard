@@ -209,3 +209,24 @@ struct BotSettingsView: View {
         dismiss()
     }
 }
+
+/// GitHub's app icon: its white mark on a dark rounded square, in place of
+/// the subscriber's photo on GitHub's messages (paint_github_icon on the
+/// Mac). The mark is Octicons' mark-github (MIT, github.com/primer/octicons).
+struct GitHubIcon: View {
+    var size: CGFloat = 36
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+            .fill(Color(red: 0x24 / 255, green: 0x29 / 255, blue: 0x2f / 255))
+            .frame(width: size, height: size)
+            .overlay {
+                Image("GitHubMark")
+                    .resizable()
+                    .renderingMode(.template)
+                    .foregroundStyle(.white)
+                    .frame(width: size * 0.66, height: size * 0.66)
+            }
+            .accessibilityHidden(true)
+    }
+}

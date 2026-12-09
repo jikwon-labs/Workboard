@@ -231,3 +231,125 @@ fn the_slash_list_says_what_github_does() {
     assert_eq!(choices[0].0, "github");
     assert_eq!(choices[0].1, tr(crate::app::github::GITHUB_DESCRIPTION));
 }
+
+/// A GitHub message in channel `cid`, posted for `me` (the subscriber) as
+/// the server posts it (server/src/github.rs `Note::text`).
+fn github_message(me: u64, id: u64, text: &str, ts: i64) -> Message {
+    let mut m: Message =
+        serde_json::from_value(serde_json::json!({"id": id, "author": me, "text": text, "ts": ts}))
+            .unwrap();
+    m.bot = Some("GitHub".into());
+    m
+}
+
+/// Whether GitHub's mark has been drawn (it is made into a texture the
+/// first time it is shown).
+fn mark_drawn(h: &Ui1) -> bool {
+    h.ctx
+        .tex_manager()
+        .read()
+        .allocated()
+        .any(|(_, meta)| meta.name == "github-mark")
+}
+
+/// GitHub's messages show GitHub's mark, not the photo of whoever
+/// subscribed the channel; another app's message doesn't.
+#[test]
+fn githubs_messages_show_githubs_mark() {
+    let mut h = Ui1::new();
+    let cid = h.channel_id("general");
+    let me = h.app.data.me;
+    let now = now_ts();
+    let mut other = github_message(me, 92_001, "Build passed", now - 60);
+    other.bot = Some("CI".into());
+    h.app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .push(other);
+    h.app.section = Section::Chat;
+    h.app.chat.open = Some(cid);
+    h.settle();
+    assert!(!mark_drawn(&h), "another app's message keeps its own look");
+    h.app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .push(github_message(
+            me,
+            92_002,
+            "**Pull request opened** · chagok-teams/web\n[#7 Tidy the sign-in page](https://github.com/chagok-teams/web/pull/7)\nby wlrnjs",
+            now - 30,
+        ));
+    h.settle();
+    assert!(mark_drawn(&h));
+}
+
+/// A picture of every kind of GitHub message in a channel, in Korean, for
+/// looking at by eye:
+/// `WB_SHOT=<file.png> cargo test --bin workboard github_picture -- --ignored`.
+#[test]
+#[ignore = "writes a picture to look at; run by hand"]
+fn github_picture() {
+    let out = std::env::var("WB_SHOT").unwrap_or_else(|_| "github.png".into());
+    let mut h = Ui1::real(1100.0, 2300.0, Data::seed());
+    crate::i18n::set_lang(crate::i18n::Lang::Ko);
+    let cid = h.channel_id("general");
+    let me = h.app.data.me;
+    let repo = "chagok-teams/chagok-app";
+    let note = |head: &str, n: u32, title: &str, by: &str| {
+        format!("**{head}** · {repo}\n[#{n} {title}](https://github.com/{repo}/pull/{n})\n{by}님")
+    };
+    let texts = [
+        format!("{repo} 구독했습니다: PR, 이슈"),
+        note("풀 리퀘스트 열림", 42, "로그인 화면 다듬기", "wlrnjs"),
+        note("풀 리퀘스트 리뷰 준비됨", 43, "결제 오류 고치기", "yongsu"),
+        note("풀 리퀘스트 승인됨", 42, "로그인 화면 다듬기", "yongsu"),
+        note("풀 리퀘스트 변경 요청됨", 43, "결제 오류 고치기", "wlrnjs"),
+        note("풀 리퀘스트 리뷰 댓글", 43, "결제 오류 고치기", "soyeon"),
+        note("풀 리퀘스트 머지됨", 42, "로그인 화면 다듬기", "wlrnjs"),
+        note("풀 리퀘스트 머지 없이 닫힘", 44, "실험: 새 메뉴", "soyeon"),
+        note("풀 리퀘스트 다시 열림", 44, "실험: 새 메뉴", "soyeon"),
+        note("이슈 열림", 45, "아이폰에서 사진이 안 올라감", "yongsu"),
+        note("이슈 닫힘", 45, "아이폰에서 사진이 안 올라감", "wlrnjs"),
+        note(
+            "이슈 다시 열림",
+            45,
+            "아이폰에서 사진이 안 올라감",
+            "yongsu",
+        ),
+    ];
+    let start = now_ts() - 3600 * texts.len() as i64;
+    let c = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    c.name = "99-pr".into();
+    c.messages.clear();
+    for (i, t) in texts.iter().enumerate() {
+        // an hour apart, as they come, so each shows under GitHub's name
+        c.messages.push(github_message(
+            me,
+            93_000 + i as u64,
+            t,
+            start + 3600 * i as i64,
+        ));
+    }
+    h.app.section = Section::Chat;
+    h.app.chat.open = Some(cid);
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    let c = super::layout_audit::Canvas::paint(&h);
+    c.save(std::path::Path::new(&out), &[], h.ppp);
+    crate::i18n::set_lang(crate::i18n::Lang::En);
+}

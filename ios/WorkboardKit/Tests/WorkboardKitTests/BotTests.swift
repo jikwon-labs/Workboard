@@ -21,6 +21,18 @@ final class BotTests: XCTestCase {
         WorkspaceView(d).channels.first { $0.id == 301 }!.messages.first { $0.id == id }!
     }
 
+    func testGitHubsMessagesAreToldApart() {
+        var d = SampleWorkspace.make()
+        post(&d, 9001, bot: "GitHub")
+        post(&d, 9002, bot: "Deploy Bot")
+        post(&d, 9003, workboardBot: true)
+        post(&d, 9004)
+        XCTAssertTrue(message(d, 9001).isGitHub)
+        XCTAssertFalse(message(d, 9002).isGitHub, "another app's")
+        XCTAssertFalse(message(d, 9003).isGitHub, "the workspace's own bot")
+        XCTAssertFalse(message(d, 9004).isGitHub, "a person's")
+    }
+
     func testTheBotsNameIsTheDefaultUntilItHasOne() {
         XCTAssertEqual(Edits.botName(""), "Workboard")
         XCTAssertEqual(Edits.botName("  Chagok bot "), "Chagok bot")

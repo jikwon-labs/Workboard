@@ -689,11 +689,12 @@ fn server_with_windows_build(program: &[u8]) -> workboard_server::testing::TestS
         .unwrap();
     assert!(made.success(), "tar made the zip");
     let (sha, len) = wb_net::sha256_file(&zip).unwrap();
+    let signature = own::test_sign(&std::fs::read(&zip).unwrap());
     std::fs::write(
         updates.join(own::FEED),
         format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<update>\n  <version>99.0.0</version>\n  <file>Workboard-99.0.0-windows-x64.zip</file>\n  <length>{}</length>\n  <sha256>{}</sha256>\n</update>\n",
-            len, sha
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<update>\n  <version>99.0.0</version>\n  <file>Workboard-99.0.0-windows-x64.zip</file>\n  <length>{}</length>\n  <sha256>{}</sha256>\n  <edSignature>{}</edSignature>\n</update>\n",
+            len, sha, signature
         ),
     )
     .unwrap();
@@ -750,6 +751,57 @@ fn on_windows_check_for_updates_finds_installs_and_swaps_the_program() {
         std::fs::read(dir.join("workboard.old.exe")).unwrap(),
         b"old program",
         "the running program is moved aside, not overwritten"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn on_windows_a_build_not_signed_by_the_release_key_is_not_installed() {
+    use crate::updater::own;
+    let server = server_with_windows_build(b"new program");
+    // someone with access to the server swaps the zip and its sha256, but
+    // can't sign it
+    let updates = server.home.join(workboard_server::UPDATES_DIR);
+    let zip = updates.join("Workboard-99.0.0-windows-x64.zip");
+    let build = server.home.join("build");
+    std::fs::write(build.join("workboard.exe"), b"someone else's program").unwrap();
+    let _ = std::fs::remove_file(&zip);
+    let made = std::process::Command::new(own::tar())
+        .current_dir(&build)
+        .args(["-a", "-cf"])
+        .arg(&zip)
+        .arg("workboard.exe")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (sha, len) = wb_net::sha256_file(&zip).unwrap();
+    let feed = std::fs::read_to_string(updates.join(own::FEED)).unwrap();
+    let field = |name: &str| {
+        let open = format!("<{}>", name);
+        let start = feed.find(&open).unwrap() + open.len();
+        feed[start..start + feed[start..].find('<').unwrap()].to_string()
+    };
+    let feed = feed.replace(&field("sha256"), &sha).replace(
+        &format!("<length>{}<", field("length")),
+        &format!("<length>{}<", len),
+    );
+    std::fs::write(updates.join(own::FEED), feed).unwrap();
+
+    let dir = temp_home("winupdate-unsigned");
+    let target = dir.join("workboard.exe");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&target, b"old program").unwrap();
+    let mut h = Ui1::new();
+    own::pretend_windows(&format!("127.0.0.1:{}", server.port), &target);
+    h.click("Profile menu");
+    h.click("Check for updates");
+    settle_until(&mut h, "Install and restart");
+    h.click("Install and restart");
+    settle_until(&mut h, "The update arrived damaged. Try again.");
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        b"old program",
+        "left as it was"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

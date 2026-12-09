@@ -10,7 +10,9 @@
 #    이미 받아 둔 zip 으로 시험할 때는 ZIPFILE=<zip>.
 # 2. zip 이름이 Cargo.toml 의 버전과 맞는지(Workboard-<버전>-windows-x64.zip), 안에
 #    workboard.exe 가 있는지 보고 build/updates-windows/ 에 둔다.
-# 3. 같은 폴더에 appcast-windows.xml(버전, 파일 이름, 크기, sha256)을 만든다. 앱이 이걸 읽는다.
+# 3. zip 에 Mac 판 Sparkle 업데이트와 같은 EdDSA 키(키체인, 계정 workboard)로 서명하고,
+#    같은 폴더에 appcast-windows.xml(버전, 파일 이름, 크기, sha256, 서명)을 만든다. 앱이 이걸 읽고,
+#    서명이 맞지 않는 zip 은 설치하지 않는다(src/updater.rs 의 own).
 #    Mac 의 build/updates/ 와 appcast.xml 은 건드리지 않는다. 폴더를 나눈 건 Sparkle 의
 #    generate_appcast 가 Windows zip 을 읽지 않게 하려는 것이다.
 # 4. UPDATES_DEST 가 있으면 zip 을 먼저, appcast-windows.xml 을 나중에 복사한다(rsync).
@@ -54,6 +56,10 @@ ZIP="$OUT/$NAME"
 unzip -Z1 "$ZIP" | grep -qx 'workboard.exe' || fail "$NAME 안에 workboard.exe 가 없다."
 LENGTH="$(wc -c < "$ZIP" | tr -d ' ')"
 SHA256="$(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
+scripts/fetch-sparkle.sh
+SIGNATURE="$(vendor/Sparkle/bin/sign_update --account workboard "$ZIP" \
+  | sed -nE 's/.*sparkle:edSignature="([^"]+)".*/\1/p')"
+[ -n "$SIGNATURE" ] || fail "$NAME 에 서명하지 못했다. 키체인에 Sparkle 키(계정 workboard)가 있는지 본다(docs/release/README.md)."
 cat > "$OUT/appcast-windows.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The newest Workboard for Windows, read by the app (src/updater.rs). Made by scripts/publish-windows.sh. -->
@@ -62,6 +68,7 @@ cat > "$OUT/appcast-windows.xml" <<XML
   <file>$NAME</file>
   <length>$LENGTH</length>
   <sha256>$SHA256</sha256>
+  <edSignature>$SIGNATURE</edSignature>
 </update>
 XML
 echo "appcast: $OUT/appcast-windows.xml ($NAME, $LENGTH bytes)"

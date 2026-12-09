@@ -145,11 +145,18 @@ pub mod own {
     //!   <file>Workboard-0.1.15-windows-x64.zip</file>
     //!   <length>12345678</length>
     //!   <sha256>(64 hex digits)</sha256>
+    //!   <edSignature>(base64)</edSignature>
     //! </update>
     //! ```
     //!
+    //! The signature is the zip's Ed25519 signature by the same key that signs
+    //! the Mac app's Sparkle updates (`sign_update --account workboard`, the
+    //! key in the release Mac's keychain): the sha256 comes from the same
+    //! server as the zip, so only the signature tells a build from the
+    //! release Mac from one someone else put on the server.
+    //!
     //! The app reads that file every few hours (the red dot) and when asked.
-    //! Installing downloads the zip, checks its size and sha256, unpacks it
+    //! Installing downloads the zip, checks its size, sha256 and signature, unpacks it
     //! with Windows' own tar.exe, renames the running workboard.exe to
     //! workboard.old.exe (Windows lets a running program be renamed, not
     //! overwritten), puts the new one in its place and closes; the app's
@@ -185,6 +192,83 @@ pub mod own {
         pub file: String,
         pub length: u64,
         pub sha256: String,
+        /// The zip's Ed25519 signature; None in a feed from before they
+        /// were signed, which can't be installed.
+        pub signature: Option<Vec<u8>>,
+    }
+
+    /// The public half of the update signing key: the same as
+    /// SUPublicEDKey in the Mac app (scripts/bundle.sh).
+    const SIGNING_KEY: &str = "DL5Ve/iIbEju0K4LeI9lffHyXPGWwExhA7/X0GZ8Y28=";
+
+    /// The key updates must be signed with. Tests sign with a key of their
+    /// own (`test_sign`).
+    fn signing_key() -> Vec<u8> {
+        #[cfg(test)]
+        {
+            use ring::signature::KeyPair;
+            return test_key().public_key().as_ref().to_vec();
+        }
+        #[cfg(not(test))]
+        base64(SIGNING_KEY).unwrap_or_default()
+    }
+
+    /// Whether `signature` is the update key's signature of `data`.
+    fn signed(data: &[u8], signature: &[u8]) -> bool {
+        let key = signing_key();
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key)
+            .verify(data, signature)
+            .is_ok()
+    }
+
+    #[cfg(test)]
+    fn test_key() -> ring::signature::Ed25519KeyPair {
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap()
+    }
+
+    /// For tests: the base64 signature of `data` that this test build
+    /// accepts, as sign_update prints it.
+    #[cfg(test)]
+    pub fn test_sign(data: &[u8]) -> String {
+        let sig = test_key().sign(data);
+        let abc = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for c in sig.as_ref().chunks(3) {
+            let n = c.iter().fold(0u32, |n, b| n << 8 | *b as u32) << (8 * (3 - c.len()));
+            for i in 0..4 {
+                if i <= c.len() {
+                    out.push(abc[(n >> (18 - 6 * i) & 63) as usize] as char);
+                } else {
+                    out.push('=');
+                }
+            }
+        }
+        out
+    }
+
+    /// Standard base64 (with or without its = padding); None for anything else.
+    fn base64(s: &str) -> Option<Vec<u8>> {
+        let s = s.trim().trim_end_matches('=');
+        let mut out = Vec::with_capacity(s.len() * 3 / 4);
+        let (mut n, mut bits) = (0u32, 0);
+        for c in s.bytes() {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return None,
+            };
+            n = n << 6 | v as u32;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((n >> bits) as u8);
+                n &= (1 << bits) - 1;
+            }
+        }
+        Some(out)
     }
 
     /// Why looking for or installing an update didn't work.
@@ -351,11 +435,20 @@ pub mod own {
             .map(|s| s.to_ascii_lowercase())
             .filter(|s| wb_net::name_ok(s))
             .ok_or("no sha256")?;
+        let signature = match tag(xml, "edSignature") {
+            None => None,
+            Some(b) => Some(
+                base64(b)
+                    .filter(|b| b.len() == 64)
+                    .ok_or("a signature that isn't one")?,
+            ),
+        };
         Ok(Release {
             version: version.to_string(),
             file: file.to_string(),
             length,
             sha256,
+            signature,
         })
     }
 
@@ -450,6 +543,11 @@ pub mod own {
             let answer = wb_net::update_text(&addr, FEED);
             update(&shared, |s| match answer {
                 Ok(Some(xml)) => match parse_feed(&xml) {
+                    // a newer build that isn't signed can't be installed
+                    Ok(r) if newer(&r.version, VERSION) && r.signature.is_none() => {
+                        eprintln!("workboard: {} from {}: no signature", FEED, addr);
+                        s.status = Status::Failed(Problem::BadFeed);
+                    }
                     Ok(r) if newer(&r.version, VERSION) => {
                         s.newest = Some(r.clone());
                         s.status = Status::Available(r);
@@ -573,6 +671,12 @@ pub mod own {
         if sha != r.sha256 || len != r.length {
             return Err(Problem::Damaged);
         }
+        let bytes = std::fs::read(&zip).map_err(|_| Problem::Damaged)?;
+        if !r.signature.as_ref().is_some_and(|sig| signed(&bytes, sig)) {
+            eprintln!("workboard: {} isn't signed by the update key", r.file);
+            return Err(Problem::Damaged);
+        }
+        drop(bytes);
         replace_from_zip(&zip, target)
     }
 
@@ -823,6 +927,44 @@ pub mod own {
             );
         }
 
+        #[test]
+        fn updates_must_be_signed_by_the_release_key() {
+            let zip = b"a zip".to_vec();
+            let sig = base64(&test_sign(&zip)).unwrap();
+            assert!(signed(&zip, &sig));
+            assert!(!signed(b"another zip", &sig), "a changed zip");
+            assert!(!signed(&zip, &[0; 64]));
+            // the feed carries it as sign_update prints it
+            let xml = feed("0.1.15", "x.zip", "5", &"ab".repeat(32)).replace(
+                "</update>",
+                &format!(
+                    "  <edSignature>{}</edSignature>\n</update>",
+                    test_sign(&zip)
+                ),
+            );
+            assert_eq!(parse_feed(&xml).unwrap().signature, Some(sig));
+            let bad = xml.replace("<edSignature>", "<edSignature>!");
+            assert!(parse_feed(&bad).is_err());
+            // the real key: the Mac app's Sparkle key, a whole Ed25519 key
+            assert_eq!(base64(SIGNING_KEY).map(|k| k.len()), Some(32));
+            assert!(
+                include_str!("../scripts/bundle.sh").contains(&format!(
+                    "<key>SUPublicEDKey</key><string>{}</string>",
+                    SIGNING_KEY
+                )),
+                "the same key as the Mac app's"
+            );
+            // what Sparkle's sign_update prints for these bytes with the
+            // test key's seed (`sign_update --ed-key-file`, the key file
+            // holding the seed in base64): the same signature, so a zip
+            // signed by the release script is accepted
+            let sparkle = "zgsme5qs8TcMD5NLo4H9dQixWKO5ngejozFwOeaAgwY3xATUh+1ch/hKGnbnHOF2fW4mSB6jXl337bLubhk8Dg==";
+            assert_eq!(test_sign(b"some zip bytes\n"), sparkle);
+            assert!(signed(b"some zip bytes\n", &base64(sparkle).unwrap()));
+            assert_eq!(base64("aGk="), Some(b"hi".to_vec()));
+            assert_eq!(base64("aGk"), Some(b"hi".to_vec()));
+        }
+
         fn feed(version: &str, file: &str, length: &str, sha: &str) -> String {
             format!(
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<update>\n  <version>{}</version>\n  <file>{}</file>\n  <length>{}</length>\n  <sha256>{}</sha256>\n</update>\n",
@@ -845,6 +987,7 @@ pub mod own {
                     file: "Workboard-0.1.15-windows-x64.zip".into(),
                     length: 123,
                     sha256: sha.clone(),
+                    signature: None,
                 })
             );
             // anything that could leave the updates folder or isn't a zip

@@ -50,7 +50,7 @@ Sparkle 은 `scripts/fetch-sparkle.sh` 가 `vendor/Sparkle` 에 받는다(버전
 
 Windows 판은 이 맥에서 빌드하지 못한다. GitHub Actions "Windows" 실행(`.github/workflows/windows.yml`)이 직접 돌리거나(`gh workflow run windows.yml --ref main`) `windows-*` 브랜치에 push 할 때 빌드해 `Workboard-<버전>-windows-x64.zip`(안에 `workboard.exe`)을 artifact `Workboard-windows-zip` 으로 남긴다. 버전은 `Cargo.toml` 에서 읽는다.
 
-- 앱 업데이트는 Sparkle 대신 앱이 직접 한다(`src/updater.rs` 의 `own`). 서버의 `updates/appcast-windows.xml` 을 몇 시간마다 읽어 새 버전이 있으면 프로필의 빨간 점을 켜고, Check for updates 에서 "설치하고 다시 시작"을 누르면 zip 을 받아 크기·sha256 을 확인한 뒤 실행 중인 `workboard.exe` 를 `workboard.old.exe` 로 비켜 두고 새 것을 넣고 다시 연다. 버전 비교는 `Cargo.toml` 의 버전 번호로 하므로, 버전을 올려야 새 버전으로 보인다.
+- 앱 업데이트는 Sparkle 대신 앱이 직접 한다(`src/updater.rs` 의 `own`). 서버의 `updates/appcast-windows.xml` 을 몇 시간마다 읽어 새 버전이 있으면 프로필의 빨간 점을 켜고, Check for updates 에서 "설치하고 다시 시작"을 누르면 zip 을 받아 크기·sha256 과 서명을 확인한 뒤 실행 중인 `workboard.exe` 를 `workboard.old.exe` 로 비켜 두고 새 것을 넣고 다시 연다. 버전 비교는 `Cargo.toml` 의 버전 번호로 하므로, 버전을 올려야 새 버전으로 보인다.
 - Mac 의 `appcast.xml`, `build/updates/` 와는 따로 둔다. Sparkle 은 Windows 항목을 읽지 않는다.
 - 올리는 순서(Mac 판 배포 뒤, 같은 버전 커밋에서):
   1. 버전 올린 커밋을 main 에 push 한 뒤 Windows 실행을 직접 시작하고(`gh workflow run windows.yml --ref main`), 성공할 때까지 기다린다(약 20분, `gh run list --workflow windows.yml`). main push 로는 저절로 돌지 않는다. 그 사이 main 에 다른 커밋이 올라가면 실행이 다른 커밋에서 돌 수 있으니, 끝난 뒤 실행 번호를 인자로 준다.
@@ -59,6 +59,7 @@ Windows 판은 이 맥에서 빌드하지 못한다. GitHub Actions "Windows" �
          UPDATES_DEST='seojigwon@macmini:Library/Application Support/WorkboardServer/updates' scripts/publish-windows.sh
 
      artifact 를 받아 `build/updates-windows/` 에 zip 과 `appcast-windows.xml` 을 두고, zip 먼저 그다음 xml 을 서버로 복사한다. 실행 번호를 인자로 주면 그 실행에서 받는다.
+     zip 에는 Mac 판과 같은 Sparkle 키(키체인, 계정 `workboard`)로 EdDSA 서명을 붙여 `appcast-windows.xml` 의 `edSignature` 에 넣는다. 앱은 서명이 그 키와 맞지 않거나 없는 zip 을 설치하지 않는다(서버에 접근한 누군가가 zip 과 sha256 을 바꿔도 막힌다). 그래서 Sparkle 키가 있는 맥에서 올린다.
   3. 확인: `curl https://wb.wlrnjs.xyz/updates/appcast-windows.xml`
 - 코드 서명이 없어 처음 받아 실행할 때 SmartScreen 경고("Windows의 PC 보호")가 뜬다. "추가 정보 > 실행"으로 연다. 앱 안 업데이트로 바뀐 exe 에는 뜨지 않는다.
 

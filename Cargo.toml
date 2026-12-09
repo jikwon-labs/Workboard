@@ -47,6 +47,9 @@ cfb = "0.10"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # .svg files previewed in the app, drawn without a browser (src/preview.rs)
 resvg = "0.45"
+# the Windows update's Ed25519 signature (src/updater.rs); the version
+# rustls already uses through wb-net
+ring = "0.17"
 # video frames handed to egui as they are (media::Rgba::into_color_image);
 # egui's Color32 is bytemuck's Pod through wb-voice's epaint feature
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }

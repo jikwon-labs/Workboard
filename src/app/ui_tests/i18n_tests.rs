@@ -628,6 +628,7 @@ pub(super) fn screens(h: &Ui1) -> Vec<(String, Box<dyn Fn(&mut App)>)> {
             file: "Workboard-99.0.0-windows-x64.zip".into(),
             length: 10,
             sha256: "ab".repeat(32),
+            signature: None,
         };
         let states = [
             Status::Checking,

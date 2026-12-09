@@ -6595,6 +6595,7 @@ dependencies = [
  "raw-window-handle",
  "resvg",
  "rfd",
+ "ring",
  "security-framework",
  "serde",
  "serde_json",

@@ -78,14 +78,15 @@ fn a_save_that_fails_is_told_once() {
     std::fs::create_dir_all(&tmp).unwrap();
     a.data.workspace = "Changed".into();
     a.save_now();
-    let ctx = egui::Context::default();
-    let _ = ctx.run(egui::RawInput::default(), |ctx| a.ui_frame(ctx));
+    // the frame's save step shows it (a whole frame can show other
+    // notes on top, like the due-today reminder on Windows)
+    a.save_tick(None);
     let told = a.toast.clone().map(|t| t.0).unwrap_or_default();
     assert!(told.contains("Couldn't save data.json"), "{told}");
     // failing again isn't told again
     a.toast = None;
     a.save_now();
-    let _ = ctx.run(egui::RawInput::default(), |ctx| a.ui_frame(ctx));
+    a.save_tick(None);
     assert!(a.toast.is_none(), "{:?}", a.toast);
     // working again, and a later failure is told again
     std::fs::remove_dir_all(&tmp).unwrap();
@@ -93,7 +94,7 @@ fn a_save_that_fails_is_told_once() {
     assert!(std::fs::read_to_string(&p).unwrap().contains("Changed"));
     std::fs::create_dir_all(&tmp).unwrap();
     a.save_now();
-    let _ = ctx.run(egui::RawInput::default(), |ctx| a.ui_frame(ctx));
+    a.save_tick(None);
     assert!(a.toast.is_some(), "told again");
     let _ = std::fs::remove_dir_all(&home);
 }

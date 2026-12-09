@@ -4,7 +4,6 @@
 // too. None of them panics, whatever shape the copy has.
 
 use super::SyncMeta;
-use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -130,24 +129,25 @@ pub fn shown_name(member: &Value) -> String {
 }
 
 /// A copy's sync metadata (extra.sync); the default when it has none or it
-/// can't be read.
+/// isn't an object. An entry that can't be read is left out (see
+/// `read_meta`).
 pub fn meta_of(v: &Value) -> SyncMeta {
     v.get("extra")
         .and_then(|e| e.get("sync"))
-        .and_then(|s| SyncMeta::deserialize(s).ok())
+        .and_then(|s| read_meta(s, true))
+        .map(|m| m.0)
         .unwrap_or_default()
 }
 
 /// `meta_of` without this computer's fingerprints (`hashes`,
 /// `field_hashes`, `parents`, `value_hashes`, left empty): for merging and
 /// for working out what to send, which read only the stamps. They are
-/// most of a big copy's bookkeeping. (Bookkeeping that can't be read
-/// counts as none, as with `meta_of`; only fingerprints that can't be read
-/// no longer make the stamps count as unreadable.)
+/// most of a big copy's bookkeeping.
 pub(crate) fn stamps_of(v: &Value) -> SyncMeta {
     v.get("extra")
         .and_then(|e| e.get("sync"))
-        .and_then(read_stamps)
+        .and_then(|s| read_meta(s, false))
+        .map(|m| m.0)
         .unwrap_or_default()
 }
 
@@ -174,49 +174,82 @@ pub(crate) fn stamps_exact(v: &Value) -> Option<SyncMeta> {
     if !s.as_object()?.keys().all(|k| KNOWN.contains(&k.as_str())) {
         return None;
     }
-    read_stamps(s)
+    read_meta(s, false).filter(|m| m.1).map(|m| m.0)
 }
 
-/// The stamps of bookkeeping as JSON (see `stamps_of`); None when they
-/// can't be read.
-fn read_stamps(s: &Value) -> Option<SyncMeta> {
-    /// `SyncMeta` with the fingerprints left unread.
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct Stamps {
-        stamps: BTreeMap<u64, i64>,
-        tombs: BTreeMap<u64, i64>,
-        revived: BTreeMap<u64, i64>,
-        v: u32,
-        moved: BTreeMap<u64, i64>,
-        values: BTreeMap<String, i64>,
-        fields: BTreeMap<u64, BTreeMap<String, i64>>,
-        rehash: bool,
+/// Bookkeeping as JSON read entry by entry, with this computer's
+/// fingerprints or without them (left empty, and not looked at). An entry
+/// that can't be read is left out rather than the whole bookkeeping: a
+/// merge writes what it read over this copy's, and one bad stamp must not
+/// take every delete and stamp with it (deleted items would come back,
+/// edits lose). The flag: whether every entry looked at was read. None
+/// when it isn't an object.
+fn read_meta(s: &Value, fingerprints: bool) -> Option<(SyncMeta, bool)> {
+    use std::str::FromStr;
+    let o = s.as_object()?;
+    let mut clean = true;
+    // one map, keys and values read as `read` reads them
+    fn map<K: FromStr + Ord, V>(
+        m: Option<&Value>,
+        clean: &mut bool,
+        read: impl Fn(&Value, &mut bool) -> Option<V>,
+    ) -> BTreeMap<K, V> {
+        match m {
+            None => BTreeMap::new(),
+            Some(Value::Object(m)) => m
+                .iter()
+                .filter_map(|(k, v)| {
+                    let entry = k.parse().ok().zip(read(v, clean));
+                    *clean &= entry.is_some();
+                    entry
+                })
+                .collect(),
+            Some(_) => {
+                *clean = false;
+                BTreeMap::new()
+            }
+        }
     }
-    let Stamps {
-        stamps,
-        tombs,
-        revived,
-        v,
-        moved,
-        values,
-        fields,
-        rehash,
-    } = Stamps::deserialize(s).ok()?;
-    Some(SyncMeta {
-        stamps,
-        tombs,
-        revived,
-        hashes: BTreeMap::new(),
-        v,
-        moved,
-        parents: BTreeMap::new(),
-        values,
-        value_hashes: BTreeMap::new(),
-        fields,
-        field_hashes: BTreeMap::new(),
-        rehash,
-    })
+    let time = |v: &Value, _: &mut bool| v.as_i64();
+    let hash = |v: &Value, _: &mut bool| v.as_u64();
+    let mut meta = SyncMeta {
+        stamps: map(o.get("stamps"), &mut clean, time),
+        tombs: map(o.get("tombs"), &mut clean, time),
+        revived: map(o.get("revived"), &mut clean, time),
+        moved: map(o.get("moved"), &mut clean, time),
+        values: map(o.get("values"), &mut clean, time),
+        fields: map(o.get("fields"), &mut clean, |v, clean| {
+            v.is_object().then(|| map(Some(v), clean, time))
+        }),
+        ..Default::default()
+    };
+    match o.get("v") {
+        None => {}
+        Some(v) => match v.as_u64().and_then(|v| u32::try_from(v).ok()) {
+            Some(v) => meta.v = v,
+            None => clean = false,
+        },
+    }
+    match o.get("rehash") {
+        None => {}
+        Some(v) => match v.as_bool() {
+            Some(r) => meta.rehash = r,
+            None => clean = false,
+        },
+    }
+    if fingerprints {
+        meta.hashes = map(o.get("hashes"), &mut clean, hash);
+        meta.parents = map(o.get("parents"), &mut clean, hash);
+        meta.value_hashes = map(o.get("value_hashes"), &mut clean, hash);
+        meta.field_hashes = map(o.get("field_hashes"), &mut clean, |v, clean| {
+            v.is_object().then(|| {
+                map(Some(v), clean, |h, _| {
+                    h.as_u64().and_then(|h| u32::try_from(h).ok())
+                })
+            })
+        });
+    }
+    Some((meta, clean))
 }
 
 /// Write a copy's sync metadata as its extra.sync, making `extra` an object
@@ -295,5 +328,46 @@ mod tests {
         let mut s = json!([1]);
         set_meta(&mut s, &meta);
         assert_eq!(s, json!([1]));
+    }
+
+    #[test]
+    fn a_bad_bookkeeping_entry_loses_only_itself() {
+        let v = json!({"extra": {"sync": {
+            "stamps": {"1": 10, "2": "x", "nope": 3},
+            "tombs": {"5": 20, "6": 1.5},
+            "fields": {"1": {"name": 10, "status": null}, "2": 7},
+            "hashes": {"1": 9, "2": -1},
+            "v": 5
+        }}});
+        let m = meta_of(&v);
+        assert_eq!(m.stamps, BTreeMap::from([(1, 10)]));
+        assert_eq!(m.tombs, BTreeMap::from([(5, 20)]));
+        assert_eq!(m.fields[&1], BTreeMap::from([("name".to_string(), 10)]));
+        assert_eq!(m.fields.len(), 1);
+        assert_eq!(m.hashes, BTreeMap::from([(1, 9)]));
+        assert_eq!(m.v, 5);
+        let s = stamps_of(&v);
+        assert_eq!(s.tombs, m.tombs);
+        assert!(s.hashes.is_empty());
+        // only bookkeeping read in full counts as exact
+        assert!(stamps_exact(&v).is_none());
+        let good = json!({"extra": {"sync": {"stamps": {"1": 10}, "hashes": {"1": 9}, "v": 5}}});
+        assert_eq!(
+            stamps_exact(&good).unwrap().stamps,
+            BTreeMap::from([(1, 10)])
+        );
+        // read in full: the same as reading it all at once
+        let mut full = SyncMeta::default();
+        full.stamps.insert(3, 4);
+        full.fields.insert(3, BTreeMap::from([(String::new(), 2)]));
+        full.field_hashes
+            .insert(3, BTreeMap::from([("name".to_string(), 7)]));
+        full.value_hashes.insert("workspace".into(), 8);
+        full.parents.insert(3, 1);
+        full.rehash = true;
+        full.v = 4;
+        let mut w = json!({});
+        set_meta(&mut w, &full);
+        assert_eq!(meta_of(&w), full);
     }
 }

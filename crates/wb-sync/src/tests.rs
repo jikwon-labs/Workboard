@@ -3247,3 +3247,29 @@ fn changes_made_in_the_same_millisecond_end_up_the_same_everywhere() {
     assert!(!merge(&mut a.clone(), &[b.clone()]));
     assert!(!merge(&mut b.clone(), &[a.clone()]));
 }
+
+/// One unreadable entry in a copy's bookkeeping loses only that entry: a
+/// merge keeps this copy's deletes and stamps (deleted items stay deleted).
+#[test]
+fn one_bad_bookkeeping_entry_does_not_bring_deleted_items_back() {
+    let mut m = SyncMeta::default();
+    let mut a = ws(
+        json!([{"id": 1, "name": "one"}, {"id": 2, "name": "two"}]),
+        json!([]),
+        &m,
+    );
+    save(&mut a, &mut m, 10);
+    let old = a.clone();
+    a["tasks"] = json!([{"id": 1, "name": "one"}]);
+    save(&mut a, &mut m, 20);
+    a["extra"]["sync"]["stamps"]["99"] = json!("not a time");
+    merge(&mut a, &[old]);
+    let names: Vec<&str> = a["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["one"], "the deleted task stays deleted");
+    assert!(meta_of(&a).tombs.contains_key(&2));
+}

@@ -111,8 +111,20 @@ impl App {
             ui.add_space(14.0);
         }
 
+        // keys are made and turned off by the server: without a connection
+        // (signed out, or the address just changed) nothing would be sent
+        let can_send = self.sync_rt.net.is_some();
         ui.label(RichText::new(tr("New key")).strong());
         ui.add_space(4.0);
+        if !can_send {
+            ui.label(
+                RichText::new(tr(
+                    "Not connected to the team server. Keys can be made and turned off once it is.",
+                ))
+                .color(super::together::WARN),
+            );
+            ui.add_space(4.0);
+        }
         ui.horizontal(|ui| {
             let n = ui.add(
                 field(&mut self.sync_rt.mcp_form.name)
@@ -134,11 +146,14 @@ impl App {
             }
         });
         ui.add_space(4.0);
-        let b = primary_button(ui, &t, tr("Create key"));
+        let b = ui
+            .add_enabled_ui(can_send, |ui| primary_button(ui, &t, tr("Create key")))
+            .inner;
         name_it(&b, "Create MCP key");
         if b.clicked() {
-            let form = std::mem::take(&mut self.sync_rt.mcp_form);
+            // what was typed stays until it can go
             if let Some(net) = &self.sync_rt.net {
+                let form = std::mem::take(&mut self.sync_rt.mcp_form);
                 net.send(wb_net::Msg::McpKeyAdd {
                     name: form.name.trim().to_string(),
                     write: form.write,
@@ -184,13 +199,15 @@ impl App {
                 None => tr("Never used").into(),
             };
             ui.label(RichText::new(used).small().color(t.text3));
-            let off = ui.small_button(tr("Turn off"));
+            let can_send = self.sync_rt.net.is_some();
+            let off = ui.add_enabled(can_send, egui::Button::new(tr("Turn off")).small());
             name_it(&off, &format!("Turn off MCP key {}", k.name));
             if off.clicked() {
+                // "Key turned off" once the server's list comes back without it
                 if let Some(net) = &self.sync_rt.net {
                     net.send(wb_net::Msg::McpKeyRemove { id: k.id });
+                    self.sync_rt.mcp_turning_off = Some((k.id, k.name.clone()));
                 }
-                self.toast(tr("Key turned off"));
             }
         });
     }

@@ -416,6 +416,13 @@ impl App {
                 NetEvent::Github(info) => self.github_info_now(info),
                 NetEvent::GithubLink(url) => self.github_link_now(url),
                 NetEvent::McpKeys { keys, token } => {
+                    // a key turned off: said once the server has ended it
+                    if let Some((id, _)) = &self.sync_rt.mcp_turning_off {
+                        if !keys.iter().any(|k| k.id == *id) {
+                            self.sync_rt.mcp_turning_off = None;
+                            self.toast(tr("Key turned off"));
+                        }
+                    }
                     self.sync_rt.mcp_keys = Some(keys);
                     if token.is_some() {
                         self.sync_rt.mcp_secret = token;

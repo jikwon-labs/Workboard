@@ -238,6 +238,9 @@ pub struct SyncRt {
     pub(super) mcp_secret: Option<String>,
     /// What is typed for a new MCP key.
     pub(super) mcp_form: super::mcp_keys::McpForm,
+    /// The MCP key Turn off was pressed on (id, name): "Key turned off"
+    /// shows once the server's list comes back without it.
+    pub(super) mcp_turning_off: Option<(u64, String)>,
     /// My scheduled messages the server keeps (None until it answered).
     pub(super) scheduled: Option<Vec<wb_net::ScheduledMsg>>,
     /// The owner's view of the server's backups (None until asked for).

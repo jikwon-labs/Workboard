@@ -155,7 +155,9 @@ fn an_mcp_key_made_in_settings_writes_what_the_app_reads() {
     // Done hides the key; turning it off ends it
     h.click("Hide the new MCP key");
     assert!(h.app.sync_rt.mcp_secret.is_none() && !h.has("Copy MCP key"));
+    h.app.toast = None;
     h.click("Turn off MCP key Claude Code");
+    assert!(h.app.toast.is_none(), "not said before the server ends it");
     h.net_until("no keys", |h| {
         h.app
             .sync_rt
@@ -163,5 +165,41 @@ fn an_mcp_key_made_in_settings_writes_what_the_app_reads() {
             .as_ref()
             .is_some_and(|k| k.is_empty())
     });
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Key turned off")
+    );
     assert_eq!(mcp_call(port, &key, "get_workspace", json!({})).0, 401);
+}
+
+/// Without a connection to the server (signed out of it, or its address
+/// just changed) nothing would reach it: Create key and Turn off are off,
+/// a line says why, what was typed stays, and "Key turned off" isn't said.
+#[test]
+fn mcp_keys_wait_for_the_server_connection() {
+    let mut h = Ui1::sized(1100.0, 1300.0);
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev-mcp".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.mcp_keys = Some(vec![wb_net::McpKeyInfo {
+        id: 1,
+        name: "Laptop".into(),
+        ..Default::default()
+    }]);
+    assert!(h.app.sync_rt.net.is_none());
+    h.app.open_settings("My settings");
+    h.settle();
+    h.click("Settings MCP connections");
+    assert!(h.has("Not connected to the team server. Keys can be made and turned off once it is."));
+    h.click("MCP key name");
+    h.type_text("Claude Code");
+    h.click("Create MCP key");
+    assert_eq!(h.app.sync_rt.mcp_form.name, "Claude Code", "kept");
+    h.app.toast = None;
+    h.click("Turn off MCP key Laptop");
+    assert!(h.app.toast.is_none());
+    assert!(h.app.sync_rt.mcp_turning_off.is_none());
 }

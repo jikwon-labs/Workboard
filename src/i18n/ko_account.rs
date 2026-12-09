@@ -266,4 +266,5 @@ pub const T: &[(&str, &str)] = &[
     ("Never used", "사용한 적 없음"),
     ("Turn off", "끄기"),
     ("Key turned off", "키를 껐습니다"),
+    ("Not connected to the team server. Keys can be made and turned off once it is.", "팀 서버에 연결되어 있지 않습니다. 연결되면 키를 만들거나 끌 수 있습니다."),
 ];

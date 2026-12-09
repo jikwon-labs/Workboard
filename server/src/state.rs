@@ -162,9 +162,10 @@ impl Saved {
         tag
     }
 
-    /// Sign a device in as `member`; returns (tag, token).
     /// Take back `member`'s sign-ins on every device but `keep`, with those
-    /// devices' push tokens. Returns the devices to kick.
+    /// devices' push tokens, and their MCP keys (an AI tool's key made
+    /// with a stolen device or password goes too). Returns the devices to
+    /// kick.
     pub(crate) fn sign_out_others(&mut self, member: u64, keep: &str) -> Vec<String> {
         let gone: Vec<String> = self
             .devices
@@ -176,9 +177,11 @@ impl Saved {
             self.devices.remove(id);
             self.push.remove(id);
         }
+        self.mcp.retain(|k| k.member != member);
         gone
     }
 
+    /// Sign a device in as `member`; returns (tag, token).
     pub(crate) fn add_device(
         &mut self,
         device: &str,

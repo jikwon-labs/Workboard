@@ -1506,12 +1506,40 @@ fn a_new_password_signs_out_the_persons_other_devices() {
             g.saved.add_device(d, m, None);
         }
     }
-    // Bo changes the password on the Mac: the other device of Bo's is out
+    let add_key = |hub: &Hub, id: u64, member: u64| {
+        hub.inner
+            .lock()
+            .unwrap()
+            .saved
+            .mcp
+            .push(crate::mcp::McpKey {
+                info: wb_net::McpKeyInfo {
+                    id,
+                    name: format!("key {id}"),
+                    write: true,
+                    created: now_ms(),
+                    used: None,
+                },
+                member,
+                token: format!("hash {id}"),
+            });
+    };
+    let keys = |hub: &Hub| -> Vec<u64> {
+        let g = hub.inner.lock().unwrap();
+        g.saved.mcp.iter().map(|k| k.info.id).collect()
+    };
+    // a key whoever took Bo's device made, and one of Cy's
+    add_key(&hub, 1, 2);
+    add_key(&hub, 2, 3);
+    // Bo changes the password on the Mac: the other device of Bo's is out,
+    // and so are Bo's MCP keys
     assert!(hub
         .set_password(2, "mac", "bo@team.io", "bo-secret-23", Some("bo-secret-22"))
         .is_ok());
     assert_eq!(devices(&hub), ["cy-mac", "mac"]);
     assert_eq!(*kicks.try_recv().unwrap(), ["stolen".to_string()]);
+    assert_eq!(keys(&hub), [2]);
+    add_key(&hub, 3, 2);
     // a reset from a new phone signs out the Mac too
     hub.inner
         .lock()
@@ -1528,6 +1556,7 @@ fn a_new_password_signs_out_the_persons_other_devices() {
         .is_ok());
     assert_eq!(devices(&hub), ["cy-mac", "phone"]);
     assert_eq!(*kicks.try_recv().unwrap(), ["mac".to_string()]);
+    assert_eq!(keys(&hub), [2], "a reset takes Bo's MCP keys back too");
     let _ = std::fs::remove_dir_all(&home);
 }
 

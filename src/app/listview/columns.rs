@@ -248,7 +248,13 @@ impl App {
                 }
                 let number = kind == "number";
                 let tid = id.with("text");
-                popup(ui, &resp, id.with("pop"), 200.0, |ui| {
+                let pop_id = id.with("pop");
+                if resp.clicked() {
+                    // opened: it starts from the value now (a teammate may
+                    // have changed it since it was last open)
+                    ui.data_mut(|d| d.remove::<String>(tid));
+                }
+                popup(ui, &resp, pop_id, 200.0, |ui| {
                     let mut text: String = ui
                         .data(|d| d.get_temp::<String>(tid))
                         .unwrap_or_else(|| v.clone());
@@ -272,6 +278,11 @@ impl App {
                         ui.data_mut(|d| d.insert_temp(tid, text));
                     }
                 });
+                // closed any way (a click outside, Escape): nothing typed
+                // is kept for the next time
+                if !ui.memory(|m| m.is_popup_open(pop_id)) {
+                    ui.data_mut(|d| d.remove::<String>(tid));
+                }
             }
         }
         match set {

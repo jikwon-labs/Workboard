@@ -1397,6 +1397,19 @@ fn list_view_shows_custom_field_columns_edits_them_in_place_and_remembers_them()
     h.click(&format!("Notes of {}", name));
     h.type_text("hello");
     assert_eq!(custom(&h, 9003).as_deref(), Some("hello"));
+    // closed by a click outside, then a teammate changes it: opened again
+    // it shows their text, and a keystroke adds to it
+    let cell = h.find(&format!("Notes of {}", name)).unwrap();
+    h.click_at(pos2(cell.x, cell.y + 160.0));
+    assert!(!h.has("Edit Notes"), "the box closed");
+    let t = h.app.data.tasks.iter_mut().find(|t| t.id == tid).unwrap();
+    t.custom.insert(9003, "from a teammate".into());
+    h.app.dirty = true;
+    h.settle();
+    h.click(&format!("Notes of {}", name));
+    h.key(egui::Key::End);
+    h.type_text("!");
+    assert_eq!(custom(&h, 9003).as_deref(), Some("from a teammate!"));
     h.key(egui::Key::Enter);
     h.click(&format!("Points of {}", name));
     h.type_text("abc");

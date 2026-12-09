@@ -221,3 +221,44 @@ fn the_schedule_pauses_on_the_hours_and_days_picked() {
         .expect("sent");
     assert_eq!((q.from, q.to, q.days), (22 * 60, 7 * 60, 0b111_1110));
 }
+
+/// Choosing a default for channel messages makes channels set that way on
+/// their own follow it again, but a direct message muted with /mute stays
+/// muted.
+#[test]
+fn a_new_channel_default_keeps_a_muted_dm_muted() {
+    let mut h = open_dialog();
+    let me = h.app.data.me;
+    let dm = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.kind == ChannelKind::Direct && c.members.contains(&me))
+        .unwrap()
+        .id;
+    let g = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.name == "general")
+        .unwrap()
+        .id;
+    h.app.data.extra.notify.set_dm_muted(dm, true);
+    h.app.data.extra.notify.set_channel_mode(g, "nothing");
+    h.settle();
+    h.click("Nothing");
+    assert_eq!(h.app.data.extra.notify.channel_default, "nothing");
+    assert!(
+        !h.app
+            .data
+            .extra
+            .notify
+            .channel_modes
+            .iter()
+            .any(|(c, _)| *c == g),
+        "the channel follows the default again"
+    );
+    assert!(h.app.data.extra.notify.dm_muted(dm));
+}

@@ -258,6 +258,8 @@ pub const T: &[(&str, &str)] = &[
     ("Turn off notifications for this channel", "이 채널의 알림 끄기"),
     ("Turn notifications for this channel back on", "이 채널의 알림 다시 켜기"),
     ("Remind yourself: /remind call Sam in 30 minutes", "나에게 알림: /remind call Sam in 30 minutes"),
+    ("Notifications for this conversation are off", "이 대화의 알림을 껐습니다"),
+    ("Notifications for this conversation are on", "이 대화의 알림을 켰습니다"),
     ("Notifications for this channel are off", "이 채널의 알림을 껐습니다"),
     ("Notifications for this channel are on", "이 채널의 알림을 켰습니다"),
     ("Topic changed", "주제를 바꿨습니다"),

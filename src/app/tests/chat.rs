@@ -2304,3 +2304,66 @@ fn a_reply_to_a_deleted_thread_goes_to_the_conversation() {
         Some("The thread was deleted, so the reply was sent to the conversation")
     );
 }
+
+/// /mute in a direct message turns its notifications off (messages,
+/// mentions, thread replies) until /unmute; it is kept as that DM's own
+/// "nothing", so muting channels by default doesn't touch it.
+#[test]
+fn mute_in_a_dm_silences_it_until_unmute() {
+    use crate::app::integrations::Slash;
+    use crate::app::notify::Kind;
+    let mut a = app();
+    let me = a.data.me;
+    let dm = a
+        .data
+        .channels
+        .iter()
+        .find(|c| {
+            c.kind == ChannelKind::Direct && c.members.contains(&me) && c.members.contains(&2)
+        })
+        .unwrap()
+        .id;
+    let news = |a: &mut App, text: &str, mentions: Vec<u64>| {
+        let id = a.data.new_id();
+        let mut m = test_msg(id, 2, text, now_ts());
+        m.mentions = mentions;
+        let c = a.data.channels.iter_mut().find(|c| c.id == dm).unwrap();
+        c.messages.push(m);
+        a.notify_rt.pending = true;
+        a.notify_tick(None);
+    };
+    a.notify_rt.away = true;
+    a.notify_tick(None);
+    a.notify_rt.sent.clear();
+    assert_eq!(a.slash(dm, None, "/mute"), Slash::Done);
+    assert_eq!(
+        a.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Notifications for this conversation are off")
+    );
+    assert!(a.data.extra.notify.dm_muted(dm));
+    news(&mut a, "are you there?", vec![]);
+    news(&mut a, "@Me please", vec![me]);
+    assert!(a.notify_rt.sent.is_empty(), "{:?}", a.notify_rt.sent);
+    assert_eq!(a.slash(dm, None, "/unmute"), Slash::Done);
+    assert!(!a.data.extra.notify.dm_muted(dm));
+    news(&mut a, "now?", vec![]);
+    assert!(
+        a.notify_rt
+            .sent
+            .iter()
+            .any(|n| n.kind == Kind::Direct && n.body == "now?"),
+        "{:?}",
+        a.notify_rt.sent
+    );
+    // channels muted by default: direct messages still tell
+    a.data.extra.notify.channel_default = "nothing".into();
+    a.notify_rt.sent.clear();
+    news(&mut a, "still here", vec![]);
+    assert_eq!(a.notify_rt.sent.len(), 1, "{:?}", a.notify_rt.sent);
+    // and /mute there is kept even though it's the channels' default
+    a.slash(dm, None, "/mute");
+    assert!(a.data.extra.notify.dm_muted(dm));
+    a.notify_rt.sent.clear();
+    news(&mut a, "hello?", vec![]);
+    assert!(a.notify_rt.sent.is_empty(), "{:?}", a.notify_rt.sent);
+}

@@ -20,10 +20,19 @@ func runSlash(_ client: SyncClient, notifier: Notifier, text: String, channel: U
         client.edit { d, _ in Edits.setChannelTopic(&d, channel: channel, to: t) }
         return .done
     case .mute:
-        notifier.prefs.setChannelMode(channel, "nothing")
+        // a direct message's own "nothing", whatever channels do
+        if client.view.channels.contains(where: { $0.id == channel && $0.kind == .direct }) {
+            notifier.prefs.setDMMuted(channel, true)
+        } else {
+            notifier.prefs.setChannelMode(channel, "nothing")
+        }
         return .done
     case .unmute:
-        notifier.prefs.setChannelMode(channel, notifier.prefs.channelDefault == "nothing" ? "mentions" : notifier.prefs.channelDefault)
+        if client.view.channels.contains(where: { $0.id == channel && $0.kind == .direct }) {
+            notifier.prefs.setDMMuted(channel, false)
+        } else {
+            notifier.prefs.setChannelMode(channel, notifier.prefs.channelDefault == "nothing" ? "mentions" : notifier.prefs.channelDefault)
+        }
         return .done
     case let .remind(what, secs):
         let id = client.newId(), me = client.me ?? 0, at = nowTs() + secs

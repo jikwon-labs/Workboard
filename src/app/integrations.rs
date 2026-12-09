@@ -109,6 +109,13 @@ impl App {
             .collect()
     }
 
+    fn is_dm(&self, ch: u64) -> bool {
+        self.data
+            .channels
+            .iter()
+            .any(|c| c.id == ch && c.kind == ChannelKind::Direct)
+    }
+
     /// Run `text` (starting with "/") written in channel `ch` (thread `parent`).
     pub(super) fn slash(&mut self, ch: u64, parent: Option<u64>, text: &str) -> Slash {
         let Some(body) = text.strip_prefix('/') else {
@@ -146,6 +153,18 @@ impl App {
             }
             "poll" => {
                 self.open_new_poll(ch, parent, rest);
+                return Slash::Done;
+            }
+            "mute" if self.is_dm(ch) => {
+                self.data.extra.notify.set_dm_muted(ch, true);
+                self.dirty = true;
+                self.toast(tr("Notifications for this conversation are off"));
+                return Slash::Done;
+            }
+            "unmute" if self.is_dm(ch) => {
+                self.data.extra.notify.set_dm_muted(ch, false);
+                self.dirty = true;
+                self.toast(tr("Notifications for this conversation are on"));
                 return Slash::Done;
             }
             "mute" => {

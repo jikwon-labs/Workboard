@@ -74,6 +74,15 @@ public struct NotifyPrefs: Codable, Equatable, Sendable {
         channelModes[id] = mode == channelDefault ? nil : mode
     }
 
+    /// A direct message muted (/mute in it): nothing about it is told. Its
+    /// own "nothing" whatever the default for channels, which direct
+    /// messages don't follow (NotifySettings::dm_muted on the Mac).
+    public func dmMuted(_ id: UInt64) -> Bool { channelModes[id] == "nothing" }
+
+    public mutating func setDMMuted(_ id: UInt64, _ muted: Bool) {
+        channelModes[id] = muted ? "nothing" : nil
+    }
+
     /// No notifications at `now`: paused by hand, or in the quiet hours on
     /// this phone's clock.
     public func muted(now: Int64, calendar: Calendar = .current) -> Bool {
@@ -344,7 +353,8 @@ public enum Notify {
             let dm = c["kind"]?.string == "Direct"
             let people = (c["members"]?.array ?? []).compactMap(\.uint)
             if (dm || c["private"]?.bool == true) && !people.contains(me) { continue }
-            let mode = dm ? "all" : n.channelMode(cid)
+            // a direct message tells every message unless muted
+            let mode = dm ? (n.dmMuted(cid) ? "nothing" : "all") : n.channelMode(cid)
             if mode == "nothing" { continue }
             let place = dm ? who(people.first { $0 != me } ?? me) : "#\(c["name"]?.string ?? "")"
             for m in c["messages"]?.array ?? [] {
@@ -430,6 +440,7 @@ public enum Notify {
                 task = tasks[id]
             case .chat(let ch, _, let thread):
                 if plainChannels.contains(ch) && n.channelMode(ch) == "nothing" { continue }
+                if directChannels.contains(ch) && n.dmMuted(ch) { continue }
                 if looked.isImported(it) { continue }
                 key = it.key
                 target = .channel(ch, thread: thread)

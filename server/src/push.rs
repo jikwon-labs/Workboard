@@ -714,7 +714,7 @@ pub fn wanted(n: &Note, prefs: Option<&wb_net::PushPrefs>, now_secs: i64) -> boo
         return false;
     }
     if n.why == Why::Direct {
-        return p.direct;
+        return p.direct && !dm_muted(p, n.channel);
     }
     match p.channel_mode(n.channel) {
         "nothing" => false,
@@ -725,6 +725,15 @@ pub fn wanted(n: &Note, prefs: Option<&wb_net::PushPrefs>, now_secs: i64) -> boo
             _ => p.mentions && wb_sync::mentions::has_keyword(&n.text, &p.keywords).is_some(),
         },
     }
+}
+
+/// A direct message the device's person muted (/mute in it): its own
+/// "nothing", not the default for channels, which direct messages don't
+/// follow (NotifySettings::dm_muted in src/model/extra.rs).
+fn dm_muted(p: &wb_net::PushPrefs, channel: u64) -> bool {
+    p.channel_modes
+        .iter()
+        .any(|c| c.channel == channel && c.mode == "nothing")
 }
 
 /// The notification the iPhone app understands (ios/Workboard/Notifications.swift).
@@ -1140,6 +1149,10 @@ pub fn chat_words(
     now_secs: i64,
 ) -> Option<(String, String, Kind)> {
     let mentions_me = n.why == Why::Mention;
+    // a muted direct message tells nothing: messages, mentions, calls
+    if c.dm && dm_muted(p, n.channel) {
+        return None;
+    }
     // someone who left, in the device's language
     let mut c = c.clone();
     if c.who == "Someone" {
@@ -1481,6 +1494,49 @@ mod tests {
             "only Alex's: Bo wrote the rest"
         );
         assert_eq!(all.iter().filter(|n| n.member == 3 && n.id == 8).count(), 1);
+    }
+
+    /// A direct message muted with /mute tells nothing: not its messages,
+    /// not a mention, not a call. Muting channels by default doesn't mute
+    /// direct messages.
+    #[test]
+    fn a_muted_dm_tells_nothing() {
+        let mut call = msg(10, 2, "Started a huddle");
+        call["call"] = json!("room");
+        let mut mention = msg(9, 2, "@Cy hey");
+        mention["mentions"] = json!([3]);
+        let c = ws(json!([
+            {"id": 11, "name": "", "kind": "Direct", "members": [2, 3], "messages": [msg(8, 2, "hey"), mention, call]}
+        ]));
+        let t = now();
+        let all = super::notes(&c, &HashSet::new(), &[], t);
+        let to_cy: Vec<&Note> = all.iter().filter(|n| n.member == 3).collect();
+        assert_eq!(to_cy.len(), 3);
+        let mut p = wb_net::PushPrefs {
+            lang: Some("en".into()),
+            direct: true,
+            mentions: true,
+            huddles: Some(true),
+            channel_default: "nothing".into(),
+            ..Default::default()
+        };
+        let told = |p: &wb_net::PushPrefs| -> Vec<u64> {
+            to_cy
+                .iter()
+                .filter(|n| wanted(n, Some(p), t) && device_payload(n, p, t).is_some())
+                .map(|n| n.id)
+                .collect()
+        };
+        assert_eq!(told(&p), vec![8, 9, 10], "channels' default isn't a DM's");
+        p.channel_modes = vec![wb_net::ChannelMode {
+            channel: 11,
+            mode: "nothing".into(),
+        }];
+        assert!(to_cy.iter().all(|n| !wanted(n, Some(&p), t)));
+        assert!(to_cy.iter().all(|n| device_payload(n, &p, t).is_none()));
+        // with direct messages off, a mention there isn't told either
+        p.direct = false;
+        assert!(to_cy.iter().all(|n| device_payload(n, &p, t).is_none()));
     }
 
     #[test]

@@ -241,7 +241,13 @@ impl App {
                 continue;
             }
             let dm = c.kind == ChannelKind::Direct;
-            let mode = if dm { "all" } else { n.channel_mode(c.id) };
+            // a direct message tells every message unless muted (a duplicate
+            // copy as the one shown)
+            let mode = match dm {
+                true if n.dm_muted(c.id) || n.dm_muted(self.dm_primary(c)) => "nothing",
+                true => "all",
+                false => n.channel_mode(c.id),
+            };
             if mode == "nothing" {
                 continue;
             }
@@ -460,8 +466,12 @@ impl App {
                 InboxSrc::Chat { ch, thread, .. } => {
                     if self.data.channels.iter().any(|c| {
                         c.id == ch
-                            && c.kind == ChannelKind::Channel
-                            && n.channel_mode(ch) == "nothing"
+                            && match c.kind {
+                                ChannelKind::Channel => n.channel_mode(ch) == "nothing",
+                                ChannelKind::Direct => {
+                                    n.dm_muted(ch) || n.dm_muted(self.dm_primary(c))
+                                }
+                            }
                     }) {
                         continue;
                     }

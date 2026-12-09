@@ -88,6 +88,14 @@ impl App {
         let (mut ch, mut test, mut open_settings) = (false, false, false);
         let mut while_quit = !self.push_rt.off;
         let while_quit_was = while_quit;
+        // (a direct message muted on its own stays so, whatever channels do)
+        let dms: std::collections::HashSet<u64> = self
+            .data
+            .channels
+            .iter()
+            .filter(|c| c.kind == ChannelKind::Direct)
+            .map(|c| c.id)
+            .collect();
         let n = &mut self.data.extra.notify;
         ui.spacing_mut().item_spacing.y = 0.0;
 
@@ -195,7 +203,7 @@ impl App {
         section_gap(ui);
         section_title(ui, t, "Chat");
         card(ui, t, |ui| {
-            ch |= channel_choice(ui, t, &tn, n);
+            ch |= channel_choice(ui, t, &tn, n, &dms);
             let rows: [(Icon, &str, &mut bool); 4] = [
                 (Icon::PersonComment, "Direct messages", &mut n.direct),
                 (Icon::Reply, "Replies in threads I'm in", &mut n.replies),
@@ -896,7 +904,13 @@ fn delivery_footer(ui: &mut Ui, t: &Theme) -> (bool, bool) {
 /// Channel messages: the row's name, where a channel is set apart, and the
 /// three choices side by side. Choosing one makes channels set that way on
 /// their own follow it again.
-fn channel_choice(ui: &mut Ui, t: &Theme, tn: &Tones, n: &mut NotifySettings) -> bool {
+fn channel_choice(
+    ui: &mut Ui,
+    t: &Theme,
+    tn: &Tones,
+    n: &mut NotifySettings,
+    dms: &std::collections::HashSet<u64>,
+) -> bool {
     let w = ui.available_width();
     let wrap = w - TEXT_X - ROW_RIGHT;
     let name = ui.painter().layout(
@@ -979,7 +993,8 @@ fn channel_choice(ui: &mut Ui, t: &Theme, tn: &Tones, n: &mut NotifySettings) ->
         if resp.clicked() && !chosen {
             n.channel_default = mode.into();
             // channels set the same way as the new default no longer stand apart
-            n.channel_modes.retain(|(_, m)| m != mode);
+            n.channel_modes
+                .retain(|(c, m)| m != mode || dms.contains(c));
             changed = true;
         }
     }

@@ -30,6 +30,25 @@ final class NotifyTests: XCTestCase {
         XCTAssertFalse(keys(d, noDM).contains("chat:303:900"))
     }
 
+    /// /mute in a direct message: nothing about it is told, mentions
+    /// included, until /unmute; muting channels by default doesn't mute it,
+    /// and its mute stays whatever the default is.
+    func testAMutedDirectMessageTellsNothing() {
+        var d = SampleWorkspace.make()
+        Edits.sendMessage(&d, channel: 303, text: "dm", me: 2, id: 900, ts: 10)
+        Edits.sendMessage(&d, channel: 303, text: "@Jamie Park look", me: 2, id: 901, ts: 11)
+        var p = NotifyPrefs()
+        p.channelDefault = "nothing"
+        XCTAssertTrue(keys(d, p).contains("chat:303:900"), "channels' default isn't a DM's")
+        p.setDMMuted(303, true)
+        XCTAssertTrue(p.dmMuted(303))
+        let k = keys(d, p)
+        XCTAssertFalse(k.contains("chat:303:900"))
+        XCTAssertFalse(k.contains("chat:303:901"), "not even a mention")
+        p.setDMMuted(303, false)
+        XCTAssertTrue(keys(d, p).contains("chat:303:900"))
+    }
+
     /// A message's note knows who wrote it and where, for the Slack-style
     /// notification (their photo, "#general" under their name).
     func testMessageNotesKnowTheirAuthorAndChannel() {

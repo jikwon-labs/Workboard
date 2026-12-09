@@ -939,6 +939,23 @@ impl NotifySettings {
             self.channel_modes.push((id, mode.to_string()));
         }
     }
+
+    /// A direct message muted (/mute in it): nothing about it is told.
+    /// Kept as its own "nothing" in `channel_modes` whatever the default for
+    /// channels, which isn't a direct message's (they tell every message),
+    /// so the server and the iPhone app see it as they see channels'.
+    pub fn dm_muted(&self, id: u64) -> bool {
+        self.channel_modes
+            .iter()
+            .any(|(c, m)| *c == id && m == "nothing")
+    }
+
+    pub fn set_dm_muted(&mut self, id: u64, muted: bool) {
+        self.channel_modes.retain(|(c, _)| *c != id);
+        if muted {
+            self.channel_modes.push((id, "nothing".into()));
+        }
+    }
 }
 
 /// Everything added after the first version, kept together so older saved

@@ -19,6 +19,17 @@ fn comment_lines_split_into_mentions_and_links() {
     );
     // an @ inside a word is no mention
     assert_eq!(segments("mail@Alex", &names), vec![Seg::Text("mail@Alex")]);
+    // a name running on into more letters isn't that name (Alex isn't
+    // told about "@Alexander", so it isn't lit up either); other things
+    // may follow it
+    assert_eq!(
+        segments("@Alexander hi", &names),
+        vec![Seg::Text("@Alexander hi")]
+    );
+    assert_eq!(
+        segments("@Alex, hi", &names),
+        vec![Seg::Mention("@Alex"), Seg::Text(", hi")]
+    );
     assert_eq!(
         parse_link("workboard://list/7").map(|x| x.0),
         Some(LinkTo::Loc(Location::List(7)))

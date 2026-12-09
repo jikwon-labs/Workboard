@@ -46,7 +46,8 @@ pub(super) fn parse_link(s: &str) -> Option<(Link, usize)> {
 }
 
 /// Splits a line into plain text, @mentions of the given people (longest
-/// name first, so "@Alex Kim" wins over "@Alex") and workboard:// links.
+/// name first, so "@Alex Kim" wins over "@Alex"; a Latin name running on
+/// into more letters isn't one) and workboard:// links.
 pub(super) fn segments<'a>(line: &'a str, names: &[String]) -> Vec<Seg<'a>> {
     let mut out = vec![];
     let mut plain = 0;
@@ -57,11 +58,8 @@ pub(super) fn segments<'a>(line: &'a str, names: &[String]) -> Vec<Seg<'a>> {
         if let Some((to, n)) = parse_link(rest) {
             hit = Some((Seg::Link(&line[i..i + n], to), n));
         } else if rest.starts_with('@') && (i == 0 || line[..i].ends_with(char::is_whitespace)) {
-            let best = names
-                .iter()
-                .filter(|n| !n.is_empty() && rest[1..].starts_with(n.as_str()))
-                .map(|n| n.len())
-                .max();
+            // by the rule that decides who is told ("@Alexander" isn't Alex)
+            let best = wb_sync::mentions::name_at(&rest[1..], names.iter().map(String::as_str));
             if let Some(n) = best {
                 hit = Some((Seg::Mention(&line[i..i + 1 + n]), 1 + n));
             }

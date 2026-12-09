@@ -323,7 +323,7 @@ impl App {
                     // a post is found by its title too (its text may be
                     // empty), a title someone wrote, not the default
                     let title = super::chat::typed_post_title(m);
-                    let in_text = crate::app::msgquery::contains_lower(&m.text, &ql);
+                    let in_text = crate::app::chatfmt::contains_shown(&m.text, &ql);
                     let in_title =
                         title.is_some_and(|t| crate::app::msgquery::contains_lower(t, &ql));
                     if (in_text || in_title) && mq.fits(m, &self.data) {

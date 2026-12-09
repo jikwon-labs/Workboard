@@ -5492,3 +5492,24 @@ fn a_channels_bookmarks_fit_a_narrow_window() {
     assert!(long.width() < 260.0, "cut short: {long:?}");
     assert!((long.height() - wiki.height()).abs() < 0.5);
 }
+
+/// The find bar finds words as a message shows them: "hello world" is in
+/// "Hello **world**" (shown bold, without the stars).
+#[test]
+fn find_bar_finds_words_across_bold_marks() {
+    use crate::app::chat::FOUND_AT_BG;
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    let me = h.app.data.me;
+    let m =
+        crate::app::slack::new_message(h.app.data.new_id(), me, "Hello **world**".into(), now_ts());
+    let ch = h.app.data.channels.iter_mut().find(|c| c.id == cid);
+    ch.unwrap().messages.push(m);
+    h.settle();
+    h.key_with(egui::Key::F, egui::Modifiers::COMMAND);
+    h.type_text("hello world");
+    h.settle();
+    assert!(shown(&h, "1/1"));
+    assert_eq!(lit(&h, FOUND_AT_BG).concat(), "Hello world");
+}

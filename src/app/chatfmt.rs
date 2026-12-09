@@ -417,6 +417,18 @@ pub(super) fn plain(src: &str) -> String {
     rich(src).text
 }
 
+/// Whether a message's text holds `q` (lowercased) as written or as shown
+/// without its marks: "hello world" is in "Hello **world**". The marks are
+/// taken off only for a text that could have some, since searches look
+/// through every message.
+pub(super) fn contains_shown(src: &str, q: &str) -> bool {
+    super::msgquery::contains_lower(src, q)
+        || (src
+            .bytes()
+            .any(|b| matches!(b, b'*' | b'_' | b'~' | b'`' | b'[' | b'>' | b'|' | b'#'))
+            && super::msgquery::contains_lower(&plain(src), q))
+}
+
 /// Puts `mark` around the selected characters `a..b` (character indices) of
 /// `text`, or two marks with the cursor between them when nothing is
 /// selected. A selection over several lines gets a ``` block for "`".
@@ -461,6 +473,17 @@ pub(super) fn wrap(text: &mut String, a: usize, b: usize, mark: &str) -> (usize,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_is_found_without_its_marks() {
+        assert!(contains_shown("Hello **world**", "hello world"));
+        assert!(contains_shown(
+            "see [the plan](https://x.y) now",
+            "the plan now"
+        ));
+        assert!(contains_shown("Hello **world**", "**world"));
+        assert!(!contains_shown("Hello **world**", "hello there"));
+    }
 
     fn looks(r: &Rich) -> Vec<(&str, Look)> {
         r.runs

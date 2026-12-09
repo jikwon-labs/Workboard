@@ -1674,7 +1674,7 @@ impl App {
         let text = shown_text_ref(m);
         // only a text that has the words is laid out as shown to count them
         // (most don't, and every message is looked in)
-        let body = if super::msgquery::contains_lower(text, q) {
+        let body = if super::chatfmt::contains_shown(text, q) {
             self.found_in_text(text, q)
         } else {
             0

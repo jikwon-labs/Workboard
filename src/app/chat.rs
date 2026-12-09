@@ -5203,9 +5203,11 @@ impl App {
                     }
                     ui.horizontal(|ui| {
                         // laid out like the other items so they share one centre line
-                        let (ar, _) = ui.allocate_exact_size(
+                        // the whole row opens the thread: the faces, the
+                        // count and the "Last reply" time
+                        let (ar, av) = ui.allocate_exact_size(
                             vec2(avatars_width(8.0, &people, &self.data), 18.0),
-                            Sense::hover(),
+                            Sense::click(),
                         );
                         paint_avatars(
                             ui.painter(),
@@ -5237,9 +5239,19 @@ impl App {
                         let (lr, lk) =
                             ui.allocate_exact_size(g.size() + vec2(4.0, 4.0), Sense::click());
                         name_it(&lk, &label);
-                        let col = if lk.hovered() { link_hover } else { link };
+                        let lt = ui.add(
+                            egui::Label::new(
+                                RichText::new(trf!("Last reply {}", last))
+                                    .small()
+                                    .color(t.text3),
+                            )
+                            .selectable(false)
+                            .sense(Sense::click()),
+                        );
+                        let hot = av.hovered() || lk.hovered() || lt.hovered();
+                        let col = if hot { link_hover } else { link };
                         ui.painter().galley(lr.min + vec2(2.0, 2.0), g, col);
-                        if lk.hovered() {
+                        if hot {
                             ui.painter().hline(
                                 lr.x_range().shrink(2.0),
                                 lr.bottom() - 1.0,
@@ -5247,14 +5259,9 @@ impl App {
                             );
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        if lk.clicked() {
+                        if av.clicked() || lk.clicked() || lt.clicked() {
                             acts.push(ChatAction::Thread(m.id));
                         }
-                        ui.label(
-                            RichText::new(trf!("Last reply {}", last))
-                                .small()
-                                .color(t.text3),
-                        );
                     });
                 }
             });

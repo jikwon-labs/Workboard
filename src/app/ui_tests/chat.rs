@@ -114,6 +114,36 @@ fn click_message_replies_opens_thread() {
     assert!(h.app.chat.thread_open.is_some(), "the thread panel opens");
 }
 
+/// The "Last reply ..." time and the repliers' faces beside "1 reply" open
+/// the thread too, like Slack's whole row.
+#[test]
+fn click_last_reply_time_or_faces_opens_thread() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let mut last = None;
+    each_text(&h.shapes, |ts, _| {
+        if last.is_none() && ts.galley.text().starts_with("Last reply ") {
+            last = Some(ts.visual_bounding_rect().center());
+        }
+    });
+    let last = last.expect("a Last reply time under a message");
+    h.click_at(last);
+    assert!(
+        h.app.chat.thread_open.is_some(),
+        "the time opens the thread"
+    );
+
+    let mut h = Ui1::new();
+    h.click("general");
+    let link = h.rect("1 reply");
+    // the faces sit just left of the count
+    h.click_at(pos2(link.left() - 8.0, link.center().y));
+    assert!(
+        h.app.chat.thread_open.is_some(),
+        "the faces open the thread"
+    );
+}
+
 #[test]
 fn thread_moves_to_its_own_window_and_back() {
     let mut h = Ui1::new();

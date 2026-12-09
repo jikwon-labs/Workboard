@@ -1290,7 +1290,7 @@ fn only_a_wrong_current_password_counts_as_a_wrong_try() {
     saved
         .accounts
         .insert(3, Account::new("cy@team.io", "cy-secret-33"));
-    saved.add_device("mac", 2, None);
+    saved.add_device("mac", 2, None, &|_| false).unwrap();
     let hub = test_hub(
         &home,
         Some(json!({"members": [{"id": 2}, {"id": 3}]})),
@@ -1484,6 +1484,50 @@ fn a_request_is_signed_in_only_with_the_devices_own_token() {
 }
 
 #[test]
+fn a_full_set_of_device_tags_gives_up_the_oldest_unconnected_record() {
+    let mut saved = Saved::default();
+    // a free tag near the one asked for
+    saved.add_device("a", 2, Some(5), &|_| false).unwrap();
+    assert_eq!(saved.add_device("b", 2, Some(5), &|_| false).unwrap().0, 6);
+    saved.devices.clear();
+    for i in 0..1024u16 {
+        saved.devices.insert(
+            format!("d{i}"),
+            Device {
+                tag: i,
+                member: 2,
+                token: String::new(),
+                created: 1000 + i as i64,
+            },
+        );
+    }
+    saved.push.insert(
+        "d1".into(),
+        push::PushToken {
+            token: "ab".repeat(32),
+            platform: "ios".into(),
+            env: "production".into(),
+            updated: 1,
+            workspace: None,
+            prefs: None,
+        },
+    );
+    // d0 is connected: d1, the oldest record that isn't, gives its tag up
+    let (tag, _) = saved.add_device("new", 3, Some(0), &|d| d == "d0").unwrap();
+    assert_eq!(tag, 1);
+    assert!(saved.devices.contains_key("d0") && !saved.devices.contains_key("d1"));
+    assert!(saved.push.is_empty(), "its push token goes with it");
+    let tags: std::collections::HashSet<u16> = saved.devices.values().map(|d| d.tag).collect();
+    assert_eq!(tags.len(), 1024, "no two devices share a tag");
+    // a device signing in again keeps its own
+    assert_eq!(saved.add_device("d7", 2, None, &|_| true).unwrap().0, 7);
+    // every one connected: none is taken over
+    assert!(saved.add_device("another", 3, None, &|_| true).is_none());
+    assert_eq!(saved.devices.len(), 1024);
+    assert!(!saved.devices.contains_key("another"));
+}
+
+#[test]
 fn a_new_password_signs_out_the_persons_other_devices() {
     let home = std::env::temp_dir().join(format!("wb-pwout-{:x}", wb_sync::random_u64()));
     let mut saved = Saved::default();
@@ -1503,7 +1547,7 @@ fn a_new_password_signs_out_the_persons_other_devices() {
     {
         let mut g = hub.inner.lock().unwrap();
         for (d, m) in [("mac", 2), ("stolen", 2), ("cy-mac", 3)] {
-            g.saved.add_device(d, m, None);
+            g.saved.add_device(d, m, None, &|_| false).unwrap();
         }
     }
     let add_key = |hub: &Hub, id: u64, member: u64| {
@@ -1564,7 +1608,7 @@ fn a_new_password_signs_out_the_persons_other_devices() {
 fn setting_a_password_ends_codes_made_for_that_person() {
     let home = std::env::temp_dir().join(format!("wb-pwcode-{:x}", wb_sync::random_u64()));
     let mut saved = Saved::default();
-    saved.add_device("mac", 2, None);
+    saved.add_device("mac", 2, None, &|_| false).unwrap();
     let hub = test_hub(
         &home,
         Some(json!({"members": [{"id": 2}, {"id": 3}]})),
@@ -1800,7 +1844,7 @@ fn a_code_from_a_signed_in_computer_signs_a_phone_in_once() {
     {
         let mut g = hub.inner.lock().unwrap();
         for (d, m) in [("mac", 2), ("cy-mac", 3)] {
-            g.saved.add_device(d, m, None);
+            g.saved.add_device(d, m, None, &|_| false).unwrap();
         }
     }
     let code = |hub: &Hub, member: u64, device: &str| match hub.new_link(member, device) {
@@ -1868,7 +1912,12 @@ fn guessing_link_codes_stops_after_a_few_tries_a_minute() {
         Some(json!({"members": [{"id": 2}]})),
         Saved::default(),
     );
-    hub.inner.lock().unwrap().saved.add_device("mac", 2, None);
+    hub.inner
+        .lock()
+        .unwrap()
+        .saved
+        .add_device("mac", 2, None, &|_| false)
+        .unwrap();
     let real = match hub.new_link(2, "mac") {
         Msg::LinkCode { code, .. } => code,
         m => panic!("not a link code: {:?}", m),

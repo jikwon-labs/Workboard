@@ -29,7 +29,7 @@ impl Hub {
         }
         if let (Some(email), Some(pw)) = (given(&h.email), h.password.as_deref()) {
             let (g, member) = self.check_password(email, pw)?;
-            return Ok(self.signed_in(g, &h.device, member, h.tag));
+            return self.signed_in(g, &h.device, member, h.tag);
         }
         if let Some(token) = &h.token {
             return self.sign_in_with_token(&h.device, token);
@@ -85,7 +85,7 @@ impl Hub {
         if !gone.is_empty() {
             let _ = self.kicks.send(Arc::new(gone));
         }
-        Ok(self.signed_in(g, device, member, h.tag))
+        self.signed_in(g, device, member, h.tag)
     }
 
     /// Signing in with a one-time invite code, maybe choosing a password.
@@ -143,7 +143,7 @@ impl Hub {
         if inv.role > g.saved.role_of(member) {
             g.saved.set_role(member, inv.role);
         }
-        Ok(self.signed_in(g, device, member, h.tag))
+        self.signed_in(g, device, member, h.tag)
     }
 
     /// A new code that signs another device (a phone) in as `member`, shown
@@ -213,7 +213,7 @@ impl Hub {
         {
             return Err(NO_GOOD.into());
         }
-        Ok(self.signed_in(g, &h.device, link.member, h.tag))
+        self.signed_in(g, &h.device, link.member, h.tag)
     }
 
     /// Signing in again with the token an earlier welcome gave this device.
@@ -302,7 +302,7 @@ impl Hub {
                 g.saved.accounts.insert(member, a.with_email(&email));
             }
             g.saved.set_role(member, Role::Owner);
-            return Ok(self.signed_in(g, device, member, h.tag));
+            return self.signed_in(g, device, member, h.tag);
         }
         Err(HAS_WORKSPACE.into())
     }
@@ -355,13 +355,20 @@ impl Hub {
         device: &str,
         member: u64,
         tag: Option<u16>,
-    ) -> (u64, Role, u16, Option<String>) {
-        let (tag, token) = g.saved.add_device(device, member, tag);
+    ) -> Result<Signed, String> {
+        // (inner, then online: the order notify takes them in)
+        let mut open: std::collections::HashSet<String> =
+            self.online.locked().keys().cloned().collect();
+        open.extend(self.watching.locked().keys().cloned());
+        let (tag, token) = g
+            .saved
+            .add_device(device, member, tag, &|d| open.contains(d))
+            .ok_or("This server has too many computers and phones signed in right now. Try again later.")?;
         g.dirty = true;
         let role = g.saved.role_of(member);
         drop(g);
         let _ = self.access.send(EVERYONE);
-        (member, role, tag, Some(token))
+        Ok((member, role, tag, Some(token)))
     }
 
     /// `member` signed in, so they've joined: if their entry still says

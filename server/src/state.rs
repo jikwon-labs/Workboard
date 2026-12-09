@@ -148,18 +148,35 @@ impl Saved {
         }
     }
 
-    pub(crate) fn free_tag(&self, asked: Option<u16>) -> u16 {
-        let used: Vec<u16> = self.devices.values().map(|d| d.tag).collect();
+    /// A tag (0..1024) no other device record has, near `asked` when given.
+    /// The apps' ids are milliseconds * 1024 + tag, so two devices with one
+    /// tag could make the same id. When every tag is taken, the oldest
+    /// device record without an open connection (`open`) gives its tag up
+    /// and is signed out. None when every one is connected.
+    pub(crate) fn free_tag(
+        &mut self,
+        asked: Option<u16>,
+        open: &dyn Fn(&str) -> bool,
+    ) -> Option<u16> {
+        let used: std::collections::HashSet<u16> = self.devices.values().map(|d| d.tag).collect();
         let mut tag = asked
             .map(|t| t % 1024)
             .unwrap_or(u16::from_le_bytes(random_bytes::<2>()) % 1024);
         for _ in 0..1024 {
             if !used.contains(&tag) {
-                break;
+                return Some(tag);
             }
             tag = (tag + 1) % 1024;
         }
-        tag
+        let (id, d) = self
+            .devices
+            .iter()
+            .filter(|(id, _)| !open(id))
+            .min_by_key(|(_, d)| d.created)
+            .map(|(id, d)| (id.clone(), d.tag))?;
+        self.devices.remove(&id);
+        self.push.remove(&id);
+        Some(d)
     }
 
     /// Take back `member`'s sign-ins on every device but `keep`, with those
@@ -181,18 +198,21 @@ impl Saved {
         gone
     }
 
-    /// Sign a device in as `member`; returns (tag, token).
+    /// Sign a device in as `member`; returns (tag, token), or None when no
+    /// tag is free (see free_tag; `open`: devices connected now).
     pub(crate) fn add_device(
         &mut self,
         device: &str,
         member: u64,
         asked_tag: Option<u16>,
-    ) -> (u16, String) {
-        self.joined.insert(member);
+        open: &dyn Fn(&str) -> bool,
+    ) -> Option<(u16, String)> {
         let old = self.devices.remove(device);
-        let tag = old
-            .map(|d| d.tag)
-            .unwrap_or_else(|| self.free_tag(asked_tag));
+        let tag = match old {
+            Some(d) => d.tag,
+            None => self.free_tag(asked_tag, open)?,
+        };
+        self.joined.insert(member);
         let token = hex(&random_bytes::<32>());
         self.devices.insert(
             device.to_string(),
@@ -203,7 +223,7 @@ impl Saved {
                 created: now_ms(),
             },
         );
-        (tag, token)
+        Some((tag, token))
     }
 
     /// Keep (or with an empty token, forget) `device`'s push token. True when

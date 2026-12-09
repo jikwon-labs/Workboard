@@ -638,6 +638,107 @@ fn webhooks_stay_out_of_conversations_their_setter_cant_see() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// What someone set up as an admin stops when they stop being one, and
+/// what acts for them stops when their access is removed: webhooks, slash
+/// commands, GitHub subscriptions and (on removal) scheduled messages.
+#[test]
+fn setups_go_with_the_role_or_access_of_who_made_them() {
+    let home = std::env::temp_dir().join(format!("wb-setupsgo-{:x}", wb_sync::random_u64()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    saved.roles.insert(2, Role::Admin);
+    saved.roles.insert(3, Role::Admin);
+    let hub = Arc::new(test_hub(&home, Some(hook_workspace()), saved));
+    for who in [1, 2, 3] {
+        hub.add_hook(who, out_hook(10, &format!("https://x.example/{who}")))
+            .unwrap();
+        hub.add_command(
+            who,
+            wb_net::CommandInfo {
+                name: format!("cmd{who}"),
+                description: String::new(),
+                url: "https://x.example/c".into(),
+            },
+        )
+        .unwrap();
+        let mut g = hub.state();
+        g.saved.github.subs.push(github::Sub {
+            channel: 10,
+            installation: 7,
+            repo_id: who,
+            repo: format!("team/repo{who}"),
+            features: vec!["pulls".into()],
+            creator: who,
+            lang: String::new(),
+        });
+        drop(g);
+        hub.schedule(
+            who,
+            wb_net::ScheduledMsg {
+                id: 900 + who,
+                channel: 10,
+                parent: None,
+                text: "later".into(),
+                at: now_ms() / 1000 + 3600,
+                mentions: vec![],
+            },
+        )
+        .unwrap();
+    }
+    let setters = |hub: &Hub| {
+        let g = hub.state();
+        let s = &g.saved;
+        (
+            s.hooks.iter().map(|h| h.creator).collect::<Vec<_>>(),
+            s.commands.iter().map(|c| c.creator).collect::<Vec<_>>(),
+            s.github.subs.iter().map(|x| x.creator).collect::<Vec<_>>(),
+            s.scheduled.iter().map(|w| w.member).collect::<Vec<_>>(),
+        )
+    };
+    // Bo is made a plain member: Bo's scheduled message stays
+    assert!(matches!(
+        hub.request(
+            1,
+            1,
+            Msg::SetRole {
+                member: 2,
+                role: Role::Member
+            }
+        ),
+        Reply::To(_)
+    ));
+    assert_eq!(
+        setters(&hub),
+        (vec![1, 3], vec![1, 3], vec![1, 3], vec![1, 2, 3])
+    );
+    // Cy's access is removed: everything of Cy's goes
+    assert!(matches!(
+        hub.request(1, 1, Msg::Revoke { member: 3 }),
+        Reply::To(_)
+    ));
+    assert_eq!(setters(&hub), (vec![1], vec![1], vec![1], vec![1, 2]));
+    // a server.json from before keeps what demoted admins set up: it goes
+    // when the server reads it
+    let mut old = Saved::default();
+    old.roles.insert(1, Role::Owner);
+    old.hooks = vec![
+        wb_net::HookInfo {
+            creator: 1,
+            ..out_hook(10, "https://x.example/1")
+        },
+        wb_net::HookInfo {
+            creator: 4,
+            ..out_hook(10, "https://x.example/4")
+        },
+    ];
+    assert!(old.drop_unmanaged_setups());
+    assert_eq!(old.hooks.len(), 1);
+    assert_eq!(old.hooks[0].creator, 1);
+    assert!(!old.drop_unmanaged_setups());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Each workspace keeps its own GitHub: an installation connected in one
 /// posts nothing in another, even one with a subscription to the same
 /// repository written into its file; members can't connect or subscribe.

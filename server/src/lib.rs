@@ -847,6 +847,8 @@ impl Hub {
         let moved = !saved.mine.is_empty();
         // GitHub subscriptions made before the current defaults get them
         let upgraded = saved.github.upgrade();
+        // what people who no longer manage it set up as admins goes
+        let upgraded = saved.drop_unmanaged_setups() || upgraded;
         let rev = saved.rev;
         let ai = ai::read_key(&home).map(|key| match &options.ai {
             Some(s) => s.clone(),

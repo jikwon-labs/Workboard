@@ -179,6 +179,51 @@ impl Saved {
         Some(d)
     }
 
+    /// Take away what `member` set up that goes on acting for them:
+    /// webhooks, slash commands and GitHub subscriptions (only owners and
+    /// admins may set those up, so they go when the person stops being
+    /// one), and when their access is removed (`revoked`) their scheduled
+    /// messages too. The GitHub accounts they connected stay: they are the
+    /// workspace's, and post nothing without a subscription. True when
+    /// anything went.
+    pub(crate) fn drop_setups_of(&mut self, member: u64, revoked: bool) -> bool {
+        let count = |s: &Saved| {
+            (
+                s.hooks.len(),
+                s.commands.len(),
+                s.github.subs.len(),
+                s.scheduled.len(),
+            )
+        };
+        let before = count(self);
+        self.hooks.retain(|h| h.creator != member);
+        self.commands.retain(|c| c.creator != member);
+        self.github.subs.retain(|s| s.creator != member);
+        if revoked {
+            self.scheduled.retain(|w| w.member != member);
+        }
+        count(self) != before
+    }
+
+    /// `drop_setups_of` for everyone who no longer manages the workspace
+    /// (servers before it kept what they had set up). True when anything
+    /// went.
+    pub(crate) fn drop_unmanaged_setups(&mut self) -> bool {
+        let gone: std::collections::BTreeSet<u64> = self
+            .hooks
+            .iter()
+            .map(|h| h.creator)
+            .chain(self.commands.iter().map(|c| c.creator))
+            .chain(self.github.subs.iter().map(|s| s.creator))
+            .filter(|m| !self.role_of(*m).manages())
+            .collect();
+        let mut changed = false;
+        for m in gone {
+            changed |= self.drop_setups_of(m, false);
+        }
+        changed
+    }
+
     /// Take back `member`'s sign-ins on every device but `keep`, with those
     /// devices' push tokens, and their MCP keys (an AI tool's key made
     /// with a stolen device or password goes too). Returns the devices to

@@ -163,7 +163,13 @@ impl Hub {
         if me != Role::Owner && g.saved.role_of(who) == Role::Admin && who != member {
             return Err("Only the owner can change another admin's role.".into());
         }
+        let was = g.saved.role_of(who);
         g.saved.set_role(who, role);
+        // the webhooks, commands and GitHub subscriptions they set up as
+        // an admin stop with it
+        if was.manages() && !role.manages() {
+            g.saved.drop_setups_of(who, false);
+        }
         // a code made earlier doesn't bring back a role taken away
         g.saved
             .invites
@@ -221,6 +227,9 @@ impl Hub {
         // and the password that would let them back in, and their MCP keys
         g.saved.accounts.remove(&who);
         g.saved.mcp.retain(|k| k.member != who);
+        // and what goes on acting for them: webhooks, commands, GitHub
+        // subscriptions and scheduled messages
+        g.saved.drop_setups_of(who, true);
         // removing access also takes back admin rights
         g.saved.set_role(who, Role::Member);
         g.dirty = true;

@@ -118,11 +118,28 @@ impl App {
         {
             self.view_prefs.insert(key.clone(), self.prefs.clone());
             self.view_prefs_at = Some((key, self.prefs.clone()));
-            if self.persist {
-                if let Ok(s) = serde_json::to_string_pretty(&self.view_prefs) {
-                    let _ = crate::model::write_file_atomic(&prefs_path(), s.as_bytes());
-                }
+            self.save_view_prefs();
+        }
+    }
+
+    fn save_view_prefs(&self) {
+        if self.persist {
+            if let Ok(s) = serde_json::to_string_pretty(&self.view_prefs) {
+                let _ = crate::model::write_file_atomic(&prefs_path(), s.as_bytes());
             }
+        }
+    }
+
+    /// Workspace `file` is gone from this computer: its view settings go
+    /// with it (a workspace in a file of the same name later, data.json
+    /// after logging out, has the same ids).
+    pub(super) fn forget_view_prefs(&mut self, file: &str) {
+        let prefix = format!("{}|", file);
+        let before = self.view_prefs.len();
+        self.view_prefs.retain(|k, _| !k.starts_with(&prefix));
+        if self.view_prefs.len() != before {
+            self.view_prefs_at = None;
+            self.save_view_prefs();
         }
     }
 

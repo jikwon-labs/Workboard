@@ -753,12 +753,15 @@ impl App {
         // their watchers stop with the sign-ins (watch.rs)
         self.watch_rt.stop_all();
         let file = self.ws_file.clone();
+        let mut gone: Vec<&str> = others.iter().map(|w| w.file.as_str()).collect();
+        gone.push(&file);
+        for f in &gone {
+            self.forget_workspace_leftovers(f);
+        }
         let mut d = if self.persist {
             // a save still waiting would put the deleted copy back
             self.save_due.set(None);
             Data::finish_saving();
-            let mut gone: Vec<&str> = others.iter().map(|w| w.file.as_str()).collect();
-            gone.push(&file);
             for f in &gone {
                 let _ = std::fs::remove_file(super::watch::ws_path(f));
             }

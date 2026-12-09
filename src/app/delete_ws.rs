@@ -244,6 +244,7 @@ impl App {
     /// Delete a workspace file that isn't open, and its line in the list.
     fn remove_workspace_file(&mut self, file: &str) {
         self.ws_places.clear();
+        self.forget_workspace_leftovers(file);
         if !self.persist {
             return;
         }
@@ -261,6 +262,22 @@ impl App {
         let mut list = Data::workspaces();
         list.retain(|w| w.file != file);
         Data::save_workspaces(&list);
+    }
+
+    /// Workspace `file` is gone from this computer (deleted, or its copy
+    /// dropped on logging out): what this computer kept about it goes too,
+    /// its view settings, the page it was left at, task attachments and
+    /// messages waiting for their files. Ids repeat between workspaces, and
+    /// a file name comes back (data.json after logging out): another
+    /// workspace there would take them as its own.
+    pub(super) fn forget_workspace_leftovers(&mut self, file: &str) {
+        self.forget_view_prefs(file);
+        if self.ws_spots.remove(file).is_some() && self.persist {
+            Data::save_workspace_spots(&self.ws_spots);
+        }
+        super::taskfields::forget_task_files(self.files.dir(), file);
+        self.chat.held.retain(|h| h.ws != file);
+        self.chat.following.retain(|f| f.ws != file);
     }
 
     /// Drop the open workspace from this computer (its file, sign-in and
@@ -350,5 +367,64 @@ mod tests {
         assert!(a.deleting_ws.is_none());
         assert!(load_token(addr, device).is_none());
         assert_eq!(a.toast.as_ref().map(|t| t.0.as_str()), Some("Deleted Gone"));
+    }
+
+    /// What this computer kept about a deleted workspace goes with it: ids
+    /// repeat between workspaces and a file name comes back (data.json
+    /// after logging out), so the next workspace there took the deleted
+    /// one's view settings, page, task attachments and waiting messages
+    /// as its own.
+    #[test]
+    fn a_deleted_workspace_leaves_nothing_for_the_next_in_its_file() {
+        use super::super::taskfields::{read_task_files, TaskFileEntry, TASK_FILES};
+        let mut a = App::build(None, Some(Data::seed()));
+        let (gone, kept) = ("workspace-deleted.json", a.ws_file.clone());
+        let list = Location::List(a.data.first_list().unwrap());
+        for f in [gone, kept.as_str()] {
+            a.view_prefs
+                .insert(format!("{}|{:?}", f, list), listview::ViewPrefs::new());
+            a.ws_spots.insert(f.into(), (a.nav_spot(), None));
+            a.chat.held.push(HeldMessage {
+                ws: f.into(),
+                ch: 1,
+                parent: None,
+                also_channel: false,
+                coming: vec![],
+                ready: vec![],
+            });
+        }
+        let entry = |ws: &str| TaskFileEntry {
+            ws: ws.into(),
+            task: 1,
+            att: Attachment {
+                file: "f".repeat(64),
+                name: "a.png".into(),
+                ..Default::default()
+            },
+        };
+        let dir = a.files.dir().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(TASK_FILES),
+            serde_json::to_string(&[entry(gone), entry(&kept)]).unwrap(),
+        )
+        .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        a.deleting_ws = Some(DeletingWs {
+            rx,
+            file: gone.into(),
+            name: "Gone".into(),
+            addr: "127.0.0.1:1/w/gone-left".into(),
+            device: "dev-gone-left".into(),
+        });
+        a.deleting_ws_tick();
+        let prefs: Vec<&String> = a.view_prefs.keys().collect();
+        assert_eq!(prefs, vec![&format!("{}|{:?}", kept, list)]);
+        assert!(!a.ws_spots.contains_key(gone) && a.ws_spots.contains_key(&kept));
+        let held: Vec<&str> = a.chat.held.iter().map(|h| h.ws.as_str()).collect();
+        assert_eq!(held, vec![kept.as_str()]);
+        let files: Vec<String> = read_task_files(&dir).into_iter().map(|e| e.ws).collect();
+        assert_eq!(files, vec![kept]);
     }
 }

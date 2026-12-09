@@ -1417,6 +1417,17 @@ pub(super) fn read_task_files(dir: &std::path::Path) -> Vec<TaskFileEntry> {
         .unwrap_or_default()
 }
 
+/// Workspace `file` is gone from this computer: the task attachments it had
+/// on their way are dropped (a workspace in a file of the same name later
+/// has the same task ids).
+pub(super) fn forget_task_files(dir: &std::path::Path, file: &str) {
+    let all = read_task_files(dir);
+    let kept: Vec<TaskFileEntry> = all.iter().filter(|e| e.ws != file).cloned().collect();
+    if kept.len() != all.len() {
+        write_task_files(dir, &kept);
+    }
+}
+
 fn write_task_files(dir: &std::path::Path, list: &[TaskFileEntry]) {
     let path = dir.join(TASK_FILES);
     if list.is_empty() {

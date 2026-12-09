@@ -81,6 +81,34 @@ final class ChatFormatTests: XCTestCase {
         XCTAssertNil(LinkPreviews.fromHTML(url: "https://x.example", html: "<body>nothing</body>"))
     }
 
+    func testPreviewReadsOnlyTheStartOfAPageAndSkipsFiles() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DripProtocol.self]
+        let session = URLSession(configuration: config)
+        let head = "<html><head><title>Big page</title></head><body>"
+
+        // a page far bigger than 512 KB: the start is read, the rest is not downloaded
+        DripProtocol.serve("/big", type: "text/html; charset=utf-8", first: head, chunks: 400) // 400 x 64 KB
+        let big = await LinkPreviews.fetch("http://drip.test/big", session: session)
+        XCTAssertEqual(big?["title"], "Big page")
+        XCTAssertLessThan(DripProtocol.sent("/big"), 40, "stopped near 512 KB instead of taking 25 MB")
+
+        // a video isn't read at all
+        DripProtocol.serve("/movie", type: "video/mp4", first: head, chunks: 400)
+        let movie = await LinkPreviews.fetch("http://drip.test/movie", session: session)
+        XCTAssertNil(movie)
+        XCTAssertLessThan(DripProtocol.sent("/movie"), 5)
+
+        // a page that never finishes: the deadline ends it, keeping its <head>
+        DripProtocol.serve("/slow", type: "text/html", first: head, chunks: 1000, gap: 0.2)
+        let start = Date()
+        let slow = await LinkPreviews.fetch("http://drip.test/slow", session: session, deadline: 0.6)
+        XCTAssertEqual(slow?["title"], "Big page")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+        XCTAssertTrue(LinkPreviews.isPage("application/xhtml+xml"))
+        XCTAssertFalse(LinkPreviews.isPage("application/zip"))
+    }
+
     func testPreviewIsKeptRemovedAndDroppedWhenTheAddressChanges() {
         var d = SampleWorkspace.make()
         Edits.sendMessage(&d, channel: 301, text: "plan at https://example.com/plan", me: 1, id: 900, ts: 10)
@@ -102,4 +130,44 @@ final class ChatFormatTests: XCTestCase {
         Edits.removePreview(&d, channel: 301, message: 900, me: 1)
         XCTAssertNil(msg().preview)
     }
+}
+
+/// A pretend web server for link previews: a response with a Content-Type,
+/// then 64 KB chunks one after another, counting how many went out before
+/// the reader hung up.
+final class DripProtocol: URLProtocol, @unchecked Sendable {
+    struct Page { var type: String; var first: String; var chunks: Int; var gap: TimeInterval }
+    nonisolated(unsafe) static var pages: [String: Page] = [:]
+    nonisolated(unsafe) static var counts: [String: Int] = [:]
+    static let lock = NSLock()
+    private let stopped = NSLock()
+    private var isStopped = false
+
+    static func serve(_ path: String, type: String, first: String, chunks: Int, gap: TimeInterval = 0.002) {
+        lock.withLock { pages[path] = Page(type: type, first: first, chunks: chunks, gap: gap); counts[path] = 0 }
+    }
+    static func sent(_ path: String) -> Int { lock.withLock { counts[path] ?? 0 } }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "drip.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let path = request.url?.path ?? ""
+        guard let page = Self.lock.withLock({ Self.pages[path] }), let url = request.url else { return }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": page.type])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(page.first.utf8))
+        let chunk = Data(repeating: UInt8(ascii: "x"), count: 64 * 1024)
+        DispatchQueue.global().async { [self] in
+            for _ in 0..<page.chunks {
+                Thread.sleep(forTimeInterval: page.gap)
+                if stopped.withLock({ isStopped }) { return }
+                Self.lock.withLock { Self.counts[path, default: 0] += 1 }
+                client?.urlProtocol(self, didLoad: chunk)
+            }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() { stopped.withLock { isStopped = true } }
 }

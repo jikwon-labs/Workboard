@@ -324,14 +324,51 @@ public enum LinkPreviews {
 
     /// The preview of `url` (Message::preview: {url, title, description,
     /// site}), or nil when the page can't be read or says nothing.
-    public static func fetch(_ url: String) async -> JSON? {
+    ///
+    /// Only the first 512 KB is ever read, a file that isn't a web page
+    /// (a video, a zip) isn't read at all, and the whole fetch gives up after
+    /// `deadline` seconds (curl's --max-time on the Mac), keeping what came
+    /// by then: a link to something huge or slow can't fill the memory.
+    public static func fetch(_ url: String, session: URLSession = .shared, deadline: TimeInterval = 6) async -> JSON? {
         guard url.hasPrefix("http://") || url.hasPrefix("https://"), let u = URL(string: url) else { return nil }
-        var req = URLRequest(url: u, timeoutInterval: 6)
+        var req = URLRequest(url: u, timeoutInterval: deadline)
         req.setValue("Mozilla/5.0 (compatible; Workboard link preview)", forHTTPHeaderField: "User-Agent")
         req.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
-        guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
-        let html = String(decoding: data.prefix(maxBytes), as: UTF8.self)
-        return fromHTML(url: url, html: html)
+        let reading = Task { await head(req, session: session) }
+        let timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(deadline * 1_000_000_000))
+            reading.cancel()
+        }
+        let data = await reading.value
+        timer.cancel()
+        guard let data, !data.isEmpty else { return nil }
+        return fromHTML(url: url, html: String(decoding: data, as: UTF8.self))
+    }
+
+    /// At most the first `maxBytes` of a web page, read as it arrives; nil for
+    /// anything else. Cancelling stops the download and keeps what came.
+    static func head(_ req: URLRequest, session: URLSession) async -> Data? {
+        guard let (bytes, response) = try? await session.bytes(for: req) else { return nil }
+        defer { bytes.task.cancel() }
+        if let type = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? response.mimeType,
+           !isPage(type) { return nil }
+        var data = Data()
+        data.reserveCapacity(min(maxBytes, Int(clamping: max(response.expectedContentLength, 0))))
+        do {
+            for try await b in bytes {
+                data.append(b)
+                if data.count >= maxBytes || Task.isCancelled { break }
+            }
+        } catch {
+            // cut off (the deadline, a dropped connection): what came is enough for a <head>
+        }
+        return data
+    }
+
+    /// Whether a Content-Type is a web page worth reading for its <head>.
+    static func isPage(_ contentType: String) -> Bool {
+        let t = contentType.lowercased()
+        return t.contains("html") || t.hasPrefix("application/xml") || t.hasPrefix("text/xml")
     }
 
     /// A page's preview from its <meta> tags (Open Graph, Twitter, description)

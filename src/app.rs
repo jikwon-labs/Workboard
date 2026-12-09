@@ -2153,13 +2153,36 @@ impl App {
             // (a List that is gone: somewhere else)
             Location::List(id) => (self.data.space_of_list(id).is_some())
                 .then_some(id)
-                .or_else(|| self.data.first_list()),
+                .or_else(|| self.first_editable_list()),
+            // (a space or folder shared with me to view only keeps its own
+            // list: adding there is refused with the reason)
             _ => self
                 .data
                 .lists_in(self.loc)
                 .and_then(|v| v.into_iter().find(|l| !self.data.list_archived(*l)))
-                .or_else(|| self.data.first_list()),
+                .or_else(|| self.first_editable_list()),
         }
+    }
+
+    /// `Data::first_list`, skipping spaces shared with me to view or
+    /// comment only (a task added there would be refused); the first list
+    /// at all when I can edit none.
+    pub(super) fn first_editable_list(&self) -> Option<u64> {
+        let editable = self
+            .data
+            .spaces
+            .iter()
+            .filter(|s| !s.archived && !s.private_owner.is_some_and(|o| o != self.data.me))
+            .filter(|s| self.space_level(s.id) >= crate::sync::Level::Edit)
+            .find_map(|s| {
+                s.folders
+                    .iter()
+                    .flat_map(|f| f.lists.iter())
+                    .chain(s.lists.iter())
+                    .find(|l| !l.archived)
+                    .map(|l| l.id)
+            });
+        editable.or_else(|| self.data.first_list())
     }
 
     /// The list a group stands for (Group: List), or None.
@@ -2528,6 +2551,11 @@ impl App {
     fn apply(&mut self, a: Action) {
         // a space shared with me to view or comment only (the server would put it back)
         if let Some(why) = self.refused_here(&a) {
+            if matches!(a, Action::Add { .. }) {
+                // what was waiting for this task (description, tags, form
+                // answer...) must not land on the next one made elsewhere
+                self.pending = Default::default();
+            }
             self.toast(tr(why));
             return;
         }

@@ -1792,3 +1792,93 @@ fn a_view_only_space_keeps_its_lists_where_they_are() {
     assert!(h.has("Rename") && h.has("Move...") && h.has("Archive"));
     assert!(!h.has("Task statuses"), "the space's own: Full only");
 }
+
+/// On a team server as a plain member, with the space of `list` shared
+/// with me to view only.
+fn view_only_space(h: &mut Ui1, list: u64) -> u64 {
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    let me = h.app.data.me;
+    let sid = h.app.data.space_of_list(list).unwrap().id;
+    let s = h.app.data.spaces.iter_mut().find(|s| s.id == sid).unwrap();
+    s.sharing = Some(SpaceSharing {
+        everyone: false,
+        people: vec![SpaceGrant {
+            member: me,
+            level: "view".into(),
+        }],
+    });
+    h.settle();
+    sid
+}
+
+#[test]
+fn a_refused_create_task_leaves_nothing_for_the_next_task() {
+    let mut h = Ui1::new();
+    let list = task_named(&h, "Write copy for landing page").list_id;
+    let sid = view_only_space(&mut h, list);
+    h.app.loc = Location::List(list);
+    h.settle();
+    // a description and a tag typed into a list I can only view
+    h.click("Create");
+    h.click("Task");
+    h.type_text("Not here");
+    h.click("Add description");
+    h.type_text("Secret details");
+    h.click("Tags");
+    h.type_text("stray-tag");
+    h.key(egui::Key::Enter);
+    h.key(egui::Key::Escape);
+    h.click_side("Create Task", true);
+    assert!(h.app.data.tasks.iter().all(|t| t.name != "Not here"));
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("You can only view this space.")
+    );
+    // the next task made somewhere I can edit doesn't get them
+    let other = h
+        .app
+        .data
+        .spaces
+        .iter()
+        .find(|s| s.id != sid && !s.archived)
+        .and_then(|s| s.lists.first())
+        .unwrap()
+        .id;
+    h.app.loc = Location::List(other);
+    h.app.quick_add = None;
+    h.settle();
+    h.click("Create");
+    h.click("Task");
+    h.type_text("Clean task");
+    h.key(egui::Key::Enter);
+    let t = task_named(&h, "Clean task");
+    assert_eq!(t.list_id, other);
+    assert!(t.description.is_empty(), "{:?}", t.description);
+    assert!(t.tags.is_empty(), "{:?}", t.tags);
+}
+
+#[test]
+fn new_tasks_from_everything_go_to_a_list_i_can_edit() {
+    let mut h = Ui1::new();
+    let first = h.app.data.first_list().unwrap();
+    let sid = view_only_space(&mut h, first);
+    h.app.loc = Location::Everything;
+    let to = h.app.default_list().unwrap();
+    assert_ne!(h.app.data.space_of_list(to).unwrap().id, sid);
+    // inside the view-only space itself it stays there (and is refused)
+    h.app.loc = Location::Space(sid);
+    assert_eq!(
+        h.app
+            .data
+            .space_of_list(h.app.default_list().unwrap())
+            .unwrap()
+            .id,
+        sid
+    );
+}

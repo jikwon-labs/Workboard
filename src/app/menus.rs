@@ -2312,7 +2312,7 @@ impl App {
                                 continue;
                             }
                         }
-                        let Some(to) = self.data.first_list() else {
+                        let Some(to) = self.first_editable_list() else {
                             self.data
                                 .extra
                                 .trash

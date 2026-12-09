@@ -179,6 +179,33 @@ final class SlackImportTests: XCTestCase {
         XCTAssertThrowsError(try zb.data(zb.entries[0]))
     }
 
+    func testDamagedZip64NumbersAreRefusedNotCrashed() throws {
+        // one stored "a.txt" ("hello") with ZIP64 records; patch a number
+        let good = TestZip.make([("a.txt", Data("hello".utf8))], zip64: true)
+        func patched(_ at: Int, _ v: UInt64) -> Data {
+            var d = good
+            d.replaceSubrange(at..<at + 8, with: TestZip.le64(v))
+            return d
+        }
+        let n = good.count
+        let central = 30 + 5 + 20 + 5 // local header, name, ZIP64 extra, body
+        let extra = central + 46 + 5 + 4 // its sizes and offset
+        func refused(_ d: Data, _ what: String) {
+            XCTAssertThrowsError(try ZipReader(url: try file(d)), what) { XCTAssertTrue($0 is ZipError, what) }
+        }
+        func unreadable(_ d: Data, _ what: String) throws {
+            let z = try ZipReader(url: try file(d))
+            XCTAssertThrowsError(try z.data(z.entries[0]), what) { XCTAssertTrue($0 is ZipError, what) }
+        }
+        let z = try ZipReader(url: try file(good))
+        XCTAssertEqual(try z.data(z.entries[0]), Data("hello".utf8))
+        refused(patched(n - 34, UInt64.max - 10), "ZIP64 end record offset")
+        refused(patched(n - 50, UInt64.max - 1), "central directory offset")
+        try unreadable(patched(extra + 16, UInt64.max - 5), "local header offset")
+        try unreadable(patched(extra + 8, UInt64.max), "compressed size")
+        try unreadable(patched(extra + 16, UInt64.max - 40), "offset plus header")
+    }
+
     func testABigDeflatedEntryInflatesAcrossChunks() throws {
         // several megabytes, compressed by /usr/bin/zip: read a megabyte at a time
         var text = ""

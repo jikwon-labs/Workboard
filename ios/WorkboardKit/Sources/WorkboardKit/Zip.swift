@@ -82,8 +82,8 @@ public final class ZipReader {
         guard e.size <= limit else { throw ZipError.unsupported("\(e.name) is too big") }
         let local = try read(at: e.offset, count: 30)
         guard local.u32(0) == 0x0403_4b50 else { throw ZipError.damaged("no local header for \(e.name)") }
-        let start = e.offset + 30 + UInt64(local.u16(26)) + UInt64(local.u16(28))
-        guard start + e.compressedSize <= fileSize else { throw ZipError.damaged("\(e.name) runs past the end") }
+        let start = try Self.add(e.offset, 30 + UInt64(local.u16(26)) + UInt64(local.u16(28)), "\(e.name) starts past the end")
+        guard try Self.add(start, e.compressedSize, "\(e.name) runs past the end") <= fileSize else { throw ZipError.damaged("\(e.name) runs past the end") }
         let out: Data
         switch e.method {
         case 0:
@@ -102,7 +102,7 @@ public final class ZipReader {
     // MARK: reading the file
 
     private func read(at offset: UInt64, count: Int) throws -> Data {
-        guard count >= 0, offset + UInt64(count) <= fileSize else { throw ZipError.damaged("read past the end") }
+        guard count >= 0, try Self.add(offset, UInt64(count), "read past the end") <= fileSize else { throw ZipError.damaged("read past the end") }
         try handle.seek(toOffset: offset)
         let d = try handle.read(upToCount: count) ?? Data()
         guard d.count == count else { throw ZipError.damaged("short read") }
@@ -160,6 +160,13 @@ public final class ZipReader {
         return out
     }
 
+    /// `a + b`, or the damaged error when a broken number makes it overflow.
+    static func add(_ a: UInt64, _ b: UInt64, _ why: String) throws -> UInt64 {
+        let (sum, over) = a.addingReportingOverflow(b)
+        if over { throw ZipError.damaged(why) }
+        return sum
+    }
+
     // MARK: the central directory
 
     private static func centralDirectory(_ h: FileHandle, size: UInt64) throws -> [ZipEntry] {
@@ -191,7 +198,7 @@ public final class ZipReader {
                 throw ZipError.damaged("no ZIP64 locator")
             }
             let at = loc.u64(8)
-            guard at + 56 <= size else { throw ZipError.damaged("ZIP64 end record past the end") }
+            guard try add(at, 56, "ZIP64 end record past the end") <= size else { throw ZipError.damaged("ZIP64 end record past the end") }
             try h.seek(toOffset: at)
             guard let rec = try h.read(upToCount: 56), rec.count == 56, rec.u32(0) == 0x0606_4b50 else {
                 throw ZipError.damaged("no ZIP64 end record")
@@ -200,7 +207,7 @@ public final class ZipReader {
             cdSize = rec.u64(40)
             cdOffset = rec.u64(48)
         }
-        guard cdOffset + cdSize <= size, cdSize <= 1 << 31 else { throw ZipError.damaged("central directory past the end") }
+        guard try add(cdOffset, cdSize, "central directory past the end") <= size, cdSize <= 1 << 31 else { throw ZipError.damaged("central directory past the end") }
         try h.seek(toOffset: cdOffset)
         guard let cd = try h.read(upToCount: Int(cdSize)), cd.count == Int(cdSize) else { throw ZipError.damaged("short central directory") }
         var out: [ZipEntry] = []

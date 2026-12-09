@@ -686,10 +686,16 @@ fn dm_rank(c: &Channel) -> (bool, u64) {
 /// message I send with a web address in it (linkpreview.rs), then put on
 /// the message by `previews_tick`.
 pub(super) struct Previews {
-    tx: std::sync::mpsc::Sender<(u64, u64, LinkPreview)>,
-    rx: std::sync::mpsc::Receiver<(u64, u64, LinkPreview)>,
+    tx: std::sync::mpsc::Sender<PreviewFor>,
+    rx: std::sync::mpsc::Receiver<PreviewFor>,
     ctx: std::sync::Arc<std::sync::Mutex<Option<egui::Context>>>,
+    /// Ones for messages in a workspace not open: put on when it is.
+    waiting: Vec<PreviewFor>,
 }
+
+/// A link preview fetched for a message: (the workspace, `App::ws_file`;
+/// conversation; message; preview). Ids repeat between workspaces.
+type PreviewFor = (String, u64, u64, LinkPreview);
 
 impl Default for Previews {
     fn default() -> Self {
@@ -698,6 +704,7 @@ impl Default for Previews {
             tx,
             rx,
             ctx: Default::default(),
+            waiting: vec![],
         }
     }
 }
@@ -711,9 +718,10 @@ impl App {
         };
         let tx = self.previews.tx.clone();
         let ctx = self.previews.ctx.clone();
+        let ws = self.ws_file.clone();
         let job = move || {
             if let Some(p) = crate::linkpreview::fetch(&url) {
-                let _ = tx.send((ch, msg, p));
+                let _ = tx.send((ws, ch, msg, p));
                 if let Some(c) = ctx.lock().unwrap().as_ref() {
                     c.request_repaint();
                 }
@@ -800,11 +808,28 @@ impl App {
         remove
     }
 
+    /// Workspace `file` is gone from this computer: previews fetched for its
+    /// messages are dropped.
+    pub(super) fn forget_previews(&mut self, file: &str) {
+        self.previews.waiting.retain(|(w, ..)| w != file);
+    }
+
     /// Put fetched previews on their messages (unless taken away meanwhile:
     /// a message edited to another address keeps none).
     pub(super) fn previews_tick(&mut self, ctx: &egui::Context) {
         *self.previews.ctx.lock().unwrap() = Some(ctx.clone());
-        while let Ok((ch, id, p)) = self.previews.rx.try_recv() {
+        while let Ok(x) = self.previews.rx.try_recv() {
+            self.previews.waiting.push(x);
+        }
+        if self.previews.waiting.is_empty() {
+            return;
+        }
+        let ws = self.ws_file.clone();
+        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.previews.waiting)
+            .into_iter()
+            .partition(|(w, ..)| *w == ws);
+        self.previews.waiting = later;
+        for (_, ch, id, p) in now {
             if let Some(m) = self
                 .data
                 .channels

@@ -2037,6 +2037,43 @@ fn template_task_refused_opens_nothing() {
     assert_eq!(a.open_task, None);
 }
 
+/// A link preview fetched while another workspace opened waits for its own:
+/// ids repeat between workspaces, so it went on the other one's message
+/// with the same id (when it had the same address), and its own message
+/// never got it.
+#[test]
+fn a_link_preview_goes_on_its_own_workspaces_message() {
+    let mut a = app();
+    let ch = a.data.channels[0].id;
+    let mid = a.data.new_id();
+    let text = "see https://example.com";
+    a.data.channels[0]
+        .messages
+        .push(test_msg(mid, a.data.me, text, now_ts()));
+    let preview = |a: &App| {
+        a.data.channels[0]
+            .messages
+            .iter()
+            .find(|m| m.id == mid)
+            .unwrap()
+            .preview
+            .clone()
+    };
+    a.ws_file = "workspace-sent.json".into();
+    a.fetch_preview(ch, mid, text);
+    // another workspace opens before it is put on
+    a.ws_file = "workspace-other.json".into();
+    let ctx = egui::Context::default();
+    a.previews_tick(&ctx);
+    assert_eq!(preview(&a), None, "not on the other workspace's message");
+    a.ws_file = "workspace-sent.json".into();
+    a.previews_tick(&ctx);
+    assert_eq!(
+        preview(&a).map(|p| p.url),
+        Some("https://example.com".into())
+    );
+}
+
 /// Voting, closing a poll, forwarding and taking a link preview off work on
 /// a message that lives in the other copy of a direct message.
 #[test]

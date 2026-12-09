@@ -278,6 +278,7 @@ impl App {
         super::taskfields::forget_task_files(self.files.dir(), file);
         self.chat.held.retain(|h| h.ws != file);
         self.chat.following.retain(|f| f.ws != file);
+        self.forget_previews(file);
     }
 
     /// Drop the open workspace from this computer (its file, sign-in and

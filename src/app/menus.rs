@@ -885,6 +885,11 @@ impl App {
         self.status_edit = None;
         self.sub_adding = None;
         self.assignee_filter = None;
+        // the List's view: the next location brings back what was set
+        // there in this workspace, else the defaults (a filter on a person
+        // named someone else here)
+        self.prefs = super::listview::ViewPrefs::new();
+        self.view_prefs_at = None;
         self.row.focus = None;
         self.row.drag = None;
         self.row.rename = None;

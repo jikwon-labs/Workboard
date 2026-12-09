@@ -798,6 +798,46 @@ fn a_message_waiting_for_its_picture_stays_with_its_workspace() {
     assert!(h.app.chat.held.is_empty() && h.app.chat.following.is_empty());
 }
 
+/// The List's view settings stay with their workspace: one set on a List
+/// (a filter on a person, say) showed on the other workspace's Lists that
+/// were never set, where the same id is someone else, and was saved there
+/// with the first change.
+#[test]
+fn a_lists_view_settings_stay_in_their_workspace() {
+    let _home = own_home("ws-view-prefs");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    h.app.data.save();
+    let side = format!("workspace-view-{:x}.json", crate::sync::random_u64());
+    h.app.data.clone().save_file(&side);
+    let list = Location::List(h.app.data.first_list().unwrap());
+    let open_list = |h: &mut Ui1| {
+        h.app.section = Section::Home;
+        h.app.loc = list;
+        h.settle();
+    };
+    open_list(&mut h);
+    let alex = crate::app::parity::FilterRow {
+        field: Some(crate::app::parity::FilterField::Assignee),
+        not: false,
+        values: vec!["2".into()],
+    };
+    h.app.prefs.filter.rows = vec![alex.clone()];
+    h.app.prefs.group_by = GroupBy::Priority;
+    h.settle();
+    h.app.switch_workspace(&side);
+    h.settle();
+    open_list(&mut h);
+    assert!(h.app.prefs.filter.rows.is_empty(), "no filter carried over");
+    assert_eq!(h.app.prefs.group_by, GroupBy::Status);
+    assert!(h.app.view_prefs.keys().all(|k| !k.starts_with(&side)));
+    h.app.switch_workspace("data.json");
+    h.settle();
+    open_list(&mut h);
+    assert_eq!(h.app.prefs.filter.rows, vec![alex]);
+    assert_eq!(h.app.prefs.group_by, GroupBy::Priority);
+}
+
 /// Opening another workspace leaves nothing of the one left on screen:
 /// ids repeat between workspaces, so tasks ticked in one were other tasks
 /// in the next (and the bar's Delete or Archive acted on them), a thread in

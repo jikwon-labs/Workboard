@@ -518,10 +518,43 @@ public enum Edits {
             || !(m["post_title"]?.string?.trimmed ?? "").isEmpty
     }
 
+    /// The other half of a thread reply sent to the channel too ("Also send
+    /// to the channel"): for the reply, the channel's copy; for the copy,
+    /// the reply (src/app/chat.rs reply_twin). Copies record their reply in
+    /// `copy_of`; older ones are the reply's exact copy, so the same author,
+    /// time and text in the same thread find them.
+    static func replyTwin(_ data: JSON, channel: UInt64, message: UInt64) -> UInt64? {
+        guard let c = (data["channels"]?.array ?? []).first(where: { $0["id"]?.uint == channel }) else { return nil }
+        let msgs = c["messages"]?.array ?? []
+        func same(_ a: JSON, _ b: JSON) -> Bool {
+            a["author"]?.uint == b["author"]?.uint && a["ts"]?.int == b["ts"]?.int && a["text"]?.string == b["text"]?.string
+        }
+        if let copy = msgs.first(where: { $0["id"]?.uint == message }) {
+            guard let t = copy["thread_of"]?.uint, let thread = msgs.first(where: { $0["id"]?.uint == t }) else { return nil }
+            let reps = thread["replies"]?.array ?? []
+            let r = copy["copy_of"]?.uint.map { id in reps.first { $0["id"]?.uint == id } } ?? reps.first { same($0, copy) }
+            return r?["id"]?.uint
+        }
+        guard let thread = msgs.first(where: { ($0["replies"]?.array ?? []).contains { $0["id"]?.uint == message } }),
+              let reply = (thread["replies"]?.array ?? []).first(where: { $0["id"]?.uint == message }) else { return nil }
+        let copies = msgs.filter { $0["thread_of"]?.uint != nil && $0["thread_of"]?.uint == thread["id"]?.uint }
+        let twin = copies.first { $0["copy_of"]?.uint == message } ?? copies.first { $0["copy_of"]?.uint == nil && same($0, reply) }
+        return twin?["id"]?.uint
+    }
+
     /// Changes one of my messages or replies (ChatAction::SaveEdit), with
-    /// its `mentions` worked out again from the new text.
+    /// its `mentions` worked out again from the new text. A reply also sent
+    /// to the channel and its copy there change together.
     @discardableResult
     public static func editMessage(_ data: inout JSON, channel: UInt64, message: UInt64, text: String, me: UInt64, ts: Int64) -> Bool {
+        let twin = replyTwin(data, channel: channel, message: message)
+        let done = editOne(&data, channel: channel, message: message, text: text, me: me, ts: ts)
+        if done, let twin { editOne(&data, channel: channel, message: twin, text: text, me: me, ts: ts) }
+        return done
+    }
+
+    @discardableResult
+    static func editOne(_ data: inout JSON, channel: UInt64, message: UInt64, text: String, me: UInt64, ts: Int64) -> Bool {
         let text = text.trimmed
         let snapshot = data
         var done = false
@@ -548,9 +581,19 @@ public enum Edits {
         return done
     }
 
-    /// Deletes one of my messages (with its thread) or replies (ChatAction::Delete).
+    /// Deletes one of my messages (with its thread) or replies
+    /// (ChatAction::Delete). A reply also sent to the channel goes with its
+    /// copy there.
     @discardableResult
     public static func deleteMessage(_ data: inout JSON, channel: UInt64, message: UInt64, me: UInt64) -> Bool {
+        let twin = replyTwin(data, channel: channel, message: message)
+        let done = deleteOne(&data, channel: channel, message: message, me: me)
+        if done, let twin { deleteOne(&data, channel: channel, message: twin, me: me) }
+        return done
+    }
+
+    @discardableResult
+    static func deleteOne(_ data: inout JSON, channel: UInt64, message: UInt64, me: UInt64) -> Bool {
         var done = false
         data.updateItem(at: "channels", id: channel) { c in
             var msgs = c["messages"]?.array ?? []

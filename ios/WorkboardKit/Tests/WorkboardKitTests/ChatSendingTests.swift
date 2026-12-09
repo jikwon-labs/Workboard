@@ -33,6 +33,62 @@ final class ChatSendingTests: XCTestCase {
         XCTAssertEqual(inbox.count, 1, "the reply, not its copy")
     }
 
+    func raw(_ d: JSON, _ ch: UInt64, _ id: UInt64) -> JSON? {
+        (d["channels"]?.array ?? []).first { $0["id"]?.uint == ch }.flatMap { c in
+            (c["messages"]?.array ?? []).flatMap { [$0] + ($0["replies"]?.array ?? []) }.first { $0["id"]?.uint == id }
+        }
+    }
+
+    /// The channel's copy records the reply it copies, and editing or
+    /// deleting either one changes both (src/app/chat.rs reply_twin).
+    func testAReplyAndItsChannelCopyChangeTogether() {
+        var d = SampleWorkspace.make()
+        Edits.sendMessage(&d, channel: 301, text: "plan", me: 2, id: 900, ts: 10)
+        Edits.sendReply(&d, channel: 301, to: 900, text: "done", me: 1, id: 901, ts: 11)
+        Edits.copyReplyToChannel(&d, channel: 301, thread: 900, reply: 901, me: 1, id: 902)
+        XCTAssertEqual(raw(d, 301, 902)?["copy_of"]?.uint, 901)
+        // the reply edited: the copy says the same (and keeps copy_of)
+        XCTAssertTrue(Edits.editMessage(&d, channel: 301, message: 901, text: "done now", me: 1, ts: 20))
+        XCTAssertEqual(raw(d, 301, 902)?["text"]?.string, "done now")
+        XCTAssertEqual(raw(d, 301, 902)?["edited"]?.int, 20)
+        XCTAssertEqual(raw(d, 301, 902)?["copy_of"]?.uint, 901)
+        // the copy edited: the reply says the same
+        XCTAssertTrue(Edits.editMessage(&d, channel: 301, message: 902, text: "all done", me: 1, ts: 21))
+        XCTAssertEqual(raw(d, 301, 901)?["text"]?.string, "all done")
+        // and it survives a trip through the text the server sends
+        d = try! JSON(parsing: d.serialized())
+        XCTAssertEqual(raw(d, 301, 902)?["copy_of"]?.uint, 901)
+        // someone else's edit changes neither
+        XCTAssertFalse(Edits.editMessage(&d, channel: 301, message: 901, text: "mine", me: 2, ts: 22))
+        XCTAssertEqual(raw(d, 301, 902)?["text"]?.string, "all done")
+        // the reply deleted: the copy goes too
+        XCTAssertTrue(Edits.deleteMessage(&d, channel: 301, message: 901, me: 1))
+        XCTAssertNil(raw(d, 301, 901))
+        XCTAssertNil(raw(d, 301, 902))
+        XCTAssertNotNil(raw(d, 301, 900), "the thread stays")
+    }
+
+    /// Copies from before copy_of (older iPhone apps) are found by author,
+    /// time and text; another reply that says the same isn't touched.
+    func testAnOldChannelCopyIsFoundByAuthorTimeAndText() {
+        var d = SampleWorkspace.make()
+        Edits.sendMessage(&d, channel: 301, text: "plan", me: 2, id: 900, ts: 10)
+        Edits.sendReply(&d, channel: 301, to: 900, text: "ok", me: 1, id: 901, ts: 11)
+        Edits.sendReply(&d, channel: 301, to: 900, text: "ok", me: 1, id: 903, ts: 12)
+        Edits.copyReplyToChannel(&d, channel: 301, thread: 900, reply: 901, me: 1, id: 902)
+        d.updateItem(at: "channels", id: 301) { c in
+            c.updateItem(at: "messages", id: 902) { $0["copy_of"] = nil }
+        }
+        XCTAssertNil(raw(d, 301, 902)?["copy_of"]?.uint)
+        // deleting the copy takes its reply, not the other "ok"
+        XCTAssertTrue(Edits.deleteMessage(&d, channel: 301, message: 902, me: 1))
+        XCTAssertNil(raw(d, 301, 901))
+        XCTAssertEqual(raw(d, 301, 903)?["text"]?.string, "ok")
+        // a reply with no copy deletes alone
+        XCTAssertTrue(Edits.deleteMessage(&d, channel: 301, message: 903, me: 1))
+        XCTAssertNotNil(raw(d, 301, 900))
+    }
+
     func testScheduledItemsPostAndTravel() {
         var d = SampleWorkspace.make()
         let item = ScheduledItem(id: 950, channel: 301, text: "good morning", at: 99, mentions: [2])

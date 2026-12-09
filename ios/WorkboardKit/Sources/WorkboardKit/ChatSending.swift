@@ -90,7 +90,8 @@ extension Edits {
     }
 
     /// "Also send to the channel": the channel's copy of reply `reply` in
-    /// thread `thread`, marked with it.
+    /// thread `thread`, marked with it (`thread_of`) and with the reply it
+    /// copies (`copy_of`), so editing or deleting either changes both.
     @discardableResult
     public static func copyReplyToChannel(_ data: inout JSON, channel: UInt64, thread: UInt64, reply: UInt64, me: UInt64, id: UInt64) -> Bool {
         guard let c = (data["channels"]?.array ?? []).first(where: { $0["id"]?.uint == channel }),
@@ -99,6 +100,7 @@ extension Edits {
               r["author"]?.uint == me else { return false }
         r["id"] = .id(id)
         r["thread_of"] = .id(thread)
+        r["copy_of"] = .id(reply)
         r["replies"] = []
         r["reactions"] = []
         r["preview"] = nil

@@ -683,7 +683,7 @@ cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --sec
 
 **허들 Live Activity.** 허들 통화에 들어가면 `CallManager` 가 잠금 화면과 Dynamic Island 에 대화 이름, 사람 수, 경과 시간, 마이크·나가기 버튼을 띄운다(`HuddleLiveActivity.swift`). 버튼은 `LiveActivityIntent` 라서 앱 안에서 돌고 `HuddleControls` 로 허들에 전해진다. 허들이 오디오로 앱을 깨워 두므로 갱신은 앱이 직접 하고 푸시는 쓰지 않는다. 앱이 허들 중에 꺼졌다 다시 켜지면 남은 것을 지운다. 처음 한 번 iOS 가 "실시간 현황을 허용하겠습니까?" 를 묻는다.
 
-**단축어·Siri** (`AppIntents.swift`). "작업 추가"(이름, 마감일 선택; 마지막에 고른 목록 또는 첫 목록에 나에게 맡김), "오늘 할 일 보기", "허들 들어가기"(대화 고르기) 세 가지다. 모두 앱을 열고(`openAppWhenRun`) 앱이 준비되면(`AppBridge.ready`) 실행한다. 한국어 문구는 `AppShortcuts.xcstrings`.
+**단축어·Siri** (`AppIntents.swift`). "작업 추가"(이름, 마감일 선택; 마지막에 고른 목록 또는 첫 목록에 나에게 맡김), "오늘 할 일 보기", "허들 들어가기"(대화 고르기) 세 가지다. 모두 앱을 열고(`openAppWhenRun`) 앱이 준비되면(`AppBridge.ready`) 실행한다. 저장된 워크스페이스는 첫 창이 뜬 뒤에 읽으므로, 작업 추가와 허들은 워크스페이스가 열릴 때까지(허들은 서버 연결까지) 15초 동안 기다린다. 그래도 안 되거나 로그아웃 상태, 넣을 목록이 없음, 허들 실패면 이유를 담은 오류로 끝나서 Siri·단축어가 그 이유를 말한다(`ShortcutProblem`). 로그아웃하면 위젯 요약(`widget.json`)을 빈 상태로 쓰고, 앱 아이콘 숫자를 0으로, 예약한 시각 알림(`clock-`)을 지우고, 허들 중이면 나간다(`Notifier.signedOut`). 한국어 문구는 `AppShortcuts.xcstrings`.
 
 **허들 알림.** 아이폰이 `call_in` 으로 자기가 들어간 허들을 서버에 알리고, `calls` 로 누가 어느 허들에 있는지 받는다(`LiveCalls.swift`, 맥과 같은 메시지). 그래서:
 

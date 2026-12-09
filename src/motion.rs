@@ -1,13 +1,15 @@
 //! Short movements that keep the app from looking still: hover fills that
 //! fade, a switch knob that slides, a page or panel that rises into place
-//! as it opens. egui draws each frame from the state of that moment, so
-//! anything that should move between two states has to be eased here.
+//! as it opens and slides away as it closes. egui draws each frame from the
+//! state of that moment, so anything that should move between two states
+//! has to be eased here.
 //!
 //! Off in tests and `--screenshot` runs (they read the picture of one
 //! frame), and when the system asks for reduced motion.
 
-use egui::{Color32, Id, Rect, Response, Ui, Vec2};
+use egui::{epaint::ClippedShape, Color32, Id, Rect, Response, Ui, Vec2};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 static ON: AtomicBool = AtomicBool::new(!cfg!(test));
 
@@ -107,6 +109,139 @@ pub fn enter<R>(ui: &mut Ui, id: Id, key: u64, from: Vec2, add: impl FnOnce(&mut
     out
 }
 
+/// What a panel painted in the last pass it was shown, kept by `kept` so
+/// `leave` can slide that picture away once the panel is gone.
+#[derive(Clone)]
+struct Kept {
+    shapes: Arc<Vec<ClippedShape>>,
+    viewport: egui::ViewportId,
+    pass: u64,
+}
+
+/// A picture sliding away (`leave`): when it set off and which way.
+#[derive(Clone)]
+struct Leaving {
+    shapes: Arc<Vec<ClippedShape>>,
+    viewport: egui::ViewportId,
+    start: f64,
+    to: Vec2,
+}
+
+fn leaving_id() -> Id {
+    Id::new("wb_motion_leaving")
+}
+
+/// Shows `add` as usual and keeps a copy of what it paints under `id`, for
+/// `leave` (nothing is kept while motion is off).
+pub fn kept<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if !enabled() {
+        return add(ui);
+    }
+    let layer = ui.layer_id();
+    let start = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0);
+    let out = add(ui);
+    let ctx = ui.ctx().clone();
+    let shapes: Vec<ClippedShape> =
+        ctx.graphics_mut(|g| g.entry(layer).all_entries().skip(start).cloned().collect());
+    let kept = Kept {
+        shapes: Arc::new(shapes),
+        viewport: ctx.viewport_id(),
+        pass: ctx.cumulative_pass_nr(),
+    };
+    ctx.data_mut(|d| d.insert_temp(id, kept));
+    out
+}
+
+/// The panel kept under `id` (`kept`) is closing: what it showed last
+/// slides `to` and fades out over `ENTER`, over whatever takes its place,
+/// without taking clicks. Nothing happens if it wasn't on screen just now.
+pub fn leave(ctx: &egui::Context, id: Id, to: Vec2) {
+    if !enabled() {
+        return;
+    }
+    let pass = ctx.cumulative_pass_nr();
+    let Some(k) = ctx.data_mut(|d| {
+        let k = d.get_temp::<Kept>(id);
+        d.remove::<Kept>(id);
+        k
+    }) else {
+        return;
+    };
+    if k.pass + 1 < pass {
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| {
+        let list = d.get_temp_mut_or_default::<Vec<Leaving>>(leaving_id());
+        list.push(Leaving {
+            shapes: k.shapes,
+            viewport: k.viewport,
+            start: now,
+            to,
+        });
+    });
+    ctx.request_repaint();
+}
+
+/// Closes asked for where there's no `egui::Context` at hand (`leave_soon`).
+static SOON: std::sync::Mutex<Vec<(Id, Vec2)>> = std::sync::Mutex::new(Vec::new());
+
+/// `leave`, from code that has no `egui::Context`: it starts at the next
+/// `paint_leaving`, which comes before the panel would be drawn again.
+pub fn leave_soon(id: Id, to: Vec2) {
+    if enabled() {
+        SOON.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((id, to));
+    }
+}
+
+/// Paints the pictures sliding away (`leave`); call once a pass, before the
+/// panels are drawn.
+pub fn paint_leaving(ctx: &egui::Context) {
+    let soon = std::mem::take(&mut *SOON.lock().unwrap_or_else(|e| e.into_inner()));
+    for (id, to) in soon {
+        leave(ctx, id, to);
+    }
+    let list = ctx.data(|d| d.get_temp::<Vec<Leaving>>(leaving_id()));
+    let Some(list) = list.filter(|l| !l.is_empty()) else {
+        return;
+    };
+    let now = ctx.input(|i| i.time);
+    let here = ctx.viewport_id();
+    let layer = egui::LayerId::new(egui::Order::Middle, leaving_id());
+    let mut left = vec![];
+    for l in list {
+        let t = ((now - l.start) as f32 / ENTER).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            continue;
+        }
+        if l.viewport == here {
+            let k = ease_out(t);
+            let by = l.to * k;
+            let opacity = 1.0 - k;
+            ctx.graphics_mut(|g| {
+                let list = g.entry(layer);
+                for c in l.shapes.iter() {
+                    let mut shape = c.shape.clone();
+                    shape.translate(by);
+                    egui::epaint::shape_transform::adjust_colors(&mut shape, move |c| {
+                        if *c != Color32::PLACEHOLDER {
+                            *c = c.gamma_multiply(opacity);
+                        }
+                    });
+                    list.add(c.clip_rect.translate(by), shape);
+                }
+            });
+        }
+        left.push(l);
+    }
+    if !left.is_empty() {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(leaving_id(), left));
+}
+
 /// Moves the shapes from `start` on in `layer` by `by` and fades them to
 /// `opacity`.
 fn move_shapes(ctx: &egui::Context, layer: egui::LayerId, start: usize, by: Vec2, opacity: f32) {
@@ -178,5 +313,20 @@ mod tests {
         assert_eq!(since_change(&ctx, Id::new("x"), 1, ENTER), 1.0);
         assert_eq!(since_change(&ctx, Id::new("x"), 2, ENTER), 1.0);
         assert_eq!(toggle(&ctx, Id::new("y"), true, TOGGLE), 1.0);
+    }
+
+    #[test]
+    fn a_closing_panel_leaves_nothing_behind_while_motion_is_off() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                kept(ui, Id::new("p"), |ui| ui.label("hello"));
+            });
+            leave(ctx, Id::new("p"), Vec2::new(28.0, 0.0));
+            paint_leaving(ctx);
+        });
+        assert!(ctx
+            .data(|d| d.get_temp::<Vec<Leaving>>(leaving_id()))
+            .is_none());
     }
 }

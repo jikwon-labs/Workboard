@@ -537,6 +537,8 @@ pub(super) const THREAD_OPEN_BG: Color32 = Color32::from_rgba_premultiplied(0x1f
 
 /// The thread panel's width until it is dragged wider or narrower.
 const THREAD_W: f32 = 360.0;
+/// What the thread panel last showed (`motion::kept`), slid away as it closes.
+const THREAD_PANEL: &str = "thread_panel_kept";
 
 pub(super) enum ChatAction {
     JoinHuddle(u64),
@@ -3191,8 +3193,13 @@ impl App {
                         tid,
                         vec2(28.0, 0.0),
                         |ui| {
-                            panel.frame(frame).show_inside(ui, |ui| {
-                                self.thread_body(ui, cid, &channel, tid, &parent, false, &mut acts);
+                            // kept, to slide away when it closes
+                            crate::motion::kept(ui, egui::Id::new(THREAD_PANEL), |ui| {
+                                panel.frame(frame).show_inside(ui, |ui| {
+                                    self.thread_body(
+                                        ui, cid, &channel, tid, &parent, false, &mut acts,
+                                    );
+                                })
                             })
                         },
                     );
@@ -6194,6 +6201,7 @@ impl App {
                     }
                 }
                 ChatAction::CloseThread => {
+                    crate::motion::leave_soon(egui::Id::new(THREAD_PANEL), vec2(28.0, 0.0));
                     self.chat.thread_open = None;
                     self.chat.thread_window = None;
                 }

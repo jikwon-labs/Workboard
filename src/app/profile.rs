@@ -86,6 +86,8 @@ impl Modal {
 
 /// Width of someone's profile at the right of Chat and the Posts page.
 const PROFILE_W: f32 = 340.0;
+/// What the profile last showed (`motion::kept`), slid away as it closes.
+const PROFILE_PANEL: &str = "profile_panel_kept";
 
 impl App {
     /// The profile opened in Chat or on the Posts page (`ChatUi::profile`),
@@ -93,6 +95,7 @@ impl App {
     pub(super) fn profile_panel(&mut self, ui: &mut Ui) {
         if let Some(id) = self.chat.profile {
             if !self.profile_side(ui, id) {
+                crate::motion::leave(ui.ctx(), egui::Id::new(PROFILE_PANEL), vec2(28.0, 0.0));
                 self.chat.profile = None;
             }
         }
@@ -103,6 +106,7 @@ impl App {
     pub(super) fn people_profile_panel(&mut self, ui: &mut Ui) {
         if let Some(id) = self.people_profile {
             if !self.profile_side(ui, id) {
+                crate::motion::leave(ui.ctx(), egui::Id::new(PROFILE_PANEL), vec2(28.0, 0.0));
                 self.people_profile = None;
             }
         }
@@ -154,11 +158,14 @@ impl App {
             let w = (avail - 340.0).clamp(240.0, PROFILE_W);
             // slides in from the right as it opens or shows someone else
             crate::motion::enter(ui, egui::Id::new("profile_in"), id, vec2(28.0, 0.0), |ui| {
-                egui::SidePanel::right("profile")
-                    .exact_width(w)
-                    .resizable(false)
-                    .frame(frame)
-                    .show_inside(ui, |ui| self.profile_side_body(ui, &m, &mut close))
+                // kept, to slide away when it closes
+                crate::motion::kept(ui, egui::Id::new(PROFILE_PANEL), |ui| {
+                    egui::SidePanel::right("profile")
+                        .exact_width(w)
+                        .resizable(false)
+                        .frame(frame)
+                        .show_inside(ui, |ui| self.profile_side_body(ui, &m, &mut close))
+                })
             });
         }
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape))

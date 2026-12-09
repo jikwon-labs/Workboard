@@ -6012,6 +6012,8 @@ impl App {
             ctx.request_repaint_after(d);
         }
         self.kept.start_pass(ctx.cumulative_pass_nr());
+        // a thread or profile that just closed, sliding away
+        crate::motion::paint_leaving(ctx);
         self.ui_frame_inner(ctx);
         self.kept.end_pass();
         crate::widgets::pointer_over_clickables(ctx);

@@ -500,7 +500,9 @@ impl App {
         r.context_menu(|ui| self.space_menu(ui, sid, false));
         // drag a space onto another to reorder; drop a list on it to move it here
         let r = r.interact(Sense::click_and_drag());
-        if r.drag_started() {
+        // only what I may move picks up (sharing.rs); a drop checks where
+        // it lands too
+        if r.drag_started() && self.refused_space(sid).is_none() {
             egui::DragAndDrop::set_payload(ui.ctx(), SideDrag::Space(sid));
         }
         if let Some(d) = self.side_drop(ui, r.rect) {
@@ -756,7 +758,7 @@ impl App {
         // drag a list onto another list to put it there; drop a task card on
         // a list to move the task into it
         let r = r.interact(Sense::click_and_drag());
-        if r.drag_started() {
+        if r.drag_started() && self.refused_inside(Location::List(lid)).is_none() {
             egui::DragAndDrop::set_payload(ui.ctx(), SideDrag::List(lid));
         }
         if let Some(SideDrag::List(other)) = self.side_drop(ui, r.rect) {

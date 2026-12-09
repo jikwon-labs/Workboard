@@ -1714,3 +1714,81 @@ fn work_together_buttons_wrap_instead_of_overlapping() {
         }
     }
 }
+
+/// In a space shared with me to view, the sidebar doesn't move its Lists or
+/// the space itself by drag and drop, nor lets another List be dropped in
+/// it, and a List's menu leaves out what would change it: the server would
+/// put each back (the List jumped back a moment later).
+#[test]
+fn a_view_only_space_keeps_its_lists_where_they_are() {
+    let mut h = Ui1::sized(1440.0, 1200.0);
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    let team = h.app.data.spaces[0].id;
+    h.app.data.spaces[0].sharing = Some(SpaceSharing {
+        everyone: false,
+        people: vec![SpaceGrant {
+            member: 1,
+            level: "view".into(),
+        }],
+    });
+    h.settle();
+    let personal = h.app.data.spaces[0].lists[0].id;
+    let order = |h: &Ui1| h.app.data.spaces.iter().map(|s| s.id).collect::<Vec<_>>();
+    let spaces = order(&h);
+    // its own List doesn't pick up
+    h.drag("Personal", "Marketing");
+    assert_eq!(h.app.data.spaces[0].lists[0].id, personal, "not moved");
+    // a List from a space of everyone's isn't let in
+    let side = h
+        .app
+        .data
+        .spaces
+        .iter_mut()
+        .find(|s| s.name == "Side Projects")
+        .unwrap();
+    side.expanded = true;
+    let (side_id, ideas) = (side.id, side.lists[0].id);
+    assert_ne!(side_id, team);
+    h.settle();
+    h.drag("Ideas", "Marketing");
+    assert_eq!(h.app.data.space_of_list(ideas).unwrap().id, side_id);
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("You can only view this space.")
+    );
+    // nor does the space change places
+    h.drag("Team Space", "Side Projects");
+    assert_eq!(order(&h), spaces);
+    // the List's menu: only what reads it
+    h.click("List options Personal");
+    assert!(h.has("Copy link") && h.has("List Info"));
+    for item in [
+        "Rename",
+        "Color",
+        "Move...",
+        "Duplicate",
+        "Archive",
+        "Delete",
+    ] {
+        assert!(!h.has(item), "{item} offered");
+    }
+    h.key(egui::Key::Escape);
+    // the same List in a space shared to edit: all there again
+    h.app.data.spaces[0].sharing = Some(SpaceSharing {
+        everyone: false,
+        people: vec![SpaceGrant {
+            member: 1,
+            level: "edit".into(),
+        }],
+    });
+    h.settle();
+    h.click("List options Personal");
+    assert!(h.has("Rename") && h.has("Move...") && h.has("Archive"));
+    assert!(!h.has("Task statuses"), "the space's own: Full only");
+}

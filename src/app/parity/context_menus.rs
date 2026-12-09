@@ -287,6 +287,13 @@ impl App {
     fn list_menu_items(&mut self, ui: &mut Ui, lid: u64, create: bool) {
         let t = self.t();
         let loc = Location::List(lid);
+        // in a space shared with me to view or comment: only what doesn't
+        // change it (sharing.rs); a moved or changed List would come back
+        let edit = self.refused_inside(loc).is_none();
+        let full = self
+            .data
+            .space_of_list(lid)
+            .is_some_and(|s| self.refused_space(s.id).is_none());
         ui.set_min_width(200.0);
         let fav = if self.data.favorites.contains(&loc) {
             "Remove from Favorites"
@@ -297,7 +304,7 @@ impl App {
             self.actions.push(Action::ToggleFavorite(loc));
             close_any(ui);
         }
-        if menu_item(ui, &t, Icon::Edit, tr("Rename")).clicked() {
+        if edit && menu_item(ui, &t, Icon::Edit, tr("Rename")).clicked() {
             self.actions.push(Action::StartRename(Target::List(lid)));
             close_any(ui);
         }
@@ -310,6 +317,18 @@ impl App {
             close_any(ui);
         }
         let cur = self.data.list_item(lid).and_then(|l| l.color);
+        if !edit {
+            ui.separator();
+            if self.may_manage()
+                && menu_item(ui, &t, Icon::Templates, tr("Save as template")).clicked()
+            {
+                if self.save_list_as_template(lid).is_some() {
+                    self.toast(tr("Saved as a template"));
+                }
+                close_any(ui);
+            }
+            return;
+        }
         menu_sub(ui, &t, Icon::Palette, tr("Color"), |ui| {
             ui.label(RichText::new(tr("List color")).small().color(t.text3));
             ui.horizontal_wrapped(|ui| {
@@ -349,7 +368,7 @@ impl App {
                 self.list_create_menu(ui, lid)
             });
         }
-        if let Some(sid) = self.data.space_of_list(lid).map(|s| s.id) {
+        if let Some(sid) = self.data.space_of_list(lid).map(|s| s.id).filter(|_| full) {
             if menu_item(ui, &t, Icon::Status, tr("Task statuses")).clicked() {
                 self.actions.push(Action::EditStatuses(sid));
                 close_any(ui);
@@ -413,6 +432,9 @@ impl App {
         else {
             return;
         };
+        // in a space shared with me to view or comment: only what doesn't
+        // change it (sharing.rs)
+        let edit = self.refused_inside(floc).is_none();
         ui.set_min_width(200.0);
         let fav = if self.data.favorites.contains(&floc) {
             "Remove from Favorites"
@@ -423,13 +445,16 @@ impl App {
             self.actions.push(Action::ToggleFavorite(floc));
             close_any(ui);
         }
-        if menu_item(ui, &t, Icon::Edit, tr("Rename")).clicked() {
+        if edit && menu_item(ui, &t, Icon::Edit, tr("Rename")).clicked() {
             self.actions.push(Action::StartRename(Target::Folder(fid)));
             close_any(ui);
         }
         if menu_item(ui, &t, Icon::Link, tr("Copy link")).clicked() {
             self.copy_link(ui, nav::location_link(Location::Folder(fid)));
             close_any(ui);
+        }
+        if !edit {
+            return;
         }
         ui.separator();
         if create {
@@ -447,7 +472,7 @@ impl App {
         let others: Vec<(u64, String)> = self
             .open_spaces()
             .iter()
-            .filter(|s| s.id != sid)
+            .filter(|s| s.id != sid && self.refused_move(Some(sid), Some(s.id)).is_none())
             .map(|s| (s.id, s.name.clone()))
             .collect();
         menu_sub(ui, &t, Icon::ArrowRight, tr("Move to Space"), |ui| {

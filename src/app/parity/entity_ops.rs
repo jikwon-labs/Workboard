@@ -29,6 +29,19 @@ impl App {
         if self.data.space_of_list(list).is_none() {
             return;
         }
+        // Edit is needed where they are and where they go (sharing.rs)
+        let to = self.data.space_of_list(list).map(|s| s.id);
+        let why = ids.iter().find_map(|id| {
+            let from = self
+                .task(*id)
+                .and_then(|t| self.data.space_of_list(t.list_id))
+                .map(|s| s.id);
+            self.refused_move(from, to)
+        });
+        if let Some(why) = why {
+            self.toast(tr(why));
+            return;
+        }
         let statuses = self.data.statuses_for_list(list);
         let lname = self.data.list_name(list);
         let me = self.data.me;
@@ -158,6 +171,11 @@ impl App {
 
     /// Moves a list to another space or folder.
     pub(crate) fn move_list(&mut self, list: u64, space: u64, folder: Option<u64>) {
+        let from = self.data.space_of_list(list).map(|s| s.id);
+        if let Some(why) = self.refused_move(from, Some(space)) {
+            self.toast(tr(why));
+            return;
+        }
         let Some(item) = self
             .data
             .spaces
@@ -217,6 +235,10 @@ impl App {
 
     /// Copies a list and its tasks next to the original.
     pub(crate) fn duplicate_list(&mut self, list: u64) -> Option<u64> {
+        if let Some(why) = self.refused_inside(Location::List(list)) {
+            self.toast(tr(why));
+            return None;
+        }
         let name = format!("{} (copy)", self.data.list_name(list));
         let nid = self.data.new_id();
         // the copy keeps the list's details (colour, dates, priority, owner, description)
@@ -367,9 +389,12 @@ impl App {
         let mut close = false;
         ui.label(RichText::new(trf!("Move \"{}\" to:", self.data.list_name(list))).color(t.text2));
         ui.add_space(4.0);
+        // only spaces it may move to (Edit there and where it is, sharing.rs)
+        let from = self.data.space_of_list(list).map(|s| s.id);
         let spaces: Vec<(u64, String, Vec<(u64, String)>)> = self
             .open_spaces()
             .iter()
+            .filter(|s| self.refused_move(from, Some(s.id)).is_none())
             .map(|s| {
                 (
                     s.id,
@@ -459,6 +484,10 @@ impl App {
     }
 
     pub(crate) fn set_folder_archived(&mut self, fid: u64, archived: bool) {
+        if let Some(why) = self.refused_inside(Location::Folder(fid)) {
+            self.toast(tr(why));
+            return;
+        }
         let mut name = String::new();
         let mut lists = vec![];
         for f in self
@@ -489,6 +518,16 @@ impl App {
     /// Moves a folder, with its lists, to the end of another space.
     pub(crate) fn move_folder(&mut self, fid: u64, space: u64) {
         if !self.data.spaces.iter().any(|s| s.id == space) {
+            return;
+        }
+        let from = self
+            .data
+            .spaces
+            .iter()
+            .find(|s| s.folders.iter().any(|f| f.id == fid))
+            .map(|s| s.id);
+        if let Some(why) = self.refused_move(from, Some(space)) {
+            self.toast(tr(why));
             return;
         }
         let mut taken = None;
@@ -532,6 +571,10 @@ impl App {
 
     /// A copy of a folder next to it, with copies of its lists and their tasks.
     pub(crate) fn duplicate_folder(&mut self, fid: u64) -> Option<u64> {
+        if let Some(why) = self.refused_inside(Location::Folder(fid)) {
+            self.toast(tr(why));
+            return None;
+        }
         let (sid, src) = self.data.spaces.iter().find_map(|s| {
             s.folders
                 .iter()
@@ -574,6 +617,12 @@ impl App {
         if list == before || self.data.list_item(before).is_none() {
             return;
         }
+        let from = self.data.space_of_list(list).map(|s| s.id);
+        let to = self.data.space_of_list(before).map(|s| s.id);
+        if let Some(why) = self.refused_move(from, to) {
+            self.toast(tr(why));
+            return;
+        }
         let Some(item) = self.take_list(list) else {
             return;
         };
@@ -607,6 +656,11 @@ impl App {
         if space == before || !self.data.spaces.iter().any(|s| s.id == before) {
             return;
         }
+        // a space's place among the others is the space's own (Full)
+        if let Some(why) = self.refused_space(space) {
+            self.toast(tr(why));
+            return;
+        }
         let Some(i) = self.data.spaces.iter().position(|s| s.id == space) else {
             return;
         };
@@ -622,6 +676,10 @@ impl App {
     }
 
     pub(crate) fn set_list_archived(&mut self, lid: u64, archived: bool) {
+        if let Some(why) = self.refused_inside(Location::List(lid)) {
+            self.toast(tr(why));
+            return;
+        }
         let name = self.data.list_name(lid);
         if let Some(l) = self.data.list_item_mut(lid) {
             l.archived = archived;

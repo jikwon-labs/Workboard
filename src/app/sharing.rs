@@ -21,6 +21,14 @@ pub(super) fn level_label(l: Level) -> &'static str {
     }
 }
 
+/// What a refused edit says at level `l` (View or Comment).
+fn refused_why(l: Level) -> &'static str {
+    match l {
+        Level::Comment => "You can only view and comment in this space.",
+        _ => "You can only view this space.",
+    }
+}
+
 fn level_help(l: Level) -> &'static str {
     match l {
         Level::Full => "Edit, and change the space and who it's shared with",
@@ -152,15 +160,37 @@ impl App {
             .all(|b| mine(b) || new.activity.iter().any(|a| a.id == b.id))
     }
 
+    /// Why a List, folder or task in space `from` can't be moved into space
+    /// `to` (None: not in a space), or None when it can: that takes Edit in
+    /// both. The sidebar's drag and drop and the Move menus ask this before
+    /// moving anything (the server would put it back).
+    pub(super) fn refused_move(&self, from: Option<u64>, to: Option<u64>) -> Option<&'static str> {
+        let level = |s: Option<u64>| s.map_or(Level::Full, |s| self.space_level(s));
+        let l = level(from).min(level(to));
+        (l < Level::Edit).then(|| refused_why(l))
+    }
+
+    /// Why the List or folder `loc` can't be changed (renamed, coloured,
+    /// duplicated, archived), or None: that takes Edit in its space.
+    pub(super) fn refused_inside(&self, loc: Location) -> Option<&'static str> {
+        let l = self.loc_level(loc);
+        (l < Level::Edit).then(|| refused_why(l))
+    }
+
+    /// Why space `sid` itself can't be changed (its place among the spaces
+    /// too), or None: that takes Full.
+    pub(super) fn refused_space(&self, sid: u64) -> Option<&'static str> {
+        let l = self.space_level(sid);
+        (l < Level::Full).then(|| match l {
+            Level::Edit => "Only people with Full access can change the space itself.",
+            l => refused_why(l),
+        })
+    }
+
     /// Why an edit can't be made here (in a space shared with me at a lower
     /// level), or None. The edit is dropped and the reason shown.
     pub(super) fn refused_here(&self, a: &Action) -> Option<&'static str> {
-        let view_only = "You can only view this space.";
-        let comment_only = "You can only view and comment in this space.";
-        let why = |l: Level| match l {
-            Level::Comment => comment_only,
-            _ => view_only,
-        };
+        let why = refused_why;
         let task_level = |id: u64| {
             self.task(id)
                 .map_or(Level::Full, |t| self.list_level(t.list_id))

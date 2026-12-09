@@ -1072,7 +1072,11 @@ fn format_number(n: f64, fmt: NumFmt, date1904: bool) -> String {
                 return general(n);
             };
             let secs = (n * 86400.0).round() as i64;
-            let Some(at) = base.checked_add_signed(chrono::Duration::seconds(secs)) else {
+            // a made-up cell's number can be far past any date (Duration
+            // itself panics past about 292 million years)
+            let Some(at) =
+                chrono::Duration::try_seconds(secs).and_then(|d| base.checked_add_signed(d))
+            else {
                 return general(n);
             };
             match fmt {
@@ -2027,6 +2031,10 @@ pub(crate) mod tests {
             "2025-01-01 18:00"
         );
         assert_eq!(format_number(0.5, NumFmt::Time, false), "12:00");
+        // a date cell with a number past any date shows the number
+        for n in [1e300, -1e300, f64::INFINITY, 1e12] {
+            assert_eq!(format_number(n, NumFmt::Date, false), general(n));
+        }
         assert_eq!(fmt_of_code("[$-412]yyyy-mm-dd"), NumFmt::Date);
         assert_eq!(fmt_of_code("#,##0.00\"원\""), NumFmt::Grouped);
         assert_eq!(fmt_of_code("0.0%"), NumFmt::Percent);

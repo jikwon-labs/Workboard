@@ -2276,3 +2276,31 @@ fn a_mention_in_an_every_message_channel_comes_as_a_mention() {
     assert_eq!(m.kind, Kind::Mention);
     assert_eq!(sent.len(), 2, "{:?}", sent);
 }
+
+/// A reply whose thread was deleted before it went out (its files were
+/// still being made ready) goes to the conversation itself, said so.
+#[test]
+fn a_reply_to_a_deleted_thread_goes_to_the_conversation() {
+    let mut a = app();
+    let cid = channel_id(&a, "general");
+    a.chat.also_channel = true;
+    a.apply_chat(vec![ChatAction::Send {
+        ch: cid,
+        text: "Still here".into(),
+        parent: Some(987_654_321),
+        files: vec![],
+    }]);
+    let c = a.data.channels.iter().find(|c| c.id == cid).unwrap();
+    let posted: Vec<&Message> = c
+        .messages
+        .iter()
+        .filter(|m| m.text == "Still here")
+        .collect();
+    assert_eq!(posted.len(), 1, "once, not also as a copy");
+    assert_eq!(posted[0].thread_of, None);
+    assert!(!a.chat.also_channel);
+    assert_eq!(
+        a.toast.as_ref().map(|t| t.0.as_str()),
+        Some("The thread was deleted, so the reply was sent to the conversation")
+    );
+}

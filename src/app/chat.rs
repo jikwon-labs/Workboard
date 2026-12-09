@@ -5888,6 +5888,20 @@ impl App {
             return;
         }
         self.chat.composer_mut(in_thread).to_bottom = true;
+        // a reply whose thread was deleted meanwhile (while its files were
+        // made ready, say) isn't lost: it goes to the conversation itself
+        let parent = match parent {
+            Some(pid) if !self.thread_exists(ch, pid) => {
+                self.chat.also_channel = false;
+                if self.data.channels.iter().any(|c| c.id == ch) {
+                    self.toast(tr(
+                        "The thread was deleted, so the reply was sent to the conversation",
+                    ));
+                }
+                None
+            }
+            p => p,
+        };
         self.send_files(&files);
         let id = self.data.new_id();
         // the people picked from the @ list of the box it was written in
@@ -5957,6 +5971,15 @@ impl App {
         if parent.is_none() {
             self.run_workflows(ch, id);
         }
+    }
+
+    /// Whether message `pid` (that replies hang from) is in channel `ch`.
+    pub(super) fn thread_exists(&self, ch: u64, pid: u64) -> bool {
+        self.data
+            .channels
+            .iter()
+            .find(|c| c.id == ch)
+            .is_some_and(|c| c.messages.iter().any(|m| m.id == pid))
     }
 
     /// Turns a message into a task (`ChatAction::Task`).

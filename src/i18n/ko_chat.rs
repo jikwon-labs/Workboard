@@ -204,6 +204,10 @@ pub const T: &[(&str, &str)] = &[
     ("Replied in a thread", "스레드에 답장함"),
     ("Replied to {}'s thread", "{} 님의 스레드에 답장함"),
     ("View thread", "스레드 보기"),
+    (
+        "The thread was deleted, so the reply was sent to the conversation",
+        "스레드가 삭제되어 답장을 대화에 보냈습니다",
+    ),
     ("Poll", "투표"),
     ("Attachment", "첨부 파일"),
     // a long message folded to its first lines

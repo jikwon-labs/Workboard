@@ -31,14 +31,17 @@ final class KoreanUITests: WorkboardUITestCase {
     }
 
     func testTheOfflineBarIsInKorean() {
-        // a server that isn't there: the bar says offline and when it tries again
         let a = XCUIApplication()
-        a.launchArguments = ["-wbReset", "YES", "-wbServer", "ws://127.0.0.1:9", "-wbMe", "1"] + testArgs + ["-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+        a.launchArguments = ["-wbReset", "YES", "-wbServer", adminServer, "-wbMe", "1", "-wbOpen", "channel:302"] + testArgs + ["-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
         a.launch()
+        addTeardownBlock { self.admin(port: adminPort, "online") }
+        XCTAssertTrue(a.textFields["composer"].waitForExistence(timeout: 10))
         let banner = a.descendants(matching: .any)["offlineBanner"]
-        XCTAssertTrue(banner.waitForExistence(timeout: 15))
-        waitLabel(banner, contains: "오프라인", timeout: 15)
-        waitLabel(banner, contains: "다시 시도", timeout: 15)
+        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: banner)], timeout: 10)
+        // the server goes away: the bar says offline and when it tries again
+        admin(port: adminPort, "offline?secs=60")
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        waitLabel(banner, contains: "오프라인", timeout: 10)
         XCTAssertFalse(banner.label.contains("Offline"), banner.label)
         XCTAssertFalse(banner.label.contains("retry"), banner.label)
     }

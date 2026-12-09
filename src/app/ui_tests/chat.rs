@@ -2082,6 +2082,49 @@ fn hover_toolbar_floats_above_a_one_line_message() {
     assert_eq!(h.rect("More actions"), more, "the same toolbar stays put");
 }
 
+/// In a narrow window the hover toolbar keeps a few buttons at the row's
+/// right end (all of them spanned the row and covered the day divider and
+/// the avatar); pin and save are then in its menu.
+#[test]
+fn hover_toolbar_is_short_in_a_narrow_window() {
+    let mut h = Ui1::sized(400.0, 640.0);
+    let general = h.channel_id("general");
+    h.app.section = Section::Chat;
+    h.app.chat.open = Some(general);
+    h.settle();
+    h.send_message("narrow one");
+    let p = h.find("narrow one").unwrap();
+    h.hover(p);
+    h.settle();
+    let more = h.rect("More actions");
+    assert!(!h.has("\u{1F44D}"), "no quick reactions on the bar");
+    assert!(!h.has("Pin message") && !h.has("Save for later"));
+    let smile = h.rect("More reactions");
+    let middle = h.painted_text("Today")[0].0.right();
+    assert!(
+        smile.left() > middle,
+        "the bar starts at {} right of the day label's end {}",
+        smile.left(),
+        middle
+    );
+    h.click_at(more.center());
+    h.click("Pin message");
+    let pinned = |h: &Ui1| {
+        h.app
+            .data
+            .channels
+            .iter()
+            .find(|c| c.id == general)
+            .unwrap()
+            .messages
+            .iter()
+            .find(|m| m.text == "narrow one")
+            .unwrap()
+            .pinned
+    };
+    assert!(pinned(&h), "pinned from the menu");
+}
+
 /// What winit sends while a Korean syllable is put together and finished.
 fn preedit(s: &str) -> Vec<egui::Event> {
     vec![

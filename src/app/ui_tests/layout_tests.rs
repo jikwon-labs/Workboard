@@ -1515,8 +1515,9 @@ fn small_window_thread_beside_a_channel_does_not_overlap() {
         .expect("a message on screen");
     h.hover(msg);
     h.settle();
-    let thumbs = h.rect("\u{1F44D}");
-    assert!(thumbs.left() >= 320.0, "the first reaction at {:?}", thumbs);
+    // (a narrow one: its first button is "More reactions")
+    let first = h.rect("More reactions");
+    assert!(first.left() >= 320.0, "the first button at {:?}", first);
     // (beside a thread the header has room only for the tools' menu)
     h.click("Channel tools");
     h.click("Pinned messages");

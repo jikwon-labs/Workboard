@@ -4663,15 +4663,26 @@ impl App {
         let bar_key = egui::Id::new(("msg_bar", cid, m.id, top_level));
         let bar_mem = egui::Id::new("chat_msg_bar");
         let pass = ui.ctx().cumulative_pass_nr();
-        let n = QUICK_REACTIONS.len() + 2 + if top_level { 4 } else { 1 };
         let bw = 30.0;
-        // it floats over the row's top edge so it hides little of the
-        // row; on a one-line row it used to sit right on the text
-        let bar_top = (rect.top() - 20.0).max(ui.clip_rect().top() + 2.0);
         // at the row's right end, but inside the conversation that
         // shows: not past its left edge (a narrow one cut off the first
         // reactions) nor its right one
         let right = rect.right().min(ui.clip_rect().right() - 4.0);
+        let full = QUICK_REACTIONS.len() + 2 + if top_level { 4 } else { 1 };
+        // In a narrow conversation (a small window, the thread panel) all
+        // the buttons spanned most of the row and covered the day divider
+        // and the avatar. There it keeps only what has no other way in:
+        // the quick reactions are in the "More reactions" grid, and pin and
+        // save go into the menu.
+        let compact = bw * full as f32 > (right - ui.clip_rect().left()) * 0.45;
+        let n = if compact {
+            2 + if top_level { 2 } else { 0 }
+        } else {
+            full
+        };
+        // it floats over the row's top edge so it hides little of the
+        // row; on a one-line row it used to sit right on the text
+        let bar_top = (rect.top() - 20.0).max(ui.clip_rect().top() + 2.0);
         let bar_left = (right - bw * n as f32 - 8.0).max(ui.clip_rect().left() + 2.0);
         let bar = Rect::from_min_size(pos2(bar_left, bar_top), vec2(bw * n as f32 + 4.0, 28.0));
         ui.data_mut(|d| d.insert_temp(bar_mem, (bar_key, bar, pass)));
@@ -4699,7 +4710,7 @@ impl App {
             name_it(&b, tip);
             b.on_hover_text(tr(tip))
         };
-        for e in QUICK_REACTIONS {
+        for e in QUICK_REACTIONS.iter().filter(|_| !compact) {
             let b = button(ui, e, "Add reaction");
             // (named by its emoji, so a test can pick one)
             name_it(&b, e);
@@ -4730,22 +4741,19 @@ impl App {
                 acts.push(ChatAction::Task { ch: cid, msg: m.id });
             }
         }
-        if top_level && button(ui, "pin", if m.pinned { "Unpin" } else { "Pin message" }).clicked()
-        {
-            acts.push(ChatAction::Pin { ch: cid, msg: m.id });
-        }
-        if button(
-            ui,
-            "bookmark",
-            if m.saved {
-                "Remove from saved"
-            } else {
-                "Save for later"
-            },
-        )
-        .clicked()
-        {
-            acts.push(ChatAction::Save { ch: cid, msg: m.id });
+        let pin_label = if m.pinned { "Unpin" } else { "Pin message" };
+        let save_label = if m.saved {
+            "Remove from saved"
+        } else {
+            "Save for later"
+        };
+        if !compact {
+            if top_level && button(ui, "pin", pin_label).clicked() {
+                acts.push(ChatAction::Pin { ch: cid, msg: m.id });
+            }
+            if button(ui, "bookmark", save_label).clicked() {
+                acts.push(ChatAction::Save { ch: cid, msg: m.id });
+            }
         }
         let mb = button(ui, "dots", "More actions");
         if mb.clicked() {
@@ -4761,6 +4769,17 @@ impl App {
                     line_icon(p, icon, c, t.text2)
                 })
             };
+            if compact {
+                if top_level && row(ui, Icon::Pin, pin_label).clicked() {
+                    acts.push(ChatAction::Pin { ch: cid, msg: m.id });
+                    close_popup(ui);
+                }
+                if row(ui, Icon::Bookmark, save_label).clicked() {
+                    acts.push(ChatAction::Save { ch: cid, msg: m.id });
+                    close_popup(ui);
+                }
+                ui.separator();
+            }
             if !m.text.is_empty() && row(ui, Icon::Copy, "Copy text").clicked() {
                 ui.ctx().copy_text(m.text.clone());
                 acts.push(ChatAction::Copied);

@@ -339,6 +339,18 @@ impl App {
     /// chat replies in threads I'm in. My own actions are left out.
     /// Mentions and assignments are matched by member id; entries written
     /// before ids were kept are matched by name.
+    /// Whether a message or comment @mentions me: by the ids kept with it,
+    /// by name for one written before they were kept. What puts it in the
+    /// Inbox's mentions and makes its notification a mention.
+    pub(super) fn mentions_me(&self, text: &str, ids: &[u64]) -> bool {
+        let me = self.data.me;
+        if ids.is_empty() {
+            crate::model::mentioned_ids(text, &self.data.members, &[]).contains(&me)
+        } else {
+            ids.contains(&me)
+        }
+    }
+
     fn build_inbox_items(&self) -> Vec<InboxItem> {
         let me = self.data.me;
         let n = &self.data.extra.notify;
@@ -382,14 +394,7 @@ impl App {
                 InboxTab::Cleared
             }
         };
-        let members = &self.data.members;
-        let mentions = |text: &str, ids: &[u64]| {
-            if ids.is_empty() {
-                crate::model::mentioned_ids(text, members, &[]).contains(&me)
-            } else {
-                ids.contains(&me)
-            }
-        };
+        let mentions = |text: &str, ids: &[u64]| self.mentions_me(text, ids);
         let mut out = vec![];
         for task in &self.data.tasks {
             let mine = self.my_task(task);

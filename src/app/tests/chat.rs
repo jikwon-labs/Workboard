@@ -2247,3 +2247,32 @@ fn a_thread_mention_in_the_open_conversation_notifies_unless_the_thread_is_open(
     news_in_general(&mut a, Some(pid), "and this one?", vec![me]);
     assert!(a.notify_rt.sent.is_empty(), "{:?}", a.notify_rt.sent);
 }
+
+/// In a channel set to "Every new message", an @mention of me still comes
+/// as a mention (it bounces the Dock and counts as urgent).
+#[test]
+fn a_mention_in_an_every_message_channel_comes_as_a_mention() {
+    use crate::app::notify::Kind;
+    let mut a = app();
+    let me = a.data.me;
+    let g = channel_id(&a, "general");
+    a.data.extra.notify.set_channel_mode(g, "all");
+    a.notify_rt.away = true;
+    a.notify_tick(None);
+    a.notify_rt.sent.clear();
+    news_in_general(&mut a, None, "lunch is here", vec![]);
+    news_in_general(&mut a, None, "please review", vec![me]);
+    let sent = &a.notify_rt.sent;
+    assert!(
+        sent.iter()
+            .any(|n| n.kind == Kind::Channel && n.body == "lunch is here"),
+        "{:?}",
+        sent
+    );
+    let m = sent
+        .iter()
+        .find(|n| n.body == "please review")
+        .unwrap_or_else(|| panic!("{:?}", sent));
+    assert_eq!(m.kind, Kind::Mention);
+    assert_eq!(sent.len(), 2, "{:?}", sent);
+}

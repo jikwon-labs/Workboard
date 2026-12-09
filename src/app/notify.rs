@@ -295,14 +295,25 @@ impl App {
                             );
                         }
                     } else if mode == "all" {
+                        // an @mention of me still comes as one (the Inbox's
+                        // turn below would find this key taken)
+                        let (kind, title) = if n.mentions && self.mentions_me(&m.text, &m.mentions)
+                        {
+                            (
+                                Kind::Mention,
+                                trf!("{} mentioned you in {}", who, format!("#{}", c.name)),
+                            )
+                        } else {
+                            (Kind::Channel, trf!("{} in {}", who, place))
+                        };
                         add(
                             &mut out,
                             &mut keys,
                             m.ts,
                             Note {
                                 key,
-                                kind: Kind::Channel,
-                                title: trf!("{} in {}", who, place),
+                                kind,
+                                title,
                                 body: preview(m),
                                 target,
                             },
@@ -626,13 +637,7 @@ impl App {
         if keywords.is_empty() {
             return None;
         }
-        let me = self.data.me;
-        let mentions_me = if m.mentions.is_empty() {
-            crate::model::mentioned_ids(&m.text, &self.data.members, &[]).contains(&me)
-        } else {
-            m.mentions.contains(&me)
-        };
-        if mentions_me {
+        if self.mentions_me(&m.text, &m.mentions) {
             return None;
         }
         wb_sync::mentions::has_keyword(&m.text, keywords)

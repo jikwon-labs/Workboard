@@ -578,6 +578,7 @@ impl Data {
             preview: None,
             forwarded: None,
             thread_of: None,
+            copy_of: None,
             bot: None,
             workboard_bot: false,
         };

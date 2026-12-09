@@ -1035,6 +1035,40 @@ fn stands_without_text(m: &Message) -> bool {
         || m.post_title.as_ref().is_some_and(|t| !t.trim().is_empty())
 }
 
+/// The other half of a thread reply sent to the channel too ("Also send to
+/// the channel"): for the reply, the channel's copy; for the copy, the
+/// reply. Copies record their reply (`Message::copy_of`); ones from before
+/// that (and from the iPhone app) are the reply's exact copy, so the same
+/// author, time and text in the same thread find them.
+pub(super) fn reply_twin(c: &Channel, msg: u64) -> Option<u64> {
+    let same = |a: &Message, b: &Message| a.author == b.author && a.ts == b.ts && a.text == b.text;
+    if let Some(copy) = c.messages.iter().find(|m| m.id == msg) {
+        let thread = c.messages.iter().find(|m| Some(m.id) == copy.thread_of)?;
+        return match copy.copy_of {
+            Some(r) => thread.replies.iter().find(|x| x.id == r),
+            None => thread.replies.iter().find(|r| same(r, copy)),
+        }
+        .map(|r| r.id);
+    }
+    let thread = c
+        .messages
+        .iter()
+        .find(|m| m.replies.iter().any(|r| r.id == msg))?;
+    let reply = thread.replies.iter().find(|r| r.id == msg)?;
+    let mine = |m: &&Message| m.thread_of == Some(thread.id);
+    c.messages
+        .iter()
+        .filter(mine)
+        .find(|m| m.copy_of == Some(msg))
+        .or_else(|| {
+            c.messages
+                .iter()
+                .filter(mine)
+                .find(|m| m.copy_of.is_none() && same(m, reply))
+        })
+        .map(|m| m.id)
+}
+
 pub(super) fn find_msg(msgs: &mut [Message], id: u64) -> Option<&mut Message> {
     for m in msgs.iter_mut() {
         if m.id == id {
@@ -1131,6 +1165,7 @@ impl App {
             preview: None,
             forwarded: None,
             thread_of: None,
+            copy_of: None,
             bot: None,
             workboard_bot: false,
             mentions,
@@ -5869,6 +5904,7 @@ impl App {
             preview: None,
             forwarded: None,
             thread_of: None,
+            copy_of: None,
             bot: None,
             workboard_bot: false,
             mentions,
@@ -5894,6 +5930,7 @@ impl App {
                 .then(|| Message {
                     id: self.data.new_id(),
                     thread_of: parent,
+                    copy_of: Some(id),
                     ..m.clone()
                 });
         let ids: Vec<u64> = std::iter::once(id)
@@ -6000,24 +6037,36 @@ impl App {
             .map(|m| m.mentions.clone())
             .unwrap_or_default();
         let mentions = self.chat_mentions(&text, ch, &before);
-        let mut refetch: Option<String> = None;
-        if let Some(m) = self
+        // a reply also sent to the channel and its copy there say the same
+        let twin = self
             .data
             .channels
-            .iter_mut()
+            .iter()
             .find(|c| c.id == ch)
-            .and_then(|c| find_msg(&mut c.messages, msg))
-        {
-            if m.author == me && m.text != text {
-                m.mentions = mentions;
-                m.text = text;
-                m.edited = Some(now_ts());
-                self.dirty = true;
-                // a preview of an address no longer in it goes; a new one comes
-                let url = super::chatfmt::first_url(&m.text);
-                if m.preview.as_ref().map(|p| &p.url) != url.as_ref() {
-                    m.preview = None;
-                    refetch = url.map(|_| m.text.clone());
+            .and_then(|c| reply_twin(c, msg));
+        let mut refetch: Option<String> = None;
+        let now = now_ts();
+        for id in std::iter::once(msg).chain(twin) {
+            if let Some(m) = self
+                .data
+                .channels
+                .iter_mut()
+                .find(|c| c.id == ch)
+                .and_then(|c| find_msg(&mut c.messages, id))
+            {
+                if m.author == me && m.text != text {
+                    m.mentions = mentions.clone();
+                    m.text = text.clone();
+                    m.edited = Some(now);
+                    self.dirty = true;
+                    // a preview of an address no longer in it goes; a new one comes
+                    let url = super::chatfmt::first_url(&m.text);
+                    if m.preview.as_ref().map(|p| &p.url) != url.as_ref() {
+                        m.preview = None;
+                        if id == msg {
+                            refetch = url.map(|_| m.text.clone());
+                        }
+                    }
                 }
             }
         }
@@ -6033,24 +6082,35 @@ impl App {
         if self.chat.edit.as_ref().is_some_and(|e| e.1 == msg) {
             self.chat.edit = None;
         }
-        if let Some(c) = self.data.channels.iter_mut().find(|c| c.id == ch) {
-            if let Some(i) = c
-                .messages
-                .iter()
-                .position(|m| m.id == msg && m.author == me)
-            {
-                // a message with a thread takes its replies with it
-                c.messages.remove(i);
-                if self.chat.thread_open == Some(msg) {
-                    self.chat.thread_open = None;
-                }
-                self.dirty = true;
-            } else {
-                for p in c.messages.iter_mut() {
-                    if let Some(i) = p.replies.iter().position(|r| r.id == msg && r.author == me) {
-                        p.replies.remove(i);
-                        self.dirty = true;
-                        break;
+        // a reply also sent to the channel goes with its copy there
+        let twin = self
+            .data
+            .channels
+            .iter()
+            .find(|c| c.id == ch)
+            .and_then(|c| reply_twin(c, msg));
+        for msg in std::iter::once(msg).chain(twin) {
+            if let Some(c) = self.data.channels.iter_mut().find(|c| c.id == ch) {
+                if let Some(i) = c
+                    .messages
+                    .iter()
+                    .position(|m| m.id == msg && m.author == me)
+                {
+                    // a message with a thread takes its replies with it
+                    c.messages.remove(i);
+                    if self.chat.thread_open == Some(msg) {
+                        self.chat.thread_open = None;
+                    }
+                    self.dirty = true;
+                } else {
+                    for p in c.messages.iter_mut() {
+                        if let Some(i) =
+                            p.replies.iter().position(|r| r.id == msg && r.author == me)
+                        {
+                            p.replies.remove(i);
+                            self.dirty = true;
+                            break;
+                        }
                     }
                 }
             }

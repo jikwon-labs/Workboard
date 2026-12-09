@@ -511,6 +511,12 @@ pub struct Message {
     /// the channel"): the reply itself notifies, not this copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_of: Option<u64>,
+    /// On that copy: the reply it copies, so editing or deleting either one
+    /// changes the other. Copies from before this was kept (and from the
+    /// iPhone app) are found by their author, time and text instead
+    /// (`chat::reply_twin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<u64>,
     /// Posted by a webhook or slash command (server/src/hooks.rs): its name,
     /// shown in place of the person who set it up.
     #[serde(default, skip_serializing_if = "Option::is_none")]

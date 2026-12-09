@@ -95,6 +95,7 @@ fn huddle_bar_shows_people_mute_and_leave() {
         preview: None,
         forwarded: None,
         thread_of: None,
+        copy_of: None,
         bot: None,
         workboard_bot: false,
         mentions: vec![],

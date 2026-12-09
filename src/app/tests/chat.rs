@@ -663,6 +663,7 @@ fn test_msg(id: u64, author: u64, text: &str, ts: i64) -> Message {
         preview: None,
         forwarded: None,
         thread_of: None,
+        copy_of: None,
         bot: None,
         workboard_bot: false,
     }
@@ -807,6 +808,7 @@ fn chat_msg(id: u64, author: u64, text: &str, ts: i64) -> Message {
         preview: None,
         forwarded: None,
         thread_of: None,
+        copy_of: None,
         bot: None,
         workboard_bot: false,
     }
@@ -2101,4 +2103,90 @@ fn poll_forward_and_preview_reach_a_duplicate_dm_copy() {
         a.modal,
         Some(Modal::Forward { ch, msg, .. }) if ch == newer && msg == mid
     ));
+}
+
+/// A thread reply also sent to the channel and its copy there stay the
+/// same: editing either changes both, deleting either deletes both, for
+/// copies made before the copy kept its reply too.
+#[test]
+fn a_reply_sent_to_the_channel_too_edits_and_deletes_with_its_copy() {
+    let mut a = app();
+    let cid = channel_id(&a, "general");
+    let send = |a: &mut App, text: &str, parent: Option<u64>| {
+        a.chat.also_channel = parent.is_some();
+        a.apply_chat(vec![ChatAction::Send {
+            ch: cid,
+            text: text.into(),
+            parent,
+            files: vec![],
+        }]);
+    };
+    send(&mut a, "Plan", None);
+    let ch = |a: &App| {
+        a.data
+            .channels
+            .iter()
+            .find(|c| c.id == cid)
+            .unwrap()
+            .clone()
+    };
+    let pid = ch(&a).messages.last().unwrap().id;
+    send(&mut a, "First take", Some(pid));
+    let reply = |a: &App| ch(a).messages.iter().find(|m| m.id == pid).unwrap().replies[0].clone();
+    let copy = |a: &App| {
+        ch(a)
+            .messages
+            .iter()
+            .find(|m| m.thread_of == Some(pid))
+            .cloned()
+    };
+    let rid = reply(&a).id;
+    assert_eq!(copy(&a).unwrap().copy_of, Some(rid));
+    a.apply_chat(vec![ChatAction::SaveEdit {
+        ch: cid,
+        msg: rid,
+        text: "Second take".into(),
+    }]);
+    assert_eq!(copy(&a).unwrap().text, "Second take");
+    assert!(copy(&a).unwrap().edited.is_some());
+    // editing the copy changes the reply
+    let kid = copy(&a).unwrap().id;
+    a.apply_chat(vec![ChatAction::SaveEdit {
+        ch: cid,
+        msg: kid,
+        text: "Third take".into(),
+    }]);
+    assert_eq!(reply(&a).text, "Third take");
+    a.apply_chat(vec![ChatAction::Delete { ch: cid, msg: rid }]);
+    assert!(copy(&a).is_none(), "the copy went with the reply");
+    assert!(ch(&a)
+        .messages
+        .iter()
+        .find(|m| m.id == pid)
+        .unwrap()
+        .replies
+        .is_empty());
+    // a copy from before copies kept their reply: found by author, time
+    // and text; deleting the copy deletes the reply
+    send(&mut a, "Old style", Some(pid));
+    let c = a.data.channels.iter_mut().find(|c| c.id == cid).unwrap();
+    for m in c.messages.iter_mut() {
+        m.copy_of = None;
+    }
+    let kid = copy(&a).unwrap().id;
+    a.apply_chat(vec![ChatAction::SaveEdit {
+        ch: cid,
+        msg: reply(&a).id,
+        text: "Old style, fixed".into(),
+    }]);
+    assert_eq!(copy(&a).unwrap().text, "Old style, fixed");
+    a.apply_chat(vec![ChatAction::Delete { ch: cid, msg: kid }]);
+    assert!(copy(&a).is_none());
+    assert!(ch(&a)
+        .messages
+        .iter()
+        .find(|m| m.id == pid)
+        .unwrap()
+        .replies
+        .is_empty());
 }

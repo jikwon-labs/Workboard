@@ -19,6 +19,7 @@ fn message_from(h: &mut Ui1, ch: u64, author: u64, text: &str) -> u64 {
         preview: None,
         forwarded: None,
         thread_of: None,
+        copy_of: None,
         bot: None,
         workboard_bot: false,
         mentions: vec![],

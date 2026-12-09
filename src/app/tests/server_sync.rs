@@ -715,6 +715,7 @@ fn on_a_server_what_i_may_no_longer_see_leaves_my_copy_without_deleting_it() {
             preview: None,
             forwarded: None,
             thread_of: None,
+            copy_of: None,
             bot: None,
             workboard_bot: false,
             mentions: vec![],

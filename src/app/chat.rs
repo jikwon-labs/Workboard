@@ -5675,7 +5675,7 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(RichText::new(&place).small().color(t.text2));
-                            ui.label(truncate(d.text.lines().next().unwrap_or(""), 80));
+                            ui.label(draft_line(d));
                         })
                         .response
                         .interact(Sense::click());
@@ -5726,13 +5726,7 @@ impl App {
                         .filter(|x| !x.is_empty())
                         .unwrap_or_else(|| m.text.clone());
                     let body = if body.is_empty() && !m.attachments.is_empty() {
-                        if m.attachments.iter().any(|a| a.kind == MediaKind::Audio) {
-                            tr("Voice message").to_string()
-                        } else if m.attachments.iter().any(|a| a.kind == MediaKind::File) {
-                            tr("File").to_string()
-                        } else {
-                            tr("Picture or video").to_string()
-                        }
+                        attachments_line(&m.attachments)
                     } else {
                         truncate(body.lines().next().unwrap_or(""), 80)
                     };
@@ -6781,4 +6775,26 @@ pub(super) fn tab_drop_place(rects: &[Rect], from: usize, p: egui::Pos2) -> usiz
         .enumerate()
         .filter(|(i, r)| *i != from && (y > r.bottom() || (y >= r.top() && p.x > r.center().x)))
         .count()
+}
+
+/// What a message with only attachments shows in a one-line list.
+fn attachments_line(atts: &[Attachment]) -> String {
+    if atts.iter().any(|a| a.kind == MediaKind::Audio) {
+        tr("Voice message").to_string()
+    } else if atts.iter().any(|a| a.kind == MediaKind::File) {
+        tr("File").to_string()
+    } else {
+        tr("Picture or video").to_string()
+    }
+}
+
+/// A draft's line in Drafts: its first line, or what's attached when it
+/// has no text.
+fn draft_line(d: &ChatDraft) -> String {
+    let first = d.text.lines().next().unwrap_or("").trim();
+    if first.is_empty() && !d.files.is_empty() {
+        attachments_line(&d.files)
+    } else {
+        truncate(first, 80)
+    }
 }

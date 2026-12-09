@@ -10,7 +10,7 @@ use crate::trf;
 use crate::widgets::*;
 use chrono::{Datelike, Duration, NaiveDate};
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, Ui};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 #[cfg(test)]
@@ -529,6 +529,29 @@ impl ComposerDrafts {
         self.text.swap(now, &mut c.text);
         self.files.swap(now, &mut c.files);
         self.picked.swap(now, &mut c.picked);
+    }
+
+    /// What each place's box holds, the open one's and those put away: its
+    /// text and the attachments ready in it (ones still being copied are
+    /// left out). Places with neither aren't listed.
+    fn kept(&self, c: &Composer) -> Vec<(u64, String, Vec<Attachment>)> {
+        let ready = |l: &[files::Pending]| -> Vec<Attachment> {
+            l.iter().filter_map(|p| p.att.clone()).collect()
+        };
+        let mut out: BTreeMap<u64, (String, Vec<Attachment>)> = BTreeMap::new();
+        for (id, t) in &self.text.saved {
+            out.entry(*id).or_default().0 = t.clone();
+        }
+        for (id, f) in &self.files.saved {
+            out.entry(*id).or_default().1 = ready(f);
+        }
+        if let Some(id) = self.text.on {
+            *out.entry(id).or_default() = (c.text.clone(), ready(&c.files));
+        }
+        out.into_iter()
+            .filter(|(_, (t, f))| !t.trim().is_empty() || !f.is_empty())
+            .map(|(id, (t, f))| (id, t, f))
+            .collect()
     }
 }
 
@@ -6447,19 +6470,10 @@ impl App {
             .filter(|_| self.data.extra.shared.is_some())
     }
 
-    /// Every unsent message: the open boxes' and those put away (`Drafts`).
+    /// Every unsent message: the open boxes' and those put away (`Drafts`),
+    /// with the attachments waiting in them.
     pub(super) fn chat_drafts(&self) -> Vec<ChatDraft> {
-        let open = self.chat.thread_open.map(|c| (c, &self.chat.thread.text));
-        let threads: Vec<(u64, &String)> = self
-            .drafts
-            .thread
-            .text
-            .saved
-            .iter()
-            .map(|(c, t)| (*c, t))
-            .chain(open)
-            .filter(|(_, text)| !text.trim().is_empty())
-            .collect();
+        let threads = self.drafts.thread.kept(&self.chat.thread);
         // the channel each thread is in, found in one look over the messages
         let mut homes: std::collections::HashMap<u64, u64> = Default::default();
         if !threads.is_empty() {
@@ -6470,32 +6484,25 @@ impl App {
                 }
             }
         }
-        let thread_home = |tid: u64| homes.get(&tid).copied();
-        let mut out = vec![];
-        let open = self.chat.open.map(|c| (c, &self.chat.channel.text));
-        for (ch, text) in self
+        let mut out: Vec<ChatDraft> = self
             .drafts
             .chat
-            .text
-            .saved
-            .iter()
-            .map(|(c, t)| (*c, t))
-            .chain(open)
-        {
-            if !text.trim().is_empty() {
+            .kept(&self.chat.channel)
+            .into_iter()
+            .map(|(channel, text, files)| ChatDraft {
+                channel,
+                thread: None,
+                text,
+                files,
+            })
+            .collect();
+        for (tid, text, files) in threads {
+            if let Some(&channel) = homes.get(&tid) {
                 out.push(ChatDraft {
-                    channel: ch,
-                    thread: None,
-                    text: text.clone(),
-                });
-            }
-        }
-        for (tid, text) in threads {
-            if let Some(ch) = thread_home(tid) {
-                out.push(ChatDraft {
-                    channel: ch,
+                    channel,
                     thread: Some(tid),
-                    text: text.clone(),
+                    text,
+                    files,
                 });
             }
         }
@@ -6520,19 +6527,36 @@ impl App {
             return;
         }
         self.drafts.loaded_for = Some(self.ws_file.clone());
+        let remote = self.media_remote();
         for d in std::mem::take(&mut self.data.extra.chat_drafts) {
+            // only attachments the cache still has; ones this run hasn't
+            // sent up (or seen go up) are sent again
+            let mut pending = vec![];
+            for a in d.files {
+                let parts = files::parts(&a);
+                if parts.iter().any(|p| self.files.local(&p.file).is_none()) {
+                    continue;
+                }
+                if parts.iter().any(|p| self.files.state(&p.file).is_none()) {
+                    self.files.upload(&a, &remote);
+                }
+                pending.push(self.files.pending_for(a));
+            }
             // a box already showing its place takes it now, the rest when
             // their place opens (`DraftBox::swap`)
-            match d.thread {
-                None if self.drafts.chat.text.on == Some(d.channel) => {
-                    self.chat.channel.text = d.text
+            let (drafts, c, place) = match d.thread {
+                None => (&mut self.drafts.chat, &mut self.chat.channel, d.channel),
+                Some(t) => (&mut self.drafts.thread, &mut self.chat.thread, t),
+            };
+            if drafts.text.on == Some(place) {
+                c.text = d.text;
+                c.files.extend(pending);
+            } else {
+                if !d.text.is_empty() {
+                    drafts.text.saved.insert(place, d.text);
                 }
-                None => {
-                    self.drafts.chat.text.saved.insert(d.channel, d.text);
-                }
-                Some(t) if self.drafts.thread.text.on == Some(t) => self.chat.thread.text = d.text,
-                Some(t) => {
-                    self.drafts.thread.text.saved.insert(t, d.text);
+                if !pending.is_empty() {
+                    drafts.files.saved.entry(place).or_default().extend(pending);
                 }
             }
         }

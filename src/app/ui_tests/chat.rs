@@ -3079,7 +3079,8 @@ fn drafts_are_listed_and_saved_with_the_workspace() {
         vec![ChatDraft {
             channel: cid,
             thread: None,
-            text: "half a thought".into()
+            text: "half a thought".into(),
+            files: vec![],
         }]
     );
     h.click("Drafts");

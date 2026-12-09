@@ -1196,4 +1196,7 @@ pub struct ChatDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<u64>,
     pub text: String,
+    /// The pictures and files waiting in its box (copied into the cache).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attachment>,
 }

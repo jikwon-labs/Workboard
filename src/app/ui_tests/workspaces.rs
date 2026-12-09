@@ -644,3 +644,74 @@ fn a_draft_stays_in_its_own_workspace() {
     h.settle();
     assert_eq!(h.app.chat.channel.text, "half a thought");
 }
+
+/// A picture waiting in a message box is still there after a visit to
+/// another workspace (only the text came back), and the Drafts list says
+/// what is attached when there is no text.
+#[test]
+fn a_picture_in_the_box_survives_another_workspace() {
+    let _home = own_home("ws-draft-picture");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    h.app.data.save();
+    let mut copy = h.app.data.clone();
+    copy.extra.chat_drafts.clear();
+    let side = format!("workspace-drafts-{:x}.json", crate::sync::random_u64());
+    copy.save_file(&side);
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    h.app.add_media(
+        false,
+        Some(crate::app::tests::test_picture("idea.png", 40, 30)),
+        None,
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while h.app.chat.channel.files.iter().any(|p| p.att.is_none()) {
+        assert!(
+            std::time::Instant::now() < end,
+            "the picture never got ready"
+        );
+        h.settle();
+    }
+    let sha = h.app.chat.channel.files[0]
+        .att
+        .as_ref()
+        .unwrap()
+        .file
+        .clone();
+    // saved with the workspace, even with no text
+    let saved = h.app.data_to_save().extra.chat_drafts;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].text, "");
+    assert_eq!(saved[0].files[0].file, sha);
+    // Drafts shows it as a picture rather than an empty line
+    h.app.section = Section::Home;
+    h.app.chat.open = None;
+    h.settle();
+    h.click("Drafts");
+    assert!(h.has("Picture or video"));
+    h.key(egui::Key::Escape);
+    h.app.chat.open = Some(cid);
+    h.settle();
+    h.app.switch_workspace(&side);
+    h.settle();
+    h.app.chat.open = Some(cid);
+    h.settle();
+    assert!(
+        h.app.chat.channel.files.is_empty(),
+        "not in the other workspace"
+    );
+    h.app.switch_workspace("data.json");
+    h.settle();
+    h.app.chat.open = Some(cid);
+    h.settle();
+    let back: Vec<String> = h
+        .app
+        .chat
+        .channel
+        .files
+        .iter()
+        .filter_map(|p| p.att.as_ref().map(|a| a.file.clone()))
+        .collect();
+    assert_eq!(back, vec![sha], "the picture is back in its box");
+}

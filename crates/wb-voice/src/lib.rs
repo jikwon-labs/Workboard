@@ -538,14 +538,6 @@ fn unmeasure(meters: &mut Watchers, levels: &Levels, id: &str) {
     l.remove(id);
 }
 
-/// Put a picture in; true when it is the first of `id`.
-fn put_picture(pictures: &Pictures, id: &str, p: Picture) -> bool {
-    let mut g = pictures.lock().unwrap();
-    let n = g.get(id).map_or(1, |(n, _)| n + 1);
-    g.insert(id.to_string(), (n, Arc::new(p)));
-    n == 1
-}
-
 /// Who is being watched: a flag the watcher checks under the pictures lock,
 /// and its task.
 type Watchers = HashMap<String, (Arc<AtomicBool>, tokio::task::JoinHandle<()>)>;
@@ -739,36 +731,85 @@ fn devices(platform: Option<&PlatformAudio>) -> Event {
     }
 }
 
+/// Which feed may show your own picture under a key (your camera, your
+/// screen): only the newest. A feed's thread ends a little after it is
+/// dropped, and its last word is "no picture"; without this, a camera or
+/// screen that was switched could take the new one's picture away (a still
+/// screen doesn't show a new one for a long time), or a stopped one put a
+/// picture back.
+#[derive(Clone, Default)]
+struct Own(Arc<std::sync::atomic::AtomicU64>);
+
+impl Own {
+    /// Where a new feed's own pictures go (Some: a picture, None: no more);
+    /// the feeds before it can't show anything any more.
+    fn preview(
+        &self,
+        key: &str,
+        pictures: &Pictures,
+        pacer: &Arc<Pacer>,
+        wake: &Wake,
+    ) -> impl Fn(Option<Picture>) + Send + 'static {
+        let mine = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let (now, key, pics) = (self.0.clone(), key.to_string(), pictures.clone());
+        let (pacer, wake) = (pacer.clone(), wake.clone());
+        move |pic| {
+            // checked under the pictures lock, as `clear` changes it
+            let mut g = pics.lock().unwrap();
+            if now.load(Ordering::SeqCst) != mine {
+                return;
+            }
+            match pic {
+                Some(pic) => {
+                    let n = g.get(&key).map_or(1, |(n, _)| n + 1);
+                    g.insert(key.clone(), (n, Arc::new(pic)));
+                    drop(g);
+                    pacer.picture(&key, n == 1);
+                }
+                None => {
+                    g.remove(&key);
+                    drop(g);
+                    wake();
+                }
+            }
+        }
+    }
+
+    /// Take your own picture `key` away now; no feed before can show one.
+    fn clear(&self, key: &str, pictures: &Pictures, wake: &Wake) {
+        let mut g = pictures.lock().unwrap();
+        self.0.fetch_add(1, Ordering::SeqCst);
+        let had = g.remove(key).is_some();
+        drop(g);
+        if had {
+            wake();
+        }
+    }
+}
+
 /// Start feeding the camera `name` (None: the first) into `source`: your
-/// own picture goes to the pictures (ME), a camera problem to the app.
+/// own picture goes to the pictures (ME, through `own`), a camera problem
+/// to the app.
+#[allow(clippy::too_many_arguments)]
 fn start_camera(
     video: Video,
     name: Option<String>,
     source: NativeVideoSource,
     limits: Arc<video::Limits>,
+    own: &Own,
     pictures: &Pictures,
     etx: &Sender<Event>,
     wake: &Wake,
     pacer: &Arc<Pacer>,
 ) -> video::Feed {
-    let pics = pictures.clone();
-    let (etx2, wake2, wake3) = (etx.clone(), wake.clone(), wake.clone());
-    let pacer = pacer.clone();
+    let etx2 = etx.clone();
+    let wake2 = wake.clone();
     video::start_feed(
         video,
         name,
         source,
         limits,
-        move |pic| match pic {
-            Some(pic) => {
-                let first = put_picture(&pics, ME, pic);
-                pacer.picture(ME, first);
-            }
-            None => {
-                pics.lock().unwrap().remove(ME);
-                wake3();
-            }
-        },
+        own.preview(ME, pictures, pacer, wake),
         move |why| {
             let _ = etx2.send(Event::Trouble(why));
             wake2();
@@ -855,6 +896,9 @@ async fn run(
     // the camera while it's on: what's published and what feeds it
     let mut camera: Option<(LocalTrackPublication, video::Feed, NativeVideoSource)> = None;
     let mut screen: Option<(LocalTrackPublication, video::Feed)> = None;
+    // which camera and screen feed may show your own copy
+    let own_camera = Own::default();
+    let own_screen = Own::default();
     // how large and often to send, following this computer's connection
     let camera_limits = video::Limits::new(quality::Kind::Camera);
     let screen_limits = video::Limits::new(quality::Kind::Screen);
@@ -977,7 +1021,7 @@ async fn run(
                     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
                     match room.local_participant().publish_track(LocalTrack::Video(track), quality::camera_options()).await {
                         Ok(p) => {
-                            let feed = start_camera(video, camera_name.clone(), source.clone(), camera_limits.clone(), &pictures, etx, wake, pacer);
+                            let feed = start_camera(video, camera_name.clone(), source.clone(), camera_limits.clone(), &own_camera, &pictures, etx, wake, pacer);
                             camera = Some((p, feed, source));
                         }
                         Err(e) => {
@@ -989,7 +1033,7 @@ async fn run(
                     if let Some((p, feed, _)) = camera.take() {
                         drop(feed);
                         let _ = room.local_participant().unpublish_track(&p.sid()).await;
-                        pictures.lock().unwrap().remove(ME);
+                        own_camera.clear(ME, &pictures, wake);
                     }
                 }
                 Some(Cmd::Camera(_)) => {}
@@ -997,7 +1041,7 @@ async fn run(
                 Some(Cmd::CameraDevice(name)) => {
                     camera_name = name;
                     if let Some((_, feed, source)) = camera.as_mut() {
-                        let old = std::mem::replace(feed, start_camera(video, camera_name.clone(), source.clone(), camera_limits.clone(), &pictures, etx, wake, pacer));
+                        let old = std::mem::replace(feed, start_camera(video, camera_name.clone(), source.clone(), camera_limits.clone(), &own_camera, &pictures, etx, wake, pacer));
                         drop(old);
                     }
                 }
@@ -1043,23 +1087,11 @@ async fn run(
                         let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(source.clone()));
                         match room.local_participant().publish_track(LocalTrack::Video(track), quality::screen_options()).await {
                             Ok(p) => {
-                                let pics = pictures.clone();
-                                let (etx2, wake2, wake3) = (etx.clone(), wake.clone(), wake.clone());
-                                let pacer = pacer.clone();
-                                // your own screen, as the others see it
-                                let mine = screen_key(ME);
-                                let feed = screen::start_screen(share, source, screen_limits.clone(), move |pic| {
-                                    match pic {
-                                        Some(pic) => {
-                                            let first = put_picture(&pics, &mine, pic);
-                                            pacer.picture(&mine, first);
-                                        }
-                                        None => {
-                                            pics.lock().unwrap().remove(&mine);
-                                            wake3();
-                                        }
-                                    }
-                                }, move |why| {
+                                let (etx2, wake2) = (etx.clone(), wake.clone());
+                                // your own screen, as the others see it (a
+                                // share before can't take it away)
+                                let preview = own_screen.preview(&screen_key(ME), &pictures, pacer, wake);
+                                let feed = screen::start_screen(share, source, screen_limits.clone(), preview, move |why| {
                                     let _ = etx2.send(Event::ScreenEnded(why));
                                     wake2();
                                 });
@@ -1069,6 +1101,10 @@ async fn run(
                                 emit(Event::ScreenEnded(Some(ScreenTrouble::Failed(format!("Couldn't send your screen: {}", e)))));
                             }
                         }
+                    }
+                    // nothing shared (any more): no copy of it either
+                    if screen.is_none() {
+                        own_screen.clear(&screen_key(ME), &pictures, wake);
                     }
                 }
                 Some(Cmd::Views(v)) => {
@@ -1089,6 +1125,7 @@ async fn run(
                 if screen.as_ref().is_some_and(|(_, f)| f.stopped()) {
                     if let Some((p, _)) = screen.take() {
                         let _ = room.local_participant().unpublish_track(&p.sid()).await;
+                        own_screen.clear(&screen_key(ME), &pictures, wake);
                     }
                 }
                 let now = people(&room, &levels.lock().unwrap(), &speaking, camera.is_some(), screen.is_some(), &hands, my_hand);
@@ -1135,6 +1172,47 @@ mod tests {
             video_key("7", TrackKind::Video, TrackSource::Screenshare),
             Some(screen_key("7"))
         );
+    }
+
+    // switching the shared screen: the share before ends a little later,
+    // and its last "no picture" took the new share's copy away (a still
+    // screen showed none again); a stopped camera could put one back
+    #[test]
+    fn only_the_newest_feed_shows_your_own_picture() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let wake: Wake = Arc::new(|| {});
+        let pacer = Pacer::new(wake.clone(), rt.handle().clone());
+        let pictures: Pictures = Default::default();
+        let key = screen_key(ME);
+        let own = Own::default();
+        let pic = |c: u8| Picture::from_rgba(1, 1, &[c, c, c, 255]);
+        let shown = || {
+            pictures
+                .lock()
+                .unwrap()
+                .get(&key)
+                .map(|(_, p)| p.image.pixels[0].r())
+        };
+        let old = own.preview(&key, &pictures, &pacer, &wake);
+        old(Some(pic(10)));
+        assert_eq!(shown(), Some(10));
+        let new = own.preview(&key, &pictures, &pacer, &wake);
+        new(Some(pic(20)));
+        // the old share's last pictures and its end change nothing
+        old(Some(pic(10)));
+        old(None);
+        assert_eq!(shown(), Some(20));
+        // stopped: gone, and the stopped feed can't bring it back
+        own.clear(&key, &pictures, &wake);
+        assert_eq!(shown(), None);
+        new(Some(pic(30)));
+        assert_eq!(shown(), None);
+        // a feed of its own still ends its own picture
+        let last = own.preview(&key, &pictures, &pacer, &wake);
+        last(Some(pic(40)));
+        assert_eq!(shown(), Some(40));
+        last(None);
+        assert_eq!(shown(), None);
     }
 
     #[test]

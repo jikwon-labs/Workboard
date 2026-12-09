@@ -102,6 +102,19 @@ pub struct NotifyRt {
     pub(super) planned: Option<Vec<crate::notifier::Planned>>,
 }
 
+impl NotifyRt {
+    /// Another workspace opened: what was seen is the one left's (ids
+    /// repeat between workspaces, so a message there with an id seen here
+    /// would never be news). The first look here takes in what is there
+    /// like a reconnect's catch-up: only a call going on is announced.
+    pub(super) fn another_workspace(&mut self) {
+        self.seen.clear();
+        self.catch_up = true;
+        self.pending = true;
+        self.toast_target = None;
+    }
+}
+
 fn add(out: &mut Vec<(i64, Note)>, keys: &mut HashSet<String>, ts: i64, note: Note) {
     if keys.insert(note.key.clone()) {
         out.push((ts, note));

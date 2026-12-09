@@ -845,6 +845,7 @@ impl App {
             // the AI conversation stays with the workspace it was about
             self.ai_forget();
             self.sync_rt = Default::default();
+            self.notify_rt.another_workspace();
             self.leave_huddle();
             // what was said there while it was closed, from its watcher's
             // copy (watch.rs): here at once, not once connected

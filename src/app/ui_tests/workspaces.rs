@@ -838,6 +838,46 @@ fn a_lists_view_settings_stay_in_their_workspace() {
     assert_eq!(h.app.prefs.group_by, GroupBy::Priority);
 }
 
+/// A message in another workspace is news even when a message with the
+/// same conversation and id was announced in the one left: ids repeat
+/// between workspaces, and what was announced there stayed "seen".
+#[test]
+fn a_message_is_news_in_another_workspace_with_the_same_ids() {
+    let _home = own_home("ws-notify-ids");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    h.app.data.save();
+    let side = format!("workspace-notify-{:x}.json", crate::sync::random_u64());
+    h.app.data.clone().save_file(&side);
+    let dm = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.kind == ChannelKind::Direct && c.members == vec![1, 2])
+        .unwrap()
+        .id;
+    let id = h.app.data.new_id();
+    let post = |h: &mut Ui1, text: &str| {
+        let m: Message = serde_json::from_value(
+            serde_json::json!({"id": id, "author": 2, "text": text, "ts": now_ts()}),
+        )
+        .unwrap();
+        let c = h.app.data.channels.iter_mut().find(|c| c.id == dm).unwrap();
+        c.messages.push(m);
+        h.app.notify_rt.sent.clear();
+        h.app.notify_scan();
+        h.app.notify_rt.sent.len()
+    };
+    h.app.notify_scan();
+    assert_eq!(post(&mut h, "Here first"), 1);
+    h.app.switch_workspace(&side);
+    assert_eq!(h.app.ws_file, side);
+    h.app.notify_scan();
+    // the same conversation and message id there: a message of its own
+    assert_eq!(post(&mut h, "Then here"), 1, "announced in its workspace");
+}
+
 /// Opening another workspace leaves nothing of the one left on screen:
 /// ids repeat between workspaces, so tasks ticked in one were other tasks
 /// in the next (and the bar's Delete or Archive acted on them), a thread in

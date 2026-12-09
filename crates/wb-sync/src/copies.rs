@@ -59,16 +59,27 @@ pub fn read_json(p: &Path) -> Option<Value> {
 }
 
 /// Write this computer's copy (personal notes and reminders left out),
-/// saying which app version wrote it (`app`, see `older_app`).
+/// saying which app version wrote it (`app`, see `older_app`). Whole or not
+/// at all, even across a power loss: the temp file is flushed to disk
+/// before it is renamed over, then the folder (an empty or half-written
+/// copy would be sent to every other computer).
 pub fn write_mine(folder: &Path, device: &str, data: &Value, app: &str) -> std::io::Result<()> {
+    use std::io::Write;
     std::fs::create_dir_all(folder)?;
     let mut v = shareable(data);
     if let Some(o) = v.as_object_mut() {
         o.insert("app".into(), Value::from(app));
     }
     let tmp = folder.join(format!(".{}.tmp", device));
-    std::fs::write(&tmp, serde_json::to_string(&v).unwrap_or_default())?;
-    std::fs::rename(&tmp, folder.join(format!("{}{}", device, FILE_SUFFIX)))
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(serde_json::to_string(&v).unwrap_or_default().as_bytes())?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, folder.join(format!("{}{}", device, FILE_SUFFIX)))?;
+    // (not supported everywhere, Windows among them: failures are ignored)
+    let _ = std::fs::File::open(folder).and_then(|d| d.sync_all());
+    Ok(())
 }
 
 /// Folders of sync services found on this computer, as places to share from.

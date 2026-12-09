@@ -1097,6 +1097,7 @@ fn copies_from_older_apps_are_told_apart() {
     write_mine(&dir, "d1", &new, "0.1.7").unwrap();
     let back = read_json(&dir.join(format!("d1{}", FILE_SUFFIX))).unwrap();
     assert_eq!(app_version_of(&back), Some("0.1.7"));
+    assert!(!dir.join(".d1.tmp").exists(), "the temp file was moved over");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

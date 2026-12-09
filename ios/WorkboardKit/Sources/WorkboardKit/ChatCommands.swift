@@ -152,32 +152,29 @@ extension SyncClient {
         if state.isConnected, let ws = socket { send(.integrations, on: ws) }
     }
 
-    /// Send "/name text" to the server; false when not connected.
+    /// Send "/name text" to the server (while reconnecting, once it lets
+    /// this phone in again); false when it can't go.
     @discardableResult
     public func runCommand(_ name: String, text: String, channel: UInt64, parent: UInt64? = nil) -> Bool {
-        guard state.isConnected, let ws = socket else { return false }
-        send(.command(channel: channel, parent: parent, name: name, text: text), on: ws)
-        return true
+        request(.command(channel: channel, parent: parent, name: name, text: text))
     }
 
+    // These wait for the connection while reconnecting (`request`); the
+    // server's answer brings the list again.
     public func addHook(kind: String, channel: UInt64, name: String, url: String = "", trigger: String = "") {
-        guard let ws = socket else { return }
-        send(.hookAdd(hook: HookItem.request(kind: kind, channel: channel, name: name, url: url, trigger: trigger)), on: ws)
+        request(.hookAdd(hook: HookItem.request(kind: kind, channel: channel, name: name, url: url, trigger: trigger)))
     }
 
     public func removeHook(_ token: String) {
-        if let ws = socket { send(.hookRemove(token: token), on: ws) }
-        hooks.removeAll { $0.token == token }
+        if request(.hookRemove(token: token)) { hooks.removeAll { $0.token == token } }
     }
 
     public func addCommand(name: String, url: String, description: String) {
-        guard let ws = socket else { return }
-        send(.commandAdd(command: CommandItem.request(name: name, url: url, description: description)), on: ws)
+        request(.commandAdd(command: CommandItem.request(name: name, url: url, description: description)))
     }
 
     public func removeCommand(_ name: String) {
-        if let ws = socket { send(.commandRemove(name: name), on: ws) }
-        commands.removeAll { $0.name == name }
+        if request(.commandRemove(name: name)) { commands.removeAll { $0.name == name } }
     }
 
     /// The address an incoming webhook takes posts at (wb_net::http_address).

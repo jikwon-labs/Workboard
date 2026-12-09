@@ -16370,6 +16370,16 @@
           }
         }
       }
+    },
+    "The connection broke while sending that, so it may not have reached the server. Check whether it happened, then try again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내는 중에 연결이 끊겨 서버에 닿았는지 알 수 없습니다. 반영됐는지 확인한 뒤 필요하면 다시 시도하세요."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

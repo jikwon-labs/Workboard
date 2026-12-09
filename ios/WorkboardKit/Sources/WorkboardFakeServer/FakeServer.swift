@@ -93,6 +93,10 @@ public final class FakeServer: @unchecked Sendable {
     /// Tests: every `mine` message that came in, with the device that sent it.
     public var minesTaken: [(device: String, data: JSON)] { queue.sync { mineLog } }
     public func forgetMinesTaken() { queue.sync { mineLog = [] } }
+    var requestLog: [ClientMessage] = []
+    /// Tests: every request someone made that came in after a welcome
+    /// (ClientMessage.waitsForConnection), in order.
+    public var requestsTaken: [ClientMessage] { queue.sync { requestLog } }
     /// Each member's MCP keys (server/src/mcp.rs; nothing answers at /mcp here).
     public var mcpKeys: [UInt64: [McpKeyItem]] = [:]
     var nextMcpKey: UInt64 = 1
@@ -458,6 +462,7 @@ public final class FakeServer: @unchecked Sendable {
             hello(h, from: p)
             return
         }
+        if m.waitsForConnection { requestLog.append(m) }
         switch m {
         case .hello:
             break

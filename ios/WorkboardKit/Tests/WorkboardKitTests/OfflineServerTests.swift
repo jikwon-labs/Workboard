@@ -24,4 +24,78 @@ final class OfflineServerTests: FakeServerTestCase {
         await until("sent and shown back", timeout: 8) { c.state.isConnected && c.waitingCount == 0 }
         XCTAssertTrue(server.current!.serialized().contains("Written on the train"))
     }
+
+    /// Requests made while reconnecting wait for the connection and go
+    /// after the welcome, instead of being dropped while the screen says
+    /// they went (wb-net client.rs, Msg::waits_for_connection).
+    func testRequestsMadeWhileReconnectingGoWhenTheServerIsBack() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make())
+        let url = "ws://127.0.0.1:\(try await server.start(port: 0))"
+        defer { server.stop() }
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.maxRetryDelay = 0.3
+        c.setMe(1)
+        c.setServer(url)
+        await until("connected", timeout: 8) { c.state.isConnected && c.canEdit }
+        XCTAssertTrue(c.addMcpKey(name: "laptop", write: false))
+        await until("key made", timeout: 8) { c.mcpKeys?.count == 1 }
+        let key = c.mcpKeys![0].id
+        server.goOffline(for: 30)
+        await until("offline", timeout: 8) { if case .waiting = c.state { return true } else { return false } }
+        XCTAssertTrue(c.schedule(channel: 302, text: "good morning", at: nowTs() + 3600), "kept for the connection")
+        XCTAssertEqual(c.scheduled?.count, 1)
+        let id = c.scheduled![0].id
+        XCTAssertTrue(c.unschedule(id))
+        c.removeMcpKey(key)
+        c.addHook(kind: "in", channel: 302, name: "CI")
+        XCTAssertTrue(c.runCommand("deploy", text: "now", channel: 302))
+        c.typingNow(channel: 302)
+        server.goOnline()
+        await until("all went", timeout: 8) { server.requestsTaken.count >= 6 }
+        let after = Array(server.requestsTaken.dropFirst())
+        XCTAssertEqual(after.count, 5, "\(after)")
+        guard after.count == 5 else { return }
+        if case .schedule = after[0] {} else { XCTFail("schedule first: \(after)") }
+        XCTAssertEqual(after[1], .unschedule(id: id))
+        XCTAssertEqual(after[2], .mcpKeyRemove(id: key))
+        if case .hookAdd = after[3] {} else { XCTFail("then the webhook: \(after)") }
+        XCTAssertEqual(after[4], .command(channel: 302, parent: nil, name: "deploy", text: "now"))
+        await until("key gone on the server", timeout: 8) { c.mcpKeys?.isEmpty == true }
+    }
+
+    /// A request cut off on its way goes again when twice does no harm;
+    /// otherwise the person is told it may not have reached the server.
+    func testABrokenSendIsRepeatedOnlyWhenTwiceDoesNoHarm() {
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        for m: ClientMessage in [.unschedule(id: 3), .hookRemove(token: "h"), .mcpKeyRemove(id: 5), .schedule(item: ["id": 1]),
+                                 .callRecord(channel: 1, on: true)] {
+            c.sendFailed(m)
+            XCTAssertEqual(c.queued.first, m, "goes again first thing after reconnecting")
+            XCTAssertNil(c.notice)
+        }
+        c.queued = []
+        for m: ClientMessage in [.mcpKeyAdd(name: "k", write: false), .hookAdd(hook: [:]),
+                                 .command(channel: 1, parent: nil, name: "x", text: ""), .restore(name: "b")] {
+            c.notice = nil
+            c.sendFailed(m)
+            XCTAssertTrue(c.queued.isEmpty, "\(m) isn't sent twice by itself")
+            XCTAssertEqual(c.notice, SyncClient.unsureSend)
+        }
+        c.notice = nil
+        for m: ClientMessage in [.typing(channel: 1), .ping, .scheduledList, .push(data: [:]), .aiStop(id: 1)] {
+            c.sendFailed(m)
+            XCTAssertFalse(m.waitsForConnection)
+        }
+        XCTAssertTrue(c.queued.isEmpty)
+        XCTAssertNil(c.notice, "what is only about the moment goes quietly")
+        // while away, requests wait; ended on purpose, they're dropped
+        XCTAssertTrue(c.request(.unschedule(id: 9)))
+        XCTAssertFalse(c.request(.typing(channel: 1)))
+        XCTAssertEqual(c.queued, [.unschedule(id: 9)])
+        for i in 0..<40 { c.request(.unschedule(id: UInt64(100 + i))) }
+        XCTAssertEqual(c.queued.count, 32, "a limit on what waits")
+        XCTAssertEqual(c.queued.last, .unschedule(id: 139), "the newest kept")
+        c.disconnect()
+        XCTAssertTrue(c.queued.isEmpty)
+    }
 }

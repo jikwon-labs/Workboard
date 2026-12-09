@@ -198,14 +198,15 @@ struct SpaceSharingView: View {
 
 extension NoticeToast {
     /// A notice in the phone's language when it is one of ours: an edit
-    /// turned down where a space is shared with me to view or comment, or
-    /// the team server putting changes back.
+    /// turned down where a space is shared with me to view or comment, the
+    /// team server putting changes back, or a request that broke on its way.
     static func shown(_ n: String) -> String {
         switch n {
         case SpaceAccess.viewOnly: return String(localized: "You can only view this space.")
         case SpaceAccess.commentOnly: return String(localized: "You can only view and comment in this space.")
         case SpaceAccess.fullOnly: return String(localized: "Only people with Full access can change the space itself.")
         case SpaceAccess.putBack: return String(localized: "Some changes were put back because that space is shared with you at a level that doesn't allow them.")
+        case SyncClient.unsureSend: return String(localized: "The connection broke while sending that, so it may not have reached the server. Check whether it happened, then try again.")
         default: return n
         }
     }

@@ -341,6 +341,10 @@ public final class SyncClient {
     @ObservationIgnored private var lastHeard = Date()
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var pendingSignIn: SignInRequest?
+    /// Requests made while reconnecting, sent after the next welcome
+    /// (`request`); dropped when the connection is ended on purpose or the
+    /// server wants a sign-in.
+    @ObservationIgnored var queued: [ClientMessage] = []
     /// What the hello on the current connection carried.
     @ObservationIgnored private var helloUsedToken = false
     /// What the server has of this copy, when it takes deltas (wb-net's
@@ -728,6 +732,7 @@ public final class SyncClient {
     public func disconnect() {
         retryTask?.cancel()
         retryTask = nil
+        queued = []
         closeSocket()
         generation += 1
         state = .idle
@@ -754,6 +759,60 @@ public final class SyncClient {
 
     func send(_ m: ClientMessage, on ws: URLSessionWebSocketTask) {
         ws.send(.string(m.text)) { _ in }
+    }
+
+    /// Said when a request that isn't safe to send twice broke on its way
+    /// (wb_net::UNSURE_SEND).
+    nonisolated public static let unsureSend = "The connection broke while sending that, so it may not have reached the server. Check whether it happened, then try again."
+    /// The most requests kept while reconnecting (wb-net's MAX_QUEUED).
+    nonisolated static let maxQueued = 32
+
+    /// Send a request someone made (wb-net's client does the same): now
+    /// when connected; while reconnecting or away, kept for the next
+    /// welcome when it `waitsForConnection`. False when it can't go (the
+    /// server wants a sign-in first, or it is only about this moment).
+    @discardableResult
+    func request(_ m: ClientMessage) -> Bool {
+        if state.isConnected, let ws = socket {
+            sendRequest(m, on: ws)
+            return true
+        }
+        guard m.waitsForConnection, state != .signIn else { return false }
+        queued.append(m)
+        if queued.count > Self.maxQueued { queued.removeFirst() }
+        return true
+    }
+
+    /// Send `m`, and if the connection breaks on the way, repeat it after
+    /// the next welcome when twice does no harm, or say it may not have
+    /// reached the server.
+    func sendRequest(_ m: ClientMessage, on ws: URLSessionWebSocketTask) {
+        ws.send(.string(m.text)) { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in self?.sendFailed(m, on: ws) }
+        }
+    }
+
+    /// Request `m` didn't get out on connection `ws`.
+    func sendFailed(_ m: ClientMessage, on ws: URLSessionWebSocketTask? = nil) {
+        if m.safeToResend {
+            // a newer connection already welcomed us: on that one
+            if state.isConnected, let now = socket, now !== ws {
+                sendRequest(m, on: now)
+                return
+            }
+            queued.insert(m, at: 0)
+            if queued.count > Self.maxQueued { queued.removeLast() }
+        } else if m.waitsForConnection {
+            notice = Self.unsureSend
+        }
+    }
+
+    /// What waited for the connection goes, first thing after a welcome.
+    private func flushQueued(on ws: URLSessionWebSocketTask) {
+        let waiting = queued
+        queued = []
+        for m in waiting { sendRequest(m, on: ws) }
     }
 
     private func receiveLoop(_ ws: URLSessionWebSocketTask, _ gen: Int) async {
@@ -914,6 +973,8 @@ public final class SyncClient {
                 for old in settings.pushUnregister where ServerAddress.same(old, settings.server) { finishUnregister(old) }
             }
             sendPushToken(on: ws)
+            // before the lists, so their answers include what waited
+            flushQueued(on: ws)
             send(.scheduledList, on: ws)
             send(.integrations, on: ws)
             send(.mcpKeys, on: ws)
@@ -1000,6 +1061,8 @@ public final class SyncClient {
             retryTask?.cancel()
             retryTask = nil
             pendingSignIn = nil
+            // whoever signs in next didn't ask for these
+            queued = []
             if wasIn || helloUsedToken {
                 tokens.setToken(nil, for: settings.server)
                 // a server that signed this device out dropped its notifications too

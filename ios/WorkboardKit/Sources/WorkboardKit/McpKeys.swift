@@ -49,18 +49,15 @@ extension SyncClient {
         if state.isConnected, let ws = socket { send(.mcpKeys, on: ws) }
     }
 
-    /// Make a key; its secret arrives in `mcpSecret`. False when not connected.
+    /// Make a key; its secret arrives in `mcpSecret` (while reconnecting,
+    /// once the server lets this phone in again). False when it can't go.
     @discardableResult
     public func addMcpKey(name: String, write: Bool) -> Bool {
-        guard state.isConnected, let ws = socket else { return false }
-        send(.mcpKeyAdd(name: name.trimmed, write: write), on: ws)
-        return true
+        request(.mcpKeyAdd(name: name.trimmed, write: write))
     }
 
-    /// Turn key `id` off for good.
+    /// Turn key `id` off for good (while reconnecting, once back).
     public func removeMcpKey(_ id: UInt64) {
-        guard let ws = socket else { return }
-        send(.mcpKeyRemove(id: id), on: ws)
-        mcpKeys?.removeAll { $0.id == id }
+        if request(.mcpKeyRemove(id: id)) { mcpKeys?.removeAll { $0.id == id } }
     }
 }

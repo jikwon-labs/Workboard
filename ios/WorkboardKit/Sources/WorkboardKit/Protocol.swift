@@ -361,6 +361,42 @@ public enum ClientMessage: Equatable, Sendable {
     }
 }
 
+extension ClientMessage {
+    /// A request that waits for the connection while reconnecting and goes
+    /// once the server lets this phone in again (wb_net
+    /// Msg::waits_for_connection): every request someone made (a scheduled
+    /// message, a webhook, a slash command...), so none is lost without a
+    /// word. Not the ones that are only about this moment or that the app
+    /// sends again after every welcome anyway: pushes, pings, typing,
+    /// pointers, which huddle this phone is in, the push token, the reading
+    /// state, the lists asked for on welcome, and AI requests (failed by
+    /// the app itself when the connection goes).
+    public var waitsForConnection: Bool {
+        switch self {
+        case .hello, .push, .resync, .ping, .pong, .pushToken, .typing, .here, .callIn, .mine,
+             .scheduledList, .integrations, .mcpKeys, .ai, .aiStop:
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// A request that does the same thing when the server gets it twice
+    /// (wb_net Msg::safe_to_resend). The others (a restore, a new invite
+    /// code, a password change, a new webhook or MCP key, a slash command
+    /// run) aren't sent again by themselves after a send broke, since the
+    /// first may have reached the server anyway.
+    public var safeToResend: Bool {
+        guard waitsForConnection else { return false }
+        switch self {
+        case .createInvite, .setPassword, .restore, .hookAdd, .mcpKeyAdd, .command:
+            return false
+        default:
+            return true
+        }
+    }
+}
+
 /// Error codes (wb_net::CODE_AUTH, CODE_DENIED).
 public enum ServerErrorCode: String, Sendable {
     /// Signing in was refused (bad code or password, token unknown or

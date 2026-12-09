@@ -141,23 +141,28 @@ extension Edits {
 }
 
 extension SyncClient {
-    /// Ask the server to post `text` in `channel` at `at`. False when not
-    /// connected (the server keeps scheduled messages).
+    /// Ask the server to post `text` in `channel` at `at` (the server keeps
+    /// scheduled messages; while reconnecting the request waits until it
+    /// lets this phone in again). False when it can't go.
     @discardableResult
     public func schedule(channel: UInt64, parent: UInt64? = nil, text: String, picked: [UInt64] = [], at: Int64) -> Bool {
         let t = text.trimmed
-        guard !t.isEmpty, state.isConnected, let ws = socket, let d = data, let me else { return false }
+        guard !t.isEmpty, let d = data, let me else { return false }
         let item = ScheduledItem(id: newId(), channel: channel, parent: parent, text: t, at: at,
                                  mentions: Mentions.chatIDs(in: t, data: d, channel: channel, online: online, author: me, picked: picked))
-        send(.schedule(item: item.json), on: ws)
+        guard request(.schedule(item: item.json)) else { return false }
         // shown now; the server's answer replaces the list
         scheduled = ((scheduled ?? []).filter { $0.id != item.id } + [item]).sorted { ($0.at, $0.id) < ($1.at, $1.id) }
         return true
     }
 
-    public func unschedule(_ id: UInt64) {
-        if let ws = socket { send(.unschedule(id: id), on: ws) }
+    /// Take a scheduled message back (while reconnecting, once back). False
+    /// when it can't go: it stays on the list.
+    @discardableResult
+    public func unschedule(_ id: UInt64) -> Bool {
+        guard request(.unschedule(id: id)) else { return false }
         scheduled?.removeAll { $0.id == id }
+        return true
     }
 
     public func askScheduled() {

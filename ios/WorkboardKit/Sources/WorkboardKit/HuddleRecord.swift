@@ -46,7 +46,7 @@ extension SyncClient {
     @discardableResult
     public func recordHuddle(channel: UInt64, on: Bool, lang: String) -> Bool {
         guard state.isConnected, let ws = socket else { return false }
-        send(.callRecord(channel: channel, on: on, lang: lang), on: ws)
+        sendRequest(.callRecord(channel: channel, on: on, lang: lang), on: ws)
         return true
     }
 }

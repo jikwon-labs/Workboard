@@ -683,11 +683,20 @@ extension SyncClient {
 
     /// Every AI chat I can see, newest first: mine, and the ones teammates shared.
     public var aiChats: [AiChatView] {
-        (data?.at("extra.ai_chats")?.array ?? []).map(AiChatView.init).sorted { $0.lastTs > $1.lastTs }
+        visibleAiChats.map(AiChatView.init).sorted { $0.lastTs > $1.lastTs }
     }
 
     public func aiChat(_ id: UInt64) -> AiChatView? {
-        (data?.at("extra.ai_chats")?.array ?? []).first { $0["id"]?.uint == id }.map(AiChatView.init)
+        visibleAiChats.first { $0["id"]?.uint == id }.map(AiChatView.init)
+    }
+
+    /// The chats in this copy but someone else's that only they see (one
+    /// left in a copy by whoever used it before never shows as "shared").
+    private var visibleAiChats: [JSON] {
+        (data?.at("extra.ai_chats")?.array ?? []).filter { c in
+            guard c["personal"]?.bool == true, let by = c["by"]?.uint else { return true }
+            return by == me
+        }
     }
 
     /// The chats asked in whose first answer hasn't come yet (or failed),

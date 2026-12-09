@@ -66,12 +66,16 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
     /// Who deleted the items in this iPhone's Trash: someone else signing
     /// in here doesn't get to see or restore them.
     public var trashOwner: UInt64?
+    /// Whose copy of the workspace this is: it holds that person's own
+    /// things (AI chats only they see, read positions, stars, the Inbox,
+    /// notification choices), so someone else signing in here doesn't get it.
+    public var copyOwner: UInt64?
     /// Files of items restored from Trash still to go back to the server.
     public var reuploads: [String] = []
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case server, device, tag, lastId, me, meFromServer, waitingStamps, waitingTombs, pushToken, pushEnv, accountEmail, role, pushSentTo, pushUnregister, trashOwner, reuploads }
+    enum CodingKeys: String, CodingKey { case server, device, tag, lastId, me, meFromServer, waitingStamps, waitingTombs, pushToken, pushEnv, accountEmail, role, pushSentTo, pushUnregister, trashOwner, copyOwner, reuploads }
 
     // every field optional, so settings from an older build still load
     public init(from decoder: Decoder) throws {
@@ -91,6 +95,7 @@ public struct DeviceSettings: Codable, Equatable, Sendable {
         pushSentTo = try c.decodeIfPresent(String.self, forKey: .pushSentTo)
         pushUnregister = try c.decodeIfPresent([String].self, forKey: .pushUnregister) ?? []
         trashOwner = try c.decodeIfPresent(UInt64.self, forKey: .trashOwner)
+        copyOwner = try c.decodeIfPresent(UInt64.self, forKey: .copyOwner)
         reuploads = try c.decodeIfPresent([String].self, forKey: .reuploads) ?? []
     }
 }
@@ -431,6 +436,8 @@ public final class SyncClient {
         self.savedWorkspaces = storage.loadSaved()
         // a Trash from an older build belongs to whoever is signed in now
         if !trash.isEmpty, settings.trashOwner == nil { settings.trashOwner = settings.me }
+        // a copy from an older build belongs to whoever is signed in now
+        if settings.copyOwner == nil { settings.copyOwner = settings.me }
         storage.save(settings)
     }
 
@@ -559,18 +566,10 @@ public final class SyncClient {
                 signInReason = .needed
             }
             if freshCopy {
-                setCopy(nil)
-                view = .empty
-                viewSource = nil
-                rev = 0
-                forgetServerCopy()
+                forgetCopy()
                 // people are numbered per workspace: pick again on the new one
                 settings.me = nil
                 settings.meFromServer = false
-                settings.waitingStamps = [:]
-                settings.waitingTombs = [:]
-                settings.reuploads = []
-                dropSnapshot()
                 // Trash holds the other workspace's items
                 setTrash([])
             } else {
@@ -594,6 +593,7 @@ public final class SyncClient {
     public func setMe(_ id: UInt64?) {
         guard !settings.meFromServer else { return }
         settings.me = id
+        copyFollowsMe(byHand: true)
         storage.save(settings)
         trashFollowsMe()
     }
@@ -870,6 +870,8 @@ public final class SyncClient {
             if let t = w.token, !t.isEmpty { tokens.setToken(t, for: settings.server) }
             if let member = w.member {
                 settings.me = member
+                // someone else than the person this copy was made for
+                copyFollowsMe(byHand: false)
                 settings.meFromServer = true
                 settings.accountEmail = w.email
                 settings.role = w.role
@@ -1062,27 +1064,7 @@ public final class SyncClient {
             syncMeta = meta
             data = fresh
         }
-        if !hidden.isEmpty, var d = data {
-            // out of this copy without a tombstone: nothing is deleted for the others
-            let gone = Sync.hide(&d, ids: hidden)
-            if !gone.isEmpty {
-                // (hide took them out of the shared parts in `d` already)
-                var meta = syncMeta
-                for id in gone {
-                    meta.stamps[id] = nil
-                    meta.moved[id] = nil
-                    meta.parents[id] = nil
-                    meta.fields[id] = nil
-                }
-                let pr = Sync.prints(d, prints)
-                meta.hashes = pr.hashes
-                meta.fieldHashes = pr.parts
-                syncMeta = meta
-                data = d
-                settings.waitingStamps = settings.waitingStamps.filter { !gone.contains($0.key) }
-                storage.save(settings)
-            }
-        }
+        leaveOut(hidden)
         clearWaiting(seenIn: theirs)
         updatesReceived += 1
         catchingUp = !announce
@@ -1246,15 +1228,7 @@ public final class SyncClient {
         settings.meFromServer = false
         settings.accountEmail = nil
         settings.role = nil
-        settings.waitingStamps = [:]
-        settings.waitingTombs = [:]
-        settings.reuploads = []
-        setCopy(nil)
-        view = .empty
-        viewSource = nil
-        rev = 0
-        forgetServerCopy()
-        dropSnapshot()
+        forgetCopy()
         storage.save(settings)
         setTrash([])
         signInReason = .gone
@@ -1436,6 +1410,69 @@ public final class SyncClient {
             guard let self, !Task.isCancelled else { return }
             self.pushNow()
         }
+    }
+
+    /// No copy of the workspace on this iPhone any more, nor the edits
+    /// that were waiting to go up from it (the next connection brings the
+    /// server's copy whole).
+    func forgetCopy() {
+        setCopy(nil)
+        view = .empty
+        viewSource = nil
+        rev = 0
+        forgetServerCopy()
+        settings.waitingStamps = [:]
+        settings.waitingTombs = [:]
+        settings.reuploads = []
+        settings.copyOwner = nil
+        dropSnapshot()
+    }
+
+    /// `settings.me` just changed: when the copy was someone else's, what
+    /// was theirs alone goes. Signed in on the server (the Mac deletes its
+    /// copy when it logs out), the whole copy goes, with that person's edits
+    /// still waiting, and the server's copy comes whole for the new person.
+    /// Picked by hand on a server without sign-in, the team's part stays
+    /// (the list of people to pick from is in it) and only the personal
+    /// part goes; the new person's own comes from their other devices.
+    func copyFollowsMe(byHand: Bool) {
+        guard let me = settings.me else { return }
+        defer { settings.copyOwner = me }
+        guard let owner = settings.copyOwner, owner != me, data != nil else { return }
+        if !byHand {
+            forgetCopy()
+            setTrash([])
+            return
+        }
+        // their items only they see (AI chats) leave without a tombstone
+        leaveOut(Sync.personalItems(data ?? [:]))
+        guard var d = data else { return }
+        Sync.forgetPersonal(&d)
+        data = d
+        refresh()
+    }
+
+    /// Take these items out of this copy without a tombstone, so nothing is
+    /// deleted for the others, and forget their bookkeeping.
+    private func leaveOut(_ ids: [UInt64]) {
+        guard !ids.isEmpty, var d = data else { return }
+        let gone = Sync.hide(&d, ids: ids)
+        guard !gone.isEmpty else { return }
+        // (hide took them out of the shared parts in `d` already)
+        var meta = syncMeta
+        for id in gone {
+            meta.stamps[id] = nil
+            meta.moved[id] = nil
+            meta.parents[id] = nil
+            meta.fields[id] = nil
+        }
+        let pr = Sync.prints(d, prints)
+        meta.hashes = pr.hashes
+        meta.fieldHashes = pr.parts
+        syncMeta = meta
+        data = d
+        settings.waitingStamps = settings.waitingStamps.filter { !gone.contains($0.key) }
+        storage.save(settings)
     }
 
     /// This phone's copy no longer comes from what the server sent (another

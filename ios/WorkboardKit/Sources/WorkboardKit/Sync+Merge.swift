@@ -558,6 +558,49 @@ extension Sync {
         return Set(inner.keys)
     }
 
+    /// This copy without what is one person's own, for someone else to use
+    /// it: items marked personal (AI chats only they see), favorites, the
+    /// personal `extra` (reading state, stars, Inbox, notification choices,
+    /// drafts, `mine_sync`, reminders, notepad), saved filters, and each
+    /// person's own fields inside shared items (read positions, saved,
+    /// expanded). The team's part and its bookkeeping stay as they are.
+    public static func forgetPersonal(_ data: inout JSON) {
+        for path in shared {
+            guard let a = data.at(path)?.array else { continue }
+            let kept = a.filter { $0["personal"]?.bool != true }.map(withoutLocalKeys)
+            if kept != a { data.set(path, .array(kept)) }
+        }
+        if let f = data["favorites"]?.array, !f.isEmpty { data["favorites"] = .array([]) }
+        if case .object(var extra)? = data["extra"] {
+            // (as wb_sync::make_shareable leaves them for others)
+            for k in personalExtra where k != "shared" { extra[k] = nil }
+            extra["saved_filters"] = nil
+            for k in ["reminders", "inbox_cleared", "inbox_later"] where extra[k] != nil { extra[k] = .array([]) }
+            if extra["notepad"] != nil { extra["notepad"] = "" }
+            data["extra"] = .object(extra)
+        }
+    }
+
+    /// The ids of the items marked personal (not those inside them).
+    public static func personalItems(_ data: JSON) -> [UInt64] {
+        shared.flatMap { path in
+            (data.at(path)?.array ?? []).filter { $0["personal"]?.bool == true }.compactMap { $0["id"]?.uint }
+        }
+    }
+
+    private static func withoutLocalKeys(_ v: JSON) -> JSON {
+        switch v {
+        case .object(var o):
+            for k in localKeys { o[k] = nil }
+            for (k, inner) in o where inner.array != nil || inner.object != nil { o[k] = withoutLocalKeys(inner) }
+            return .object(o)
+        case .array(let a):
+            return .array(a.map(withoutLocalKeys))
+        default:
+            return v
+        }
+    }
+
     public static func outgoing(_ data: JSON) -> JSON {
         var v = data
         // items marked personal stay on this device (wb_sync::shareable)

@@ -115,6 +115,89 @@ final class MineTests: FakeServerTestCase {
         XCTAssertEqual(fromIpad.first?.at("read")?.object?.keys.sorted(), ["301"])
     }
 
+    /// Signed out, and someone else signs in on this iPhone: they get none
+    /// of the last person's own things (AI chats only that person saw,
+    /// stars, reading state), and those never go up as theirs. The same
+    /// person signing in again keeps their copy.
+    func testSomeoneElseSigningInHereGetsNoneOfTheLastPersonsOwnThings() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make(), requireSignIn: true)
+        let url = try await start(server)
+        defer { server.stop() }
+        let phone = device(url)
+        await until("sign-in screen") { phone.needsSignIn }
+        phone.signIn(.invite(code: server.invite(member: 1), email: nil, newPassword: nil))
+        await until("signed in as 1") { phone.canEdit && phone.mineOK && phone.me == 1 }
+        phone.editLocal { d in
+            var chats = d.at("extra.ai_chats")?.array ?? []
+            chats.append(["id": 9001, "title": "only mine", "by": 1, "created": 1, "personal": true, "turns": []])
+            d.set("extra.ai_chats", .array(chats))
+            d.set("extra.starred", ["task:201"])
+        }
+        await until("kept on the server for 1") { server.minesTaken.contains { $0.data.serialized().contains("task:201") } }
+        XCTAssertTrue(phone.aiChats.contains { $0.id == 9001 })
+
+        // the same person again: their copy stays
+        phone.signOut()
+        await until("signed out") { phone.needsSignIn }
+        phone.signIn(.invite(code: server.invite(member: 1), email: nil, newPassword: nil))
+        await until("1 again") { phone.canEdit && phone.me == 1 && phone.mineOK }
+        XCTAssertTrue(phone.aiChats.contains { $0.id == 9001 })
+        XCTAssertEqual(phone.data?.at("extra.starred"), ["task:201"])
+
+        // someone else
+        phone.signOut()
+        await until("signed out") { phone.needsSignIn }
+        server.forgetMinesTaken()
+        phone.signIn(.invite(code: server.invite(member: 3), email: nil, newPassword: nil))
+        await until("3 in, with the team's copy") { phone.canEdit && phone.me == 3 && phone.mineOK && !phone.view.channels.isEmpty }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(phone.aiChats.contains { $0.id == 9001 }, "1's own chat isn't shown to 3 as shared")
+        XCTAssertNil(phone.data?.at("extra.ai_chats")?.array?.first { $0["id"]?.uint == 9001 })
+        XCTAssertNotEqual(phone.data?.at("extra.starred"), ["task:201"])
+        let sent = server.minesTaken.map { $0.data.serialized() }
+        XCTAssertFalse(sent.contains { $0.contains("task:201") || $0.contains("9001") }, "1's state went up as 3's: \(sent)")
+        XCTAssertEqual(phone.settings.copyOwner, 3)
+    }
+
+    /// On a server without sign-in, picking someone else by hand keeps the
+    /// team's copy (the people to pick from are in it) but not the last
+    /// person's own things.
+    func testPickingSomeoneElseByHandDropsOnlyThePersonalPart() {
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.setMe(1)
+        c.setCopy(SampleWorkspace.make())
+        c.editLocal { d in
+            d.set("extra.ai_chats", [["id": 9001, "title": "only mine", "by": 1, "created": 1, "personal": true, "turns": []],
+                                     ["id": 9002, "title": "shared", "by": 1, "created": 1, "turns": []]])
+            d.set("extra.starred", ["task:201"])
+            d.set("extra.mine_sync", ["starred": ["task:201": ["on": true, "at": 5]]])
+            Edits.markRead(&d, channel: 301, ts: 4_000_000_000)
+        }
+        let members = c.view.members.count
+        c.setMe(1)
+        XCTAssertTrue(c.aiChats.contains { $0.id == 9001 }, "the same person: nothing goes")
+        c.setMe(2)
+        XCTAssertEqual(c.view.members.count, members, "the team's copy stays")
+        XCTAssertEqual(c.data?.at("extra.ai_chats")?.array?.compactMap { $0["id"]?.uint }, [9002])
+        XCTAssertNil(c.data?.at("extra.starred"))
+        XCTAssertNil(c.data?.at("extra.mine_sync"))
+        XCTAssertNotEqual(c.view.channels.first { $0.id == 301 }?.lastRead, 4_000_000_000)
+        XCTAssertNil(c.syncMeta.stamps[9001], "left without a tombstone or stamps")
+        XCTAssertNil(c.syncMeta.tombs[9001])
+    }
+
+    func testAnotherPersonsPersonalChatIsNeverListed() {
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.setMe(2)
+        var d = SampleWorkspace.make()
+        d.set("extra.ai_chats", [["id": 1, "title": "1's own", "by": 1, "created": 1, "personal": true, "turns": []],
+                                 ["id": 2, "title": "mine", "by": 2, "created": 1, "personal": true, "turns": []],
+                                 ["id": 3, "title": "shared by 1", "by": 1, "created": 1, "turns": []]])
+        c.setCopy(d)
+        XCTAssertEqual(Set(c.aiChats.map(\.id)), [2, 3])
+        XCTAssertNil(c.aiChat(1))
+    }
+
     func testMarkUnreadHoldsAndNewerPartsPassAlong() {
         var mac = MineView(); mac.read[10] = 900
         let known = Mine.collect(mac, known: ["replies_seen": 0], now: 1000)

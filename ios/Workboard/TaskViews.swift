@@ -279,7 +279,8 @@ struct TaskDetailView: View {
     @State private var commented = 0
     @FocusState private var focus: Field?
     @State private var sheet: Sheet?
-    @State private var renaming: Int?
+    /// The checklist item being renamed: its place and text when Rename was picked.
+    @State private var renaming: CheckRef?
     @State private var renameText = ""
     /// The AI writing the description or suggesting subtasks, while it shows.
     @State private var aiRequest: AIRequest?
@@ -374,7 +375,7 @@ struct TaskDetailView: View {
                     TaskPropertiesSection(task: t, can: can)
                     if !t.checklist.isEmpty || can {
                         Section {
-                            ChecklistRows(task: t, can: can) { i, text in renameText = text; renaming = i }
+                            ChecklistRows(task: t, can: can) { i, text in renameText = text; renaming = CheckRef(index: i, text: text) }
                             if can {
                                 TextField(t.checklist.isEmpty ? "Create checklist" : "Add item", text: $newCheck)
                                     .focused($focus, equals: .check)
@@ -548,7 +549,10 @@ struct TaskDetailView: View {
                 TextField("Item", text: $renameText).accessibilityIdentifier("renameCheckField")
                 Button("Cancel", role: .cancel) { renaming = nil }
                 Button("Save") {
-                    if let i = renaming { client.edit { d, _ in Edits.renameCheckItem(&d, task: t.id, index: i, to: renameText, ts: nowTs()) } }
+                    // the item where it is now (gone meanwhile: nothing to rename)
+                    if let i = renaming?.find(in: client.view.tasks.first { $0.id == t.id }?.checklist ?? []) {
+                        client.edit { d, _ in Edits.renameCheckItem(&d, task: t.id, index: i, to: renameText, ts: nowTs()) }
+                    }
                     renaming = nil
                 }
             }
@@ -719,6 +723,20 @@ struct TaskPropertiesSection: View {
         case 3: return .blue
         default: return .secondary
         }
+    }
+}
+
+/// A checklist item held while its Rename shows. Items have no ids, and a
+/// teammate may remove one before it meanwhile, so it is found again by
+/// its text: where it was if still there, or the one item with that text.
+struct CheckRef: Equatable {
+    let index: Int
+    let text: String
+
+    func find(in items: [CheckItemView]) -> Int? {
+        if items[safe: index]?.text == text { return index }
+        let same = items.indices.filter { items[$0].text == text }
+        return same.count == 1 ? same[0] : nil
     }
 }
 

@@ -51,7 +51,7 @@ struct GoalDetailView: View {
     let goalId: UInt64
     @State private var name = ""
     @State private var addingTarget = false
-    @State private var pickingTasks: Int?
+    @State private var pickingTasks: TargetRef?
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -77,10 +77,16 @@ struct GoalDetailView: View {
                     }
                 }
                 Section("Targets") {
-                    ForEach(Array(g.targets.enumerated()), id: \.offset) { i, t in
-                        TargetRow(goal: g.id, index: i, target: t, pickTasks: { pickingTasks = i })
+                    // by the target's id: a row's typing stays with its
+                    // target when a teammate removes one above it
+                    ForEach(Array(g.targets.enumerated()).map { TargetRef(goal: g.id, target: $1, index: $0) }) { ref in
+                        let t = g.targets[ref.index]
+                        TargetRow(ref: ref, target: t, pickTasks: { pickingTasks = ref })
                             .disabled(!can)
-                            .deleteSwipe(can) { client.edit { d, _ in Edits.removeTarget(&d, goal: g.id, index: i) } }
+                            .deleteSwipe(can) {
+                                guard let (at, _) = ref.find(client) else { return }
+                                client.edit { d, _ in Edits.removeTarget(&d, goal: g.id, index: at) }
+                            }
                     }
                     Button { addingTarget = true } label: { Label("Add target", systemImage: "plus") }
                         .disabled(!can)
@@ -105,9 +111,9 @@ struct GoalDetailView: View {
             .onAppear { name = g.name }
             .onChange(of: g.name) { if !nameFocused { name = g.name } }
             .onChange(of: nameFocused) { _, now in if !now { client.edit { d, _ in Edits.renameGoal(&d, goal: g.id, to: name) } } }
-            .sheet(item: Binding(get: { pickingTasks.map { PickIndex(i: $0) } }, set: { pickingTasks = $0?.i })) { p in
-                if case .tasks(let ids) = g.targets[safe: p.i]?.kind {
-                    TasksTargetPicker(goal: g.id, index: p.i, name: g.targets[p.i].name, chosen: ids)
+            .sheet(item: $pickingTasks) { ref in
+                if let (_, t) = ref.find(client), case .tasks(let ids) = t.kind {
+                    TasksTargetPicker(ref: ref, name: t.name, chosen: ids)
                 }
             }
         } else {
@@ -115,13 +121,50 @@ struct GoalDetailView: View {
         }
     }
 
-    struct PickIndex: Identifiable { let i: Int; var id: Int { i } }
+}
+
+/// A goal's target, held by its id while a row, sheet or keyboard edits
+/// it: by the time it is saved a teammate may have removed a target
+/// before it, and the place it had is another target's.
+struct TargetRef: Identifiable, Hashable {
+    let goal: UInt64
+    /// 0: not given an id yet (then found by its place and name)
+    let target: UInt64
+    let name: String
+    let index: Int
+
+    init(goal: UInt64, target t: GoalTargetView, index: Int) {
+        self.goal = goal
+        self.target = t.id
+        self.name = t.name
+        self.index = index
+    }
+
+    /// its id, or for one without an id its place
+    var id: String { target != 0 ? "id-\(target)" : "at-\(index)" }
+
+    /// Where the target is now and what it holds; nil when it is gone.
+    @MainActor
+    func find(_ client: SyncClient) -> (Int, GoalTargetView)? {
+        guard let data = client.data, let g = client.view.goals(data).first(where: { $0.id == goal }) else { return nil }
+        if target != 0 { return g.targets.firstIndex { $0.id == target }.map { ($0, g.targets[$0]) } }
+        guard let t = g.targets[safe: index], t.id == 0, t.name == name else { return nil }
+        return (index, t)
+    }
+
+    /// Change the target, wherever it is now; nothing when it is gone.
+    @MainActor
+    @discardableResult
+    func set(_ client: SyncClient, _ change: (GoalTargetView) -> GoalTargetView.Kind) -> Bool {
+        guard let (at, now) = find(client) else { return false }
+        let new = GoalTargetView(name: now.name, kind: change(now))
+        return client.edit { d, _ in Edits.setTarget(&d, goal: goal, index: at, to: new) }
+    }
 }
 
 private struct TargetRow: View {
     @Environment(SyncClient.self) private var client
-    let goal: UInt64
-    let index: Int
+    let ref: TargetRef
     let target: GoalTargetView
     let pickTasks: () -> Void
     @State private var current = ""
@@ -138,7 +181,7 @@ private struct TargetRow: View {
                         .multilineTextAlignment(.trailing)
                         .frame(width: 80)
                         .onSubmit { save(s, t, unit) }
-                        .accessibilityIdentifier("targetCurrent-\(index)")
+                        .accessibilityIdentifier("targetCurrent-\(ref.index)")
                     Text("/ \(Self.num(t)) \(unit)").foregroundStyle(.secondary)
                 }
                 ProgressView(value: abs(t - s) < .ulpOfOne ? 1 : min(1, max(0, (c - s) / (t - s))))
@@ -153,9 +196,9 @@ private struct TargetRow: View {
             }
         case .trueFalse(let done):
             Toggle(target.name, isOn: Binding(get: { done }, set: { on in
-                client.edit { d, _ in Edits.setTarget(&d, goal: goal, index: index, to: GoalTargetView(name: target.name, kind: .trueFalse(done: on))) }
+                ref.set(client) { _ in .trueFalse(done: on) }
             }))
-            .accessibilityIdentifier("targetDone-\(index)")
+            .accessibilityIdentifier("targetDone-\(ref.index)")
         case .tasks(let ids):
             Button(action: pickTasks) {
                 let n = client.view.goalTaskCounts(ids)
@@ -167,7 +210,11 @@ private struct TargetRow: View {
 
     func save(_ s: Double, _ t: Double, _ unit: String) {
         guard let c = Double(current.replacingOccurrences(of: ",", with: ".")) else { return }
-        client.edit { d, _ in Edits.setTarget(&d, goal: goal, index: index, to: GoalTargetView(name: target.name, kind: .number(start: s, target: t, current: c, unit: unit))) }
+        ref.set(client) { now in
+            // its start, target and unit as they are now
+            if case .number(let s, let t, _, let unit) = now.kind { return .number(start: s, target: t, current: c, unit: unit) }
+            return .number(start: s, target: t, current: c, unit: unit)
+        }
     }
 
     static func num(_ d: Double) -> String { d == d.rounded() ? String(Int(d)) : String(d) }
@@ -236,8 +283,7 @@ private struct NewTargetView: View {
 private struct TasksTargetPicker: View {
     @Environment(SyncClient.self) private var client
     @Environment(\.dismiss) private var dismiss
-    let goal: UInt64
-    let index: Int
+    let ref: TargetRef
     let name: String
     @State var chosen: [UInt64]
     @State private var query = ""
@@ -263,7 +309,8 @@ private struct TasksTargetPicker: View {
                 CancelButton { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        client.edit { d, _ in Edits.setTarget(&d, goal: goal, index: index, to: GoalTargetView(name: name, kind: .tasks(ids: chosen))) }
+                        // (removed meanwhile: nothing to save)
+                        ref.set(client) { _ in .tasks(ids: chosen) }
                         dismiss()
                     }
                 }

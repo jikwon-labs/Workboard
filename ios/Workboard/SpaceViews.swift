@@ -129,7 +129,9 @@ struct StatusEditorView: View {
         let statuses = client.view.spaces.first { $0.id == spaceId }?.statuses ?? []
         List {
             Section {
-                ForEach(Array(statuses.enumerated()), id: \.offset) { i, st in
+                // by name (a space's are told apart by it): a name being
+                // typed stays with its status when a teammate removes one above
+                ForEach(Array(statuses.enumerated()), id: \.element.name) { i, st in
                     StatusRow(spaceId: spaceId, index: i, status: st, canDelete: statuses.count > 1)
                 }
                 Button {
@@ -157,6 +159,9 @@ private struct StatusRow: View {
     @State private var name = ""
     @State private var taken = false
     @FocusState private var focused: Bool
+    /// The status's name when typing began: the rename goes to that
+    /// status wherever it is by then.
+    @State private var was: String?
 
     static let kinds: [(StatusKind, String)] = [(.open, "Not started"), (.custom, "Active"), (.done, "Done"), (.closed, "Closed")]
 
@@ -198,15 +203,23 @@ private struct StatusRow: View {
         }
         .onAppear { name = status.name }
         .onChange(of: status.name) { if !focused { name = status.name } }
-        .onChange(of: focused) { _, now in if !now { save() } }
+        .onChange(of: focused) { _, now in if now { was = status.name } else { save() } }
     }
 
     /// An empty or taken name goes back to the status's name.
     func save() {
         let clean = name.trimmed
-        guard clean != status.name else { taken = false; return }
+        let old = was ?? status.name
+        was = nil
+        guard clean != old else { taken = false; return }
+        // where that status is now (renamed or removed meanwhile: nothing to save)
+        let now = client.view.spaces.first { $0.id == spaceId }?.statuses ?? []
+        guard let at = now.firstIndex(where: { $0.name == old }) else {
+            name = status.name
+            return
+        }
         let ok = client.edit { d, _ in
-            if !Edits.renameStatus(&d, space: spaceId, index: index, to: clean, ts: nowTs()) { taken = true }
+            if !Edits.renameStatus(&d, space: spaceId, index: at, to: clean, ts: nowTs()) { taken = true }
         }
         if taken || !ok {
             name = status.name

@@ -476,9 +476,17 @@ pub mod own {
         });
     }
 
-    /// Where downloads are unpacked; emptied when the app starts.
+    /// Where downloads are unpacked; emptied when the app starts. One for
+    /// each data folder: copies of the app for other data folders
+    /// (src/single.rs) run beside this one, and emptying a folder they
+    /// share would delete another copy's download as it comes in.
     fn work_dir() -> PathBuf {
-        std::env::temp_dir().join("workboard-update")
+        work_dir_for(&crate::model::Data::dir())
+    }
+
+    fn work_dir_for(data: &std::path::Path) -> PathBuf {
+        let key = crate::single::folder_key(data);
+        std::env::temp_dir().join(format!("workboard-update-{:016x}", key))
     }
 
     /// Download the newest version and put it in place of this program
@@ -796,6 +804,23 @@ pub mod own {
             assert!(!newer("0.2", "0.2.0"));
             assert!(!newer("0.1.13", "0.1.14"), "never back to an older one");
             assert!(!newer("", "0.1.0") && !newer("x.y", "0.1.0") && !newer("0.1.", "0.1.0"));
+        }
+
+        #[test]
+        fn each_data_folder_downloads_updates_into_its_own_folder() {
+            let real = work_dir_for(std::path::Path::new(
+                r"C:\Users\kim\AppData\Roaming\Workboard",
+            ));
+            let other = work_dir_for(std::path::Path::new(r"C:\scratch\wbhome"));
+            assert_ne!(real, other, "emptying one leaves the other's download");
+            assert_eq!(real.parent(), Some(std::env::temp_dir().as_path()));
+            assert_eq!(
+                real,
+                work_dir_for(std::path::Path::new(
+                    r"C:\Users\kim\AppData\Roaming\Workboard"
+                )),
+                "the same folder every start, so what it left is emptied"
+            );
         }
 
         fn feed(version: &str, file: &str, length: &str, sha: &str) -> String {

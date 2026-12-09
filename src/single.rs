@@ -172,12 +172,18 @@ fn received(args: Vec<String>) {
 /// %APPDATA% differs), so a WORKBOARD_HOME run beside the real app is fine.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn pipe_name(dir: &std::path::Path) -> String {
-    // FNV-1a: the same number in every copy and every build
+    format!(r"\\.\pipe\workboard-{:016x}", folder_key(dir))
+}
+
+/// A number for a data folder, for names one copy of the app uses for its
+/// own (its pipe, its update downloads): the same in every copy and every
+/// build (FNV-1a), whatever the case of the path's letters.
+pub fn folder_key(dir: &std::path::Path) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in dir.to_string_lossy().to_lowercase().bytes() {
         h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
     }
-    format!(r"\\.\pipe\workboard-{:016x}", h)
+    h
 }
 
 /// The arguments as sent: their length in bytes, then each one ended by a 0.

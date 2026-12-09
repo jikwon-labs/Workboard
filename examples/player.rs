@@ -97,20 +97,37 @@ fn main() {
     assert!(
         frames
             .iter()
-            .all(|f| (f.w, f.h) == (160, 120) && f.px.len() == 160 * 120 * 4),
+            .all(|f| f.size == [160, 120] && f.pixels.len() == 160 * 120),
         "scaled to the asked size"
     );
     assert!(
         frames[0]
-            .px
-            .chunks(4)
-            .any(|c| c[0] > 100 || c[1] > 100 || c[2] > 100),
+            .pixels
+            .iter()
+            .any(|c| c.r() > 100 || c.g() > 100 || c.b() > 100),
         "not black"
     );
     assert!(
-        frames.first().map(|f| &f.px) != frames.last().map(|f| &f.px),
+        frames.first().map(|f| &f.pixels) != frames.last().map(|f| &f.pixels),
         "the picture moves"
     );
+    // a frame let go of is written over for the next one, not made anew
+    drop(frames);
+    let mut ptrs = vec![];
+    let until = Instant::now() + Duration::from_secs(5);
+    while ptrs.len() < 2 && Instant::now() < until {
+        spin(0.05);
+        if let Some(f) = p.frame() {
+            ptrs.push(f.pixels.as_ptr() as usize);
+        }
+    }
+    assert!(
+        ptrs.len() == 2 && ptrs[0] == ptrs[1],
+        "one buffer: {ptrs:?}"
+    );
+    // the clip is 30 fps: the next frame is at most a frame away
+    let next = p.next_frame_in().expect("a frame rate");
+    assert!(next <= Duration::from_millis(40), "next frame in {next:?}");
     assert!(p.playing());
     assert!(
         (p.duration() - 3.0).abs() < 0.1,
@@ -203,7 +220,12 @@ fn main() {
         frame = p.frame();
     }
     let f = frame.expect("a frame of the turned clip");
-    assert_eq!((f.w, f.h), (120, 160), "upright at the asked size");
+    assert_eq!(f.size, [120, 160], "upright at the asked size");
+    let f = media::Rgba {
+        w: 120,
+        h: 160,
+        px: f.pixels.iter().flat_map(|c| c.to_array()).collect(),
+    };
     assert_eq!(ends(&f), upright, "turned the way the still is");
     drop(p);
     let _ = std::fs::remove_dir_all(&dir);

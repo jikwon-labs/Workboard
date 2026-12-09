@@ -68,42 +68,68 @@ impl Rgba {
             Err((_, px)) => egui::ColorImage::from_rgba_premultiplied(size, &px),
         }
     }
+}
 
-    /// The pixels moved as a video's turn says, `[a, b, c, d]` of its
-    /// transform (each -1, 0 or 1): a source pixel (x, y) lands at
-    /// (a·x + c·y, b·x + d·y), shifted back into the picture. A quarter turn
-    /// swaps width and height.
-    pub fn turned(self, [a, b, c, d]: [i8; 4]) -> Rgba {
-        if [a, b, c, d] == [1, 0, 0, 1] {
-            return self;
-        }
-        let (w, h) = (self.w as i64, self.h as i64);
-        let (ow, oh) = if a == 0 { (h, w) } else { (w, h) };
-        let (a, b, c, d) = (a as i64, b as i64, c as i64, d as i64);
-        let ox = if a < 0 { w - 1 } else { 0 } + if c < 0 { h - 1 } else { 0 };
-        let oy = if b < 0 { w - 1 } else { 0 } + if d < 0 { h - 1 } else { 0 };
-        let mut px = vec![0u8; self.px.len()];
-        for y in 0..h {
-            for x in 0..w {
-                let (nx, ny) = (a * x + c * y + ox, b * x + d * y + oy);
-                if !(0..ow).contains(&nx) || !(0..oh).contains(&ny) {
-                    continue;
-                }
-                let s = ((y * w + x) * 4) as usize;
-                let o = ((ny * ow + nx) * 4) as usize;
-                px[o..o + 4].copy_from_slice(&self.px[s..s + 4]);
+/// One video frame as the decoder hands it over (BGRA rows `row` bytes
+/// apart) into `out` as opaque RGBA, moved as the video's turn says,
+/// `[a, b, c, d]` of its transform (each -1, 0 or 1): a source pixel (x, y)
+/// lands at (a·x + c·y, b·x + d·y), shifted back into the picture. A quarter
+/// turn swaps width and height. One pass, into `out`'s own pixels when it
+/// has room: a frame at 1280 px is 3.7 MB, and it was made anew, converted
+/// and, for a phone video, copied once more for every frame.
+pub fn bgra_frame_into(
+    src: &[u8],
+    w: usize,
+    h: usize,
+    row: usize,
+    [a, b, c, d]: [i8; 4],
+    out: &mut egui::ColorImage,
+) {
+    let (ow, oh) = if a == 0 { (h, w) } else { (w, h) };
+    out.size = [ow, oh];
+    out.pixels.resize(ow * oh, egui::Color32::BLACK);
+    if w == 0 || h == 0 || row < w * 4 || src.len() < row * (h - 1) + w * 4 {
+        out.pixels.fill(egui::Color32::BLACK);
+        return;
+    }
+    let px = |s: &[u8]| egui::Color32::from_rgba_premultiplied(s[2], s[1], s[0], 255);
+    if [a, b, c, d] == [1, 0, 0, 1] {
+        for (y, dst) in out.pixels.chunks_exact_mut(w).enumerate() {
+            let line = &src[y * row..y * row + w * 4];
+            for (d, s) in dst.iter_mut().zip(line.chunks_exact(4)) {
+                *d = px(s);
             }
         }
-        Rgba {
-            w: ow as u32,
-            h: oh as u32,
-            px,
+        return;
+    }
+    let (w, h, ow, oh) = (w as i64, h as i64, ow as i64, oh as i64);
+    let (a, b, c, d) = (a as i64, b as i64, c as i64, d as i64);
+    let ox = if a < 0 { w - 1 } else { 0 } + if c < 0 { h - 1 } else { 0 };
+    let oy = if b < 0 { w - 1 } else { 0 } + if d < 0 { h - 1 } else { 0 };
+    for y in 0..h {
+        let line = &src[y as usize * row..y as usize * row + w as usize * 4];
+        for (x, s) in (0..w).zip(line.chunks_exact(4)) {
+            let (nx, ny) = (a * x + c * y + ox, b * x + d * y + oy);
+            if !(0..ow).contains(&nx) || !(0..oh).contains(&ny) {
+                continue;
+            }
+            out.pixels[(ny * ow + nx) as usize] = px(s);
         }
     }
 }
 
+/// How long until a video playing at `fps` shows its next frame, `t`
+/// seconds in: the window is drawn again then, not at every display
+/// refresh (a 30 fps video drew it 66 times a second). A little after the
+/// frame's time so it is ready; no oftener than 60 times a second.
+pub fn until_next_frame(t: f64, fps: f32) -> std::time::Duration {
+    let step = 1.0 / fps.clamp(1.0, 60.0) as f64;
+    let next = ((t.max(0.0) / step).floor() + 1.0) * step;
+    std::time::Duration::from_secs_f64((next - t + 0.002).clamp(0.004, 0.25))
+}
+
 /// A video track's transform as whole steps, `[a, b, c, d]` each -1, 0 or 1
-/// (what Rgba::turned takes). Anything not a quarter turn or flip is taken
+/// (what bgra_frame_into takes). Anything not a quarter turn or flip is taken
 /// as no turn at all.
 pub fn quarter_turn(a: f64, b: f64, c: f64, d: f64) -> [i8; 4] {
     let s = |v: f64| {
@@ -701,7 +727,10 @@ mod other {
         pub fn new(_: &Path, _: u32, _: u32) -> Option<Player> {
             None
         }
-        pub fn frame(&mut self) -> Option<Rgba> {
+        pub fn frame(&mut self) -> Option<std::sync::Arc<egui::ColorImage>> {
+            None
+        }
+        pub fn next_frame_in(&self) -> Option<std::time::Duration> {
             None
         }
         pub fn play(&mut self) {}
@@ -1540,6 +1569,11 @@ mod mac {
         /// The track's turn: the output hands frames over as they were
         /// stored, so a phone video filmed turned is turned upright here.
         turn: [i8; 4],
+        /// frames a second as the track says (0 when it doesn't)
+        fps: f32,
+        /// the last frame handed out: its pixels are written over for the
+        /// next one once egui has let go of it
+        frame: std::sync::Arc<egui::ColorImage>,
     }
 
     impl Player {
@@ -1562,11 +1596,12 @@ mod mac {
                 }
                 let _: *mut Object = msg_send![item, retain];
                 let track = video_track(asset);
-                let turn = if track.is_null() {
-                    [1, 0, 0, 1]
+                let (turn, fps) = if track.is_null() {
+                    ([1, 0, 0, 1], 0.0)
                 } else {
                     let t: CGAffineTransform = msg_send![track, preferredTransform];
-                    super::quarter_turn(t.a, t.b, t.c, t.d)
+                    let fps: f32 = msg_send![track, nominalFrameRate];
+                    (super::quarter_turn(t.a, t.b, t.c, t.d), fps)
                 };
                 // frames are scaled before they're turned: a quarter turn
                 // asks for the stored shape
@@ -1587,12 +1622,16 @@ mod mac {
                     output,
                     muted: false,
                     turn,
+                    fps,
+                    frame: Default::default(),
                 })
             })
         }
 
-        /// The newest frame, when one is due that hasn't been handed out yet.
-        pub fn frame(&mut self) -> Option<Rgba> {
+        /// The newest frame, when one is due that hasn't been handed out
+        /// yet. Its pixels are the last frame's, written over, when that
+        /// one is no longer held anywhere.
+        pub fn frame(&mut self) -> Option<std::sync::Arc<egui::ColorImage>> {
             autoreleasepool(|| unsafe {
                 let t: CMTime = msg_send![self.output, itemTimeForHostTime: CACurrentMediaTime()];
                 let due: BOOL = msg_send![self.output, hasNewPixelBufferForItemTime: t];
@@ -1610,30 +1649,33 @@ mod mac {
                     CVPixelBufferGetBytesPerRow(pb),
                 );
                 let base = CVPixelBufferGetBaseAddress(pb);
-                let mut px = vec![0u8; w * h * 4];
-                if !base.is_null() {
-                    for y in 0..h {
-                        let src = std::slice::from_raw_parts(base.add(y * row), w * 4);
-                        let dst = &mut px[y * w * 4..(y + 1) * w * 4];
-                        for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                            d[0] = s[2];
-                            d[1] = s[1];
-                            d[2] = s[0];
-                            d[3] = 255;
-                        }
-                    }
+                let src: &[u8] = if base.is_null() || w == 0 || h == 0 {
+                    &[]
+                } else {
+                    std::slice::from_raw_parts(base, row * (h - 1) + w * 4)
+                };
+                // the texture still holds the last frame: a new buffer
+                if std::sync::Arc::get_mut(&mut self.frame).is_none() {
+                    self.frame = Default::default();
+                }
+                if let Some(out) = std::sync::Arc::get_mut(&mut self.frame) {
+                    super::bgra_frame_into(src, w, h, row, self.turn, out);
                 }
                 CVPixelBufferUnlockBaseAddress(pb, 1);
                 CVBufferRelease(pb);
-                Some(
-                    Rgba {
-                        w: w as u32,
-                        h: h as u32,
-                        px,
-                    }
-                    .turned(self.turn),
-                )
+                Some(self.frame.clone())
             })
+        }
+
+        /// How long until the next frame is due while it plays; None when
+        /// the video doesn't say its frame rate.
+        pub fn next_frame_in(&self) -> Option<std::time::Duration> {
+            if self.fps <= 0.0 {
+                return None;
+            }
+            let t: CMTime =
+                unsafe { msg_send![self.output, itemTimeForHostTime: CACurrentMediaTime()] };
+            Some(super::until_next_frame(t.to_secs()? as f64, self.fps))
         }
 
         pub fn play(&mut self) {
@@ -1726,20 +1768,27 @@ fn a_frame_handed_over_is_the_same_picture() {
 
 /// A video frame stored turned comes out upright, for each turn a phone or
 /// an editor writes, and a transform that isn't a whole turn is left alone.
+/// The decoder's BGRA becomes RGBA, rows padded past the picture are
+/// skipped, and the same buffer is used again when it is the right size.
 #[cfg(test)]
 #[test]
 fn video_frames_are_turned_upright() {
-    // 3×2, one value per pixel in the red byte:
+    // 3×2 BGRA with rows 16 bytes apart, one value per pixel in the red
+    // byte (and its double in the blue):
     //   1 2 3
     //   4 5 6
-    let frame = || Rgba {
-        w: 3,
-        h: 2,
-        px: (1..=6u8).flat_map(|v| [v, 0, 0, 255]).collect(),
-    };
-    let rows = |r: &Rgba| -> Vec<Vec<u8>> {
-        r.px.chunks(4 * r.w as usize)
-            .map(|row| row.chunks(4).map(|p| p[0]).collect())
+    let src: Vec<u8> = [[1u8, 2, 3], [4, 5, 6]]
+        .iter()
+        .flat_map(|r| {
+            let mut line: Vec<u8> = r.iter().flat_map(|&v| [v * 2, 0, v, 0]).collect();
+            line.extend([9; 4]);
+            line
+        })
+        .collect();
+    let rows = |r: &egui::ColorImage| -> Vec<Vec<u8>> {
+        r.pixels
+            .chunks(r.size[0])
+            .map(|row| row.iter().map(|p| p.r()).collect())
             .collect()
     };
     // AVFoundation's transforms (a, b, c, d) as phones write them
@@ -1758,12 +1807,38 @@ fn video_frames_are_turned_upright() {
         // mirrored left to right
         ((-1.0, 0.0, 0.0, 1.0), vec![vec![3, 2, 1], vec![6, 5, 4]]),
     ];
+    let mut out = egui::ColorImage::default();
     for ((a, b, c, d), want) in cases {
-        let out = frame().turned(quarter_turn(a, b, c, d));
+        bgra_frame_into(&src, 3, 2, 16, quarter_turn(a, b, c, d), &mut out);
         assert_eq!(rows(&out), want, "transform {:?}", (a, b, c, d));
-        assert_eq!(out.px.len(), 6 * 4);
+        assert_eq!(out.pixels.len(), 6);
+        assert!(
+            out.pixels
+                .iter()
+                .all(|p| p.b() == p.r() * 2 && p.g() == 0 && p.a() == 255),
+            "BGRA read as opaque RGBA"
+        );
     }
+    let ptr = out.pixels.as_ptr();
+    bgra_frame_into(&src, 3, 2, 16, [1, 0, 0, 1], &mut out);
+    assert_eq!(out.pixels.as_ptr(), ptr, "the same buffer again");
+    // a frame with no pixels comes out black, not garbage
+    bgra_frame_into(&[], 3, 2, 16, [1, 0, 0, 1], &mut out);
+    assert!(out.pixels.iter().all(|p| *p == egui::Color32::BLACK));
     assert_eq!(quarter_turn(0.7, 0.7, -0.7, 0.7), [1, 0, 0, 1]);
+}
+
+/// The window is drawn again when a video's next frame is due: a 30 fps
+/// video about every 33 ms, a 240 fps one no oftener than 60 times a second.
+#[cfg(test)]
+#[test]
+fn the_next_video_frame_is_waited_for() {
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
+    assert!((ms(until_next_frame(0.0, 30.0)) - 35.33).abs() < 0.1);
+    // 10 ms into a frame: the rest of it
+    assert!((ms(until_next_frame(1.0 + 0.010, 30.0)) - 25.33).abs() < 0.1);
+    assert!(ms(until_next_frame(5.0, 240.0)) >= 16.6);
+    assert!(ms(until_next_frame(0.0333, 30.0)) >= 4.0);
 }
 
 /// A photo from the camera goes as a JPEG of the same size, whatever the

@@ -3074,21 +3074,25 @@ impl App {
             if let Some((_, p)) = v.player.as_mut() {
                 if let Some(f) = p.frame() {
                     match v.frame.as_mut() {
-                        Some(tex) => tex.set(f.into_color_image(), egui::TextureOptions::LINEAR),
+                        Some(tex) => tex.set(f, egui::TextureOptions::LINEAR),
                         None => {
                             v.frame = Some(ctx.load_texture(
                                 "media-player",
-                                f.into_color_image(),
+                                f,
                                 egui::TextureOptions::LINEAR,
                             ))
                         }
                     }
                 }
                 if p.playing() {
-                    // look for the next frame about once per display
-                    // refresh: a bare request_repaint draws two frames for
+                    // look for the next frame when the video's frame rate
+                    // says it is due (else about once per display
+                    // refresh): a bare request_repaint draws two frames for
                     // each request, and on a 120 Hz screen it ran at 120
-                    ctx.request_repaint_after(std::time::Duration::from_millis(15));
+                    ctx.request_repaint_after(
+                        p.next_frame_in()
+                            .unwrap_or(std::time::Duration::from_millis(15)),
+                    );
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_millis(250));
                 }

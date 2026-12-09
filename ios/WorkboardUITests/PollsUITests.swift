@@ -76,8 +76,18 @@ final class PollsUITests: WorkboardUITestCase {
         type(a.textFields["pollChoice-1"], beach)
         a.buttons["addPollChoice"].tap()
         XCTAssertTrue(a.textFields["pollChoice-2"].waitForExistence(timeout: 5))
+        type(a.textFields["pollChoice-2"], "Lake \(tag)")
+        a.buttons["addPollChoice"].tap()
+        type(a.textFields["pollChoice-3"], "Hill \(tag)")
+        // a choice in the middle goes with its text; the ones after it move up
+        a.buttons["removePollChoice-2"].tap()
+        XCTAssertEqual(value(a.textFields["pollChoice-2"]), "Hill \(tag)")
+        XCTAssertEqual(value(a.textFields["pollChoice-1"]), beach)
+        // and the last one while it is being typed in (this crashed)
+        type(a.textFields["pollChoice-2"], "!")
         a.buttons["removePollChoice-2"].tap()
         XCTAssertFalse(a.textFields["pollChoice-2"].waitForExistence(timeout: 1))
+        XCTAssertEqual(value(a.textFields["pollChoice-1"]), beach)
         let multi = a.switches["pollMulti"]
         multi.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         XCTAssertEqual(value(multi), "1")

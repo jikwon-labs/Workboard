@@ -430,16 +430,22 @@ struct FilterSheet: View {
                 }
                 ForEach(filter.groups.indices, id: \.self) { gi in
                     Section {
-                        if filter.groups[gi].rows.count > 1 { joinPicker($filter.groups[gi].join, id: "groupJoin-\(gi)") }
+                        if filter.groups[gi].rows.count > 1 { joinPicker(groupJoin(gi), id: "groupJoin-\(gi)") }
                         ForEach(filter.groups[gi].rows.indices, id: \.self) { i in
                             NavigationLink(value: RowRef(group: gi, index: i)) { summary(filter.groups[gi].rows[i], v) }
                         }
-                        .onDelete { filter.groups[gi].rows.remove(atOffsets: $0) }
+                        .onDelete { if filter.groups.indices.contains(gi) { filter.groups[gi].rows.remove(atOffsets: $0) } }
                         Button {
                             filter.groups[gi].rows.append(FilterRow())
                             path = [RowRef(group: gi, index: filter.groups[gi].rows.count - 1)]
                         } label: { Label("Add filter", systemImage: "plus") }
-                        Button(role: .destructive) { filter.groups.remove(at: gi) } label: { Label("Remove group", systemImage: "trash") }
+                            .accessibilityIdentifier("addGroupFilter-\(gi)")
+                        Button(role: .destructive) {
+                            // the condition open from it closes first
+                            path.removeAll { $0.group == gi }
+                            if filter.groups.indices.contains(gi) { filter.groups.remove(at: gi) }
+                        } label: { Label("Remove group", systemImage: "trash") }
+                            .accessibilityIdentifier("removeFilterGroup-\(gi)")
                     } header: {
                         Text("Group \(gi + 1)")
                     }
@@ -524,6 +530,14 @@ struct FilterSheet: View {
         }
         .pickerStyle(.segmented)
         .accessibilityIdentifier(id)
+    }
+
+    /// Group `gi`'s And/Or, safe to read after the group is removed (the
+    /// row being taken away may still be drawn once more).
+    func groupJoin(_ gi: Int) -> Binding<FilterJoin> {
+        Binding(get: { filter.groups[safe: gi]?.join ?? .and }, set: { j in
+            if filter.groups.indices.contains(gi) { filter.groups[gi].join = j }
+        })
     }
 
     func binding(_ ref: RowRef) -> Binding<FilterRow> {

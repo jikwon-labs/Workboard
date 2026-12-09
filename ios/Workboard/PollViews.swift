@@ -30,29 +30,47 @@ struct NewPollSheet: View {
     @Environment(\.dismiss) private var dismiss
     let request: PollRequest
     @State private var question = ""
-    @State private var options = Array(repeating: "", count: Polls.minOptions)
+    /// The choices, each with an id of its own: removing one (the last, while
+    /// it is being typed in) takes away its row, not whatever row held its
+    /// place, and no field is left bound to a place that is gone.
+    @State private var options = (0..<Polls.minOptions).map { _ in Choice() }
     @State private var multi = false
     @State private var anonymous = false
-    @FocusState private var focus: Int?
+    @FocusState private var focus: Field?
+
+    struct Choice: Identifiable {
+        let id = UUID()
+        var text = ""
+    }
+
+    enum Field: Hashable {
+        case question
+        case choice(UUID)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Question") {
                     TextField("Ask something...", text: $question, axis: .vertical)
-                        .focused($focus, equals: -1)
+                        .focused($focus, equals: .question)
                         .accessibilityIdentifier("pollQuestion")
                 }
                 Section("Choices") {
-                    ForEach(options.indices, id: \.self) { i in
+                    ForEach(options) { choice in
+                        let i = options.firstIndex { $0.id == choice.id } ?? 0
                         HStack {
-                            TextField("Choice \(i + 1)", text: $options[i])
-                                .focused($focus, equals: i)
+                            TextField("Choice \(i + 1)", text: text(of: choice.id))
+                                .focused($focus, equals: .choice(choice.id))
                                 .submitLabel(.next)
-                                .onSubmit { focus = i + 1 < options.count ? i + 1 : nil }
+                                .onSubmit { focus = options[safe: i + 1].map { .choice($0.id) } }
                                 .accessibilityIdentifier("pollChoice-\(i)")
                             if options.count > Polls.minOptions {
-                                Button { options.remove(at: i) } label: {
+                                Button {
+                                    let gone = choice.id
+                                    if focus == .choice(gone) { focus = nil }
+                                    options.removeAll { $0.id == gone }
+                                } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                                 }
                                 .buttonStyle(.plain)
@@ -63,8 +81,9 @@ struct NewPollSheet: View {
                     }
                     if options.count < Polls.maxOptions {
                         Button("+ Add a choice") {
-                            options.append("")
-                            focus = options.count - 1
+                            let new = Choice()
+                            options.append(new)
+                            focus = .choice(new.id)
                         }
                         .accessibilityIdentifier("addPollChoice")
                     }
@@ -80,19 +99,28 @@ struct NewPollSheet: View {
                 CancelButton { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create poll") { create() }
-                        .disabled(!Polls.ready(question: question, options: options) || !client.canEdit)
+                        .disabled(!Polls.ready(question: question, options: options.map(\.text)) || !client.canEdit)
                         .accessibilityIdentifier("createPoll")
                 }
             }
             .onAppear {
                 question = request.question
-                focus = question.isEmpty ? -1 : 0
+                focus = question.isEmpty ? .question : options.first.map { .choice($0.id) }
             }
         }
     }
 
+    /// A choice's text by its id: a field ending its editing after its
+    /// choice was removed (the last one, while typed in) writes nowhere, where
+    /// a binding to its place in the list read past the end and crashed.
+    func text(of id: UUID) -> Binding<String> {
+        Binding(get: { options.first { $0.id == id }?.text ?? "" }, set: { t in
+            if let i = options.firstIndex(where: { $0.id == id }) { options[i].text = t }
+        })
+    }
+
     func create() {
-        let r = request, q = question, o = options, m = multi, a = anonymous
+        let r = request, q = question, o = options.map(\.text), m = multi, a = anonymous
         let id = client.newId()
         let sent = client.edit { d, me in
             Edits.sendPoll(&d, channel: r.channel, parent: r.parent, question: q, options: o, multi: m, anonymous: a, online: client.online, me: me, id: id, ts: nowTs())

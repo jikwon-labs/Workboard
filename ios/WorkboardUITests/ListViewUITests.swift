@@ -70,6 +70,25 @@ final class ListViewUITests: WorkboardUITestCase {
         a.buttons["clearFilters"].tap()
     }
 
+    func testAGroupOfConditionsIsRemoved() {
+        let a = openList()
+        option(a, "filterButton")
+        a.buttons["addFilterGroup"].tap()
+        XCTAssertTrue(a.buttons["conditionField"].waitForExistence(timeout: 5), "a new group opens its first condition")
+        a.navigationBars.buttons.element(boundBy: 0).tap()
+        a.buttons["addGroupFilter-0"].tap()
+        XCTAssertTrue(a.buttons["conditionField"].waitForExistence(timeout: 5))
+        a.navigationBars.buttons.element(boundBy: 0).tap()
+        let join = a.descendants(matching: .any)["groupJoin-0"]
+        XCTAssertTrue(join.waitForExistence(timeout: 5), "two conditions: And or Or")
+        // the group's And/Or was bound to its place, gone once it is removed (this crashed)
+        a.buttons["removeFilterGroup-0"].tap()
+        XCTAssertFalse(join.waitForExistence(timeout: 2))
+        XCTAssertTrue(a.buttons["filterDone"].exists)
+        a.buttons["filterDone"].tap()
+        XCTAssertTrue(a.buttons["task-201"].waitForExistence(timeout: 5))
+    }
+
     func testFieldsChooseWhatARowShows() {
         let a = openList()
         option(a, "fieldsButton")

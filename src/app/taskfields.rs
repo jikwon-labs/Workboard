@@ -764,18 +764,21 @@ impl App {
     }
 
     /// The task and every subtask under it.
-    fn with_descendants(&self, tid: u64) -> Vec<u64> {
+    pub(super) fn with_descendants(&self, tid: u64) -> Vec<u64> {
         let mut v = vec![tid];
         let mut i = 0;
         while i < v.len() {
             let k = v[i];
-            v.extend(
-                self.data
-                    .tasks
-                    .iter()
-                    .filter(|t| t.parent == Some(k))
-                    .map(|t| t.id),
-            );
+            // each task once: two edits merged from different devices can
+            // leave tasks under each other, and the walk would never end
+            let more: Vec<u64> = self
+                .data
+                .tasks
+                .iter()
+                .filter(|t| t.parent == Some(k) && !v.contains(&t.id))
+                .map(|t| t.id)
+                .collect();
+            v.extend(more);
             i += 1;
         }
         v

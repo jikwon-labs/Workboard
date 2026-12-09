@@ -2375,19 +2375,7 @@ impl App {
 
     /// Deletes a task with its subtasks into one Trash entry.
     fn delete_task(&mut self, id: u64) {
-        let mut kill = vec![id];
-        let mut i = 0;
-        while i < kill.len() {
-            let k = kill[i];
-            kill.extend(
-                self.data
-                    .tasks
-                    .iter()
-                    .filter(|t| t.parent == Some(k))
-                    .map(|t| t.id),
-            );
-            i += 1;
-        }
+        let kill = self.with_descendants(id);
         let removed: Vec<Task> = self
             .data
             .tasks

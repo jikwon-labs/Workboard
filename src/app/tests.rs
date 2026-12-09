@@ -3124,3 +3124,29 @@ fn member_roles_are_saved_as_the_same_names() {
     .unwrap();
     assert_eq!(m.role, MemberRole::Unset);
 }
+
+#[test]
+fn tasks_under_each_other_dont_hang_delete_or_duplicate() {
+    // two edits merged from different devices can leave X under Y and Y
+    // under X
+    let mut a = app();
+    let (x, y) = (a.data.new_id(), a.data.new_id());
+    for (id, parent) in [(x, y), (y, x)] {
+        let mut t = a.data.tasks[0].clone();
+        t.id = id;
+        t.parent = Some(parent);
+        a.data.tasks.push(t);
+    }
+    a.dirty = true;
+    let mut tree = a.with_descendants(x);
+    tree.sort();
+    let mut want = vec![x, y];
+    want.sort();
+    assert_eq!(tree, want);
+    assert!(!a.pick_candidates(x, TaskPick::Parent).contains(&y));
+    let n = a.data.tasks.len();
+    a.duplicate_task(x).expect("copied");
+    assert_eq!(a.data.tasks.len(), n + 2, "each task copied once");
+    a.delete_task(x);
+    assert!(a.task(x).is_none() && a.task(y).is_none());
+}

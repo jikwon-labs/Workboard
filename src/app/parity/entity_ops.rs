@@ -92,9 +92,24 @@ impl App {
 
     /// Copies a task with its subtasks; returns the copy's id.
     pub(crate) fn duplicate_task(&mut self, id: u64) -> Option<u64> {
-        fn copy(app: &mut App, id: u64, parent: Option<u64>, top: bool) -> Option<u64> {
+        // `seen`: the tasks copied so far and their copies, so subtasks that
+        // loop back to their own parent (left by two edits merged) are
+        // copied once
+        fn copy(
+            app: &mut App,
+            id: u64,
+            parent: Option<u64>,
+            top: bool,
+            seen: &mut Vec<u64>,
+        ) -> Option<u64> {
+            if seen.contains(&id) {
+                return None;
+            }
+            seen.push(id);
             let src = app.task(id)?.clone();
             let nid = app.data.new_id();
+            // (a copy sitting under a task of the loop isn't copied again)
+            seen.push(nid);
             let now = now_ts();
             let mut t = src.clone();
             t.id = nid;
@@ -130,11 +145,11 @@ impl App {
                 .map(|x| x.id)
                 .collect();
             for s in subs {
-                copy(app, s, Some(nid), false);
+                copy(app, s, Some(nid), false, seen);
             }
             Some(nid)
         }
-        let nid = copy(self, id, self.task(id)?.parent, true);
+        let nid = copy(self, id, self.task(id)?.parent, true, &mut vec![]);
         self.dirty = true;
         nid
     }
@@ -285,20 +300,7 @@ impl App {
         for id in tops {
             if let Some(c) = self.duplicate_task(id) {
                 let name = self.task(id).map(|t| t.name.clone()).unwrap_or_default();
-                let mut kids = vec![c];
-                let mut i = 0;
-                while i < kids.len() {
-                    let k = kids[i];
-                    kids.extend(
-                        self.data
-                            .tasks
-                            .iter()
-                            .filter(|t| t.parent == Some(k))
-                            .map(|t| t.id)
-                            .collect::<Vec<_>>(),
-                    );
-                    i += 1;
-                }
+                let kids = self.with_descendants(c);
                 for t in self.data.tasks.iter_mut().filter(|t| kids.contains(&t.id)) {
                     t.list_id = nid;
                 }

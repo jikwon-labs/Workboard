@@ -6183,6 +6183,24 @@ impl App {
                     msg,
                     index,
                 },
+                ChatAction::Vote { ch, msg, option } => ChatAction::Vote {
+                    ch: self.msg_home(ch, msg),
+                    msg,
+                    option,
+                },
+                ChatAction::ClosePoll { ch, msg, close } => ChatAction::ClosePoll {
+                    ch: self.msg_home(ch, msg),
+                    msg,
+                    close,
+                },
+                ChatAction::Forward { ch, msg } => ChatAction::Forward {
+                    ch: self.msg_home(ch, msg),
+                    msg,
+                },
+                ChatAction::RemovePreview { ch, msg } => ChatAction::RemovePreview {
+                    ch: self.msg_home(ch, msg),
+                    msg,
+                },
                 ChatAction::Send {
                     ch,
                     text,

@@ -2034,3 +2034,71 @@ fn template_task_refused_opens_nothing() {
     assert_eq!(a.data.tasks.len(), n);
     assert_eq!(a.open_task, None);
 }
+
+/// Voting, closing a poll, forwarding and taking a link preview off work on
+/// a message that lives in the other copy of a direct message.
+#[test]
+fn poll_forward_and_preview_reach_a_duplicate_dm_copy() {
+    let mut a = app();
+    let me = a.data.me;
+    let older = a
+        .data
+        .channels
+        .iter()
+        .find(|c| c.kind == ChannelKind::Direct && c.members == vec![1, 2])
+        .unwrap()
+        .id;
+    let newer = a.data.new_id();
+    let mid = a.data.new_id();
+    let mut m = test_msg(mid, me, "pick one https://example.com", now_ts());
+    m.poll = Some(Poll {
+        question: "Lunch?".into(),
+        options: vec!["Rice".into(), "Noodles".into()],
+        ..Default::default()
+    });
+    m.preview = Some(LinkPreview {
+        url: "https://example.com".into(),
+        ..Default::default()
+    });
+    a.data.channels.push(Channel {
+        id: newer,
+        kind: ChannelKind::Direct,
+        members: vec![2, 1],
+        messages: vec![m],
+        ..Default::default()
+    });
+    let get = |a: &App| {
+        a.data
+            .channels
+            .iter()
+            .find(|c| c.id == newer)
+            .unwrap()
+            .messages[0]
+            .clone()
+    };
+    a.apply_chat(vec![ChatAction::Vote {
+        ch: older,
+        msg: mid,
+        option: 1,
+    }]);
+    assert_eq!(get(&a).votes.get(&me), Some(&vec![1]));
+    a.apply_chat(vec![ChatAction::ClosePoll {
+        ch: older,
+        msg: mid,
+        close: true,
+    }]);
+    assert!(get(&a).poll.unwrap().closed.is_some());
+    a.apply_chat(vec![ChatAction::RemovePreview {
+        ch: older,
+        msg: mid,
+    }]);
+    assert_eq!(get(&a).preview, None);
+    a.apply_chat(vec![ChatAction::Forward {
+        ch: older,
+        msg: mid,
+    }]);
+    assert!(matches!(
+        a.modal,
+        Some(Modal::Forward { ch, msg, .. }) if ch == newer && msg == mid
+    ));
+}

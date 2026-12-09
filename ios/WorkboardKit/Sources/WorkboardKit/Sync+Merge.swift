@@ -45,17 +45,19 @@ extension Sync {
             omitsDefaults = moved.map { $0 != nil }
             // the copy that moved it last decides where the item is (copies
             // that don't keep move times count their item's last change as
-            // one), then the newest copy; on a tie this device's
-            func key(_ src: Int, _ id: UInt64) -> (Int64, Int64) {
+            // one), then the newest copy; on a tie the place with the larger
+            // id (none first), then a copy that keeps move times, so every
+            // device picks the same place
+            func key(_ src: Int, _ id: UInt64, _ parent: UInt64?) -> (Int64, Int64, Int, UInt64, Int) {
                 let s = stamps[src][id] ?? 0
                 let m = moved[src].map { $0[id] ?? 0 } ?? s
-                return (m, s)
+                return (m, s, parent == nil ? 0 : 1, parent ?? 0, moved[src] == nil ? 0 : 1)
             }
             for (id, list) in all {
                 var best = list[0]
-                var bestKey = key(best.src, id)
+                var bestKey = key(best.src, id, best.parent)
                 for c in list.dropFirst() {
-                    let k = key(c.src, id)
+                    let k = key(c.src, id, c.parent)
                     if k > bestKey {
                         best = c
                         bestKey = k
@@ -210,7 +212,15 @@ extension Sync {
             for sd in sides {
                 let val = sd.value(p)
                 guard let t = readPart(sd, p, present: val != nil, inVec: inVec) else { continue }
-                if win == nil || t > win!.0 { win = (t, sd, val) }
+                // on a tie the same value wins on every device: a value
+                // beats none, then the larger (and when neither has the
+                // part, how they write the field)
+                if let w = win {
+                    let better = t > w.0 || (t == w.0 && (tieWins(val, w.2) || (val == nil && w.2 == nil && tieWins(sd.obj[p], w.1.obj[p]))))
+                    if better { win = (t, sd, val) }
+                } else {
+                    win = (t, sd, val)
+                }
             }
             guard let (t, sd, val) = win else { continue }
             if anyEntry && (val == nil || t != baseOut) { entry[p] = t }
@@ -298,6 +308,29 @@ extension Sync {
         return (obj, decided, loose)
     }
 
+    /// Whether `a` beats `b` when both were set at the same moment, the
+    /// same way on every device (wb_sync tie_wins): a value beats none,
+    /// then the larger as JSON text (keys in order).
+    static func tieWins(_ a: JSON?, _ b: JSON?) -> Bool {
+        switch (a, b) {
+        case let (x?, y?): return x != y && utf8Less(y.serialized(), x.serialized())
+        default: return a != nil && b == nil
+        }
+    }
+
+    /// Whether copy `a` of an item is the newest rather than `b` when both
+    /// have the same stamp (wb_sync tie_item_wins): by their own fields (not
+    /// the items inside, the ever-growing or the personal ones) as tieWins
+    /// compares them, then a copy that leaves defaults out.
+    private static func tieItemWins(_ a: JSON, _ aOmits: Bool, _ b: JSON, _ bOmits: Bool) -> Bool {
+        func own(_ v: JSON) -> [String: JSON] {
+            (v.object ?? [:]).filter { k, x in !isIdArray(x) && !appendKeys.contains(k) && !localKeys.contains(k) }
+        }
+        let x = own(a), y = own(b)
+        if x != y { return utf8Less(JSON.object(y).serialized(), JSON.object(x).serialized()) }
+        return aOmits && !bOmits
+    }
+
     private static func mergeArr(_ cx: Ctx, _ sources: [(Int, [JSON])], parent: UInt64?) -> [JSON] {
         var order: [UInt64] = []
         var seen = Set<UInt64>()
@@ -317,12 +350,14 @@ extension Sync {
                 out.append(list[0].value)
                 continue
             }
-            // newest own fields win; on a tie this device's version stays
+            // newest own fields win; on a tie the same copy's on every
+            // device (see tieItemWins)
             var best = list[0]
             var bestStamp = cx.stamps[best.src][id] ?? 0
+            func omits(_ src: Int) -> Bool { cx.omitsDefaults.indices.contains(src) && cx.omitsDefaults[src] }
             for c in list.dropFirst() {
                 let s = cx.stamps[c.src][id] ?? 0
-                if s > bestStamp {
+                if s > bestStamp || (s == bestStamp && tieItemWins(c.value, omits(c.src), best.value, omits(best.src))) {
                     best = c
                     bestStamp = s
                 }
@@ -447,13 +482,17 @@ extension Sync {
             merged.append((path, .array(mergeArr(cx, sources, parent: nil) + loose)))
         }
         for (path, v) in merged { local.set(path, v) }
-        // shared settings: the newest change wins; on a tie this device's stays
+        // shared settings: the newest change wins; on a tie (of changes,
+        // not of settings nobody changed) the same value on every device,
+        // as tieWins picks it
         for path in sharedValues {
+            let mine = local.at(path)
             var best: JSON?
             var bestStamp = lmeta.values[path] ?? 0
             for (o, m) in zip(others, metas) {
                 let s = m.values[path] ?? 0
-                if s > bestStamp, let v = o.at(path) {
+                guard let v = o.at(path) else { continue }
+                if s > bestStamp || (s == bestStamp && s > 0 && tieWins(v, best ?? mine)) {
                     best = v
                     bestStamp = s
                 }

@@ -1198,3 +1198,49 @@ extension FieldMergeTests {
         XCTAssertEqual(canon.at("channels")?[0]?["messages"]?[0]?["poll"]?["question"], "Lunch?")
     }
 }
+
+/// Two devices that change the same thing in the same millisecond end up
+/// with the same copy, as on the Mac and the server (wb_sync
+/// changes_made_in_the_same_millisecond_end_up_the_same_everywhere).
+final class SameMillisecondTests: XCTestCase {
+    func save(_ v: inout JSON, _ m: inout SyncMeta, _ now: Int64) {
+        Sync.fillActivityIds(&v)
+        Sync.fillBoardIds(&v)
+        Sync.fillGoalIds(&v)
+        Sync.stamp(v, &m, now: now)
+        v.set("extra.sync", m.json)
+    }
+
+    func space(_ id: Int64, _ lists: JSON) -> JSON { ["id": .int(id), "name": .string("S\(id)"), "folders": [], "lists": lists] }
+    let list: JSON = ["id": 101, "name": "L101"]
+
+    func testChangesMadeInTheSameMillisecondEndUpTheSameEverywhere() {
+        var ma = SyncMeta()
+        var a = ws([["id": 1, "name": "t", "status": "to do"]], [], ma)
+        a["spaces"] = [space(100, [list]), space(200, []), space(300, [])]
+        save(&a, &ma, 10)
+        var (b, mb) = (a, ma)
+        var ta = a["tasks"]!.array!
+        ta[0]["name"] = "by A"
+        ta[0]["tags"] = []
+        a["tasks"] = .array(ta)
+        a["workspace"] = "A's"
+        a["spaces"] = [space(100, []), space(200, [list]), space(300, [])]
+        save(&a, &ma, 20)
+        var tb = b["tasks"]!.array!
+        tb[0]["name"] = "by B"
+        b["tasks"] = .array(tb)
+        b["workspace"] = "B's"
+        b["spaces"] = [space(100, []), space(200, []), space(300, [list])]
+        save(&b, &mb, 20)
+        let (a0, b0) = (a, b)
+        Sync.merge(&a, [b0])
+        Sync.merge(&b, [a0])
+        XCTAssertEqual(Sync.stripSync(a), Sync.stripSync(b))
+        XCTAssertEqual(a["tasks"]?[0]?["name"], "by B", "the larger value")
+        XCTAssertEqual(a["workspace"], "B's")
+        XCTAssertEqual(a["spaces"]?[2]?["lists"]?.array?.count, 1, "the place with the larger id")
+        XCTAssertEqual(SyncMeta(of: a).stamps, SyncMeta(of: b).stamps)
+        XCTAssertFalse(Sync.merge(&a, [b]))
+    }
+}

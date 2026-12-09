@@ -3200,3 +3200,50 @@ fn a_copy_with_the_merges_stand_in_field_is_merged_like_any_other() {
         }
     }
 }
+
+/// Two devices that change the same thing in the same millisecond end up
+/// with the same copy (and stop sending it back and forth): a field, a
+/// whole item's shape, a shared setting and where a moved list sits.
+#[test]
+fn changes_made_in_the_same_millisecond_end_up_the_same_everywhere() {
+    let mut ma = SyncMeta::default();
+    let mut a = ws(
+        json!([{"id": 1, "name": "t", "status": "to do"}]),
+        json!([]),
+        &ma,
+    );
+    a["spaces"] = json!([
+        space(100, json!([]), json!([list(101)])),
+        space(200, json!([]), json!([])),
+        space(300, json!([]), json!([]))
+    ]);
+    save(&mut a, &mut ma, 10);
+    let (mut b, mut mb) = (a.clone(), ma.clone());
+    a["tasks"][0]["name"] = json!("by A");
+    a["tasks"][0]["tags"] = json!([]);
+    a["workspace"] = json!("A's");
+    a["spaces"] = json!([
+        space(100, json!([]), json!([])),
+        space(200, json!([]), json!([list(101)])),
+        space(300, json!([]), json!([]))
+    ]);
+    save(&mut a, &mut ma, 20);
+    b["tasks"][0]["name"] = json!("by B");
+    b["workspace"] = json!("B's");
+    b["spaces"] = json!([
+        space(100, json!([]), json!([])),
+        space(200, json!([]), json!([])),
+        space(300, json!([]), json!([list(101)]))
+    ]);
+    save(&mut b, &mut mb, 20);
+    swap(&mut a, &mut b);
+    assert_eq!(items(&a), items(&b));
+    assert_eq!(a["tasks"][0]["name"], "by B", "the larger value");
+    assert_eq!(a["workspace"], "B's");
+    assert_eq!(places(&a), vec![(300, 101)], "the place with the larger id");
+    assert_eq!(meta_of(&a).stamps, meta_of(&b).stamps);
+    assert_eq!(meta_of(&a).fields, meta_of(&b).fields);
+    // nothing left to send either way
+    assert!(!merge(&mut a.clone(), &[b.clone()]));
+    assert!(!merge(&mut b.clone(), &[a.clone()]));
+}

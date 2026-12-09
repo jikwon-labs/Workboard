@@ -79,20 +79,27 @@ impl<'a> Ctx<'a> {
         let mut home_moved = HashMap::new();
         // the copy that moved it last decides where the item is (copies that
         // don't keep move times count their item's last change as one), then
-        // the newest copy; on a tie this computer's
-        let key = |src: usize, id: u64| {
+        // the newest copy; on a tie the place with the larger id (none
+        // first), then a copy that keeps move times, so every device picks
+        // the same place
+        let key = |src: usize, id: u64, parent: Option<u64>| {
             let s = stamps[src].get(&id).copied().unwrap_or(0);
             let m = match moved[src] {
                 Some(m) => m.get(&id).copied().unwrap_or(0),
                 None => s,
             };
-            (m, s)
+            (
+                m,
+                s,
+                parent.map_or((0, 0), |p| (1, p)),
+                moved[src].is_some(),
+            )
         };
         for (id, list) in all {
             let mut best = list[0];
-            let mut best_key = key(best.0, id);
+            let mut best_key = key(best.0, id, best.1);
             for c in &list[1..] {
-                let k = key(c.0, id);
+                let k = key(c.0, id, c.1);
                 if k > best_key {
                     best = *c;
                     best_key = k;
@@ -515,6 +522,42 @@ pub(crate) fn read_part(
     counts.then_some(sd.base)
 }
 
+/// Whether `a` beats `b` when both were set at the same moment, the same
+/// way on every device (and in the iPhone app): a value beats none, then
+/// the larger as JSON text (keys in order).
+pub(crate) fn tie_wins(a: Option<&Value>, b: Option<&Value>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            a != b
+                && serde_json::to_string(a).unwrap_or_default()
+                    > serde_json::to_string(b).unwrap_or_default()
+        }
+        (a, b) => a.is_some() && b.is_none(),
+    }
+}
+
+/// Whether copy `a` of an item is the newest rather than `b` when both have
+/// the same stamp (`merge_arr`), the same way on every device: by their own
+/// fields (not the items inside, the ever-growing or the personal ones) as
+/// `tie_wins` compares them, then a copy that leaves defaults out.
+fn tie_item_wins(a: &Value, a_omits: bool, b: &Value, b_omits: bool) -> bool {
+    fn own(v: &Value) -> impl Iterator<Item = (&String, &Value)> {
+        v.as_object().into_iter().flatten().filter(|(k, x)| {
+            !is_id_array(x)
+                && !APPEND_KEYS.contains(&k.as_str())
+                && !LOCAL_KEYS.contains(&k.as_str())
+        })
+    }
+    if !own(a).eq(own(b)) {
+        let text = |v: &Value| {
+            let o: Map<String, Value> = own(v).map(|(k, x)| (k.clone(), x.clone())).collect();
+            serde_json::to_string(&o).unwrap_or_default()
+        };
+        return text(a) > text(b);
+    }
+    a_omits && !b_omits
+}
+
 /// What `merge_fields` decided: the fields, the field names it decided
 /// (ones it left out stay out), and for lists of items the entries without
 /// an id that go after the merged items.
@@ -622,7 +665,21 @@ pub(crate) fn merge_fields<'a>(
             let Some(t) = read_part(sd, p, val.is_some(), &in_vec) else {
                 continue;
             };
-            if win.as_ref().map_or(true, |w| t > w.0) {
+            // on a tie the same value wins on every device: a value beats
+            // none, then the larger (and when neither has the part, how
+            // they write the field)
+            let better = match &win {
+                None => true,
+                Some(w) => {
+                    t > w.0
+                        || (t == w.0
+                            && (tie_wins(val, w.2)
+                                || (val.is_none()
+                                    && w.2.is_none()
+                                    && tie_wins(sd.obj.get(p), w.1.obj.get(p)))))
+                }
+            };
+            if better {
                 win = Some((t, sd, val));
             }
         }
@@ -861,12 +918,16 @@ pub(crate) fn merge_arr<'a>(
             continue;
         };
         let list = &list;
-        // newest own fields win; on a tie this computer's version stays
+        // newest own fields win; on a tie the same copy's on every device
+        // (see `tie_item_wins`)
         let mut best = list[0];
         let mut best_stamp = cx.stamps[best.0].get(&id).copied().unwrap_or(0);
         for c in &list[1..] {
             let s = cx.stamps[c.0].get(&id).copied().unwrap_or(0);
-            if s > best_stamp {
+            let omits = |src: usize| cx.omits_defaults.get(src).copied().unwrap_or(false);
+            if s > best_stamp
+                || (s == best_stamp && tie_item_wins(c.1, omits(c.0), best.1, omits(best.0)))
+            {
                 best = *c;
                 best_stamp = s;
             }
@@ -1280,17 +1341,21 @@ fn merge_settings(
     metas: &[SyncMeta],
 ) -> bool {
     let mut changed = false;
-    // shared settings: the newest change wins; on a tie this computer's stays
+    // shared settings: the newest change wins; on a tie (of changes, not
+    // of settings nobody changed) the same value on every device, as
+    // `tie_wins` picks it
     for path in SHARED_VALUES {
+        let mine = get_path(local, path);
         let mut best: Option<&Value> = None;
         let mut best_stamp = lmeta.values.get(*path).copied().unwrap_or(0);
         for (o, m) in others.iter().zip(metas) {
             let s = m.values.get(*path).copied().unwrap_or(0);
-            if s > best_stamp {
-                if let Some(v) = get_path(o, path) {
-                    best = Some(v);
-                    best_stamp = s;
-                }
+            let Some(v) = get_path(o, path) else {
+                continue;
+            };
+            if s > best_stamp || (s == best_stamp && s > 0 && tie_wins(Some(v), best.or(mine))) {
+                best = Some(v);
+                best_stamp = s;
             }
         }
         if let Some(v) = best {
@@ -1987,13 +2052,7 @@ pub(crate) fn merge_maps(
                     Some((bs, bv)) => match (s, v.is_some()).cmp(&(bs, bv.is_some())) {
                         std::cmp::Ordering::Greater => true,
                         std::cmp::Ordering::Less => false,
-                        std::cmp::Ordering::Equal => match (v, bv) {
-                            (Some(a), Some(b)) => {
-                                serde_json::to_string(a).unwrap_or_default()
-                                    > serde_json::to_string(b).unwrap_or_default()
-                            }
-                            _ => false,
-                        },
+                        std::cmp::Ordering::Equal => tie_wins(v, bv),
                     },
                 };
                 if better {

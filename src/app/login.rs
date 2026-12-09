@@ -35,6 +35,14 @@ pub enum LoginPage {
     OnThisMac,
 }
 
+/// Another team workspace on this computer (`App::other_team_workspaces`).
+pub struct OtherTeamWs {
+    pub file: String,
+    pub name: String,
+    pub addr: String,
+    pub device: String,
+}
+
 /// The sign-in screen's state.
 pub struct LoginScreen {
     pub page: LoginPage,
@@ -637,6 +645,21 @@ impl App {
             ui.add_space(4.0);
             ui.label(RichText::new(tr("This computer isn't connected to the server right now. Changes you made while it was offline haven't gone up and will be lost.")).color(t.danger));
         }
+        let others: Vec<String> = self
+            .other_team_workspaces()
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
+        if !others.is_empty() {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(trf!(
+                    "You are also signed out of the other team workspaces on this computer, and their copies here are deleted: {}",
+                    others.join(", ")
+                ))
+                .color(t.text2),
+            );
+        }
         let waiting = self.files.waiting().count();
         if waiting > 0 {
             ui.add_space(4.0);
@@ -667,8 +690,48 @@ impl App {
         close
     }
 
+    /// The team workspaces on this computer other than the open one: the
+    /// files on a team server, with their names and sign-ins (address,
+    /// device). Logging out signs out of these too. Nothing when the app
+    /// doesn't keep files (tests, screenshots).
+    pub(super) fn other_team_workspaces(&self) -> Vec<OtherTeamWs> {
+        if !self.persist {
+            return vec![];
+        }
+        let mut list = Data::workspaces();
+        if !list.iter().any(|w| w.file == "data.json") && Data::path().is_file() {
+            list.push(WsEntry {
+                name: String::new(),
+                file: "data.json".into(),
+            });
+        }
+        list.into_iter()
+            .filter(|w| w.file != self.ws_file)
+            .filter_map(|w| {
+                let (addr, device) = super::watch::cfg_of(super::watch::shared_in(&w.file))?;
+                let name = if w.name.trim().is_empty() {
+                    tr("My Workspace").to_string()
+                } else {
+                    w.name
+                };
+                Some(OtherTeamWs {
+                    file: w.file,
+                    name,
+                    addr,
+                    device,
+                })
+            })
+            .collect()
+    }
+
     /// Sign this computer out of the team server and delete its copy of the
-    /// team workspace; the sign-in screen shows next (see the top of this file).
+    /// team workspace; the sign-in screen shows next (see the top of this
+    /// file). The other team workspaces on this computer, on this server or
+    /// another, go the same way: logging out signs the person out of the
+    /// app, and a workspace left signed in would open as them for the next
+    /// person at this computer (and its watcher would announce their
+    /// messages over the sign-in screen). Workspaces on this computer only,
+    /// or in a shared folder, have no sign-in and stay.
     pub(super) fn log_out(&mut self) {
         let Some(SharedCfg {
             server: Some(addr), ..
@@ -684,24 +747,29 @@ impl App {
         // the team's pictures waiting to go up belong to the copy deleted
         self.task_files.clear();
         self.task_files_saved = None;
+        let others = self.other_team_workspaces();
+        for w in &others {
+            super::together::forget_token(&w.addr, &w.device);
+        }
+        // their watchers stop with the sign-ins (watch.rs)
+        self.watch_rt.stop_all();
         let file = self.ws_file.clone();
         let mut d = if self.persist {
-            let gone = if file == "data.json" {
-                Data::path()
-            } else {
-                Data::dir().join(&file)
-            };
             // a save still waiting would put the deleted copy back
             self.save_due.set(None);
             Data::finish_saving();
-            let _ = std::fs::remove_file(gone);
+            let mut gone: Vec<&str> = others.iter().map(|w| w.file.as_str()).collect();
+            gone.push(&file);
+            for f in &gone {
+                let _ = std::fs::remove_file(super::watch::ws_path(f));
+            }
             let mut list = Data::workspaces();
-            list.retain(|w| w.file != file);
+            list.retain(|w| !gone.contains(&w.file.as_str()));
             Data::save_workspaces(&list);
             Data::set_last_workspace("data.json");
             set_last_server(&addr);
             // this computer's own workspace, if it has one (an empty one
-            // when the team's copy was in data.json)
+            // when a team's copy was in data.json)
             Data::load()
         } else {
             Data::fresh()
@@ -723,23 +791,7 @@ impl App {
         if self.persist {
             Data::save_workspace_spots(&self.ws_spots);
         }
-        self.loc = self
-            .data
-            .first_list()
-            .map(Location::List)
-            .unwrap_or(Location::Home);
-        self.section = Section::Home;
-        self.open_task = None;
-        self.chat.open = None;
-        self.posts_in_another_workspace();
-        self.chat.thread_open = None;
-        self.chat.thread_window = None;
-        self.forget_mini();
-        self.recent.clear();
-        self.clear_history();
-        self.palette = None;
-        self.quick_add = None;
-        self.modal = None;
+        self.reset_workspace_ui();
         self.notify_rt.seeded = false;
         self.sync_rt.form = Form {
             email,

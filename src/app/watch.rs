@@ -77,6 +77,13 @@ impl WatchRt {
         self.on.values().any(|w| w.watcher.is_some())
     }
 
+    /// Logged out: every watcher stops (their connections close) and what
+    /// they heard is forgotten. The list is worked out again on the next
+    /// frame, from the workspaces and sign-ins left.
+    pub(super) fn stop_all(&mut self) {
+        *self = WatchRt::default();
+    }
+
     /// Whether the watcher for `file` is signed in and listening (tests).
     #[cfg(test)]
     pub(super) fn listening(&self, file: &str) -> bool {
@@ -99,13 +106,13 @@ impl WatchRt {
 }
 
 /// A workspace file's team server and device, from its `extra.shared`.
-fn cfg_of(shared: Option<serde_json::Value>) -> Option<(String, String)> {
+pub(super) fn cfg_of(shared: Option<serde_json::Value>) -> Option<(String, String)> {
     let cfg: crate::sync::SharedCfg = serde_json::from_value(shared?).ok()?;
     Some((cfg.server?, cfg.device))
 }
 
 /// Where workspace `file` is kept.
-fn ws_path(file: &str) -> std::path::PathBuf {
+pub(super) fn ws_path(file: &str) -> std::path::PathBuf {
     if file == "data.json" {
         Data::path()
     } else {

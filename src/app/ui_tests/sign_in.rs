@@ -637,3 +637,73 @@ fn change_password_stays_off_its_sentence_in_a_narrow_window() {
     }
     set_lang(Lang::En);
 }
+
+/// Logging out signs out of every team workspace on this computer, not
+/// only the open one: another left signed in opened as the person who
+/// logged out for the next one at this computer, and its watcher announced
+/// their messages over the sign-in screen. A workspace on this computer
+/// only stays.
+#[test]
+fn log_out_signs_out_of_the_other_team_workspaces_too() {
+    let _home = own_home("log-out-all");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    let addr = "127.0.0.1:1";
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev-open".into(),
+        tag: 5,
+        server: Some(addr.into()),
+    });
+    together::save_token(addr, "dev-open", "token-open");
+    h.app.data.save();
+    let owner = h.app.data.member(h.app.data.me).cloned().unwrap();
+    // another team workspace, on another server, and one on this computer only
+    let other_addr = "127.0.0.1:2/w/other";
+    let other = format!("workspace-other-{:x}.json", crate::sync::random_u64());
+    let mut d = Data::blank("Other Team", owner.clone());
+    d.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev-other".into(),
+        tag: 5,
+        server: Some(other_addr.into()),
+    });
+    d.save_file(&other);
+    together::save_token(other_addr, "dev-other", "token-other");
+    let mine = format!("workspace-mine-{:x}.json", crate::sync::random_u64());
+    Data::blank("Just Mine", owner).save_file(&mine);
+    Data::save_workspaces(&[
+        WsEntry {
+            name: "Ours".into(),
+            file: "data.json".into(),
+        },
+        WsEntry {
+            name: "Other Team".into(),
+            file: other.clone(),
+        },
+        WsEntry {
+            name: "Just Mine".into(),
+            file: mine.clone(),
+        },
+    ]);
+    h.settle();
+    assert_eq!(h.app.watch_rt.files(), vec![other.clone()], "watched");
+    h.click("Profile menu");
+    h.click("Log out");
+    assert!(h.has(
+        "You are also signed out of the other team workspaces on this computer, and their copies here are deleted: Other Team"
+    ));
+    h.click_lowest("Log out");
+    assert!(h.app.login.is_some());
+    assert!(together::load_token(addr, "dev-open").is_none());
+    assert!(
+        together::load_token(other_addr, "dev-other").is_none(),
+        "the other team workspace is signed out"
+    );
+    assert!(!Data::dir().join(&other).exists(), "and its copy is gone");
+    let left: Vec<String> = Data::workspaces().into_iter().map(|w| w.file).collect();
+    assert_eq!(left, vec![mine.clone()], "this computer's own stays");
+    assert!(Data::dir().join(&mine).exists());
+    h.settle();
+    assert!(h.app.watch_rt.files().is_empty(), "nothing watched");
+}

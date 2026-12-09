@@ -39,6 +39,7 @@ pub const T: &[(&str, &str)] = &[
     ("Sign this computer out of the team server", "이 컴퓨터를 팀 서버에서 로그아웃합니다"),
     ("Log out of {}?", "{}에서 로그아웃할까요?"),
     ("This computer's copy of the team workspace is deleted. Everything stays on the server and comes back when you sign in again.", "이 컴퓨터에 있는 팀 워크스페이스 사본을 지웁니다. 모든 내용은 서버에 남아 있고, 다시 로그인하면 돌아옵니다."),
+    ("You are also signed out of the other team workspaces on this computer, and their copies here are deleted: {}", "이 컴퓨터의 다른 팀 워크스페이스에서도 로그아웃되고, 이 컴퓨터에 있는 사본도 지워집니다: {}"),
     ("This computer isn't connected to the server right now. Changes you made while it was offline haven't gone up and will be lost.", "지금 이 컴퓨터는 서버에 연결되어 있지 않습니다. 연결이 끊긴 동안 바꾼 내용은 아직 올라가지 않았고, 로그아웃하면 사라집니다."),
     ("Pictures and videos not on the server yet: {}. They will be lost.", "아직 서버에 올라가지 않은 사진과 동영상: {}개. 로그아웃하면 사라집니다."),
     ("Logged out", "로그아웃했습니다"),

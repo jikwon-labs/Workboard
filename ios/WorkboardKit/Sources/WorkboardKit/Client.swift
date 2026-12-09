@@ -375,6 +375,10 @@ public final class SyncClient {
     /// encodes the whole workspace, so not on every message that comes in.
     @ObservationIgnored public var saveDelay: TimeInterval = 2
     @ObservationIgnored public var saveMaxDelay: TimeInterval = 15
+    /// An edit made offline is only in memory and in the waiting marks
+    /// until the copy is written: it is written this soon, so a crash or the
+    /// system ending the app doesn't lose it.
+    @ObservationIgnored public var offlineSaveDelay: TimeInterval = 0.5
     @ObservationIgnored let snapshots: SnapshotWriter
     /// The bookkeeping of `data`, kept parsed: `data` holds only its shared
     /// parts, written back entry by entry as they change (Sync+Kept.swift).
@@ -391,7 +395,11 @@ public final class SyncClient {
     @ObservationIgnored private var premadeView: (source: JSON, view: WorkspaceView)?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// When the oldest change not yet on disk was made (nil: all saved).
-    @ObservationIgnored private var firstUnsaved: Date?
+    @ObservationIgnored private var firstUnsaved: Date? {
+        didSet { if firstUnsaved == nil { saveBy = nil } }
+    }
+    /// The copy must be on disk by then (an offline edit), whatever comes after.
+    @ObservationIgnored private var saveBy: Date?
 
     /// The saved copy is being read (`openSaved`): screens wait, and the
     /// connection starts once it is open.
@@ -418,6 +426,7 @@ public final class SyncClient {
             self.view = WorkspaceView(tree)
             self.viewSource = tree
         }
+        if !openLater { dropLostWaiting() }
         self.trash = storage.loadTrash()
         self.savedWorkspaces = storage.loadSaved()
         // a Trash from an older build belongs to whoever is signed in now
@@ -448,6 +457,7 @@ public final class SyncClient {
             view = v
             viewSource = tree
         }
+        if settings.server == server { dropLostWaiting() }
         opening = false
         trimFiles()
         if connectWhenOpen {
@@ -1102,6 +1112,19 @@ public final class SyncClient {
         return Date().timeIntervalSince(t)
     }
 
+    /// On opening the saved copy: drop the waiting marks of edits the copy
+    /// doesn't have (the app ended before it was written after them). They
+    /// can never go up, so they would say "1 change waiting" for good.
+    /// (Saves the settings itself only when something went: `init` saves
+    /// them after.)
+    func dropLostWaiting() {
+        let before = (settings.waitingStamps, settings.waitingTombs)
+        let m = data == nil ? SyncMeta() : syncMeta
+        settings.waitingStamps = settings.waitingStamps.filter { id, t in (m.stamps[id] ?? .min) >= t }
+        settings.waitingTombs = settings.waitingTombs.filter { id, t in (m.tombs[id] ?? .min) >= t }
+        if before != (settings.waitingStamps, settings.waitingTombs) { storage.save(settings) }
+    }
+
     /// Drop the waiting marks the server has now shown back (or overtaken).
     private func clearWaiting(seenIn s: SyncMeta) {
         let before = (settings.waitingStamps, settings.waitingTombs)
@@ -1378,6 +1401,11 @@ public final class SyncClient {
             settings.waitingStamps[id] = nil
         }
         storage.save(settings)
+        // offline, the copy on disk is all there is of this edit: write it soon
+        if !state.isConnected {
+            let by = Date().addingTimeInterval(offlineSaveDelay)
+            saveBy = min(saveBy ?? by, by)
+        }
         Sync.patchShared(&d, old: old, new: meta)
         syncMeta = meta
         if Lab.isOn(d, .confetti), let done = Lab.completed(before: before, after: d).first {
@@ -1457,7 +1485,7 @@ public final class SyncClient {
         let now = Date()
         let first = firstUnsaved ?? now
         firstUnsaved = first
-        let at = min(now.addingTimeInterval(saveDelay), first.addingTimeInterval(saveMaxDelay))
+        let at = min(now.addingTimeInterval(saveDelay), first.addingTimeInterval(saveMaxDelay), saveBy ?? .distantFuture)
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             let wait = at.timeIntervalSinceNow

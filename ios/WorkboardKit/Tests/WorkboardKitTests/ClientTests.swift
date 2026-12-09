@@ -74,6 +74,46 @@ final class ClientTests: FakeServerTestCase {
         await until("nothing waiting") { a.waitingCount == 0 }
     }
 
+    /// An offline edit is on disk within moments, not up to 15 s later; and
+    /// marks of an edit the saved copy never got are dropped on opening
+    /// (they used to say "1 change waiting" for good).
+    func testAnOfflineEditIsSavedSoonAndLostMarksDontWaitForever() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make())
+        let url = try await start(server)
+        let s = storage()
+        let a = client(url, me: 1, storage: s)
+        await until("connected") { a.state.isConnected }
+        a.flushSnapshot()
+        a.saveDelay = 30
+        a.saveMaxDelay = 60
+        a.offlineSaveDelay = 0.2
+        server.stop()
+        await until("offline") { !a.state.isConnected }
+
+        XCTAssertTrue(a.edit { d, me in Edits.sendMessage(&d, channel: 301, text: "written offline", me: me, id: a.newId(), ts: nowTs()) })
+        XCTAssertEqual(a.waitingCount, 1)
+        // the app is killed a moment later, without going to the background
+        await until("written without a flush") {
+            WorkspaceView(SyncClient.opened(s.loadSnapshot() ?? [:]).0).channels.first { $0.id == 301 }?.messages.last?.text == "written offline"
+        }
+        let relaunch = SyncClient(storage: s, tokens: MemoryTokenStore())
+        XCTAssertEqual(relaunch.view.channels.first { $0.id == 301 }?.messages.last?.text, "written offline")
+        XCTAssertEqual(relaunch.waitingCount, 1, "still waiting to go up")
+
+        // killed before the copy was written: the edit is gone, and so is its mark
+        a.offlineSaveDelay = 30
+        XCTAssertTrue(a.edit { d, me in Edits.sendMessage(&d, channel: 301, text: "never saved", me: me, id: a.newId(), ts: nowTs()) })
+        XCTAssertEqual(a.waitingCount, 2)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let again = SyncClient(storage: s, tokens: MemoryTokenStore())
+        XCTAssertNotEqual(again.view.channels.first { $0.id == 301 }?.messages.last?.text, "never saved")
+        XCTAssertEqual(again.waitingCount, 1, "only the edit the copy has waits")
+        // opened later (the app's way) the same
+        let later = SyncClient(storage: s, tokens: MemoryTokenStore(), openLater: true)
+        await later.openSaved()
+        XCTAssertEqual(later.waitingCount, 1)
+    }
+
     func testOfflineEditsFromTwoDevicesBothSurvive() async throws {
         // the fake server does not merge, but each device merges the snapshot
         // it gets at welcome before pushing, so both offline edits end up kept

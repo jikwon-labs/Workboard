@@ -64,10 +64,16 @@ pub(super) fn remind_parts(rest: &str) -> Option<(String, i64)> {
         "day" | "d" => 86_400,
         _ => return None,
     };
+    // no further off than a lifetime: a huge count would overflow, or make
+    // a time no calendar shows
+    let secs = count.checked_mul(secs).filter(|s| *s <= REMIND_MAX_SECS)?;
     let what = words[..n - 3].join(" ");
     let what = what.strip_prefix("me ").unwrap_or(&what).trim().to_string();
-    (!what.is_empty()).then_some((what, count * secs))
+    (!what.is_empty()).then_some((what, secs))
 }
+
+/// The furthest off a /remind may be: 100 years.
+const REMIND_MAX_SECS: i64 = 100 * 366 * 86_400;
 
 impl App {
     /// The server's slash commands (none until it answered, or without one).
@@ -161,7 +167,9 @@ impl App {
                 return Slash::Done;
             }
             "remind" => {
-                let Some((what, secs)) = remind_parts(rest) else {
+                let Some((what, due_ts)) = remind_parts(rest)
+                    .and_then(|(what, secs)| Some((what, now_ts().checked_add(secs)?)))
+                else {
                     self.toast(tr("Try: /remind call Sam in 30 minutes"));
                     return Slash::Unknown(text.to_string());
                 };
@@ -169,7 +177,7 @@ impl App {
                 self.data.extra.reminders.push(Reminder {
                     id,
                     text: what,
-                    due_ts: now_ts() + secs,
+                    due_ts,
                     done: false,
                     owner: self.data.me,
                     ..Default::default()
@@ -431,5 +439,19 @@ mod tests {
         );
         assert_eq!(remind_parts("in 2 hours"), None);
         assert_eq!(remind_parts("call Sam tomorrow"), None);
+    }
+
+    #[test]
+    fn remind_turns_down_a_time_too_far_off() {
+        // would overflow (a panic, or a time in the past)
+        assert_eq!(remind_parts("x in 9999999999999999 days"), None);
+        assert_eq!(remind_parts("x in 9223372036854775807 minutes"), None);
+        // further than a calendar sensibly goes
+        assert_eq!(remind_parts("x in 1000 years"), None);
+        assert_eq!(remind_parts("x in 40000 days"), None);
+        assert_eq!(
+            remind_parts("x in 3650 days"),
+            Some(("x".into(), 3650 * 86_400))
+        );
     }
 }

@@ -3297,6 +3297,19 @@ fn slash_commands_work_in_the_message_box() {
     assert_eq!(h.app.data.extra.reminders.len(), r + 1);
     assert_eq!(rem.text, "to call Sam");
     assert!((rem.due_ts - now_ts() - 1800).abs() < 5);
+    // a time too far off is turned down with the help, back in the box
+    let r = h.app.data.extra.reminders.len();
+    send(&mut h, "/remind x in 9999999999999999 days");
+    assert_eq!(h.app.data.extra.reminders.len(), r);
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Try: /remind call Sam in 30 minutes")
+    );
+    assert_eq!(
+        h.app.chat.channel.text,
+        "/remind x in 9999999999999999 days"
+    );
+    h.app.chat.channel.text.clear();
     assert_eq!(
         h.app
             .data

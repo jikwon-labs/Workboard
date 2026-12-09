@@ -111,6 +111,7 @@ pub const T: &[(&str, &str)] = &[
     ("Only you are in this workspace. People you invite show up here.", "이 워크스페이스에는 나만 있습니다. 초대한 사람이 여기에 나타납니다."),
     ("Invited {} people. When they join the shared folder they pick their name.", "{}명을 초대했습니다. 공유 폴더에 참가할 때 각자 이름을 고릅니다."),
     ("Invited {} people. Share the workspace (Work together) so they can join.", "{}명을 초대했습니다. 참가할 수 있도록 워크스페이스를 공유하세요 (함께 작업하기)."),
+    ("Everyone you entered is already in this workspace.", "입력한 사람은 모두 이미 이 워크스페이스에 있습니다."),
     // workspace settings, new workspace, profile
     ("Workspace name", "워크스페이스 이름"),
     ("Workspace color", "워크스페이스 색상"),

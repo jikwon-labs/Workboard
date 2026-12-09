@@ -32,6 +32,41 @@ fn click_invite_in_rail_and_send() {
     assert!(h.app.modal.is_none(), "the dialog closes after sending");
 }
 
+/// The toast after sending counts the people actually invited: emails
+/// already in the workspace aren't invited again, and aren't counted.
+#[test]
+fn inviting_people_already_here_says_so() {
+    let mut h = Ui1::new();
+    let here: Vec<String> = h
+        .app
+        .data
+        .members
+        .iter()
+        .map(|m| m.email.clone())
+        .filter(|e| !e.is_empty())
+        .take(2)
+        .collect();
+    assert_eq!(here.len(), 2, "two members with an email");
+    let n = h.app.data.members.len();
+    h.click("Rail Invite");
+    h.type_text(&here.join(", "));
+    h.click("Send invite");
+    assert_eq!(h.app.data.members.len(), n);
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Everyone you entered is already in this workspace.")
+    );
+    // one of them and one new person: one invited
+    h.click("Rail Invite");
+    h.type_text(&format!("{}, new.person@team.kr", here[0]));
+    h.click("Send invite");
+    assert_eq!(h.app.data.members.len(), n + 1);
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Invited 1 people. Share the workspace (Work together) so they can join.")
+    );
+}
+
 #[test]
 fn a_member_on_a_server_sees_no_invite_or_workspace_settings() {
     let mut h = Ui1::new();

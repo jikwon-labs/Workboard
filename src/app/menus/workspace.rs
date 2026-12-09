@@ -83,8 +83,9 @@ impl App {
                 let valid = emails_in(emails);
                 let send = ui.add_enabled(!valid.is_empty(), Tint(primary_btn(t, tr("Send invite"))));
                 if send.clicked() {
-                    self.invite_people(&valid, role);
-                    self.toast(if on_server && !connected { crate::trf!("Invited {} people. Their invite codes are asked for once the server is back.", valid.len()) } else if on_server && !manages { crate::trf!("Invited {} people. The owner or an admin gives them their invite codes.", valid.len()) } else if on_server { crate::trf!("Invited {} people. Their invite codes are on the way (Work together > People shows them too).", valid.len()) } else if self.data.extra.shared.is_some() { crate::trf!("Invited {} people. When they join the shared folder they pick their name.", valid.len()) } else { crate::trf!("Invited {} people. Share the workspace (Work together) so they can join.", valid.len()) });
+                    // emails already in the workspace aren't invited again
+                    let n = self.invite_people(&valid, role);
+                    self.toast(if n == 0 { tr("Everyone you entered is already in this workspace.").to_string() } else if on_server && !connected { crate::trf!("Invited {} people. Their invite codes are asked for once the server is back.", n) } else if on_server && !manages { crate::trf!("Invited {} people. The owner or an admin gives them their invite codes.", n) } else if on_server { crate::trf!("Invited {} people. Their invite codes are on the way (Work together > People shows them too).", n) } else if self.data.extra.shared.is_some() { crate::trf!("Invited {} people. When they join the shared folder they pick their name.", n) } else { crate::trf!("Invited {} people. Share the workspace (Work together) so they can join.", n) });
                     self.dirty = true;
                     close = true;
                 }

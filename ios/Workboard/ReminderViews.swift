@@ -121,7 +121,6 @@ struct NotepadView: View {
     @Environment(SyncClient.self) private var client
     @State private var text = ""
     @FocusState private var focused: Bool
-    @Environment(\.scenePhase) private var scenePhase
     /// The save a second after the last keystroke.
     @State private var pending: Task<Void, Never>?
 
@@ -138,8 +137,7 @@ struct NotepadView: View {
             // the app saves right away
             .onChange(of: text) { _, _ in saveSoon() }
             .onChange(of: focused) { _, f in if !f { save() } }
-            // the app's own flush may run before this one
-            .onChange(of: scenePhase) { _, p in if p != .active { save(); client.flushSnapshot() } }
+            .saveOnLeavingApp(client) { save(); return true }
             .onDisappear { save() }
             .toolbar { if focused { ToolbarItem(placement: .topBarTrailing) { Button("Done") { focused = false } } } }
     }
@@ -158,5 +156,28 @@ struct NotepadView: View {
         pending = nil
         let t = text
         client.editLocal { d in Edits.setNotepad(&d, to: t) }
+    }
+}
+
+extension View {
+    /// Text being written that is only saved when its field or screen is
+    /// left: saved too when the app stops being active, and the copy
+    /// written out at once, since iOS may stop the app in the background
+    /// without the screen ever going away (the app's own save may already
+    /// have run). `save` says whether it changed anything.
+    func saveOnLeavingApp(_ client: SyncClient, _ save: @escaping () -> Bool) -> some View {
+        modifier(SaveOnLeavingApp(client: client, save: save))
+    }
+}
+
+private struct SaveOnLeavingApp: ViewModifier {
+    let client: SyncClient
+    let save: () -> Bool
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content.onChange(of: scenePhase) { _, p in
+            if p != .active, save() { client.flushSnapshot() }
+        }
     }
 }

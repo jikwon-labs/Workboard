@@ -285,6 +285,9 @@ struct DocDetailView: View {
                 // as the task and meeting screens keep theirs
                 if editing && can { save(d) }
             }
+            // the app put away while writing: what is written is saved
+            // (still writing when coming back)
+            .saveOnLeavingApp(client) { editing && can && keep(d) }
             .navigationTitle(editing ? "Editing" : "")
             .notesRecent(client, "doc:\(docId)")
             .navigationBarTitleDisplayMode(.inline)
@@ -490,6 +493,12 @@ struct DocDetailView: View {
         } else {
             nav.path.append(.doc(copy))
         }
+    }
+
+    /// Save what is written without leaving the editor; true when it changed.
+    func keep(_ d: DocView) -> Bool {
+        guard client.canEdit, title != d.title || draft != d.body else { return false }
+        return client.saveDoc(d.id, title: title, body: draft)
     }
 
     func save(_ d: DocView) {

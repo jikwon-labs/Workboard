@@ -199,13 +199,17 @@ private struct FormEditor: View {
             }
         }
         .onAppear { name = form.name; desc = form.description }
-        .onDisappear {
-            if name != form.name || desc != form.description {
-                client.edit { d, _ in Edits.updateForm(&d, form: form.id, name: name, description: desc) }
-            }
-        }
+        .onDisappear { saveText() }
+        .saveOnLeavingApp(client) { saveText() }
         .sheet(isPresented: $picking) {
             ListPickerSheet(current: form.listId) { l in client.edit { d, _ in Edits.updateForm(&d, form: form.id, list: l) } }
         }
+    }
+    /// The name and description, when they changed; true when saved.
+    @discardableResult
+    func saveText() -> Bool {
+        let now = client.view.forms(client.data ?? [:]).first { $0.id == form.id } ?? form
+        guard name != now.name || desc != now.description else { return false }
+        return client.edit { d, _ in Edits.updateForm(&d, form: form.id, name: name, description: desc) }
     }
 }

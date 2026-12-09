@@ -572,6 +572,7 @@ struct TaskDetailView: View {
             .onChange(of: t.name) { if focus != .name { name = t.name } }
             .onChange(of: t.description) { if focus != .desc { desc = t.description } }
             .onDisappear { save(t) }
+            .saveOnLeavingApp(client) { save(t) }
         } else {
             EmptyNote(title: "This task is gone", systemImage: "checklist")
         }
@@ -608,12 +609,13 @@ struct TaskDetailView: View {
         }
     }
 
-    func save(_ t: TaskView) {
-        guard loaded else { return }
+    @discardableResult
+    func save(_ t: TaskView) -> Bool {
+        guard loaded else { return false }
         let n = name.trimmed
         let nameChanged = !n.isEmpty && n != t.name
         let descChanged = desc != t.description
-        guard nameChanged || descChanged else { return }
+        guard nameChanged || descChanged else { return false }
         let ok = client.edit { d, me in
             if nameChanged { Edits.rename(&d, task: t.id, to: n, me: me, ts: nowTs()) }
             if descChanged { Edits.setDescription(&d, task: t.id, to: desc, me: me, ts: nowTs()) }
@@ -622,6 +624,7 @@ struct TaskDetailView: View {
             name = t.name
             desc = t.description
         }
+        return ok
     }
 }
 

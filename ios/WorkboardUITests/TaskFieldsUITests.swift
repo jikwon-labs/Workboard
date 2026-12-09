@@ -14,6 +14,25 @@ final class TaskFieldsUITests: WorkboardUITestCase {
         return a
     }
 
+    func testNameBeingTypedIsKeptWhenTheAppIsPutAway() {
+        // the admin server: no other test renames this task there
+        let a = launchFresh(["-wbOpen", "task:205"], server: adminServer)
+        let name = a.descendants(matching: .any)["taskName"].firstMatch
+        waitEnabled(name)
+        let word = "w\(Int.random(in: 100000...999999))"
+        name.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        name.typeText(" \(word)")
+        // still typing when the app goes to the background, and iOS stops it there
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        a.terminate()
+        let b = launchApp(["-wbServer", adminServer, "-wbMe", "1", "-wbOpen", "task:205"])
+        let again = b.descendants(matching: .any)["taskName"].firstMatch
+        XCTAssertTrue(again.waitForExistence(timeout: 10))
+        let kept = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", word), object: again)], timeout: 10)
+        XCTAssertEqual(kept, .completed, "what was typed is saved: \(again.value ?? "")")
+    }
+
     func testTagEstimateAndRepeat() {
         let a = openTask(205)
         let tag = "t\(Int.random(in: 100000...999999))"

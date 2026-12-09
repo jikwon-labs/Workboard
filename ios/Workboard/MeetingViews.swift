@@ -132,14 +132,16 @@ struct MeetingDetailView: View {
             .onChange(of: m.title) { if focus != .title { title = m.title } }
             .onChange(of: focus) { _, _ in save(m) }
             .onDisappear { save(m) }
+            .saveOnLeavingApp(client) { save(m) }
         } else {
             EmptyNote(title: "This meeting is gone", systemImage: "person.3")
         }
     }
 
-    func save(_ m: MeetingView) {
-        guard title != m.title || agenda != m.agenda || notes != m.notes else { return }
-        client.edit { d, _ in
+    @discardableResult
+    func save(_ m: MeetingView) -> Bool {
+        guard title != m.title || agenda != m.agenda || notes != m.notes else { return false }
+        return client.edit { d, _ in
             Edits.updateMeeting(&d, meeting: m.id, title: title != m.title ? title : nil, agenda: agenda != m.agenda ? agenda : nil, notes: notes != m.notes ? notes : nil)
         }
     }

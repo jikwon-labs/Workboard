@@ -1521,7 +1521,10 @@ mod tests {
         assert_eq!(p["from"], json!({"id": 2, "name": "Bo", "photo": sha}));
         assert_eq!(p["place"], "#general");
         assert_eq!(p["aps"]["mutable-content"], 1);
-        assert_eq!(p["aps"]["alert"]["title"], "Bo in #general", "older apps still read the title");
+        assert_eq!(
+            p["aps"]["alert"]["title"], "Bo in #general",
+            "older apps still read the title"
+        );
         assert_eq!(to_alex(6).payload["from"], json!({"name": "Deploy bot"}));
         assert!(to_alex(7).payload.get("from").is_none());
         assert!(to_alex(7).payload["aps"].get("mutable-content").is_none());

@@ -6442,6 +6442,11 @@ impl App {
     /// Once a frame: hand the workspace to the background writer once the
     /// changes have settled, or wake up when they will have.
     fn save_tick(&mut self, ctx: Option<&egui::Context>) {
+        if self.persist {
+            if let Some((file, why)) = Data::take_save_trouble() {
+                self.toast(save_trouble_note(&file, &why));
+            }
+        }
         let Some((first, last)) = self.save_due.get() else {
             return;
         };
@@ -6608,12 +6613,32 @@ impl App {
 }
 
 /// What to tell the person when a saved workspace couldn't be read.
-pub(crate) fn unreadable_note(copy: &std::path::Path) -> String {
-    trf!(
-        "A saved workspace couldn't be read, so a copy was kept as {}.",
-        copy.file_name()
+pub(crate) fn unreadable_note(u: &crate::model::Unreadable) -> String {
+    let name = |p: &std::path::Path| {
+        p.file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default()
+    };
+    match u {
+        crate::model::Unreadable::Copied(copy) => trf!(
+            "A saved workspace couldn't be read, so a copy was kept as {}.",
+            name(copy)
+        ),
+        crate::model::Unreadable::Locked(file) => trf!(
+            "{} couldn't be opened, so it was left as it is and won't be saved over. Close programs that may be using it and start Workboard again.",
+            name(file)
+        ),
+    }
+}
+
+/// What to tell the person when the workspace couldn't be saved.
+pub(crate) fn save_trouble_note(file: &std::path::Path, why: &str) -> String {
+    trf!(
+        "Couldn't save {}: {}",
+        file.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        why
     )
 }
 

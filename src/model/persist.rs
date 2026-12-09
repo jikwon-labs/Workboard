@@ -150,7 +150,7 @@ impl Data {
         let p = Self::dir().join(file);
         // a copy of it still on its way to the disk lands first
         writer::flush_path(&p);
-        let s = std::fs::read_to_string(p).ok()?;
+        let s = Self::read_saved(file, &p)?;
         let mut d: Option<Data> = serde_json::from_str(&s).ok();
         match d.as_mut() {
             Some(d) => {
@@ -159,9 +159,51 @@ impl Data {
                 d.keep_slack_under_me_personal();
                 d.show_ai_pages_again();
             }
-            None => Self::keep_unreadable(file, &s),
+            None => Self::keep_unreadable(file, s.as_bytes()),
         }
         d
+    }
+
+    /// A saved workspace's text; None when there is none. One that is there
+    /// but can't be read is tried again for a moment (a virus scanner or
+    /// OneDrive can hold it open), then copied aside if it can be, and kept
+    /// off for this run (`keep_off`): the empty workspace opened in its
+    /// place must not be saved over it. One that isn't UTF-8 text is copied
+    /// aside like one that can't be understood.
+    fn read_saved(file: &str, p: &Path) -> Option<String> {
+        let mut tries = 0;
+        let bytes = loop {
+            match std::fs::read(p) {
+                Ok(b) => break b,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+                Err(_) if tries < 10 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(e) => {
+                    eprintln!(
+                        "workboard: couldn't read {} ({}); it is left as it is",
+                        p.display(),
+                        e
+                    );
+                    super::keep_off(p);
+                    let copy = Self::unreadable_copy(file);
+                    if std::fs::copy(p, &copy).is_ok() {
+                        eprintln!("workboard: a copy is kept at {}", copy.display());
+                    }
+                    *UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(Unreadable::Locked(p.to_path_buf()));
+                    return None;
+                }
+            }
+        };
+        match String::from_utf8(bytes) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                Self::keep_unreadable(file, e.as_bytes());
+                None
+            }
+        }
     }
 
     /// A file from before bookmarks were shared: the bookmarks in it are
@@ -349,21 +391,33 @@ impl Data {
 
     /// A saved workspace that couldn't be read is copied aside before
     /// anything can save over it; the app tells the person where it went.
-    fn keep_unreadable(file: &str, text: &str) {
-        let stem = file.strip_suffix(".json").unwrap_or(file);
-        let p = Self::dir().join(format!("{}-unreadable-{}.json", stem, now_ts()));
+    /// When the copy can't be written, the file itself is kept off for this
+    /// run instead (`keep_off`).
+    fn keep_unreadable(file: &str, text: &[u8]) {
+        let p = Self::unreadable_copy(file);
         eprintln!(
             "workboard: couldn't read {}; a copy is kept at {}",
             file,
             p.display()
         );
-        if std::fs::write(&p, text).is_ok() {
-            *UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
-        }
+        let note = if std::fs::write(&p, text).is_ok() {
+            Unreadable::Copied(p)
+        } else {
+            let original = Self::file_path(file);
+            super::keep_off(&original);
+            Unreadable::Locked(original)
+        };
+        *UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(note);
     }
 
-    /// The copy of a workspace file that couldn't be read, once.
-    pub fn take_unreadable() -> Option<PathBuf> {
+    /// Where a copy of a workspace file that couldn't be read goes.
+    fn unreadable_copy(file: &str) -> PathBuf {
+        let stem = file.strip_suffix(".json").unwrap_or(file);
+        Self::dir().join(format!("{}-unreadable-{}.json", stem, now_ts()))
+    }
+
+    /// A workspace file that couldn't be read, once.
+    pub fn take_unreadable() -> Option<Unreadable> {
         UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
@@ -493,7 +547,7 @@ impl Data {
 
     pub fn load() -> Self {
         writer::flush_path(&Self::path());
-        if let Ok(s) = std::fs::read_to_string(Self::path()) {
+        if let Some(s) = Self::read_saved("data.json", &Self::path()) {
             if let Ok(mut d) = serde_json::from_str::<Data>(&s) {
                 d.refill_hashes();
                 d.keep_old_bookmarks_personal();
@@ -539,7 +593,7 @@ impl Data {
                 return d;
             }
             if !s.trim().is_empty() {
-                Self::keep_unreadable("data.json", &s);
+                Self::keep_unreadable("data.json", s.as_bytes());
             }
         }
         Self::fresh()

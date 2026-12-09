@@ -33,7 +33,78 @@ pub use types::*;
 pub const SLACK_MAP: &str = "extra.slack_map";
 
 /// See `Data::take_unreadable`.
-static UNREADABLE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+static UNREADABLE: std::sync::Mutex<Option<Unreadable>> = std::sync::Mutex::new(None);
+
+/// A saved workspace that couldn't be opened, for the app to tell.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unreadable {
+    /// Read but not understood: a copy of it was kept here, and the app
+    /// went on without it.
+    Copied(PathBuf),
+    /// Couldn't be read at all (no permission, held by another program):
+    /// it is left as it is and this run doesn't save over it.
+    Locked(PathBuf),
+}
+
+/// Workspace files this run doesn't write: ones that are there but couldn't
+/// be read (`Data::load`), so the empty workspace opened instead can't take
+/// their place when it is saved.
+static KEPT_OFF: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn keep_off(p: &Path) {
+    let mut g = KEPT_OFF.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.iter().any(|q| q == p) {
+        g.push(p.to_path_buf());
+    }
+}
+
+fn kept_off(p: &Path) -> bool {
+    KEPT_OFF
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|q| q == p)
+}
+
+/// Files whose last save failed, and a failure the app hasn't told yet
+/// (`Data::take_save_trouble`).
+#[derive(Default)]
+struct SaveTrouble {
+    failing: Vec<PathBuf>,
+    untold: Option<(PathBuf, String)>,
+}
+
+static SAVE_TROUBLE: std::sync::Mutex<SaveTrouble> = std::sync::Mutex::new(SaveTrouble {
+    failing: Vec::new(),
+    untold: None,
+});
+
+/// How saving `p` went. A file that starts failing is told once, until a
+/// save of it works again.
+fn note_save(p: &Path, r: Result<(), String>) {
+    let mut g = SAVE_TROUBLE.lock().unwrap_or_else(|e| e.into_inner());
+    match r {
+        Ok(()) => g.failing.retain(|q| q != p),
+        Err(e) => {
+            eprintln!("workboard: couldn't save {}: {}", p.display(), e);
+            if !g.failing.iter().any(|q| q == p) {
+                g.failing.push(p.to_path_buf());
+                g.untold = Some((p.to_path_buf(), e));
+            }
+        }
+    }
+}
+
+impl Data {
+    /// A save that failed and wasn't told yet: the file and why, once.
+    pub fn take_save_trouble() -> Option<(PathBuf, String)> {
+        SAVE_TROUBLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .untold
+            .take()
+    }
+}
 
 /// A workspace as the app wrote it before fields left at their default were
 /// left out of the file (time entries' `member`, forms', whiteboards' and
@@ -94,7 +165,6 @@ pub(crate) fn stamp_value(
 /// here, off the screen's thread too.
 mod writer {
     use super::Data;
-    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::{Condvar, Mutex, OnceLock};
 
@@ -144,15 +214,35 @@ mod writer {
                 g.writing = batch.iter().map(|j| j.path.clone()).collect();
                 batch
             };
+            // `writing` is cleared even when a write panics: `flush` waits
+            // for it, and the app would hang on quitting or switching
+            // workspaces. The next copies are still written.
+            let done = Done(w);
             for j in batch {
-                write_owned(j.data, j.stamp_at, &j.path);
+                let path = j.path.clone();
+                let wrote = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    write_owned(j.data, j.stamp_at, &j.path)
+                }));
+                if wrote.is_err() {
+                    super::note_save(&path, Err("the save stopped with an error".into()));
+                }
             }
-            w.state
+            drop(done);
+        }
+    }
+
+    /// Clears what is being written and wakes whoever waits, when dropped.
+    struct Done(&'static Writer);
+
+    impl Drop for Done {
+        fn drop(&mut self) {
+            self.0
+                .state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .writing
                 .clear();
-            w.changed.notify_all();
+            self.0.changed.notify_all();
         }
     }
 
@@ -202,8 +292,9 @@ mod writer {
     /// this computer's sync fingerprints are left out when opening the file
     /// can work them out again (`leave_out_hashes`).
     pub(super) fn write(d: &Data, p: &Path) {
-        let Ok(mut v) = serde_json::to_value(d) else {
-            return;
+        let mut v = match serde_json::to_value(d) {
+            Ok(v) => v,
+            Err(e) => return super::note_save(p, Err(e.to_string())),
         };
         // the bookkeeping as it is, not read back out of the JSON
         if crate::sync::hashes_current(&d.extra.sync, &v) {
@@ -211,7 +302,7 @@ mod writer {
                 crate::sync::leave_out_meta_hashes(m);
             }
         }
-        put(&v, p);
+        super::note_save(p, put(&v, p));
     }
 
     /// `write` for a copy of its own, first stamped as of `stamp_at` when
@@ -220,8 +311,9 @@ mod writer {
     /// out, and is fingerprinted only once.
     pub(super) fn write_owned(mut d: Data, stamp_at: Option<i64>, p: &Path) {
         let mut meta = std::mem::take(&mut d.extra.sync);
-        let Ok(mut v) = serde_json::to_value(&d) else {
-            return;
+        let mut v = match serde_json::to_value(&d) {
+            Ok(v) => v,
+            Err(e) => return super::note_save(p, Err(e.to_string())),
         };
         drop(d);
         let current = match stamp_at {
@@ -234,8 +326,9 @@ mod writer {
             meta.parents.clear();
             meta.value_hashes.clear();
         }
-        let Ok(mut m) = serde_json::to_value(&meta) else {
-            return;
+        let mut m = match serde_json::to_value(&meta) {
+            Ok(m) => m,
+            Err(e) => return super::note_save(p, Err(e.to_string())),
         };
         if current {
             crate::sync::leave_out_meta_hashes(&mut m);
@@ -243,22 +336,69 @@ mod writer {
         if let Some(e) = v.get_mut("extra").and_then(|e| e.as_object_mut()) {
             e.insert("sync".into(), m);
         }
-        put(&v, p);
+        super::note_save(p, put(&v, p));
     }
 
-    fn put(v: &serde_json::Value, p: &Path) {
+    /// Written beside the file, made to reach the disk (`sync_all`), then
+    /// moved over it: a power cut right after can't leave an empty file
+    /// where the workspace was. A file that couldn't be opened isn't saved
+    /// over (`super::keep_off`). The error when it couldn't be saved.
+    fn put(v: &serde_json::Value, p: &Path) -> Result<(), String> {
+        if super::kept_off(p) {
+            return Ok(());
+        }
+        // a test's stand-in for a bug while saving
+        #[cfg(test)]
+        if p.file_name()
+            .is_some_and(|n| n == "panic-while-saving.json")
+        {
+            panic!("a test's panic while saving");
+        }
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let tmp = p.with_extension("json.tmp");
-        let written = std::fs::File::create(&tmp).ok().and_then(|f| {
+        let written = (|| -> std::io::Result<()> {
+            let f = std::fs::File::create(&tmp)?;
             let mut out = std::io::BufWriter::with_capacity(1 << 16, f);
-            serde_json::to_writer(&mut out, v).ok()?;
-            out.flush().ok()
-        });
-        if written.is_some() {
-            let _ = std::fs::rename(&tmp, p);
+            serde_json::to_writer(&mut out, v)?;
+            let f = out.into_inner().map_err(|e| e.into_error())?;
+            f.sync_all()
+        })();
+        let moved = written.and_then(|()| rename(&tmp, p));
+        if let Err(e) = moved {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
         }
+        Ok(())
+    }
+
+    /// `std::fs::rename`, tried again for a moment on Windows, where a
+    /// virus scanner, search indexing or OneDrive can hold the file open
+    /// for a moment and the move fails with a sharing violation.
+    fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+        #[cfg(windows)]
+        {
+            let mut tries = 0;
+            loop {
+                match std::fs::rename(from, to) {
+                    Err(e) if tries < 20 && busy(&e) => {
+                        tries += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    r => return r,
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        std::fs::rename(from, to)
+    }
+
+    /// Windows' "in use by another program" (ERROR_ACCESS_DENIED,
+    /// ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION).
+    #[cfg(windows)]
+    fn busy(e: &std::io::Error) -> bool {
+        matches!(e.raw_os_error(), Some(5 | 32 | 33))
     }
 }
 

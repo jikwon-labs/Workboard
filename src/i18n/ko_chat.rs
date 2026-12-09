@@ -303,7 +303,7 @@ pub const T: &[(&str, &str)] = &[
     ("Subscriptions", "구독"),
     ("No channel is subscribed yet.", "아직 구독한 채널이 없습니다."),
     ("Unsubscribe", "구독 해지"),
-    ("In a channel, type /github subscribe owner/repo. Add reviews at the end for reviews too. /github unsubscribe owner/repo stops it (add issues or reviews to stop only those) and /github subscribe list shows what the channel gets.", "채널에서 /github subscribe owner/repo 를 입력하세요. 끝에 reviews 를 붙이면 리뷰도 받습니다. /github unsubscribe owner/repo 는 구독을 끊고(끝에 issues 나 reviews 를 붙이면 그것만 끕니다), /github subscribe list 는 채널이 받는 알림을 보여 줍니다."),
+    ("In a channel, type /github subscribe owner/repo for pull requests and issues. Add pulls or issues at the end to get only that (one channel for pull requests, another for issues), or reviews for reviews too. /github unsubscribe owner/repo stops it (add pulls, issues or reviews to stop only that) and /github subscribe list shows what the channel gets.", "채널에서 /github subscribe owner/repo 를 입력하면 PR과 이슈를 받습니다. 끝에 pulls 나 issues 를 붙이면 그것만 받습니다(PR 채널과 이슈 채널을 따로 둘 때). reviews 를 붙이면 리뷰도 받습니다. /github unsubscribe owner/repo 는 구독을 끊고(끝에 pulls, issues, reviews 를 붙이면 그것만 끕니다), /github subscribe list 는 채널이 받는 알림을 보여 줍니다."),
     ("Owners and admins connect GitHub and subscribe channels.", "GitHub 연결과 채널 구독은 소유자와 관리자가 합니다."),
     ("Only an owner or admin can set up GitHub.", "GitHub 설정은 소유자나 관리자만 할 수 있습니다."),
     ("GitHub isn't set up on this server.", "이 서버에는 GitHub가 설정되지 않았습니다."),

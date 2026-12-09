@@ -210,33 +210,42 @@ struct BotSettingsView: View {
     }
 }
 
-/// GitHub's app icon: its white mark on a dark rounded square, in place of
-/// the subscriber's photo on GitHub's messages (paint_github_icon on the
-/// Mac). The mark is Octicons' mark-github (MIT, github.com/primer/octicons).
+/// GitHub's app icon as Slack shows it: the black mark on a white rounded
+/// square, in place of the subscriber's photo on GitHub's messages
+/// (paint_github_icon on the Mac). The mark is Octicons' mark-github (MIT,
+/// github.com/primer/octicons).
 struct GitHubIcon: View {
     var size: CGFloat = 36
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-            .fill(Color(red: 0x24 / 255, green: 0x29 / 255, blue: 0x2f / 255))
+        let shape = RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+        shape
+            .fill(Color.white)
+            .overlay(shape.strokeBorder(Color.black.opacity(0.11), lineWidth: 1))
             .frame(width: size, height: size)
             .overlay {
                 Image("GitHubMark")
                     .resizable()
                     .renderingMode(.template)
-                    .foregroundStyle(.white)
-                    .frame(width: size * 0.66, height: size * 0.66)
+                    .foregroundStyle(.black)
+                    .frame(width: size * 0.7, height: size * 0.7)
             }
             .accessibilityHidden(true)
     }
 }
 
 /// A GitHub message as Slack's GitHub app shows it (github_card on the
-/// Mac): a coloured bar, what happened and who, the number and title (which
-/// opens it on GitHub), an opened one's description and the repository.
+/// Mac): what happened and who (a link to them on GitHub), then a card with
+/// a coloured bar, the number and title (which opens it on GitHub), an
+/// opened one's description, and GitHub's mark with the repository and when.
 struct GitHubCard: View {
     let card: GitHubCardView
-    @Environment(\.openURL) private var openURL
+    let ts: Int64
+
+    /// Links in Slack's blue: the accent colour is for the app's own controls.
+    static let linkBlue = Color(UIColor { $0.userInterfaceStyle == .dark
+        ? UIColor(red: 0x1d / 255, green: 0x9b / 255, blue: 0xd1 / 255, alpha: 1)
+        : UIColor(red: 0x12 / 255, green: 0x64 / 255, blue: 0xa3 / 255, alpha: 1) })
 
     var barColor: Color {
         switch card.tone {
@@ -247,31 +256,54 @@ struct GitHubCard: View {
         }
     }
 
+    /// A web link's words: underlined in Slack's blue (or `color`).
+    func link(_ text: String, _ url: String, color: Color = linkBlue) -> AttributedString {
+        var a = AttributedString(text)
+        a.link = URL(string: url)
+        a.underlineStyle = .single
+        a.foregroundColor = color
+        return a
+    }
+
+    /// "Pull request opened by octocat", who as a link.
+    var head: AttributedString {
+        let mark = "\u{1}"
+        let words = String(format: String(localized: String.LocalizationValue(card.headKey)), mark)
+        let parts = words.components(separatedBy: mark)
+        var a = AttributedString(parts.first ?? "")
+        a += link(card.by, "https://github.com/\(card.by)")
+        if parts.count > 1 { a += AttributedString(parts[1]) }
+        return a
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 2).fill(barColor).frame(width: 4)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(String(format: String(localized: String.LocalizationValue(card.headKey)), card.by))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Button {
-                    if let u = URL(string: card.url) { openURL(u) }
-                } label: {
-                    Text(card.heading)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(head).font(.subheadline)
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2).fill(barColor).frame(width: 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(link(card.heading, card.url))
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
                         .multilineTextAlignment(.leading)
+                        .accessibilityIdentifier("githubCardTitle")
+                    if !card.body.isEmpty {
+                        Text(card.body).font(.subheadline).lineLimit(4)
+                    }
+                    HStack(spacing: 4) {
+                        Image("GitHubMark")
+                            .resizable()
+                            .renderingMode(.template)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 14, height: 14)
+                        Text(link(card.repo, "https://github.com/\(card.repo)", color: .secondary))
+                            .font(.caption)
+                        Text("| " + Fmt.time(ts)).font(.caption).foregroundStyle(.tertiary)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("githubCardTitle")
-                if !card.body.isEmpty {
-                    Text(card.body).font(.subheadline).lineLimit(4)
-                }
-                Text(card.repo).font(.caption).foregroundStyle(.tertiary)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 2)
     }
 }

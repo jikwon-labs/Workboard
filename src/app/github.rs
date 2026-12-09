@@ -190,7 +190,7 @@ impl App {
         ui.add_space(6.0);
         ui.label(
             RichText::new(tr(
-                "In a channel, type /github subscribe owner/repo. Add reviews at the end for reviews too. /github unsubscribe owner/repo stops it (add issues or reviews to stop only those) and /github subscribe list shows what the channel gets.",
+                "In a channel, type /github subscribe owner/repo for pull requests and issues. Add pulls or issues at the end to get only that (one channel for pull requests, another for issues), or reviews for reviews too. /github unsubscribe owner/repo stops it (add pulls, issues or reviews to stop only that) and /github subscribe list shows what the channel gets.",
             ))
             .small()
             .color(t.text2),
@@ -249,17 +249,51 @@ fn mark_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(tex)
 }
 
-/// GitHub's app icon `side` points a side at `c`: its white mark on a dark
-/// rounded square, as Slack shows GitHub's messages.
+/// GitHub's app icon `side` points a side at `c` as Slack shows it: the
+/// black mark on a white rounded square.
 pub(super) fn paint_github_icon(ui: &Ui, c: egui::Pos2, side: f32) {
     let r = Rect::from_center_size(c, vec2(side, side));
     let p = ui.painter();
-    p.rect_filled(r, side * 0.22, Color32::from_rgb(0x24, 0x29, 0x2f));
+    p.rect_filled(r, side * 0.22, Color32::WHITE);
+    p.rect_stroke(
+        r,
+        side * 0.22,
+        Stroke::new(1.0, Color32::from_black_alpha(28)),
+        egui::StrokeKind::Inside,
+    );
+    paint_mark(ui, c, side * 0.7, Color32::BLACK);
+}
+
+/// GitHub's mark alone, `side` points a side at `c`, in `color`.
+fn paint_mark(ui: &Ui, c: egui::Pos2, side: f32, color: Color32) {
     if let Some(tex) = mark_texture(ui.ctx()) {
-        let m = Rect::from_center_size(c, vec2(side * 0.66, side * 0.66));
+        let m = Rect::from_center_size(c, vec2(side, side));
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        p.image(tex.id(), m, uv, Color32::WHITE);
+        ui.painter().image(tex.id(), m, uv, color);
     }
+}
+
+/// Links in GitHub's messages, in Slack's blue (the workspace's accent is
+/// for the app's own controls, not web links).
+fn link_blue(t: &Theme) -> Color32 {
+    if t.dark {
+        Color32::from_rgb(0x1d, 0x9b, 0xd1)
+    } else {
+        Color32::from_rgb(0x12, 0x64, 0xa3)
+    }
+}
+
+/// A web link's words: underlined, clickable, its address on hover. Whether
+/// it was clicked.
+fn web_link(ui: &mut Ui, text: RichText, url: &str) -> bool {
+    ui.add(
+        egui::Label::new(text.underline())
+            .sense(Sense::click())
+            .wrap(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(url)
+    .clicked()
 }
 
 /// The bar down a card's left, by what happened, in GitHub's colours as
@@ -294,14 +328,37 @@ fn card_head(c: &GithubCard) -> String {
 }
 
 impl App {
-    /// A GitHub message as Slack's GitHub app shows it: a coloured bar,
-    /// what happened and who, the number and title (which opens it on
-    /// GitHub), an opened one's description and the repository. The
-    /// address to open when the title is clicked.
-    pub(super) fn github_card(&self, ui: &mut Ui, c: &GithubCard) -> Option<String> {
+    /// A GitHub message as Slack's GitHub app shows it: what happened and
+    /// who (a link to them on GitHub), then a card with a coloured bar, the
+    /// number and title (which opens it on GitHub), an opened one's
+    /// description, and GitHub's mark with the repository and when. The
+    /// address to open when a link is clicked.
+    pub(super) fn github_card(&self, ui: &mut Ui, c: &GithubCard, ts: i64) -> Option<String> {
         let t = self.t();
+        let blue = link_blue(&t);
         let mut open = None;
-        let w = ui.available_width().min(560.0);
+        // "Pull request opened by octocat", who as a link
+        const WHO: &str = "\u{1}";
+        let head = card_head(&GithubCard {
+            by: WHO.into(),
+            ..c.clone()
+        });
+        let (before, after) = head.split_once(WHO).unwrap_or((head.as_str(), ""));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            if !before.is_empty() {
+                ui.label(RichText::new(before).size(14.0).color(t.text));
+            }
+            let who = format!("https://github.com/{}", c.by);
+            if web_link(ui, RichText::new(&c.by).size(14.0).color(blue), &who) {
+                open = Some(who);
+            }
+            if !after.is_empty() {
+                ui.label(RichText::new(after).size(14.0).color(t.text));
+            }
+        });
+        ui.add_space(4.0);
+        let w = ui.available_width().min(600.0);
         let r = egui::Frame::new()
             .inner_margin(egui::Margin {
                 left: 14,
@@ -311,23 +368,13 @@ impl App {
             })
             .show(ui, |ui| {
                 ui.set_max_width(w - 18.0);
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.label(RichText::new(card_head(c)).size(13.0).color(t.text2));
+                ui.spacing_mut().item_spacing.y = 4.0;
                 let title = format!("#{} {}", c.number, c.title);
-                let l = ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new(title)
-                                .size(15.0)
-                                .strong()
-                                .color(t.accent_text),
-                        )
-                        .sense(Sense::click())
-                        .wrap(),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(&c.url);
-                if l.clicked() {
+                if web_link(
+                    ui,
+                    RichText::new(title).size(15.0).strong().color(blue),
+                    &c.url,
+                ) {
                     open = Some(c.url.clone());
                 }
                 if !c.body.is_empty() {
@@ -339,7 +386,22 @@ impl App {
                     job.wrap.max_rows = 4;
                     ui.add(egui::Label::new(job));
                 }
-                ui.label(RichText::new(&c.repo).size(12.0).color(t.text3));
+                // GitHub's mark, the repository and when, as Slack's footer
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let (m, _) = ui.allocate_exact_size(vec2(15.0, 15.0), Sense::hover());
+                    paint_mark(ui, m.center(), 15.0, t.text2);
+                    let repo = format!("https://github.com/{}", c.repo);
+                    if web_link(ui, RichText::new(&c.repo).size(12.5).color(t.text2), &repo) {
+                        open = Some(repo);
+                    }
+                    let when = crate::timefmt::local(ts)
+                        .map(|x| fmt_when(x.date_naive(), Some(x.time())))
+                        .unwrap_or_default();
+                    if !when.is_empty() {
+                        ui.label(RichText::new(format!("| {when}")).size(12.5).color(t.text3));
+                    }
+                });
             })
             .response
             .rect;

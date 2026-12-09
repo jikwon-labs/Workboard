@@ -342,7 +342,7 @@ fn a_github_card_shows_what_happened_and_its_title_opens_it() {
     h.app.section = Section::Chat;
     h.app.chat.open = Some(cid);
     h.settle();
-    assert!(!h.painted_text("Pull request merged by octocat").is_empty());
+    assert!(!h.painted_text("Pull request merged by ").is_empty());
     assert!(!h.painted_text("chagok-teams/chagok-app").is_empty());
     assert!(
         h.painted_text("**merged**").is_empty(),
@@ -353,6 +353,16 @@ fn a_github_card_shows_what_happened_and_its_title_opens_it() {
     assert_eq!(
         h.opened.as_deref(),
         Some("https://github.com/chagok-teams/chagok-app/pull/42")
+    );
+    // who did it, and the repository, open on GitHub too
+    let (who, _) = h.painted_text("octocat")[0];
+    h.click_at(who.center());
+    assert_eq!(h.opened.as_deref(), Some("https://github.com/octocat"));
+    let (repo, _) = h.painted_text("chagok-teams/chagok-app")[0];
+    h.click_at(repo.center());
+    assert_eq!(
+        h.opened.as_deref(),
+        Some("https://github.com/chagok-teams/chagok-app")
     );
 }
 

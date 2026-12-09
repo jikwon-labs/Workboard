@@ -28,7 +28,9 @@ const MAX_ZOOM: f32 = 3.0;
 const ROW_H: f32 = 26.0;
 /// Width of the downloads card.
 const TRAY_W: f32 = 320.0;
-/// Files closed lately kept read (and their PDF pages drawn).
+/// Files closed lately kept read. Their PDF pages are let go of (each
+/// view's could be 100 MB of the graphics card's memory) and drawn again
+/// when the file is opened again.
 const KEPT_VIEWS: usize = 4;
 /// Files up to this size are fetched when hovered.
 const PREFETCH_MAX: u64 = 50 << 20;
@@ -141,6 +143,14 @@ impl FileView {
     /// How many PDF pages are drawn now.
     pub fn pages_drawn(&self) -> usize {
         self.pages.len()
+    }
+
+    /// Closed and kept: what was read stays, the drawn pages and the
+    /// worker go.
+    fn put_away(&mut self) {
+        self.worker = None;
+        self.asked.clear();
+        self.pages.clear();
     }
 
     /// What the worker has sent since the last frame.
@@ -530,8 +540,7 @@ impl App {
         }
         if close {
             // kept a while, so opening it again is instant
-            v.worker = None;
-            v.asked.clear();
+            v.put_away();
             self.file_view_kept.retain(|k| k.att.file != v.att.file);
             self.file_view_kept.insert(0, v);
             self.file_view_kept.truncate(KEPT_VIEWS);

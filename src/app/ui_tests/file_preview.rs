@@ -411,6 +411,17 @@ fn an_svg_shows_as_a_drawing_at_its_own_size_and_zooms() {
     h.click("Zoom in");
     h.settle();
     assert!(h.rect("Drawing").width() > 290.0);
+    // closed, it is kept read but its drawn page is let go of; opened
+    // again, it is drawn again
+    h.key(egui::Key::Escape);
+    assert!(h.app.file_view.is_none());
+    let kept = h.app.file_view_kept.first().expect("kept");
+    assert!(kept.content.is_some() && kept.pages_drawn() == 0);
+    open(&mut h, "ui-icon.svg");
+    h.until("the drawing drawn again", |h| {
+        h.app.file_view.as_ref().unwrap().pages_drawn() == 1
+    });
+    assert!(h.has("Drawing"));
 }
 
 #[test]

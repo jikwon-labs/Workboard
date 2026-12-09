@@ -1312,15 +1312,24 @@ impl App {
             return;
         }
         let me = self.data.me;
-        let mut added = false;
-        let read: HashSet<String> = self.data.extra.replies_read.iter().cloned().collect();
-        for r in parent.replies.iter().filter(|r| r.author != me) {
-            let k = format!("chat:{}:{}", cid, r.id);
-            if !read.contains(&k) {
-                self.data.extra.replies_read.push(k);
-                added = true;
+        // the thread's few keys looked for in the list, which only grows,
+        // rather than the list copied into a set on every change
+        let mut want: Vec<String> = parent
+            .replies
+            .iter()
+            .filter(|r| r.author != me)
+            .map(|r| format!("chat:{}:{}", cid, r.id))
+            .collect();
+        for k in &self.data.extra.replies_read {
+            if want.is_empty() {
+                break;
+            }
+            if let Some(i) = want.iter().position(|w| w == k) {
+                want.remove(i);
             }
         }
+        let added = !want.is_empty();
+        self.data.extra.replies_read.extend(want);
         self.chat.thread_marked = Some((
             cid,
             parent.id,

@@ -67,6 +67,7 @@ iPhone 앱(`ios/`, SwiftUI)과는 별개다. 맥 앱(Rust + egui) 코드를 iOS 
 - 배너를 누르면 그 작업·대화·목표가 열린다.
 - 푸시 토큰의 환경: 실기기 개발 빌드(`scripts/ipad-device`)는 프로파일의 `aps-environment` 로 development, 시뮬레이터도 development, TestFlight 는 production(`notifier::push_env`). 서명 스크립트 셋 모두 푸시 권한을 넣는다. 시뮬레이터는 권한을 서명에 넣으면 앱을 띄우지 않아서 실행 파일 안(`__TEXT,__entitlements`)에 넣는다(`build.rs`).
 - winit 은 iPad 에서 앱 delegate 를 두지 않아, 푸시 토큰을 받는 delegate(`WBPushDelegate`)를 직접 건다.
+- **슬랙식 메시지 푸시(2026-12-09):** iPhone 앱과 같이 DM·채널 메시지 푸시에 보낸 사람 프로필 사진·이름, 채널이면 그 아래 `#채널` 이 뜬다(`docs/ios-design.md` "알림" 의 슬랙식 메시지 알림). 알림 서비스 확장은 iPhone 앱 것(`ios/WorkboardNotifications`)을 그대로 쓴다. TestFlight·케이블 설치판이 iPhone 프로젝트를 `WB_BUNDLE_ID=com.seojigwon.workboard.desk` 로 빌려 만들 때 `PlugIns` 에 `com.seojigwon.workboard.desk.notifications` 로 같이 들어간다. 사진은 Desk 앱이 팀원 사진을 받으면 앱 그룹 폴더(`group.com.seojigwon.workboard.desk/Avatars/<sha256>.png`)에 복사해 둔다(`App::share_profile_photos`, `os::shared_folder`). `Desk.entitlements`, 두 서명 스크립트의 entitlements 에 `com.apple.developer.usernotifications.communication`, `Info.plist` 에 `NSUserActivityTypes` 의 `INSendMessageIntent` 가 있다. Apple Developer 의 App ID `com.seojigwon.workboard.desk` 에 Communication Notifications 를 켰다(2026-12-09). 앱 안에 떠 있을 때의 토스트는 예전 그대로다. 실기기 확인은 아직.
 - 2026-11-27 iPad mini 시뮬레이터에서 확인: 알림 허용, 토큰 등록, 백그라운드에서 실제 APNs(sandbox) 배너(DM·댓글·멘션), 배너를 누르면 작업 열림, 예약한 리마인더 배너. 실기기는 아직.
 
 ## 화면 나눠 보기 (2026-11-29)

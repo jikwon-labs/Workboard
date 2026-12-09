@@ -1873,6 +1873,7 @@ impl App {
         if let Some(c) = ctx {
             self.publish_profile_photos(c);
         }
+        self.share_profile_photos();
         for (local, result) in self.files.take_prepared() {
             self.profile_photo_prepared(local, &result, &remote);
             self.bot_icon_prepared(local, &result, &remote);

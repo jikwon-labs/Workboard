@@ -90,5 +90,12 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
+	<!-- message pushes with the sender's photo, as Slack's: the
+	     notification extension (ios/WorkboardNotifications) hands iOS an
+	     INSendMessageIntent, which iOS takes only from an app that lists it -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
 </dict>
 </plist>

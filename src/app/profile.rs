@@ -473,6 +473,33 @@ impl App {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new(AVATAR_TEXTURES), map));
     }
 
+    /// iPad: a copy of each member's photo, once it's here, in the folder
+    /// the app shares with its notification extension (os::shared_folder),
+    /// so a message's push shows the sender's photo as Slack's do (the
+    /// iPhone app's ios/WorkboardNotifications, built into this app too).
+    /// Does nothing elsewhere.
+    pub(super) fn share_profile_photos(&self) {
+        thread_local! {
+            static SHARED: std::cell::RefCell<(Option<PathBuf>, HashSet<String>)> =
+                std::cell::RefCell::new((crate::os::shared_folder(), HashSet::new()));
+        }
+        SHARED.with(|s| {
+            let (folder, done) = &mut *s.borrow_mut();
+            let Some(folder) = folder else { return };
+            let me = self.data.me;
+            let photos: Vec<(String, PathBuf)> = self
+                .data
+                .members
+                .iter()
+                .filter(|m| m.id != me)
+                .filter_map(|m| m.photo.as_ref())
+                .filter(|a| !done.contains(&a.file))
+                .filter_map(|a| Some((a.file.clone(), self.files.local(&a.file)?)))
+                .collect();
+            share_photos(&photos, &folder.join("Avatars"), done);
+        });
+    }
+
     /// The Edit profile dialog. Returns true when it should close.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn profile_body(
@@ -668,5 +695,30 @@ impl App {
             close = true;
         }
         close
+    }
+}
+
+/// Copies the photos (their file's name, and where it is) into `folder` as
+/// <sha256>.png, the name the notification extension looks for
+/// (MessageSender.avatarFile in ios/WorkboardKit), each once: `done` keeps
+/// those copied or already there. One that fails is tried again later.
+pub(super) fn share_photos(
+    photos: &[(String, PathBuf)],
+    folder: &Path,
+    done: &mut HashSet<String>,
+) {
+    if photos.is_empty() || std::fs::create_dir_all(folder).is_err() {
+        return;
+    }
+    for (sha, from) in photos {
+        let to = folder.join(format!("{}.png", sha));
+        let tmp = folder.join(format!(".{}.part", sha));
+        let ok = to.exists()
+            || (std::fs::copy(from, &tmp).is_ok() && std::fs::rename(&tmp, &to).is_ok());
+        if ok {
+            done.insert(sha.clone());
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }

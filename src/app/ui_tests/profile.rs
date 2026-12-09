@@ -429,3 +429,35 @@ fn an_owner_or_admin_changes_someone_elses_name() {
     h.settle();
     assert!(h.has("Edit profile") && !h.has("Change name"));
 }
+
+/// iPad: members' photos are copied, once each, to the folder the
+/// notification extension reads (as <sha256>.png), so a push shows the
+/// sender's photo. One whose copy fails is tried again.
+#[test]
+fn members_photos_are_copied_once_for_the_ipads_notifications() {
+    let d = std::env::temp_dir().join(format!("wb-share-photos-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("cached");
+    std::fs::write(&src, b"png bytes").unwrap();
+    let a = "a".repeat(64);
+    let b = "b".repeat(64);
+    let folder = d.join("group").join("Avatars");
+    let mut done = HashSet::new();
+    crate::app::profile::share_photos(
+        &[(a.clone(), src.clone()), (b.clone(), d.join("missing"))],
+        &folder,
+        &mut done,
+    );
+    assert_eq!(
+        std::fs::read(folder.join(format!("{}.png", a))).unwrap(),
+        b"png bytes"
+    );
+    assert!(done.contains(&a));
+    assert!(!done.contains(&b), "not here yet: tried again later");
+    assert!(!folder.join(format!(".{}.part", b)).exists());
+    std::fs::write(d.join("missing"), b"later").unwrap();
+    crate::app::profile::share_photos(&[(b.clone(), d.join("missing"))], &folder, &mut done);
+    assert!(done.contains(&b));
+    let _ = std::fs::remove_dir_all(&d);
+}

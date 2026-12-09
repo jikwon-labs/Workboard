@@ -33,10 +33,12 @@ fi
 echo "ipad-device: iPad $device"
 
 profile="$out/desk.mobileprovision"
-# (and made since the app group for screen sharing came in)
+# (and made since the app group for screen sharing came in, and since
+# message pushes show the sender's photo: communication notifications)
 has_device() {
     [ -f "$profile" ] && security cms -D -i "$profile" 2>/dev/null | grep -q "$device" &&
-        security cms -D -i "$profile" 2>/dev/null | grep -q "group.$bundle"
+        security cms -D -i "$profile" 2>/dev/null | grep -q "group.$bundle" &&
+        security cms -D -i "$profile" 2>/dev/null | grep -q "usernotifications.communication"
 }
 # (Xcode's module cache breaks on a folder with a space in its path)
 dd="${TMPDIR:-/tmp}/wb-ipad-device"
@@ -70,7 +72,9 @@ cp "$bin" "$app/workboard"
 scripts/ipad-icons "$app" iphoneos
 cp "$profile" "$app/embedded.mobileprovision"
 # the screen broadcast extension, signed by Xcode, and the LiveKit
-# frameworks it loads from the app (crates/wb-voice/src/screen/ios.rs)
+# frameworks it loads from the app (crates/wb-voice/src/screen/ios.rs); the
+# notification extension that puts the sender's photo on a message's push
+# (ios/WorkboardNotifications) comes along in PlugIns
 for d in PlugIns Frameworks; do
     [ -d "$built/$d" ] && cp -R "$built/$d" "$app/"
 done
@@ -92,6 +96,8 @@ cat >"$out/entitlements.plist" <<EOF
 	<string>$team</string>
 	<key>get-task-allow</key>
 	<true/>$aps
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.$bundle</string>

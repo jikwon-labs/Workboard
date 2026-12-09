@@ -9,6 +9,11 @@
 	     (crates/wb-voice/src/screen/ios.rs). -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- message pushes with the sender's photo and "#channel", as Slack's
+	     (the notification extension borrowed from the iPhone app,
+	     ios/WorkboardNotifications; docs/ipad.md "알림") -->
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.com.seojigwon.workboard.desk</string>

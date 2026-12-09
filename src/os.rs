@@ -1219,6 +1219,21 @@ pub fn ios_font_files() -> Vec<String> {
     }
 }
 
+/// iPad: the folder the app shares with its extensions (the app group
+/// group.<bundle id>), where the notification extension finds members'
+/// photos (`App::share_profile_photos`). None elsewhere, and in a build
+/// signed without the group.
+pub fn shared_folder() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "ios")]
+    {
+        ios::shared_folder()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        None
+    }
+}
+
 /// iPad: iOS 27 ends an app at start unless it shows its window in a
 /// UIScene, which winit 0.30 doesn't do. Info.plist names a scene delegate
 /// (`WBSceneDelegate`, declared here before the event loop starts); the
@@ -1730,6 +1745,22 @@ mod ios {
                 .into_iter()
                 .flatten()
                 .collect()
+        }
+    }
+
+    pub fn shared_folder() -> Option<std::path::PathBuf> {
+        // SAFETY: NSBundle and NSFileManager, read only
+        unsafe {
+            let bundle: *mut Object = msg_send![class!(NSBundle), mainBundle];
+            let id = ns_string(msg_send![bundle, bundleIdentifier])?;
+            let fm: *mut Object = msg_send![class!(NSFileManager), defaultManager];
+            let group = objc_string(&format!("group.{}", id));
+            let url: *mut Object =
+                msg_send![fm, containerURLForSecurityApplicationGroupIdentifier: group];
+            if url.is_null() {
+                return None;
+            }
+            ns_string(msg_send![url, path]).map(std::path::PathBuf::from)
         }
     }
 

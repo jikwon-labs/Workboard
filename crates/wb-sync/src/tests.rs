@@ -3163,3 +3163,40 @@ fn what_merges_touched_tells_what_to_send_like_the_whole_copy() {
     }
     assert!(noted > 300 && whole > 10, "{noted} {whole}");
 }
+
+/// A pushed copy carrying the merge's own stand-in field (`merge::KEEP`)
+/// can't crash the merge or swap one of this copy's items in for it, and
+/// the field never ends up in the merged copy.
+#[test]
+fn a_copy_with_the_merges_stand_in_field_is_merged_like_any_other() {
+    let keep = "\u{0}wb-keep";
+    for bad in [json!(0), json!(1), json!(99999), json!("x")] {
+        let mut m = SyncMeta::default();
+        let mut canon = ws(
+            json!([{"id": 1, "name": "one"}, {"id": 2, "name": "two"}]),
+            json!([]),
+            &m,
+        );
+        save(&mut canon, &mut m, 10);
+        let mut mp = SyncMeta::default();
+        let mut push = ws(
+            json!([{"id": 2, "name": "two!", keep: bad.clone()}, {"id": 3, "name": "three", keep: bad.clone()}]),
+            json!([]),
+            &mp,
+        );
+        save(&mut push, &mut mp, 20);
+        for whole in [true, false] {
+            let mut c = canon.clone();
+            merge::WHOLE.with(|w| w.set(whole));
+            merge_unhashed(&mut c, std::slice::from_ref(&push));
+            merge::WHOLE.with(|w| w.set(false));
+            let tasks = c["tasks"].as_array().unwrap();
+            let names: Vec<&str> = tasks.iter().map(|t| t["name"].as_str().unwrap()).collect();
+            assert_eq!(names, vec!["one", "two!", "three"], "{bad} whole {whole}");
+            assert!(
+                tasks.iter().all(|t| t.get(keep).is_none()),
+                "{bad} whole {whole}: {tasks:?}"
+            );
+        }
+    }
+}

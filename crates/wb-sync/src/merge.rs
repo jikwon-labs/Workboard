@@ -612,6 +612,10 @@ pub(crate) fn merge_fields<'a>(
     let mut votes = Map::new();
     let mut loose = HashMap::new();
     for p in order {
+        // the stand-in field is the merge's own: a copy never brings one in
+        if p == KEEP {
+            continue;
+        }
         let mut win: Option<(i64, &Side, Option<&Value>)> = None;
         for sd in &sides {
             let val = sd.by_name.get(p).map(|i| sd.parts[*i].1.as_ref());
@@ -888,7 +892,7 @@ pub(crate) fn merge_arr<'a>(
         // own fields first, field by field (see `merge_fields`)
         let (mut obj, decided, loose) = merge_fields(cx, id, list, best_stamp, wobj);
         for k in keys {
-            if decided.contains(k.as_str()) || obj.contains_key(&k) {
+            if k == KEEP || decided.contains(k.as_str()) || obj.contains_key(&k) {
                 continue;
             }
             let vals: Vec<(usize, &'a Value)> = list
@@ -1838,15 +1842,31 @@ fn put_back(out: &mut Value, mine: &mut Option<Value>, n: usize, slots: &[(usize
     let mut from: Vec<Option<usize>> = vec![None; items.len()];
     let mut taken = vec![];
     for (i, x) in items.iter_mut().enumerate() {
-        let Some(k) = x.get(KEEP).and_then(|k| k.as_u64()) else {
+        // a stand-in: no id, and one of this merge's slots (`merge_arr`
+        // never lets a copy's own `KEEP` field through, but a copy is not
+        // trusted to be well formed)
+        let Some((path, at)) = x
+            .get(KEEP)
+            .filter(|_| id_of(x).is_none())
+            .and_then(|k| k.as_u64())
+            .and_then(|k| slots.get(usize::try_from(k).ok()?))
+            .copied()
+        else {
             continue;
         };
-        let (path, at) = slots[k as usize];
-        debug_assert_eq!(path, n);
-        let Some(arr) = mine.as_mut().and_then(|m| m.as_array_mut()) else {
+        if path != n {
+            continue;
+        }
+        let Some(slot) = mine
+            .as_mut()
+            .and_then(|m| m.as_array_mut())
+            .and_then(|arr| arr.get_mut(at))
+            // (null: already moved)
+            .filter(|v| !v.is_null())
+        else {
             continue;
         };
-        *x = std::mem::take(&mut arr[at]);
+        *x = std::mem::take(slot);
         from[i] = Some(at);
         taken.push(at);
     }

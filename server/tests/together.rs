@@ -4246,6 +4246,17 @@ fn github_subscriptions_post_pull_requests_from_connected_installations() {
     ));
     assert!(!text_has(&b.data, "nobody connected"));
     assert!(!text_has(&b.data, "Another repository"));
+    // with the card newer apps draw in place of the text
+    let card = b.data["channels"][0]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["text"].as_str().unwrap_or("").contains("Fix login"))
+        .unwrap()["github"]
+        .clone();
+    assert_eq!(card["kind"], "opened");
+    assert_eq!(card["number"], 4);
+    assert_eq!(card["url"], "https://github.com/chagok-teams/web/pull/4");
 
     // anyone in the channel lists; an owner unsubscribes
     github_command(&mut b, "subscribe list", "");

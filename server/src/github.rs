@@ -34,11 +34,13 @@
 // (in channels they can see); anyone who sees a channel can list its
 // subscriptions. Each workspace keeps its own in its server.json.
 //
-// What is posted, by feature: `pulls`, pull requests opened, reopened,
-// marked ready for review, merged and closed without merging (drafts wait
-// until they are ready); `issues`, issues opened, closed and reopened;
+// What is posted, by feature: `pulls`, pull requests opened, merged and
+// closed without merging (a draft counts as opened when it is marked ready
+// for review; reopening isn't posted); `issues`, issues opened and closed;
 // `reviews`, reviews submitted (approved, changes requested, or a comment
-// with words). A subscription gets `DEFAULTS` unless it names features;
+// with words). Each message carries a `github` card (kind, repository,
+// number, title, link, who, and an opened one's description) that newer
+// apps draw as Slack does; its text is what older apps show. A subscription gets `DEFAULTS` unless it names features;
 // `reviews` is turned on by naming it. Another kind (deployment statuses)
 // would be another feature name in `FEATURES` and another arm in `note_of`.
 
@@ -408,13 +410,10 @@ pub fn say(lang: &str, en: &str) -> String {
     }
     match en {
         "Pull request opened" => "풀 리퀘스트 열림",
-        "Pull request reopened" => "풀 리퀘스트 다시 열림",
-        "Pull request ready for review" => "풀 리퀘스트 리뷰 준비됨",
         "Pull request merged" => "풀 리퀘스트 머지됨",
         "Pull request closed without merging" => "풀 리퀘스트 머지 없이 닫힘",
         "Issue opened" => "이슈 열림",
         "Issue closed" => "이슈 닫힘",
-        "Issue reopened" => "이슈 다시 열림",
         "Pull request approved" => "풀 리퀘스트 승인됨",
         "Changes requested" => "풀 리퀘스트 변경 요청됨",
         "Pull request reviewed" => "풀 리퀘스트 리뷰 댓글",
@@ -476,12 +475,23 @@ pub struct Note {
     pub repo_id: u64,
     pub feature: &'static str,
     head: &'static str,
+    /// What happened, for the card: "opened", "merged", "closed",
+    /// "approved", "changes_requested" or "commented"
+    kind: &'static str,
+    /// "pull" or "issue"
+    item: &'static str,
     repo: String,
     number: u64,
     title: String,
     url: String,
     by: String,
+    /// An opened one's description, cut short; empty otherwise
+    body: String,
 }
+
+/// How much of an opened pull request's or issue's description its card
+/// carries, in characters.
+const MAX_BODY: usize = 300;
 
 impl Note {
     pub fn text(&self, lang: &str) -> String {
@@ -494,6 +504,23 @@ impl Note {
             self.url,
             fill(&say(lang, "by {}"), &[&self.by])
         )
+    }
+
+    /// The `github` card newer apps draw (src/model/types.rs `GithubCard`).
+    pub fn card(&self) -> Value {
+        let mut c = json!({
+            "kind": self.kind,
+            "item": self.item,
+            "repo": self.repo,
+            "number": self.number,
+            "title": self.title,
+            "url": self.url,
+            "by": self.by,
+        });
+        if !self.body.is_empty() {
+            c["body"] = json!(self.body);
+        }
+        json!({ "github": c })
     }
 }
 
@@ -512,31 +539,30 @@ pub fn note_of(event: &str, body: &Value) -> Option<Note> {
         .to_string();
     let action = body.get("action")?.as_str()?;
     // what is posted of: the pull request or issue
-    let (feature, head, item, url) = match event {
+    let (feature, head, kind, kind_of, item, url) = match event {
         "pull_request" => {
             let pr = body.get("pull_request")?;
             let draft = pr.get("draft").and_then(|d| d.as_bool()) == Some(true);
             let merged = pr.get("merged").and_then(|m| m.as_bool()) == Some(true);
-            let head = match action {
-                "opened" if !draft => "Pull request opened",
-                "reopened" if !draft => "Pull request reopened",
-                "ready_for_review" => "Pull request ready for review",
-                "closed" if merged => "Pull request merged",
+            let (head, kind) = match action {
+                "opened" if !draft => ("Pull request opened", "opened"),
+                // a draft is opened for the channel when it is ready
+                "ready_for_review" => ("Pull request opened", "opened"),
+                "closed" if merged => ("Pull request merged", "merged"),
                 // a draft's opening wasn't posted, so neither is its closing
-                "closed" if !draft => "Pull request closed without merging",
+                "closed" if !draft => ("Pull request closed without merging", "closed"),
                 _ => return None,
             };
-            ("pulls", head, pr, pr.get("html_url")?)
+            ("pulls", head, kind, "pull", pr, pr.get("html_url")?)
         }
         "issues" => {
             let issue = body.get("issue")?;
-            let head = match action {
-                "opened" => "Issue opened",
-                "closed" => "Issue closed",
-                "reopened" => "Issue reopened",
+            let (head, kind) = match action {
+                "opened" => ("Issue opened", "opened"),
+                "closed" => ("Issue closed", "closed"),
                 _ => return None,
             };
-            ("issues", head, issue, issue.get("html_url")?)
+            ("issues", head, kind, "issue", issue, issue.get("html_url")?)
         }
         "pull_request_review" if action == "submitted" => {
             let review = body.get("review")?;
@@ -545,16 +571,18 @@ pub fn note_of(event: &str, body: &Value) -> Option<Note> {
                 .and_then(|b| b.as_str())
                 .is_some_and(|b| !b.trim().is_empty());
             let state = review.get("state")?.as_str()?.to_ascii_lowercase();
-            let head = match state.as_str() {
-                "approved" => "Pull request approved",
-                "changes_requested" => "Changes requested",
+            let (head, kind) = match state.as_str() {
+                "approved" => ("Pull request approved", "approved"),
+                "changes_requested" => ("Changes requested", "changes_requested"),
                 // a reply to a line comment is a review without words too
-                "commented" if words => "Pull request reviewed",
+                "commented" if words => ("Pull request reviewed", "commented"),
                 _ => return None,
             };
             (
                 "reviews",
                 head,
+                kind,
+                "pull",
                 body.get("pull_request")?,
                 review.get("html_url")?,
             )
@@ -565,11 +593,28 @@ pub fn note_of(event: &str, body: &Value) -> Option<Note> {
     if !url.starts_with("https://") {
         return None;
     }
+    let body = if kind == "opened" {
+        let b = item
+            .get("body")
+            .and_then(|b| b.as_str())
+            .unwrap_or("")
+            .trim();
+        let mut cut: String = b.chars().take(MAX_BODY).collect();
+        if cut.len() < b.len() {
+            cut.push('…');
+        }
+        cut
+    } else {
+        String::new()
+    };
     Some(Note {
         installation,
         repo_id,
         feature,
         head,
+        kind,
+        item: kind_of,
+        body,
         repo: repo_name,
         number: item.get("number")?.as_u64()?,
         title: item
@@ -788,7 +833,9 @@ impl Hub {
                 .collect()
         };
         subs.iter()
-            .filter(|s| self.post_as_bot(s.creator, s.channel, None, &note.text(&s.lang), BOT))
+            .filter(|s| {
+                self.post_as_bot_with(s.creator, s.channel, &note.text(&s.lang), BOT, note.card())
+            })
             .count()
     }
 
@@ -1217,7 +1264,7 @@ mod tests {
     }
 
     #[test]
-    fn pull_requests_opened_reopened_ready_merged_and_closed_are_posted() {
+    fn pull_requests_opened_merged_and_closed_are_posted() {
         let n = note_of("pull_request", &pr("opened", false)).unwrap();
         assert_eq!((n.installation, n.repo_id, n.feature), (77, 501, "pulls"));
         assert_eq!(
@@ -1228,8 +1275,26 @@ mod tests {
             .text("ko")
             .starts_with("**풀 리퀘스트 열림** · chagok-teams/web\n"));
         assert!(n.text("ko").ends_with("\noctocat님"));
-        assert!(note_of("pull_request", &pr("reopened", false)).is_some());
-        assert!(note_of("pull_request", &pr("ready_for_review", false)).is_some());
+        // the card newer apps draw, the same in every language
+        assert_eq!(
+            n.card(),
+            json!({"github": {"kind": "opened", "item": "pull", "repo": "chagok-teams/web",
+                "number": 12, "title": "Fix [login]",
+                "url": "https://github.com/chagok-teams/web/pull/12", "by": "octocat"}})
+        );
+        // a draft marked ready is opened for the channel; reopening isn't posted
+        let ready = note_of("pull_request", &pr("ready_for_review", false)).unwrap();
+        assert_eq!(ready.card()["github"]["kind"], "opened");
+        assert!(note_of("pull_request", &pr("reopened", false)).is_none());
+        // an opened one's description comes along, cut short
+        let mut long = pr("opened", false);
+        long["pull_request"]["body"] = json!("가".repeat(400));
+        let b = note_of("pull_request", &long).unwrap().card()["github"]["body"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(b.chars().count(), MAX_BODY + 1);
+        assert!(b.ends_with('…'));
         // merged and closed without merging read apart
         let mut merged = pr("closed", false);
         merged["pull_request"]["merged"] = json!(true);
@@ -1240,6 +1305,15 @@ mod tests {
         assert_eq!(
             head("pull_request", &merged, "ko").as_deref(),
             Some("풀 리퀘스트 머지됨")
+        );
+        let m = note_of("pull_request", &merged).unwrap().card();
+        assert_eq!(m["github"]["kind"], "merged");
+        assert!(m["github"].get("body").is_none(), "only an opened one's");
+        assert_eq!(
+            note_of("pull_request", &pr("closed", false))
+                .unwrap()
+                .card()["github"]["kind"],
+            "closed"
         );
         assert_eq!(
             head("pull_request", &pr("closed", false), "en").as_deref(),
@@ -1273,21 +1347,27 @@ mod tests {
     }
 
     #[test]
-    fn issues_opened_closed_and_reopened_are_posted() {
+    fn issues_opened_and_closed_are_posted() {
         let n = note_of("issues", &issue("opened")).unwrap();
         assert_eq!(n.feature, "issues");
         assert_eq!(
             n.text("en"),
             "**Issue opened** · chagok-teams/web\n[#30 Login fails](https://github.com/chagok-teams/web/issues/30)\nby hubot"
         );
-        for (action, en, ko) in [
-            ("closed", "Issue closed", "이슈 닫힘"),
-            ("reopened", "Issue reopened", "이슈 다시 열림"),
-        ] {
-            assert_eq!(head("issues", &issue(action), "en").as_deref(), Some(en));
-            assert_eq!(head("issues", &issue(action), "ko").as_deref(), Some(ko));
-        }
-        for action in ["edited", "labeled", "assigned", "deleted"] {
+        assert_eq!(n.card()["github"]["item"], "issue");
+        assert_eq!(
+            head("issues", &issue("closed"), "en").as_deref(),
+            Some("Issue closed")
+        );
+        assert_eq!(
+            head("issues", &issue("closed"), "ko").as_deref(),
+            Some("이슈 닫힘")
+        );
+        assert_eq!(
+            note_of("issues", &issue("closed")).unwrap().card()["github"]["kind"],
+            "closed"
+        );
+        for action in ["reopened", "edited", "labeled", "assigned", "deleted"] {
             assert!(note_of("issues", &issue(action)).is_none(), "{action}");
         }
     }

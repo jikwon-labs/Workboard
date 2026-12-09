@@ -1122,6 +1122,7 @@ impl App {
         let mentions = self.chat_mentions(&text, ch, picked);
         let m = Message {
             goal: None,
+            github: None,
             event: None,
             poll: None,
             votes: Default::default(),
@@ -5004,6 +5005,10 @@ impl App {
                 }
                 if m.poll.is_some() && !editing {
                     self.poll_card(ui, cid, m, acts);
+                } else if let Some(gc) = m.github.as_ref().filter(|_| !editing) {
+                    if let Some(url) = self.github_card(ui, gc) {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    }
                 } else if editing {
                     self.edit_box(ui, cid, m.id, acts);
                 } else if !m.text.is_empty() {
@@ -5855,6 +5860,7 @@ impl App {
         let mentions = self.chat_mentions(&text, ch, &picked);
         let m = Message {
             goal: None,
+            github: None,
             event: None,
             poll,
             votes: Default::default(),

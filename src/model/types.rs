@@ -525,6 +525,11 @@ pub struct Message {
     /// chat"), as it stood then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<GoalCard>,
+    /// A GitHub pull request, issue or review the server posted for a
+    /// channel's subscription (server/src/github.rs): drawn as a card in
+    /// place of the text, which is what apps from before cards show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<GithubCard>,
     /// Posted by the server for its author rather than typed: "joined" when
     /// they joined the workspace (server/src/joins.rs). Its text is kept in
     /// English and shown in the reader's language (`shown_text`).
@@ -628,6 +633,25 @@ pub struct Forwarded {
     pub ts: i64,
     #[serde(default)]
     pub text: String,
+}
+
+/// What a GitHub message's card shows (server/src/github.rs `Note::card`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct GithubCard {
+    /// "opened", "merged", "closed", "approved", "changes_requested" or
+    /// "commented"
+    pub kind: String,
+    /// "pull" or "issue"
+    pub item: String,
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// who did it: their GitHub login
+    pub by: String,
+    /// an opened one's description, cut short by the server
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
 }
 
 /// A goal as a message shows it under its text: a copy taken when it was

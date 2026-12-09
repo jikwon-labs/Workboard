@@ -855,6 +855,10 @@ struct MessageRow: View {
             if let poll = message.poll {
                 // drawn instead of the text (the question and choices written out)
                 PollCard(message: message, poll: poll, channelId: channelId)
+            } else if let card = message.github {
+                // drawn instead of the text, as Slack's GitHub app
+                GitHubCard(card: card)
+                    .accessibilityIdentifier("githubCard-\(message.id)")
             } else if !message.text.isEmpty || message.edited != nil {
                 ChatText(text: message.text, edited: message.edited != nil, folds: true)
                     .textSelection(.enabled)

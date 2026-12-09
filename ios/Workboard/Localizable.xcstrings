@@ -15962,6 +15962,94 @@
           }
         }
       }
+    },
+    "Pull request opened by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "풀 리퀘스트 생성 · %@"
+          }
+        }
+      }
+    },
+    "Pull request merged by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "풀 리퀘스트 머지 · %@"
+          }
+        }
+      }
+    },
+    "Pull request closed by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "풀 리퀘스트 닫힘 · %@"
+          }
+        }
+      }
+    },
+    "Pull request approved by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "풀 리퀘스트 승인 · %@"
+          }
+        }
+      }
+    },
+    "Changes requested by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "변경 요청 · %@"
+          }
+        }
+      }
+    },
+    "Pull request reviewed by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "리뷰 댓글 · %@"
+          }
+        }
+      }
+    },
+    "Issue opened by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이슈 생성 · %@"
+          }
+        }
+      }
+    },
+    "Issue closed by %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이슈 닫힘 · %@"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

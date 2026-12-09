@@ -238,6 +238,15 @@ pub const T: &[(&str, &str)] = &[
     ("Couldn't open the camera (another app may be using it).", "카메라를 열 수 없습니다(다른 앱이 쓰고 있을 수 있습니다)."),
     // slash commands, webhooks, workflows
     ("APP", "앱"),
+    // GitHub's cards (github.rs)
+    ("Pull request opened by {}", "풀 리퀘스트 생성 · {}"),
+    ("Pull request merged by {}", "풀 리퀘스트 머지 · {}"),
+    ("Pull request closed by {}", "풀 리퀘스트 닫힘 · {}"),
+    ("Pull request approved by {}", "풀 리퀘스트 승인 · {}"),
+    ("Changes requested by {}", "변경 요청 · {}"),
+    ("Pull request reviewed by {}", "리뷰 댓글 · {}"),
+    ("Issue opened by {}", "이슈 생성 · {}"),
+    ("Issue closed by {}", "이슈 닫힘 · {}"),
     ("Add \u{00AF}\\_(\u{30C4})_/\u{00AF} to your message", "메시지 끝에 \u{00AF}\\_(\u{30C4})_/\u{00AF} 붙이기"),
     ("Say what you're doing, in italics", "지금 하는 일을 기울임꼴로 말하기"),
     ("Set this channel's topic", "이 채널의 주제 정하기"),

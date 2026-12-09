@@ -245,7 +245,21 @@ impl Hub {
         text: &str,
         bot: &str,
     ) -> bool {
-        self.post_for(member, channel, parent, text, Some(bot), None)
+        self.post_for(member, channel, parent, text, Some(bot), None, None)
+            .is_some()
+    }
+
+    /// `post_as_bot` with `fields` added to the message (GitHub's `github`
+    /// card, which newer apps draw in place of the text).
+    pub(crate) fn post_as_bot_with(
+        self: &Arc<Self>,
+        member: u64,
+        channel: u64,
+        text: &str,
+        bot: &str,
+        fields: Value,
+    ) -> bool {
+        self.post_for(member, channel, None, text, Some(bot), None, Some(fields))
             .is_some()
     }
 
@@ -272,14 +286,14 @@ impl Hub {
         text: &str,
         event: Option<&str>,
     ) -> Option<u64> {
-        match self.post_for(member, channel, None, text, None, event) {
+        match self.post_for(member, channel, None, text, None, event, None) {
             Some((id, true)) => Some(id),
             _ => None,
         }
     }
 
     /// Post `text` for `member` under `bot`'s name, or the workspace's own
-    /// bot's when None, with `event` on it when given. The message's id and
+    /// bot's when None, with `event` and `fields` on it when given. The message's id and
     /// whether the team's copy took it; None when it couldn't be posted.
     fn post_for(
         self: &Arc<Self>,
@@ -289,6 +303,7 @@ impl Hub {
         text: &str,
         bot: Option<&str>,
         event: Option<&str>,
+        fields: Option<Value>,
     ) -> Option<(u64, bool)> {
         let text: String = text.trim().chars().take(MAX_TEXT).collect();
         if text.is_empty() {
@@ -320,6 +335,11 @@ impl Hub {
                 }
                 if let Some(e) = event {
                     mark["event"] = json!(e);
+                }
+                if let Some(Value::Object(f)) = &fields {
+                    for (k, v) in f {
+                        mark[k] = v.clone();
+                    }
                 }
                 let mut c = schedule::with_message(c, &w, now)?;
                 mark_message(&mut c, channel, parent, id, mark);

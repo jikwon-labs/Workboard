@@ -623,6 +623,7 @@ fn a_message_in_a_workspace_not_open_is_announced_and_opens_it() {
         .id;
     let said = |id: u64, text: &str| Message {
         goal: None,
+        github: None,
         event: None,
         poll: None,
         votes: Default::default(),

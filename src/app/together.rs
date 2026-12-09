@@ -374,6 +374,7 @@ impl App {
         if let Some(c) = self.data.channels.iter_mut().find(|c| c.id == ch) {
             c.messages.push(Message {
                 goal: None,
+                github: None,
                 event: None,
                 poll: None,
                 votes: Default::default(),

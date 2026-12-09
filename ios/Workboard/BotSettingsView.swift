@@ -230,3 +230,48 @@ struct GitHubIcon: View {
             .accessibilityHidden(true)
     }
 }
+
+/// A GitHub message as Slack's GitHub app shows it (github_card on the
+/// Mac): a coloured bar, what happened and who, the number and title (which
+/// opens it on GitHub), an opened one's description and the repository.
+struct GitHubCard: View {
+    let card: GitHubCardView
+    @Environment(\.openURL) private var openURL
+
+    var barColor: Color {
+        switch card.tone {
+        case .green: Color(red: 0x1f / 255, green: 0x88 / 255, blue: 0x3d / 255)
+        case .purple: Color(red: 0x82 / 255, green: 0x50 / 255, blue: 0xdf / 255)
+        case .red: Color(red: 0xcf / 255, green: 0x22 / 255, blue: 0x2e / 255)
+        case .gray: Color(red: 0x8c / 255, green: 0x95 / 255, blue: 0x9f / 255)
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(barColor).frame(width: 4)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(String(format: String(localized: String.LocalizationValue(card.headKey)), card.by))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button {
+                    if let u = URL(string: card.url) { openURL(u) }
+                } label: {
+                    Text(card.heading)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("githubCardTitle")
+                if !card.body.isEmpty {
+                    Text(card.body).font(.subheadline).lineLimit(4)
+                }
+                Text(card.repo).font(.caption).foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 0)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 2)
+    }
+}

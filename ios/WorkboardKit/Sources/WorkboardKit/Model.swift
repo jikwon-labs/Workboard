@@ -538,6 +538,9 @@ public struct MessageView: Identifiable, Hashable, Sendable {
     /// A poll (Polls.swift): drawn instead of the text, which holds the
     /// question and choices written out for apps from before polls.
     public let poll: PollView?
+    /// A GitHub pull request, issue or review (GitHubCard.swift): drawn
+    /// instead of the text, which is what apps from before cards show.
+    public let github: GitHubCardView?
     /// Who picked what in the poll: member -> choices (Message::votes).
     public let votes: [UInt64: [Int]]
 
@@ -560,6 +563,7 @@ public struct MessageView: Identifiable, Hashable, Sendable {
         bot = j["bot"]?.string
         workboardBot = j["workboard_bot"]?.bool ?? false
         poll = j["poll"].flatMap(PollView.init)
+        github = j["github"].flatMap(GitHubCardView.init)
         votes = Polls.votes(j["votes"])
         attachments = (j["attachments"]?.array ?? []).map(AttachmentView.init).filter { !$0.file.isEmpty }
         edited = j["edited"]?.int

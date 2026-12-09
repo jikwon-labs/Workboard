@@ -555,6 +555,7 @@ impl Data {
         // chat
         let msg = |d: &mut Data, author: u64, text: &str, ago: i64| Message {
             goal: None,
+            github: None,
             event: None,
             poll: None,
             votes: Default::default(),

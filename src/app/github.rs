@@ -261,3 +261,90 @@ pub(super) fn paint_github_icon(ui: &Ui, c: egui::Pos2, side: f32) {
         p.image(tex.id(), m, uv, Color32::WHITE);
     }
 }
+
+/// The bar down a card's left, by what happened, in GitHub's colours as
+/// Slack shows them: opened green, merged (and a finished issue) purple,
+/// a pull request closed without merging red.
+fn card_color(c: &GithubCard) -> Color32 {
+    const GREEN: Color32 = Color32::from_rgb(0x1f, 0x88, 0x3d);
+    const PURPLE: Color32 = Color32::from_rgb(0x82, 0x50, 0xdf);
+    const RED: Color32 = Color32::from_rgb(0xcf, 0x22, 0x2e);
+    const GRAY: Color32 = Color32::from_rgb(0x8c, 0x95, 0x9f);
+    match (c.item.as_str(), c.kind.as_str()) {
+        (_, "opened") | (_, "approved") => GREEN,
+        (_, "merged") | ("issue", "closed") => PURPLE,
+        (_, "closed") | (_, "changes_requested") => RED,
+        _ => GRAY,
+    }
+}
+
+/// The card's first line: what happened and who did it.
+fn card_head(c: &GithubCard) -> String {
+    let by = c.by.as_str();
+    match (c.item.as_str(), c.kind.as_str()) {
+        ("issue", "opened") => trf!("Issue opened by {}", by),
+        ("issue", "closed") => trf!("Issue closed by {}", by),
+        (_, "opened") => trf!("Pull request opened by {}", by),
+        (_, "merged") => trf!("Pull request merged by {}", by),
+        (_, "closed") => trf!("Pull request closed by {}", by),
+        (_, "approved") => trf!("Pull request approved by {}", by),
+        (_, "changes_requested") => trf!("Changes requested by {}", by),
+        _ => trf!("Pull request reviewed by {}", by),
+    }
+}
+
+impl App {
+    /// A GitHub message as Slack's GitHub app shows it: a coloured bar,
+    /// what happened and who, the number and title (which opens it on
+    /// GitHub), an opened one's description and the repository. The
+    /// address to open when the title is clicked.
+    pub(super) fn github_card(&self, ui: &mut Ui, c: &GithubCard) -> Option<String> {
+        let t = self.t();
+        let mut open = None;
+        let w = ui.available_width().min(560.0);
+        let r = egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: 14,
+                right: 4,
+                top: 2,
+                bottom: 2,
+            })
+            .show(ui, |ui| {
+                ui.set_max_width(w - 18.0);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.label(RichText::new(card_head(c)).size(13.0).color(t.text2));
+                let title = format!("#{} {}", c.number, c.title);
+                let l = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(title)
+                                .size(15.0)
+                                .strong()
+                                .color(t.accent_text),
+                        )
+                        .sense(Sense::click())
+                        .wrap(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(&c.url);
+                if l.clicked() {
+                    open = Some(c.url.clone());
+                }
+                if !c.body.is_empty() {
+                    let mut job = egui::text::LayoutJob::single_section(
+                        c.body.clone(),
+                        egui::TextFormat::simple(FontId::proportional(14.0), t.text),
+                    );
+                    job.wrap.max_width = w - 18.0;
+                    job.wrap.max_rows = 4;
+                    ui.add(egui::Label::new(job));
+                }
+                ui.label(RichText::new(&c.repo).size(12.0).color(t.text3));
+            })
+            .response
+            .rect;
+        let bar = Rect::from_min_max(r.min, pos2(r.min.x + 4.0, r.max.y));
+        ui.painter().rect_filled(bar, 2.0, card_color(c));
+        open
+    }
+}

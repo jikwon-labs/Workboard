@@ -693,6 +693,7 @@ fn on_a_server_what_i_may_no_longer_see_leaves_my_copy_without_deleting_it() {
         .messages
         .push(Message {
             goal: None,
+            github: None,
             event: None,
             poll: None,
             votes: Default::default(),

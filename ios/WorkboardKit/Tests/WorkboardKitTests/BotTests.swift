@@ -33,6 +33,40 @@ final class BotTests: XCTestCase {
         XCTAssertFalse(message(d, 9004).isGitHub, "a person's")
     }
 
+    func testAGitHubCardIsReadAsTheServerPostsIt() {
+        var d = SampleWorkspace.make()
+        post(&d, 9101, bot: "GitHub")
+        d.updateItem(at: "channels", id: 301) { c in
+            var ms = c["messages"]?.array ?? []
+            if var last = ms.popLast()?.object {
+                last["github"] = .object([
+                    "kind": "merged", "item": "pull", "repo": "chagok-teams/web", "number": 42,
+                    "title": "Tidy the sign-in page", "url": "https://github.com/chagok-teams/web/pull/42",
+                    "by": "octocat",
+                ])
+                ms.append(.object(last))
+            }
+            c["messages"] = .array(ms)
+        }
+        let card = message(d, 9101).github
+        XCTAssertEqual(card?.heading, "#42 Tidy the sign-in page")
+        XCTAssertEqual(card?.headKey, "Pull request merged by %@")
+        XCTAssertEqual(card?.tone, .purple)
+        XCTAssertEqual(card?.body, "")
+    }
+
+    func testGitHubCardsAreColouredAndHeadedByWhatHappened() {
+        func card(_ kind: String, _ item: String) -> GitHubCardView {
+            GitHubCardView(JSON.object(["kind": .string(kind), "item": .string(item), "url": "https://github.com/a/b/pull/1"]))!
+        }
+        XCTAssertEqual(card("opened", "pull").tone, .green)
+        XCTAssertEqual(card("closed", "pull").tone, .red, "closed without merging")
+        XCTAssertEqual(card("closed", "issue").tone, .purple, "a finished issue")
+        XCTAssertEqual(card("opened", "issue").headKey, "Issue opened by %@")
+        XCTAssertEqual(card("closed", "pull").headKey, "Pull request closed by %@")
+        XCTAssertNil(GitHubCardView(JSON.object(["kind": "opened", "url": "javascript:alert(1)"])), "only a web address opens")
+    }
+
     func testTheBotsNameIsTheDefaultUntilItHasOne() {
         XCTAssertEqual(Edits.botName(""), "Workboard")
         XCTAssertEqual(Edits.botName("  Chagok bot "), "Chagok bot")

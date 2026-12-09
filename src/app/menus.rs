@@ -851,6 +851,8 @@ impl App {
             if let Some(c) = self.take_watched_copy(file) {
                 self.take_in_watched(c);
             }
+            // messages sent here whose files got ready while it was closed
+            self.catch_up_sent_files();
         }
     }
 

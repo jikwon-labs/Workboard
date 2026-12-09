@@ -2037,7 +2037,8 @@ impl App {
     /// A file a sent message waited for is ready: on the message it goes,
     /// and up to the server after it. A message of nothing but files that
     /// weren't ready goes out with the first that is. One that can't be
-    /// sent is said so.
+    /// sent is said so. Ids repeat between workspaces: what was sent in
+    /// another one waits for it to open again (`catch_up_sent_files`).
     fn follow_prepared(
         &mut self,
         local: u64,
@@ -2054,49 +2055,64 @@ impl App {
             let p = h.coming.iter().position(|p| p.local == local).unwrap();
             let p = h.coming.remove(p);
             match result {
-                Ok(a) => {
+                Ok(a) if h.ws == self.ws_file => {
                     self.files.upload(a, remote);
-                    // the box's own state stays as it is for what's written next
-                    let also = std::mem::replace(&mut self.chat.also_channel, h.also_channel);
-                    let coming = std::mem::replace(
-                        &mut self.chat.composer_mut(h.parent.is_some()).coming,
-                        h.coming,
-                    );
-                    self.apply_chat(vec![super::chat::ChatAction::Send {
-                        ch: h.ch,
-                        text: String::new(),
-                        parent: h.parent,
-                        files: vec![a.clone()],
-                    }]);
-                    self.chat.also_channel = also;
-                    self.chat.composer_mut(h.parent.is_some()).coming = coming;
+                    self.send_held(h, vec![a.clone()]);
+                }
+                Ok(a) => {
+                    h.ready.push(a.clone());
+                    self.chat.held.insert(i, h);
                 }
                 Err(e) => {
                     self.toast(format!("{}: {}", p.name, App::error_text(e)));
-                    if !h.coming.is_empty() {
+                    if !h.coming.is_empty() || !h.ready.is_empty() {
                         self.chat.held.insert(i, h);
                     }
                 }
             }
             return;
         }
-        let Some(i) = self
-            .chat
-            .following
-            .iter()
-            .position(|(_, _, p)| p.local == local)
-        else {
+        let Some(i) = self.chat.following.iter().position(|f| f.p.local == local) else {
             return;
         };
-        let (ch, ids, p) = self.chat.following.remove(i);
-        let a = match result {
-            Ok(a) => a,
+        match result {
             Err(e) => {
                 // the message has its words or another file: it stays
-                self.toast(format!("{}: {}", p.name, App::error_text(e)));
-                return;
+                let f = self.chat.following.remove(i);
+                self.toast(format!("{}: {}", f.p.name, App::error_text(e)));
             }
-        };
+            Ok(a) if self.chat.following[i].ws != self.ws_file => {
+                self.chat.following[i].p.att = Some(a.clone());
+            }
+            Ok(a) => {
+                let f = self.chat.following.remove(i);
+                self.attach_sent_file(f.ch, &f.ids, a, remote);
+            }
+        }
+    }
+
+    /// Send a message held for its files (`ChatUi::held`) with `files`; the
+    /// ones still on their way follow it.
+    fn send_held(&mut self, h: super::HeldMessage, files: Vec<Attachment>) {
+        // the box's own state stays as it is for what's written next
+        let also = std::mem::replace(&mut self.chat.also_channel, h.also_channel);
+        let coming = std::mem::replace(
+            &mut self.chat.composer_mut(h.parent.is_some()).coming,
+            h.coming,
+        );
+        self.apply_chat(vec![super::chat::ChatAction::Send {
+            ch: h.ch,
+            text: String::new(),
+            parent: h.parent,
+            files,
+        }]);
+        self.chat.also_channel = also;
+        self.chat.composer_mut(h.parent.is_some()).coming = coming;
+    }
+
+    /// A file a sent message waited for joins it (and its copy in the
+    /// channel), and goes up to the server.
+    fn attach_sent_file(&mut self, ch: u64, ids: &[u64], a: &Attachment, remote: &Remote) {
         self.files.upload(a, remote);
         self.files.upload_soon(a, remote);
         let put = |m: &mut Message| {
@@ -2117,6 +2133,37 @@ impl App {
             }
         }
         self.dirty |= changed;
+    }
+
+    /// The workspace just opened: messages sent in it with files that got
+    /// ready while another one was open go out now, and files its sent
+    /// messages waited for join them.
+    pub(super) fn catch_up_sent_files(&mut self) {
+        let ws = self.ws_file.clone();
+        let (now, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.chat.held)
+            .into_iter()
+            .partition(|h| h.ws == ws && !h.ready.is_empty());
+        self.chat.held = rest;
+        let (done, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.chat.following)
+            .into_iter()
+            .partition(|f| f.ws == ws && f.p.att.is_some());
+        self.chat.following = rest;
+        if now.is_empty() && done.is_empty() {
+            return;
+        }
+        let remote = self.media_remote();
+        for mut h in now {
+            let files = std::mem::take(&mut h.ready);
+            for a in &files {
+                self.files.upload(a, &remote);
+            }
+            self.send_held(h, files);
+        }
+        for f in done {
+            if let Some(a) = &f.p.att {
+                self.attach_sent_file(f.ch, &f.ids, a, &remote);
+            }
+        }
     }
 
     /// A message is going out: make sure its pictures and videos are where
@@ -2616,8 +2663,8 @@ impl App {
             .chat
             .following
             .iter()
-            .filter(|(_, ids, _)| ids.contains(&m.id))
-            .map(|(_, _, p)| p)
+            .filter(|f| f.ws == self.ws_file && f.ids.contains(&m.id))
+            .map(|f| &f.p)
             .collect();
         if m.attachments.is_empty() && coming.is_empty() {
             return None;

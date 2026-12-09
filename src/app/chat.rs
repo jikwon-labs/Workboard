@@ -5888,10 +5888,12 @@ impl App {
         if text.trim().is_empty() && files.is_empty() && !coming.is_empty() {
             let also_channel = parent.is_some() && std::mem::take(&mut self.chat.also_channel);
             self.chat.held.push(super::HeldMessage {
+                ws: self.ws_file.clone(),
                 ch,
                 parent,
                 also_channel,
                 coming,
+                ready: vec![],
             });
             self.chat.composer_mut(in_thread).picked.clear();
             return;
@@ -5960,7 +5962,12 @@ impl App {
             .chain(copy.as_ref().map(|c| c.id))
             .collect();
         for p in coming {
-            self.chat.following.push((ch, ids.clone(), p));
+            self.chat.following.push(super::FollowingFile {
+                ws: self.ws_file.clone(),
+                ch,
+                ids: ids.clone(),
+                p,
+            });
         }
         if let Some(c) = self.data.channels.iter_mut().find(|c| c.id == ch) {
             match parent {
@@ -6410,7 +6417,12 @@ impl App {
                     let picked = std::mem::take(&mut self.chat.channel.picked);
                     let id = self.add_post(ch, title, "Announcement", text, files, &picked);
                     for p in std::mem::take(&mut self.chat.channel.coming) {
-                        self.chat.following.push((ch, vec![id], p));
+                        self.chat.following.push(super::FollowingFile {
+                            ws: self.ws_file.clone(),
+                            ch,
+                            ids: vec![id],
+                            p,
+                        });
                     }
                 }
                 ChatAction::Save { ch, msg } => {

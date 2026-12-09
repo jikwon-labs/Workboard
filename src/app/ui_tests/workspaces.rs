@@ -716,6 +716,88 @@ fn a_picture_in_the_box_survives_another_workspace() {
     assert_eq!(back, vec![sha], "the picture is back in its box");
 }
 
+/// A message sent before its pictures were ready goes only into its own
+/// workspace: ids repeat between workspaces, so a picture sent alone that
+/// got ready after a switch went out in the other workspace's conversation
+/// with the same id, and one following a message joined the other one's
+/// message with that id. Both wait for their workspace and go out on
+/// coming back.
+#[test]
+fn a_message_waiting_for_its_picture_stays_with_its_workspace() {
+    let _home = own_home("ws-held-message");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    let messages = |h: &Ui1| -> Vec<Message> {
+        h.app
+            .data
+            .channels
+            .iter()
+            .find(|c| c.id == cid)
+            .unwrap()
+            .messages
+            .clone()
+    };
+    // a picture alone and one under some words, neither ready yet
+    h.app.files.hold_prepared = true;
+    let pic = |name: &str| Some(crate::app::tests::test_picture(name, 40, 30));
+    h.app.add_media(false, pic("alone.png"), None);
+    h.settle();
+    h.click("Message composer");
+    h.key(egui::Key::Enter);
+    assert_eq!(h.app.chat.held.len(), 1);
+    h.app.add_media(false, pic("under.png"), None);
+    h.settle();
+    h.send_message("with words");
+    assert_eq!(h.app.chat.following.len(), 1);
+    let n = messages(&h).len();
+    let words = messages(&h).last().unwrap().id;
+    // the other workspace: a copy, so the same conversation and message ids
+    h.app.data.save();
+    let mut copy = h.app.data.clone();
+    copy.extra.chat_drafts.clear();
+    let side = format!("workspace-held-{:x}.json", crate::sync::random_u64());
+    copy.save_file(&side);
+    h.app.switch_workspace(&side);
+    h.settle();
+    assert_eq!(h.app.ws_file, side);
+    // both get ready while it is open
+    h.app.files.hold_prepared = false;
+    h.until("both pictures ready", |h| {
+        h.app.chat.held.iter().all(|m| !m.ready.is_empty())
+            && h.app.chat.following.iter().all(|f| f.p.att.is_some())
+    });
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    let there = messages(&h);
+    assert_eq!(there.len(), n, "nothing sent in the other workspace");
+    assert!(
+        there.iter().all(|m| m.attachments.is_empty()),
+        "no picture joined its message with the same id"
+    );
+    h.app.chat.open = Some(cid);
+    h.settle();
+    assert!(!h.has("Sending under.png"), "no tile on its way there");
+    // back in its own workspace both go out
+    h.app.switch_workspace("data.json");
+    h.settle();
+    assert_eq!(h.app.ws_file, "data.json");
+    let back = messages(&h);
+    let new: Vec<&Message> = back
+        .iter()
+        .filter(|m| !there.iter().any(|t| t.id == m.id))
+        .collect();
+    assert_eq!(new.len(), 1, "the picture alone is sent");
+    let names =
+        |m: &Message| -> Vec<String> { m.attachments.iter().map(|a| a.name.clone()).collect() };
+    assert_eq!(names(new[0]), vec!["alone.png"]);
+    let m = back.iter().find(|m| m.id == words).unwrap();
+    assert_eq!(names(m), vec!["under.png"]);
+    assert!(h.app.chat.held.is_empty() && h.app.chat.following.is_empty());
+}
+
 /// Opening another workspace leaves nothing of the one left on screen:
 /// ids repeat between workspaces, so tasks ticked in one were other tasks
 /// in the next (and the bar's Delete or Archive acted on them), a thread in

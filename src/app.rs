@@ -983,10 +983,28 @@ struct FormPage {
 /// The open channel and thread: what is being written, edited or deleted.
 /// A message sent with only files still being checked and copied.
 struct HeldMessage {
+    /// The workspace it was sent in (`App::ws_file`): ids repeat between
+    /// workspaces, so it goes out only there.
+    ws: String,
     ch: u64,
     parent: Option<u64>,
     also_channel: bool,
     coming: Vec<files::Pending>,
+    /// Files that got ready while another workspace was open: the message
+    /// goes out with them on coming back to its own.
+    ready: Vec<Attachment>,
+}
+
+/// A file a sent message waits for (`ChatUi::following`).
+struct FollowingFile {
+    /// The workspace the message is in (`App::ws_file`).
+    ws: String,
+    ch: u64,
+    /// The message and its "also sent to the channel" copy.
+    ids: Vec<u64>,
+    /// Its `att` is set once ready while another workspace is open: it
+    /// joins the message on coming back.
+    p: files::Pending,
 }
 
 #[derive(Default)]
@@ -1034,10 +1052,9 @@ struct ChatUi {
     delete: Option<u64>,
     /// A channel marked unread while open: it stays unread until left.
     keep_unread: Option<u64>,
-    /// Attachments a sent message waits for (conversation, the message and
-    /// its "also sent to the channel" copy, the file): put on it once
-    /// they're ready, shown as tiles on their way until then.
-    following: Vec<(u64, Vec<u64>, files::Pending)>,
+    /// Attachments a sent message waits for: put on it once they're
+    /// ready, shown as tiles on their way until then.
+    following: Vec<FollowingFile>,
     /// Messages of nothing but files not ready yet: they go out with the
     /// first that is (never empty to the others).
     held: Vec<HeldMessage>,

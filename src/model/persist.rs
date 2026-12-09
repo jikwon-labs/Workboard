@@ -103,8 +103,10 @@ impl Data {
     }
 
     pub fn set_language(c: crate::i18n::Choice) {
-        let _ = std::fs::create_dir_all(Self::dir());
-        let _ = std::fs::write(Self::dir().join("language"), crate::i18n::choice_key(c));
+        let _ = super::write_file_atomic(
+            &Self::dir().join("language"),
+            crate::i18n::choice_key(c).as_bytes(),
+        );
     }
 
     /// Whether this computer is notified while the app is quit (Settings >
@@ -115,10 +117,9 @@ impl Data {
     }
 
     pub fn set_push_while_quit(on: bool) {
-        let _ = std::fs::create_dir_all(Self::dir());
-        let _ = std::fs::write(
-            Self::dir().join("push-while-quit"),
-            if on { "on" } else { "off" },
+        let _ = super::write_file_atomic(
+            &Self::dir().join("push-while-quit"),
+            if on { b"on" } else { b"off" },
         );
     }
 
@@ -133,24 +134,22 @@ impl Data {
     }
 
     pub fn save_workspace_spots<T: serde::Serialize>(spots: &std::collections::HashMap<String, T>) {
-        let _ = std::fs::create_dir_all(Self::dir());
         if let Ok(s) = serde_json::to_string(spots) {
-            let _ = std::fs::write(Self::dir().join("workspace-spots.json"), s);
+            let _ =
+                super::write_file_atomic(&Self::dir().join("workspace-spots.json"), s.as_bytes());
         }
     }
 
     pub fn set_last_workspace(file: &str) {
-        let _ = std::fs::create_dir_all(Self::dir());
-        let _ = std::fs::write(Self::dir().join("last-workspace"), file);
+        let _ = super::write_file_atomic(&Self::dir().join("last-workspace"), file.as_bytes());
     }
 
     pub fn save_workspaces(list: &[WsEntry]) {
         if super::kept_off(&Self::dir().join("workspaces.json")) {
             return;
         }
-        let _ = std::fs::create_dir_all(Self::dir());
         if let Ok(s) = serde_json::to_string_pretty(list) {
-            let _ = std::fs::write(Self::dir().join("workspaces.json"), s);
+            let _ = super::write_file_atomic(&Self::dir().join("workspaces.json"), s.as_bytes());
         }
     }
 

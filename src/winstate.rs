@@ -62,7 +62,7 @@ pub fn load() -> Option<WinState> {
 
 pub fn save(st: WinState) {
     if let Ok(s) = serde_json::to_string(&st) {
-        let _ = std::fs::write(path(), s);
+        let _ = crate::model::write_file_atomic(&path(), s.as_bytes());
     }
 }
 

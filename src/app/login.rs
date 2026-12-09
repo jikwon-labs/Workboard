@@ -83,8 +83,7 @@ pub(super) fn last_server() -> String {
 }
 
 pub(super) fn set_last_server(addr: &str) {
-    let _ = std::fs::create_dir_all(Data::dir());
-    let _ = std::fs::write(Data::dir().join(LAST_SERVER), addr.trim());
+    let _ = crate::model::write_file_atomic(&Data::dir().join(LAST_SERVER), addr.trim().as_bytes());
 }
 
 /// Widest the sign-in column gets.

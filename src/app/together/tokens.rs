@@ -38,14 +38,8 @@ fn read_token_file(p: &Path) -> std::collections::BTreeMap<String, String> {
 
 #[cfg(not(test))]
 fn write_token_file(p: &Path, m: &std::collections::BTreeMap<String, String>) {
-    let _ = std::fs::create_dir_all(p.parent().unwrap_or(Path::new(".")));
-    if std::fs::write(p, serde_json::to_string_pretty(m).unwrap_or_default()).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
-        }
-    }
+    let text = serde_json::to_string_pretty(m).unwrap_or_default();
+    let _ = crate::model::write_private_file_atomic(p, text.as_bytes());
 }
 
 /// Goes up whenever a token is saved or forgotten, so a copy kept to save

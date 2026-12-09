@@ -95,6 +95,48 @@ fn note_save(p: &Path, r: Result<(), String>) {
     }
 }
 
+/// Writes `bytes` to `p` so that a crash or power cut part way can't leave
+/// it cut short (a settings file read back as nothing loses every setting):
+/// written beside it under a name of its own, made to reach the disk, then
+/// moved over it. The workspace itself is saved this way by `writer::put`.
+pub fn write_file_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic(p, bytes, false)
+}
+
+/// `write_file_atomic` for a file only this account may read (tokens).
+pub fn write_private_file_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic(p, bytes, true)
+}
+
+fn write_atomic(p: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = p.with_file_name(format!(".{}.{:x}.tmp", name, wb_sync::random_u64()));
+    let written = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        #[cfg(unix)]
+        if private {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })();
+    let moved = written.and_then(|()| writer::rename(&tmp, p));
+    if moved.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    moved
+}
+
 impl Data {
     /// A save that failed and wasn't told yet: the file and why, once.
     pub fn take_save_trouble() -> Option<(PathBuf, String)> {
@@ -376,7 +418,7 @@ mod writer {
     /// `std::fs::rename`, tried again for a moment on Windows, where a
     /// virus scanner, search indexing or OneDrive can hold the file open
     /// for a moment and the move fails with a sharing violation.
-    fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
         #[cfg(windows)]
         {
             let mut tries = 0;

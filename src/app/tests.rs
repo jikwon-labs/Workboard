@@ -3293,3 +3293,27 @@ fn an_older_checklist_box_in_a_heading_ticks_without_eating_the_heading() {
     // a line that holds no box is left as it is
     assert_eq!(tick("ab", 0), "ab");
 }
+
+#[test]
+fn settings_files_are_replaced_whole_and_leave_nothing_beside_them() {
+    let home = workboard_server::testing::TempHome::new("atomic");
+    let dir = home.to_path_buf();
+    let p = dir.join("view-settings.json");
+    crate::model::write_file_atomic(&p, b"{\"a\":1}").unwrap();
+    crate::model::write_file_atomic(&p, b"{\"b\":2}").unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "{\"b\":2}");
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["view-settings.json".to_string()]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let t = dir.join("server-tokens.json");
+        crate::model::write_private_file_atomic(&t, b"{}").unwrap();
+        let mode = std::fs::metadata(&t).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}

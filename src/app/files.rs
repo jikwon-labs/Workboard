@@ -1302,12 +1302,8 @@ fn save_backlog(dir: &Path, list: &[Waiting]) {
         let _ = std::fs::remove_file(path);
         return;
     }
-    let _ = std::fs::create_dir_all(dir);
     if let Ok(s) = serde_json::to_string(list) {
-        let tmp = dir.join(format!(".uploads-{:x}", wb_sync::random_u64()));
-        if std::fs::write(&tmp, s).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        let _ = crate::model::write_file_atomic(&path, s.as_bytes());
     }
 }
 

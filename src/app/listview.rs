@@ -120,8 +120,7 @@ impl App {
             self.view_prefs_at = Some((key, self.prefs.clone()));
             if self.persist {
                 if let Ok(s) = serde_json::to_string_pretty(&self.view_prefs) {
-                    let _ = std::fs::create_dir_all(Data::dir());
-                    let _ = std::fs::write(prefs_path(), s);
+                    let _ = crate::model::write_file_atomic(&prefs_path(), s.as_bytes());
                 }
             }
         }

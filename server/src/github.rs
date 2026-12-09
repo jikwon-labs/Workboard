@@ -419,15 +419,11 @@ pub fn say(lang: &str, en: &str) -> String {
         "Changes requested" => "풀 리퀘스트 변경 요청됨",
         "Pull request reviewed" => "풀 리퀘스트 리뷰 댓글",
         "by {}" => "{}님",
-        "pull requests opened, reopened, ready for review, merged and closed" => {
-            "풀 리퀘스트 열림, 다시 열림, 리뷰 준비됨, 머지됨, 닫힘"
-        }
-        "issues opened, closed and reopened" => "이슈 열림, 닫힘, 다시 열림",
-        "pull request reviews" => "풀 리퀘스트 리뷰",
+        "pull requests" => "PR",
+        "issues" => "이슈",
+        "reviews" => "리뷰",
         "Unsubscribed from {} for {}." => "{}의 {} 알림을 껐습니다.",
-        "Subscribed to {}. This channel will get {}." => {
-            "{}을(를) 구독했습니다. 이 채널에 {} 알림이 옵니다."
-        }
+        "Subscribed to {}: {}." => "{} 구독했습니다: {}",
         "Unsubscribed from {}." => "{} 구독을 해지했습니다.",
         "This channel is subscribed to:" => "이 채널이 구독 중인 저장소:",
         "This channel isn't subscribed to any repository. Try /github subscribe owner/repo." => {
@@ -451,12 +447,11 @@ fn features_text(lang: &str, features: &[String]) -> String {
     features
         .iter()
         .map(|f| match f.as_str() {
-            "pulls" => say(
-                lang,
-                "pull requests opened, reopened, ready for review, merged and closed",
-            ),
-            "issues" => say(lang, "issues opened, closed and reopened"),
-            "reviews" => say(lang, "pull request reviews"),
+            // short: what each brings is in docs/github.md and the GitHub
+            // window, and a subscription's answer is one line
+            "pulls" => say(lang, "pull requests"),
+            "issues" => say(lang, "issues"),
+            "reviews" => say(lang, "reviews"),
             other => other.to_string(),
         })
         .collect::<Vec<_>>()
@@ -865,7 +860,7 @@ impl Hub {
                 }
                 let sub = self.github_subscribe(member, channel, &repo, features, lang)?;
                 say_here(&fill(
-                    &say(lang, "Subscribed to {}. This channel will get {}."),
+                    &say(lang, "Subscribed to {}: {}."),
                     &[&sub.repo, &features_text(lang, &sub.features)],
                 ));
                 Ok(())

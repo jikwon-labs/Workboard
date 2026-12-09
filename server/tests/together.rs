@@ -4200,7 +4200,7 @@ fn github_subscriptions_post_pull_requests_from_connected_installations() {
         "ko",
     );
     b.wait("the subscription said", |d| {
-        text_has(d, "chagok-teams/web을(를) 구독했습니다")
+        text_has(d, "chagok-teams/web 구독했습니다: PR, 이슈")
     });
     let said = b.data["channels"][0]["messages"]
         .as_array()

@@ -354,7 +354,7 @@ pub(crate) const WRITE_TIMEOUT: Duration = if cfg!(test) {
 
 pub(crate) fn connect(addr: &str) -> Result<WebSocket<Conn>, End> {
     let (host, port, url) = server_url(addr).map_err(End::Lost)?;
-    let stream =
+    let mut stream =
         conn::dial(&host, port, is_secure(&url), Duration::from_secs(5)).map_err(End::Lost)?;
     stream
         .tcp()
@@ -364,6 +364,10 @@ pub(crate) fn connect(addr: &str) -> Result<WebSocket<Conn>, End> {
     stream
         .tcp()
         .set_write_timeout(Some(WRITE_TIMEOUT))
+        .map_err(|e| End::Lost(e.to_string()))?;
+    // and the same limit where that timeout doesn't end a blocked send
+    stream
+        .watch_sends(WRITE_TIMEOUT)
         .map_err(|e| End::Lost(e.to_string()))?;
     let cfg = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))

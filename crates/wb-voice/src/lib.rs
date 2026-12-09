@@ -227,6 +227,12 @@ fn picture_key(identity: &str, source: TrackSource) -> String {
     }
 }
 
+/// The picture key a track of this kind and source arrives under; None for
+/// audio, which has no picture (its key would be the camera's).
+fn video_key(identity: &str, kind: TrackKind, source: TrackSource) -> Option<String> {
+    (kind == TrackKind::Video).then(|| picture_key(identity, source))
+}
+
 /// The latest picture of everyone sending video, with a counter that moves
 /// when a new one arrives; a missing entry means no video. Shared, so
 /// handing one to the window copies no pixels.
@@ -894,11 +900,13 @@ async fn run(
                     ask_layers(&room, &views, &mut asked);
                 }
                 Some(RoomEvent::TrackUnsubscribed { track: RemoteTrack::Video(_), publication, participant }) | Some(RoomEvent::TrackUnpublished { publication, participant }) => {
+                    // (their microphone going away leaves their picture alone)
                     let source = publication.source();
-                    if !participant.track_publications().values().any(|t| t.source() == source && t.is_subscribed()) {
-                        let key = picture_key(&participant.identity().to_string(), source);
-                        unwatch(&mut watchers, &pictures, &key);
-                        asked.remove(&key);
+                    if let Some(key) = video_key(&participant.identity().to_string(), publication.kind(), source) {
+                        if !participant.track_publications().values().any(|t| t.kind() == TrackKind::Video && t.source() == source && t.is_subscribed()) {
+                            unwatch(&mut watchers, &pictures, &key);
+                            asked.remove(&key);
+                        }
                     }
                 }
                 Some(RoomEvent::DataReceived { payload, topic: Some(topic), participant: Some(p), .. }) if topic == TOPIC => {
@@ -1105,6 +1113,29 @@ async fn run(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU32;
+
+    // someone's microphone going away (unpublished, as their app reconnects
+    // or another app stops it) took their camera picture away until they
+    // turned the camera off and on: it has the same key
+    #[test]
+    fn only_video_tracks_have_pictures() {
+        assert_eq!(
+            video_key("7", TrackKind::Audio, TrackSource::Microphone),
+            None
+        );
+        assert_eq!(
+            video_key("7", TrackKind::Audio, TrackSource::ScreenshareAudio),
+            None
+        );
+        assert_eq!(
+            video_key("7", TrackKind::Video, TrackSource::Camera).as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            video_key("7", TrackKind::Video, TrackSource::Screenshare),
+            Some(screen_key("7"))
+        );
+    }
 
     #[test]
     fn pictures_arriving_together_wake_the_window_once() {

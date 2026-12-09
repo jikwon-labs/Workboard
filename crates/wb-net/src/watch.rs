@@ -27,7 +27,7 @@
 
 use super::*;
 use crate::bell::Bell;
-use crate::client::{connect, send, End, Known};
+use crate::client::{connect, send, End, Known, STEADY_SECS};
 use serde_json::Value;
 use std::io::ErrorKind;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -317,9 +317,26 @@ fn watch_run(addr: String, sign_in: SignIn, srx: Receiver<Ctl>, ring: Sender<Ctl
         }
         let ended = match connect(&addr) {
             Ok(mut ws) => {
-                let e = watch_session(&mut ws, &sign_in, &srx, &ring, &line, &mut tries, &mut push);
+                let mut watching_at = None;
+                let e = watch_session(
+                    &mut ws,
+                    &sign_in,
+                    &srx,
+                    &ring,
+                    &line,
+                    &mut tries,
+                    &mut push,
+                    &mut watching_at,
+                );
                 let _ = ws.close(None);
                 let _ = ws.flush();
+                // the waits between tries start over only once it stayed
+                // up a while (see `STEADY_SECS`)
+                if watching_at
+                    .is_some_and(|t: Instant| t.elapsed() >= Duration::from_secs(STEADY_SECS))
+                {
+                    tries = 0;
+                }
                 e
             }
             Err(End::Gone(why)) => Ended::Done(Watch::Gone(why)),
@@ -345,6 +362,8 @@ fn watch_run(addr: String, sign_in: SignIn, srx: Receiver<Ctl>, ring: Sender<Ctl
     }
 }
 
+/// One connection; `watching_at` says when the server answered `watching`.
+#[allow(clippy::too_many_arguments)]
 fn watch_session(
     ws: &mut WebSocket<Conn>,
     sign_in: &SignIn,
@@ -353,6 +372,7 @@ fn watch_session(
     line: &Heard,
     tries: &mut u32,
     push: &mut Option<Msg>,
+    watching_at: &mut Option<Instant>,
 ) -> Ended {
     let Ok(bell) = Bell::start(ws.get_ref(), ring.clone(), Ctl::Readable) else {
         return Ended::Again(None);
@@ -443,7 +463,7 @@ fn watch_session(
         match Msg::parse(text.as_str()) {
             Some(Msg::Watching { epoch }) => {
                 watching = true;
-                *tries = 0;
+                *watching_at = Some(Instant::now());
                 if epoch.is_some() {
                     let mut h = line.held();
                     // another run of the server: the copy kept can't be

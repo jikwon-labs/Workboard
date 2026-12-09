@@ -426,6 +426,11 @@ pub(crate) fn send_failed(m: Msg, queued: &mut Vec<Msg>) -> Option<Event> {
 /// The longest wait between tries to reach the server.
 pub(crate) const MAX_RETRY_SECS: u64 = 60;
 
+/// How long a connection must stay up after its welcome before the waits
+/// between tries start over from the shortest: one that dies right after
+/// every welcome (each sending the whole copy again) keeps waiting longer.
+pub(crate) const STEADY_SECS: u64 = 30;
+
 /// How long to wait before try number `tries` + 1 (`tries` failed in a
 /// row): twice as long each time, up to MAX_RETRY_SECS, and a random part
 /// of that, so the computers of a team that lost the server at the same
@@ -609,11 +614,15 @@ fn session(
         known: known.take(),
         ..Default::default()
     };
-    let end = session_on(
-        ws, line, crx, &bell, sign_in, pending, queued, tries, &mut st,
-    );
+    let end = session_on(ws, line, crx, &bell, sign_in, pending, queued, &mut st);
     // what the server had when this connection ended, for the next one
     *known = st.known_now();
+    if st
+        .welcomed_at
+        .is_some_and(|t| t.elapsed() >= Duration::from_secs(STEADY_SECS))
+    {
+        *tries = 0;
+    }
     end
 }
 
@@ -626,7 +635,6 @@ fn session_on(
     sign_in: &mut SignIn,
     pending: &mut Option<Value>,
     queued: &mut Vec<Msg>,
-    tries: &mut u64,
     st: &mut Synced,
 ) -> End {
     let mut last_heard = Instant::now();
@@ -731,7 +739,7 @@ fn session_on(
         let res: Result<(), End> = match ws.read() {
             Ok(Message::Text(t)) => {
                 last_heard = Instant::now();
-                on_server_msg(Msg::parse(t.as_str()), ws, line, sign_in, tries, st)
+                on_server_msg(Msg::parse(t.as_str()), ws, line, sign_in, st)
             }
             Ok(Message::Close(_)) => Err(End::Lost("The server closed the connection.".into())),
             Ok(_) => {
@@ -764,6 +772,8 @@ pub(crate) fn send(ws: &mut WebSocket<Conn>, m: &Msg) -> Result<(), String> {
 #[derive(Default)]
 struct Synced {
     welcomed: bool,
+    /// when the welcome came (see `STEADY_SECS`)
+    welcomed_at: Option<Instant>,
     /// what the server has of our copy, when it takes deltas (else None)
     summary: Option<wb_sync::Summary>,
     deltas: bool,
@@ -836,7 +846,6 @@ fn on_server_msg(
     ws: &mut WebSocket<Conn>,
     line: &Line,
     sign_in: &mut SignIn,
-    tries: &mut u64,
     st: &mut Synced,
 ) -> Result<(), End> {
     let emit = |e: Event| -> Result<(), End> {
@@ -902,7 +911,7 @@ fn on_server_msg(
             }
             sign_in.forget_secrets();
             st.welcomed = true;
-            *tries = 0;
+            st.welcomed_at = Some(Instant::now());
             emit(Event::Status(Status::Connected)).and_then(|_| {
                 emit(Event::Welcome {
                     tag,

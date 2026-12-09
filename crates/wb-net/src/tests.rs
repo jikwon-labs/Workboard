@@ -1206,3 +1206,34 @@ fn a_send_the_server_never_takes_counts_as_a_lost_connection() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// A connection that dies right after each welcome doesn't make the app
+/// come back every second forever (sending the whole copy each time): the
+/// waits keep growing, since only a connection that stayed up a while
+/// starts them over.
+#[test]
+fn a_connection_that_dies_after_each_welcome_waits_longer_each_time() {
+    use std::time::{Duration, Instant};
+    let (port, hellos) = hanging_up_server(|_, _| welcome(Some(json!({})), 1, None));
+    let client = Client::start(
+        &format!("ws://127.0.0.1:{}", port),
+        SignIn {
+            device: "d".into(),
+            token: Some("t".into()),
+            ..Default::default()
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    hellos.recv_timeout(Duration::from_secs(10)).unwrap();
+    let first = Instant::now();
+    // waits of at least 0.5, 1 and 2 seconds: the fourth hello can't come
+    // before 3.5 seconds (with waits that started over, it came by 3.3)
+    let mut more = 0;
+    while let Ok(_) = hellos.recv_timeout(
+        (first + Duration::from_millis(3400)).saturating_duration_since(Instant::now()),
+    ) {
+        more += 1;
+    }
+    assert!(more <= 2, "{} more connections in 3.4 seconds", more);
+    drop(client);
+}

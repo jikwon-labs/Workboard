@@ -346,9 +346,9 @@ struct TaskDateSheet: View {
 
     var title: String {
         switch field {
-        case .start: return "Start date"
-        case .startTime: return "Start time"
-        case .dueTime: return "Due time"
+        case .start: return String(localized: "Start date")
+        case .startTime: return String(localized: "Start time")
+        case .dueTime: return String(localized: "Due time")
         }
     }
 
@@ -594,7 +594,7 @@ struct RelationshipsSection: View {
                 }
                 .quickSheet(item: $adding, width: 380, height: 520) { rel in
                     let have = Set(groups.first { $0.0 == rel }?.1.map(\.id) ?? [])
-                    TaskPickerSheet(title: rel.rawValue, tasks: client.view.tasks.filter { $0.id != task.id && !have.contains($0.id) }) { other in
+                    TaskPickerSheet(title: NSLocalizedString(rel.rawValue, comment: ""), tasks: client.view.tasks.filter { $0.id != task.id && !have.contains($0.id) }) { other in
                         client.edit { d, me in Edits.addRelation(&d, task: task.id, rel, other: other, me: me, ts: nowTs()) }
                     }
                 }

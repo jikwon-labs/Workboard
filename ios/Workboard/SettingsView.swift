@@ -365,7 +365,8 @@ struct FindWorkspacesView: View {
                 Text("Account")
             } footer: {
                 if let error {
-                    Label(error, systemImage: "exclamationmark.triangle")
+                    // the server's own words, in Korean when the table has them
+                    Label(L(error), systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.red)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("findWorkspacesError")
@@ -420,7 +421,7 @@ struct FindWorkspacesView: View {
                 error = why
             } catch {
                 found = nil
-                self.error = "That server address doesn't look right."
+                self.error = String(localized: "That server address doesn't look right.")
             }
         }
     }

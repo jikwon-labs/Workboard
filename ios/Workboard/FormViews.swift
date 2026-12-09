@@ -82,13 +82,13 @@ struct FormDetailView: View {
                     case .success:
                         answers = [:]
                         failed = false
-                        message = "Submitted. A task was created in \(client.view.list(f.listId)?.name ?? "its list")."
+                        message = String(localized: "Submitted. A task was created in \(client.view.list(f.listId)?.name ?? String(localized: "its list")).")
                     case .failure(.answer(let why)):
                         failed = true
                         message = why
                     case .failure(.noList):
                         failed = true
-                        message = "This form has no List for its answers. Choose one under Edit."
+                        message = String(localized: "This form has no List for its answers. Choose one under Edit.")
                     }
                 }
                 .disabled(!client.canEdit)

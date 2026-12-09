@@ -435,15 +435,15 @@ private struct ForgotPasswordForm: View {
             do {
                 if try await AuthAPI.forgot(server: server, email: mail) {
                     form.codeSent = true
-                    form.forgotInfo = "If \(mail.trimmingCharacters(in: .whitespaces)) has an account here, a code is on its way. It works for 30 minutes."
+                    form.forgotInfo = String(localized: "If \(mail.trimmingCharacters(in: .whitespaces)) has an account here, a code is on its way. It works for 30 minutes.")
                 } else {
                     form.codeSent = false
-                    form.forgotInfo = "This server can't send email. Ask the owner or an admin for a new invite code, then use \"I have an invite code\"."
+                    form.forgotInfo = String(localized: "This server can't send email. Ask the owner or an admin for a new invite code, then use \"I have an invite code\".")
                 }
             } catch AuthError.failed(let why) {
                 form.localError = why
             } catch {
-                form.localError = "That server address doesn't look right."
+                form.localError = String(localized: "That server address doesn't look right.")
             }
         }
     }

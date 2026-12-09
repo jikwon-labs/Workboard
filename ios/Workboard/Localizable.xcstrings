@@ -2257,6 +2257,16 @@
         }
       }
     },
+    "Assign to %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에게 맡기기"
+          }
+        }
+      }
+    },
     "Assignee": {
       "extractionState": "manual",
       "localizations": {
@@ -3101,6 +3111,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "댓글"
+          }
+        }
+      }
+    },
+    "Comment \"%@\"": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\" 댓글 달기"
           }
         }
       }
@@ -5622,6 +5642,46 @@
         }
       }
     },
+    "If %@ has an account here, a code is on its way. It works for 30 minutes.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 계정이 이 서버에 있으면 코드를 보냈습니다. 30분 동안 쓸 수 있습니다."
+          }
+        }
+      }
+    },
+    "In %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@에서"
+          }
+        }
+      }
+    },
+    "In a List that is gone": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "없어진 목록에서"
+          }
+        }
+      }
+    },
+    "its list": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그 목록"
+          }
+        }
+      }
+    },
     "Join a huddle": {
       "localizations": {
         "ko": {
@@ -5673,6 +5733,16 @@
         }
       }
     },
+    "Move to %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@(으)로 옮기기"
+          }
+        }
+      }
+    },
     "Mute or unmute": {
       "localizations": {
         "ko": {
@@ -5711,6 +5781,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "이전 작업"
+          }
+        }
+      }
+    },
+    "Restored \"%@\".": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\"을(를) 복원했습니다."
+          }
+        }
+      }
+    },
+    "Restored \"%@\". Its list is gone, so it went to %@.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\"을(를) 복원했습니다. 원래 목록이 없어서 %@(으)로 옮겼습니다."
           }
         }
       }
@@ -7780,6 +7870,16 @@
         }
       }
     },
+    "Set priority to %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "우선순위를 %@(으)로 바꾸기"
+          }
+        }
+      }
+    },
     "Shared with me": {
       "extractionState": "manual",
       "localizations": {
@@ -7896,6 +7996,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "비워 두면 링크가 그대로 보입니다"
+          }
+        }
+      }
+    },
+    "Sign in to restore.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복원하려면 로그인하세요."
           }
         }
       }
@@ -8085,6 +8195,16 @@
         }
       }
     },
+    "Submitted. A task was created in %@.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "제출했습니다. %@에 작업이 만들어졌습니다."
+          }
+        }
+      }
+    },
     "Subpage": {
       "extractionState": "manual",
       "localizations": {
@@ -8147,6 +8267,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "작업 옵션 %@"
+          }
+        }
+      }
+    },
+    "That server address doesn't look right.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "서버 주소가 올바르지 않은 것 같습니다."
           }
         }
       }
@@ -8214,12 +8344,32 @@
         }
       }
     },
+    "This form has no List for its answers. Choose one under Edit.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 양식에는 답을 받을 목록이 없습니다. 편집에서 고르세요."
+          }
+        }
+      }
+    },
     "This iPhone isn't signed in on the server any more.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "이 iPhone은 더 이상 서버에 로그인되어 있지 않습니다."
+          }
+        }
+      }
+    },
+    "This server can't send email. Ask the owner or an admin for a new invite code, then use \"I have an invite code\".": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 서버는 이메일을 보낼 수 없습니다. 주인이나 관리자에게 새 초대 코드를 받은 뒤 \"초대 코드가 있습니다\"를 쓰세요."
           }
         }
       }

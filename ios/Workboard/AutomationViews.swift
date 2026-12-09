@@ -46,19 +46,22 @@ struct AutomationsView: View {
     func describe(_ r: AutomationView) -> String {
         let v = client.view
         switch r.action {
-        case "assign": return "Assign to \(UInt64(r.value).flatMap { v.member($0)?.name } ?? "")"
-        case "priority": return "Set priority to \(Int(r.value).flatMap { $0 >= 0 && $0 < 5 ? Edits.priorityLabels[$0] : nil } ?? "")"
-        case "move": return "Move to \(UInt64(r.value).flatMap { v.list($0)?.name } ?? "List")"
-        default: return "Comment \"\(r.value)\""
+        // (shown with Text(String): localized here)
+        case "assign": return String(localized: "Assign to \(UInt64(r.value).flatMap { v.member($0)?.name } ?? "")")
+        case "priority":
+            let label = Int(r.value).flatMap { $0 >= 0 && $0 < 5 ? Edits.priorityLabels[$0] : nil }.map { NSLocalizedString($0, comment: "") } ?? ""
+            return String(localized: "Set priority to \(label)")
+        case "move": return String(localized: "Move to \(UInt64(r.value).flatMap { v.list($0)?.name } ?? String(localized: "List"))")
+        default: return String(localized: "Comment \"\(r.value)\"")
         }
     }
 
     func scope(_ id: UInt64?) -> String {
-        guard let id else { return "Everywhere" }
+        guard let id else { return String(localized: "Everywhere") }
         let v = client.view
-        if let s = v.spaces.first(where: { $0.id == id }) { return "In \(s.name)" }
-        if let l = v.list(id) { return "In \(l.name)" }
-        return "In a List that is gone"
+        if let s = v.spaces.first(where: { $0.id == id }) { return String(localized: "In \(s.name)") }
+        if let l = v.list(id) { return String(localized: "In \(l.name)") }
+        return String(localized: "In a List that is gone")
     }
 }
 

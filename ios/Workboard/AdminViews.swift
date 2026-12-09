@@ -267,10 +267,10 @@ struct TrashView: View {
 
     func restore(_ item: TrashItem) {
         switch client.restoreFromTrash(item.id) {
-        case .restored: message = "Restored \"\(item.title)\"."
-        case .movedTo(let list): message = "Restored \"\(item.title)\". Its list is gone, so it went to \(list)."
+        case .restored: message = String(localized: "Restored \"\(item.title)\".")
+        case .movedTo(let list): message = String(localized: "Restored \"\(item.title)\". Its list is gone, so it went to \(list).")
         case .nowhere(let why): message = why
-        case nil: message = "Sign in to restore."
+        case nil: message = String(localized: "Sign in to restore.")
         }
     }
 }

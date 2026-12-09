@@ -3273,3 +3273,23 @@ fn a_task_put_under_one_in_another_space_brings_its_subtasks_and_stays_closed() 
     assert_eq!(a.task(g).unwrap().list_id, from);
     assert!(a.data.is_closed(a.task(c).unwrap()));
 }
+
+#[test]
+fn an_older_checklist_box_in_a_heading_ticks_without_eating_the_heading() {
+    use super::docs::{apply_checks, MdClicks};
+    let tick = |body: &str, ln: usize| {
+        let mut b = body.to_string();
+        let clicks = MdClicks {
+            old_toggle: Some(ln),
+            ..Default::default()
+        };
+        apply_checks(&mut b, &clicks);
+        b
+    };
+    assert_eq!(tick("intro\n# [ ] x", 1), "intro\n# [x] x");
+    assert_eq!(tick("## [x] done", 0), "## [ ] done");
+    assert_eq!(tick("[X] ok\nnext", 0), "[ ] ok\nnext");
+    assert_eq!(tick("[ ] 한글", 0), "[x] 한글");
+    // a line that holds no box is left as it is
+    assert_eq!(tick("ab", 0), "ab");
+}

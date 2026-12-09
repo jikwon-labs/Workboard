@@ -1144,16 +1144,27 @@ pub(super) fn apply_checks(body: &mut String, clicks: &MdClicks) -> bool {
         return true;
     }
     if let Some(ln) = clicks.old_toggle {
+        // the box sits after the line's heading marks ("# [ ] x"), as drawn
+        let Some(&(_, _, pre)) = line_kinds(body).get(ln) else {
+            return false;
+        };
         let lines: Vec<String> = body
             .split('\n')
             .enumerate()
             .map(|(i, l)| {
                 if i != ln {
-                    l.to_string()
-                } else if l.starts_with("[ ] ") {
-                    l.replacen("[ ] ", "[x] ", 1)
+                    return l.to_string();
+                }
+                let (head, rest) = l.split_at(byte_at(l, pre));
+                if let Some(r) = rest.strip_prefix("[ ] ") {
+                    format!("{head}[x] {r}")
+                } else if let Some(r) = rest
+                    .strip_prefix("[x] ")
+                    .or_else(|| rest.strip_prefix("[X] "))
+                {
+                    format!("{head}[ ] {r}")
                 } else {
-                    format!("[ ] {}", &l[4..])
+                    l.to_string()
                 }
             })
             .collect();

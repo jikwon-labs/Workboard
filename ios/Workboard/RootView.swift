@@ -222,13 +222,14 @@ struct ConnectionBanner: View {
         case .connected, .signIn:
             EmptyView()
         case .connecting:
-            bar(icon: "arrow.triangle.2.circlepath", text: "Connecting…" + waiting, retry: false)
+            bar(icon: "arrow.triangle.2.circlepath", text: String(localized: "Connecting…") + waiting, retry: false)
         case .idle:
-            bar(icon: "wifi.slash", text: "Offline" + waiting, retry: false)
+            bar(icon: "wifi.slash", text: String(localized: "Offline") + waiting, retry: false)
         case let .waiting(at, _):
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let secs = max(0, Int(at.timeIntervalSince(ctx.date).rounded(.up)))
-                bar(icon: "wifi.slash", text: "Offline" + waiting + (secs > 0 ? " · retry in \(secs)s" : " · retrying…"), retry: true)
+                // (pieces put together here: each one localized)
+                bar(icon: "wifi.slash", text: String(localized: "Offline") + waiting + (secs > 0 ? String(localized: " · retry in \(secs)s") : String(localized: " · retrying…")), retry: true)
             }
         }
     }

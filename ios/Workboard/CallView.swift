@@ -18,7 +18,7 @@ struct CallView: View {
     @State private var picking = false
 
     var body: some View {
-        let title = calls.channel.flatMap { id in client.view.channels.first { $0.id == id } }.map { client.view.title(of: $0, me: client.me ?? 0) } ?? "Huddle"
+        let title = calls.channel.flatMap { id in client.view.channels.first { $0.id == id } }.map { client.view.title(of: $0, me: client.me ?? 0) } ?? String(localized: "Huddle")
         VStack(spacing: 0) {
             VStack(spacing: 4) {
                 Text("Huddle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)

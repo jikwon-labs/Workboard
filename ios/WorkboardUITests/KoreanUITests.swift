@@ -30,6 +30,19 @@ final class KoreanUITests: WorkboardUITestCase {
         XCTAssertTrue(a.staticTexts["모든 도구"].exists)
     }
 
+    func testTheOfflineBarIsInKorean() {
+        // a server that isn't there: the bar says offline and when it tries again
+        let a = XCUIApplication()
+        a.launchArguments = ["-wbReset", "YES", "-wbServer", "ws://127.0.0.1:9", "-wbMe", "1"] + testArgs + ["-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+        a.launch()
+        let banner = a.descendants(matching: .any)["offlineBanner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 15))
+        waitLabel(banner, contains: "오프라인", timeout: 15)
+        waitLabel(banner, contains: "다시 시도", timeout: 15)
+        XCTAssertFalse(banner.label.contains("Offline"), banner.label)
+        XCTAssertFalse(banner.label.contains("retry"), banner.label)
+    }
+
     func testTheNamePromptIsInKorean() {
         let a = launch([])
         let new = a.buttons["newSpaceButton"]

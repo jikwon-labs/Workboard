@@ -37,6 +37,7 @@ final class CallManager {
         case idle
         case joining
         case inCall
+        /// why, in the phone's language (or the server's own words)
         case failed(String)
     }
 
@@ -153,13 +154,13 @@ final class CallManager {
             phase = .failed(why)
             return nil
         } catch CallError.offline {
-            phase = .failed("Huddles need the connection to the server. Try again when you're back online.")
+            phase = .failed(String(localized: "Huddles need the connection to the server. Try again when you're back online."))
             return nil
         } catch {
-            phase = .failed("The server didn't answer, so the huddle didn't start. Try again in a moment.")
+            phase = .failed(String(localized: "The server didn't answer, so the huddle didn't start. Try again in a moment."))
             return nil
         }
-        let title = client.view.channels.first { $0.id == ch }.map { client.view.title(of: $0, me: client.me ?? 0) } ?? "Huddle"
+        let title = client.view.channels.first { $0.id == ch }.map { client.view.title(of: $0, me: client.me ?? 0) } ?? String(localized: "Huddle")
         self.title = client.view.channels.first { $0.id == ch && $0.kind != .direct } != nil ? "# \(title)" : title
         record = RecordState(canRecord: grant.record)
         guard current() else { return nil }
@@ -225,7 +226,7 @@ final class CallManager {
                 return nil
             }
             if viaCallKit { callKit.reportEnded(failed: true) }
-            phase = .failed("Couldn't join the huddle. Is the call server running? (\(error.localizedDescription))")
+            phase = .failed(String(localized: "Couldn't join the huddle. Is the call server running? (\(error.localizedDescription))"))
         }
         return nil
     }
@@ -355,9 +356,9 @@ final class CallManager {
         if error?.type == .duplicateIdentity {
             // a person is in a huddle from one device at a time
             // (wb_net::call_identity): the one that joined last stays
-            phase = .failed("You joined this huddle on another device.")
+            phase = .failed(String(localized: "You joined this huddle on another device."))
         } else if error != nil {
-            phase = .failed("The huddle was cut off. Check the connection and join again.")
+            phase = .failed(String(localized: "The huddle was cut off. Check the connection and join again."))
         } else {
             phase = .idle
             showCall = false

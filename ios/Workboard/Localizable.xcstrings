@@ -13,6 +13,16 @@
         }
       }
     },
+    " Sign in to another workspace, or type another server's address.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " 다른 워크스페이스에 로그인하거나 다른 서버 주소를 입력하세요."
+          }
+        }
+      }
+    },
     " · %lld changes waiting": {
       "localizations": {
         "ko": {
@@ -39,6 +49,26 @@
           "stringUnit": {
             "state": "translated",
             "value": " · 수정 내용은 나중에 동기화됩니다"
+          }
+        }
+      }
+    },
+    " · retry in %llds": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · %lld초 후 다시 시도"
+          }
+        }
+      }
+    },
+    " · retrying…": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · 다시 시도하는 중…"
           }
         }
       }
@@ -3405,6 +3435,16 @@
         }
       }
     },
+    "Couldn't join the huddle. Is the call server running? (%@)": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들에 참여하지 못했습니다. 통화 서버가 실행 중인가요? (%@)"
+          }
+        }
+      }
+    },
     "Couldn't read %@": {
       "extractionState": "manual",
       "localizations": {
@@ -5568,6 +5608,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "선 시작 모양"
+          }
+        }
+      }
+    },
+    "Huddles need the connection to the server. Try again when you're back online.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들은 서버에 연결돼 있어야 합니다. 다시 온라인이 되면 해 보세요."
           }
         }
       }
@@ -8112,6 +8162,26 @@
         }
       }
     },
+    "The huddle was cut off. Check the connection and join again.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 연결이 끊겼습니다. 연결을 확인하고 다시 참여하세요."
+          }
+        }
+      }
+    },
+    "The server didn't answer, so the huddle didn't start. Try again in a moment.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "서버가 응답하지 않아 허들을 시작하지 못했습니다. 잠시 후 다시 시도하세요."
+          }
+        }
+      }
+    },
     "Their subtasks go too. You can undo right after, or restore them from Trash.": {
       "extractionState": "manual",
       "localizations": {
@@ -8144,6 +8214,26 @@
         }
       }
     },
+    "This iPhone isn't signed in on the server any more.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone은 더 이상 서버에 로그인되어 있지 않습니다."
+          }
+        }
+      }
+    },
+    "This server has no workspace yet. Set it up from Workboard on the Mac first (it brings its workspace and makes you the owner), then make an invite code there or set a password, and sign in here.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 서버에는 아직 워크스페이스가 없습니다. 먼저 Mac 의 Workboard 에서 설정하세요(워크스페이스를 올리고 나를 주인으로 만듭니다). 그다음 거기서 초대 코드를 만들거나 비밀번호를 정하고 여기서 로그인하세요."
+          }
+        }
+      }
+    },
     "This week": {
       "extractionState": "manual",
       "localizations": {
@@ -8162,6 +8252,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이번 주말"
+          }
+        }
+      }
+    },
+    "This workspace was deleted from the server by its owner.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "소유자가 이 워크스페이스를 서버에서 삭제했습니다."
           }
         }
       }
@@ -8386,7 +8486,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Workboard가 제때 작업공간을 열지 못했습니다. 다시 해 보세요."
+            "value": "Workboard가 제때 워크스페이스를 열지 못했습니다. 다시 해 보세요."
           }
         }
       }
@@ -15259,6 +15359,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "허들 중에는 음성 메시지를 녹음할 수 없습니다."
+          }
+        }
+      }
+    },
+    "You joined this huddle on another device.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 기기에서 허들에 참여해 이 기기에서는 나갔습니다."
           }
         }
       }

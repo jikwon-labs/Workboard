@@ -67,10 +67,11 @@ struct SignInView: View {
 
     /// Why the server asked (its own words), above the forms.
     var note: String? {
-        if form.emptyServer { return AuthAPI.emptyServerNote }
+        // (the server's own words as they come; the app's in the phone's language)
+        if form.emptyServer { return NSLocalizedString(AuthAPI.emptyServerNote, comment: "") }
         switch client.signInReason {
-        case .signedOut: return client.signInMessage ?? "This iPhone isn't signed in on the server any more."
-        case .gone: return (client.signInMessage ?? WorkspaceAPI.goneMessage) + " Sign in to another workspace, or type another server's address."
+        case .signedOut: return client.signInMessage ?? String(localized: "This iPhone isn't signed in on the server any more.")
+        case .gone: return (client.signInMessage ?? NSLocalizedString(WorkspaceAPI.goneMessage, comment: "")) + String(localized: " Sign in to another workspace, or type another server's address.")
         case .needed, nil: return form.mode == .password ? String(localized: "Sign in with your email and password, with the code your computer shows, or with the invite code you were given.") : nil
         case .failed: return nil
         }

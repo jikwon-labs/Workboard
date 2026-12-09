@@ -1,0 +1,64 @@
+// A message's notification as Slack shows it (a communication notification):
+// the sender's profile photo as its picture with the app's icon in the
+// corner, their name on top and, for a channel, "#general" under it.
+// Used by the notification extension for the server's pushes
+// (ios/WorkboardNotifications) and by the app for its own notifications
+// (Notifier.post). Who it's from: MessageSender (WorkboardKit).
+//
+// The photo comes from the folder the app shares with its extensions
+// (`avatars`), where the app keeps a small copy of each teammate's photo
+// (AvatarBridge); the extension never goes to the server for it.
+//
+// iOS shows a notification this way only when the app has the
+// Communication Notifications capability (Config/Workboard.entitlements)
+// and lists INSendMessageIntent under NSUserActivityTypes (Config/Info.plist);
+// otherwise `updating(from:)` throws and the plain notification stays.
+
+import Foundation
+import Intents
+import UserNotifications
+import WorkboardKit
+
+enum MessageNotification {
+    /// The shared copies of teammates' photos; nil without the app group.
+    static var avatars: URL? {
+        AppGroup.folder?.appendingPathComponent("Avatars", isDirectory: true)
+    }
+
+    /// `content` shown as a message from `sender`, or `content` as it was
+    /// when iOS won't (no capability, an older iOS).
+    static func styled(_ content: UNNotificationContent, from sender: MessageSender) async -> UNNotificationContent {
+        let image = avatars.flatMap { sender.avatarFile(in: $0) }
+            .flatMap { try? Data(contentsOf: $0) }
+            .map { INImage(imageData: $0) }
+        let person = INPerson(personHandle: INPersonHandle(value: sender.person, type: .unknown), nameComponents: nil,
+                              displayName: sender.name, image: image, contactIdentifier: nil, customIdentifier: sender.person)
+        var recipients: [INPerson]?
+        var group: INSpeakableString?
+        if let place = sender.place {
+            // a channel: iOS makes it a group conversation (its name under the
+            // sender's) only with more than one recipient
+            let me = INPerson(personHandle: INPersonHandle(value: "\(sender.workspace)/me", type: .unknown), nameComponents: nil,
+                              displayName: nil, image: nil, contactIdentifier: nil, customIdentifier: nil, isMe: true)
+            recipients = [me, person]
+            group = INSpeakableString(spokenPhrase: place)
+        }
+        let intent = INSendMessageIntent(recipients: recipients, outgoingMessageType: .outgoingMessageText, content: content.body,
+                                         speakableGroupName: group, conversationIdentifier: sender.conversation,
+                                         serviceName: nil, sender: person, attachments: nil)
+        // a group shows the group's picture: the sender's, as Slack does
+        if group != nil, let image { intent.setImage(image, forParameterNamed: \.speakableGroupName) }
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        try? await interaction.donate()
+        // the sender's name on top (not "Bo in #general": the channel is
+        // already under it)
+        let base = (content.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
+        base.title = sender.name
+        do {
+            return try base.updating(from: intent)
+        } catch {
+            return content
+        }
+    }
+}

@@ -32,13 +32,15 @@ ios/
   Workboard/               SwiftUI 앱(화면, 통화, 알림)
   WorkboardBroadcast/      화면 공유 확장(ReplayKit 방송 업로드, 아래 "화면 공유")
   WorkboardWidgets/        위젯 확장(오늘·안 읽음 위젯, 허들 Live Activity, 아래 "위젯")
-  WorkboardShared/         앱과 위젯 확장이 같이 쓰는 코드(앱 그룹 폴더, 허들 Live Activity 형식)
+  WorkboardNotifications/  알림 서비스 확장(메시지 푸시에 보낸 사람 사진, 아래 "알림")
+  WorkboardShared/         앱과 확장들이 같이 쓰는 코드(앱 그룹 폴더, 허들 Live Activity 형식, 슬랙식 메시지 알림)
   WorkboardUITests/        시뮬레이터에서 앱을 직접 조작하는 UI 테스트 24개
   Workboard.xcodeproj      손으로 쓴 프로젝트(폴더 동기화 그룹, objectVersion 77)
   Config/Info.plist        ATS 예외, 마이크·카메라 문구, 백그라운드 모드, workboard:// URL 스킴
   Config/Workboard.entitlements  푸시와 앱 그룹(`CODE_SIGN_ENTITLEMENTS` 에 연결됨, 아래 "알림"·"화면 공유" 참고)
   Config/WorkboardBroadcast-Info.plist, WorkboardBroadcast.entitlements  화면 공유 확장의 Info.plist·앱 그룹
   Config/WorkboardWidgets-Info.plist, WorkboardWidgets.entitlements  위젯 확장의 Info.plist·앱 그룹
+  Config/WorkboardNotifications-Info.plist, WorkboardNotifications.entitlements  알림 서비스 확장의 Info.plist·앱 그룹
   scripts/make_ios_icon.swift  앱 아이콘 생성
   screenshots/             시뮬레이터 스크린샷(라이트·다크)
 ```
@@ -329,6 +331,12 @@ cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --sec
 
   `id`·`ts` 는 2026-11-24 부터 붙는다. 그 메시지를 읽으면(이 iPhone 이든 맥이든) 알림 센터에서 지운다. 맥에서 읽은 것은 서버가 조용한 푸시(`content-available`)로 알려 준다. 자세한 것은 `docs/server-design.md` "다른 기기에서 읽은 것을 iPhone 알림에 반영".
 
+- **슬랙식 메시지 알림(2026-12-09):** DM·채널 메시지 알림은 슬랙처럼 보낸 사람 프로필 사진을 아이콘으로 쓰고(오른쪽 아래에 작은 앱 아이콘), 맨 위에 보낸 사람 이름, 채널이면 그 아래 `#general`, 그 아래 메시지를 보인다(iOS 커뮤니케이션 알림, `INSendMessageIntent`). 멘션·키워드·스레드 답글도 같은 모양이다. 허들·반응·작업 알림은 예전 그대로다.
+  - 서버 푸시: 메시지 푸시에 `"mutable-content": 1`, `"from": {"id", "name", "photo"}`(사진 파일의 sha256, 봇은 `name` 만), 채널이면 `"place": "#general"` 이 붙는다(`server/src/push.rs` `sender_card`). iOS 가 푸시를 알림 서비스 확장(`ios/WorkboardNotifications`, 번들 ID `<앱>.notifications`)에 넘기고, 확장이 `MessageSender`(WorkboardKit)로 읽어 `MessageNotification`(WorkboardShared)으로 모양을 바꾼다. 원래 제목("Bo in #general")은 확장이 실패하거나 시간이 지나면 그대로 보이는 대비용이고, 예전 앱도 이것을 본다.
+  - 앱이 띄우는 로컬 알림도 같은 `MessageNotification` 을 거친다(`Notifier.post`, `Note.author`·`Note.place`).
+  - 사진: 확장은 서버에 붙지 않는다(로그인 토큰은 앱의 Keychain 에만 있다). 앱이 작업공간을 볼 때마다(`Notifier.scan`) `AvatarBridge` 가 팀원 사진을 받아 180px PNG 로 앱 그룹 폴더 `Avatars/<sha256>.png` 에 둔다. 아직 복사되지 않은 사진(새 팀원, 열지 않은 다른 작업공간)이면 사진 없이 앱 아이콘으로 뜬다.
+  - 켜는 조건: 앱 entitlement `com.apple.developer.usernotifications.communication`, Info.plist `NSUserActivityTypes` 의 `INSendMessageIntent`. 자동 서명이 App ID 에 Communication Notifications capability 를 켜고 새 확장의 App ID 를 만든다(첫 TestFlight 빌드 때).
+  - 확인한 것: 시뮬레이터에서 앱의 로컬 알림이 사진·이름·`#general`·본문으로 뜨는 것(DM 은 `#` 줄 없음), `AvatarBridge` 가 테스트 서버의 사진을 앱 그룹 폴더로 복사하는 것(`wb-cli URL photo FILE --as 2` 로 사진을 넣었다). 확인 못 한 것: `xcrun simctl push` 는 알림 서비스 확장을 부르지 않아(로그에 `mutableContent: YES` 인데 확장 실행 없음) 서버 푸시 쪽은 실기기에서 봐야 한다.
 - **서버 쪽(2026-11-16):** workboard-server 가 `push_token` 을 기기별로 저장하고, 새 메시지·멘션·DM 이 오면 위 모양으로 APNs 에 보낸다(답글이면 `parent` 와 `"subtitle": "Thread reply"` 도). 보낸 사람 자신의 기기와 **지금 서버에 연결된 기기**에는 보내지 않는다. 연결된 앱은 로컬 알림을 띄우므로 "그 대화를 보고 있는 기기" 를 이것으로 대신했다. 규칙 전체는 `server/src/push.rs` 맨 위와 `docs/server-design.md` 7단계.
 - **푸시 설정(2026-11-16):**
   1. 번들 ID 는 `com.seojigwon.workboard`(UI 테스트는 `com.seojigwon.workboard.uitests`), 팀은 `K6599UJ4KM` 이다. Apple Developer 의 App ID 에 Push Notifications capability 를 켰고, `Config/Workboard.entitlements`(`aps-environment`)를 `CODE_SIGN_ENTITLEMENTS` 에 연결했다.

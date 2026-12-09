@@ -13,6 +13,8 @@
 		AA0000000000000000000038 /* WorkboardBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000B /* WorkboardBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA0000000000000000000039 /* WorkboardWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000D /* WorkboardWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA000000000000000000003B /* WorkboardKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA000000000000000000003A /* WorkboardKit */; };
+		AA000000000000000000003C /* WorkboardNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000016 /* WorkboardNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AA000000000000000000003E /* WorkboardKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA000000000000000000003D /* WorkboardKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -37,6 +39,13 @@
 			remoteGlobalIDString = AA0000000000000000000013;
 			remoteInfo = WorkboardWidgets;
 		};
+		AA0000000000000000000046 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000014;
+			remoteInfo = WorkboardNotifications;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -48,6 +57,7 @@
 			files = (
 				AA0000000000000000000038 /* WorkboardBroadcast.appex in Embed Foundation Extensions */,
 				AA0000000000000000000039 /* WorkboardWidgets.appex in Embed Foundation Extensions */,
+				AA000000000000000000003C /* WorkboardNotifications.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -61,6 +71,7 @@
 		AA0000000000000000000009 /* WorkboardKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = WorkboardKit; sourceTree = "<group>"; };
 		AA000000000000000000000B /* WorkboardBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WorkboardBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA000000000000000000000D /* WorkboardWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WorkboardWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000016 /* WorkboardNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WorkboardNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -87,6 +98,11 @@
 		AA000000000000000000000F /* WorkboardShared */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = WorkboardShared;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000017 /* WorkboardNotifications */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = WorkboardNotifications;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -124,6 +140,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA000000000000000000002E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA000000000000000000003E /* WorkboardKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -135,6 +159,7 @@
 				AA000000000000000000000C /* WorkboardBroadcast */,
 				AA000000000000000000000E /* WorkboardWidgets */,
 				AA000000000000000000000F /* WorkboardShared */,
+				AA0000000000000000000017 /* WorkboardNotifications */,
 				AA0000000000000000000009 /* WorkboardKit */,
 				AA000000000000000000000A /* Config */,
 				AA0000000000000000000003 /* Products */,
@@ -148,6 +173,7 @@
 				AA0000000000000000000007 /* WorkboardUITests.xctest */,
 				AA000000000000000000000B /* WorkboardBroadcast.appex */,
 				AA000000000000000000000D /* WorkboardWidgets.appex */,
+				AA0000000000000000000016 /* WorkboardNotifications.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -177,6 +203,7 @@
 			dependencies = (
 				AA0000000000000000000043 /* PBXTargetDependency */,
 				AA0000000000000000000045 /* PBXTargetDependency */,
+				AA0000000000000000000047 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AA0000000000000000000004 /* Workboard */,
@@ -259,6 +286,30 @@
 			productReference = AA000000000000000000000D /* WorkboardWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		AA0000000000000000000014 /* WorkboardNotifications */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000055 /* Build configuration list for PBXNativeTarget "WorkboardNotifications" */;
+			buildPhases = (
+				AA000000000000000000002D /* Sources */,
+				AA000000000000000000002E /* Frameworks */,
+				AA000000000000000000002F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000017 /* WorkboardNotifications */,
+				AA000000000000000000000F /* WorkboardShared */,
+			);
+			name = WorkboardNotifications;
+			packageProductDependencies = (
+				AA000000000000000000003D /* WorkboardKit */,
+			);
+			productName = WorkboardNotifications;
+			productReference = AA0000000000000000000016 /* WorkboardNotifications.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -280,6 +331,9 @@
 						CreatedOnToolsVersion = 27.2;
 					};
 					AA0000000000000000000013 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+					AA0000000000000000000014 = {
 						CreatedOnToolsVersion = 27.2;
 					};
 				};
@@ -307,6 +361,7 @@
 				AA0000000000000000000011 /* WorkboardUITests */,
 				AA0000000000000000000012 /* WorkboardBroadcast */,
 				AA0000000000000000000013 /* WorkboardWidgets */,
+				AA0000000000000000000014 /* WorkboardNotifications */,
 			);
 		};
 /* End PBXProject section */
@@ -334,6 +389,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AA000000000000000000002C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA000000000000000000002F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -371,6 +433,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA000000000000000000002D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -388,6 +457,11 @@
 			isa = PBXTargetDependency;
 			target = AA0000000000000000000013 /* WorkboardWidgets */;
 			targetProxy = AA0000000000000000000044 /* PBXContainerItemProxy */;
+		};
+		AA0000000000000000000047 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000014 /* WorkboardNotifications */;
+			targetProxy = AA0000000000000000000046 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -636,6 +710,56 @@
 			};
 			name = Release;
 		};
+		AA000000000000000000006A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/WorkboardNotifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = K6599UJ4KM;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/WorkboardNotifications-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Workboard;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.48;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(WB_BUNDLE_ID).notifications";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA000000000000000000006B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/WorkboardNotifications.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = K6599UJ4KM;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/WorkboardNotifications-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Workboard;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.48;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(WB_BUNDLE_ID).notifications";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -684,6 +808,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		AA0000000000000000000055 /* Build configuration list for PBXNativeTarget "WorkboardNotifications" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA000000000000000000006A /* Debug */,
+				AA000000000000000000006B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -720,6 +853,10 @@
 			productName = LiveKit;
 		};
 		AA000000000000000000003A /* WorkboardKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = WorkboardKit;
+		};
+		AA000000000000000000003D /* WorkboardKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = WorkboardKit;
 		};

@@ -30,6 +30,27 @@ final class NotifyTests: XCTestCase {
         XCTAssertFalse(keys(d, noDM).contains("chat:303:900"))
     }
 
+    /// A message's note knows who wrote it and where, for the Slack-style
+    /// notification (their photo, "#general" under their name).
+    func testMessageNotesKnowTheirAuthorAndChannel() {
+        var d = SampleWorkspace.make()
+        Edits.sendMessage(&d, channel: 303, text: "dm", me: 2, id: 900, ts: 10)
+        Edits.sendMessage(&d, channel: 301, text: "@Jamie Park look", me: 2, id: 902, ts: 12)
+        Edits.sendReply(&d, channel: 303, to: 900, text: "and this", me: 2, id: 904, ts: 14)
+        var all = NotifyPrefs()
+        all.setChannelMode(301, "all")
+        Edits.sendMessage(&d, channel: 301, text: "plain", me: 3, id: 905, ts: 15)
+        let notes = Notify.candidates(d, prefs: all, me: 1, manager: false)
+        let note = { (k: String) in notes.first { $0.key == k } }
+        XCTAssertEqual(note("chat:303:900")?.author, 2)
+        XCTAssertNil(note("chat:303:900")?.place, "a DM has no channel")
+        XCTAssertEqual(note("chat:303:904")?.author, 2)
+        XCTAssertEqual(note("chat:301:902")?.author, 2)
+        XCTAssertEqual(note("chat:301:902")?.place, "#general")
+        XCTAssertEqual(note("chat:301:905")?.author, 3)
+        XCTAssertEqual(note("chat:301:905")?.place, "#general")
+    }
+
     func testAttachmentOnlyMessagesSayWhatWasSent() {
         let one = { (k: String) -> JSON in .object(["file": .string("ab"), "name": .string("a"), "kind": .string(k)]) }
         XCTAssertEqual(Notify.sentWhat([]), "")

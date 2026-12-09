@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The notification service extension (ios/WorkboardNotifications),
+	     merged with the generated Info.plist: a message's push shows the
+	     sender's photo, as Slack's do. -->
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.usernotifications.service</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).NotificationService</string>
+	</dict>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
+	<!-- the folder shared with the app: teammates' photos
+	     (ios/WorkboardShared/AppGroup.swift) -->
+	<key>WBAppGroup</key>
+	<string>group.$(WB_BUNDLE_ID)</string>
+</dict>
+</plist>

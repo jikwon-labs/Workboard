@@ -40,9 +40,12 @@
 	</array>
 	<!-- an iPad: a doc, task or whiteboard dragged to the screen's edge
 	     opens in a window of its own (Windows.activity in WideViews.swift) -->
+	<!-- INSendMessageIntent: message notifications with the sender's photo,
+	     as Slack's (ios/WorkboardShared/MessageNotification.swift) -->
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.seojigwon.workboard.open</string>
+		<string>INSendMessageIntent</string>
 	</array>
 	<!-- the huddle on the Lock Screen and in the Dynamic Island
 	     (HuddleLiveActivity.swift) -->

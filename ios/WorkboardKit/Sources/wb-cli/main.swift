@@ -6,6 +6,7 @@
 //   wb-cli URL status TASK_ID STATUS [--as MEMBER_ID]
 //   wb-cli URL doc DOC_ID BODY [--as MEMBER_ID]
 //   wb-cli URL add LIST_ID NAME [--as MEMBER_ID]
+//   wb-cli URL photo PNG_FILE [--as MEMBER_ID]   (their profile photo)
 //   wb-cli URL watch
 //
 // On a server that wants a sign-in, add --email E --password P (an account),
@@ -36,7 +37,7 @@ let password = option("--password")
 let request: SignInRequest? = inviteCode.map { .invite(code: $0, email: email, newPassword: password) }
     ?? email.flatMap { e in password.map { .password(email: e, password: $0) } }
 guard argv.count >= 2 else {
-    print("usage: wb-cli URL dump|watch|say|reply|status|doc|add ...")
+    print("usage: wb-cli URL dump|watch|say|reply|status|doc|add|photo ...")
     exit(2)
 }
 
@@ -94,6 +95,18 @@ func run() async {
         ok = client.edit { d, me in Edits.setStatus(&d, task: UInt64(rest[0]) ?? 0, to: rest[1], me: me, ts: nowTs()) }
     case "add" where rest.count >= 2:
         ok = client.edit { d, me in Edits.addTask(&d, list: UInt64(rest[0]) ?? 0, name: rest[1], assignees: [me], me: me, id: client.newId(), ts: nowTs()) }
+    case "photo" where rest.count >= 1:
+        guard let png = FileManager.default.contents(atPath: rest[0]) else { print("can't read \(rest[0])"); exit(2) }
+        do {
+            let sha = try await FileAPI.upload(server: client.settings.server, auth: client.fileAuth, data: png, contentType: "image/png")
+            let photo = FileAPI.attachment(sha: sha, name: Edits.profilePhotoName, isVideo: false, bytes: png.count, w: 0, h: 0, secs: 0)
+            ok = client.edit { d, me in
+                let m = WorkspaceView(d).member(me)
+                Edits.setProfile(&d, member: me, name: m?.fullName ?? "", displayName: m?.displayName ?? "", title: m?.title ?? "", photo: photo)
+            }
+        } catch {
+            print("upload failed: \(error)"); exit(1)
+        }
     case "doc" where rest.count >= 2:
         ok = client.edit { d, _ in Edits.setDocBody(&d, doc: UInt64(rest[0]) ?? 0, to: rest[1], ts: nowTs()) }
     default:

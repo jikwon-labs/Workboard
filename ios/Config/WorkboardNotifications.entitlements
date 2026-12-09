@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Shared with the app: the extension reads the copies of teammates'
+	     photos the app keeps there (AvatarBridge). See docs/ios-design.md, "알림". -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(WB_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

@@ -32,6 +32,12 @@
 // what changed, "ws"}; the remote-notification background mode in
 // Config/Info.plist): iOS wakes the app for a moment, it takes that in, and
 // the icon's number and the notifications follow without opening it.
+//
+// Like Slack's: a message's notification (the server's push and the app's
+// own) shows the sender's profile photo with their name on top and, for a
+// channel, "#general" under it (MessageNotification; the push goes through
+// the notification extension, ios/WorkboardNotifications). The photos come
+// from the small copies the app keeps for its extensions (AvatarBridge).
 
 import SwiftUI
 import UIKit
@@ -251,14 +257,15 @@ final class Notifier {
                 let view = client.view
                 Task {
                     let shown = await self.shown()
-                    self.deliver(Notify.callsNotPushed(calls, shown: shown), view: view)
+                    self.deliver(Notify.callsNotPushed(calls, shown: shown), view: view, workspace: client.pushKey)
                 }
             }
         } else {
-            deliver(fresh, view: client.view)
+            deliver(fresh, view: client.view, workspace: client.pushKey)
         }
         updateBadge(data, view: client.view, me: me, inbox: inbox)
         WidgetBridge.update(client: client, inbox: inbox)
+        AvatarBridge.update(client: client)
         Task { await clearRead(data) }
         scheduleClock(client: client)
     }
@@ -304,19 +311,19 @@ final class Notifier {
         }
     }
 
-    func deliver(_ notes: [Note], view: WorkspaceView) {
+    func deliver(_ notes: [Note], view: WorkspaceView, workspace: String) {
         guard permission == .allowed, !notes.isEmpty, !prefs.muted(now: nowTs()) else { return }
         if notes.count > Notify.burst {
             // huddles still ring on their own; the rest as one summary
             let calls = notes.filter { $0.kind == .huddle }
             let rest = notes.filter { $0.kind != .huddle }
-            calls.forEach { post($0) }
+            calls.forEach { post($0, view: view, workspace: workspace) }
             if !rest.isEmpty {
                 post(key: "burst-\(nowTs())", title: String(localized: "\(rest.count) new notifications"),
                      body: rest.prefix(3).map(summaryLine).joined(separator: "\n"), info: [:])
             }
         } else {
-            notes.forEach { post($0) }
+            notes.forEach { post($0, view: view, workspace: workspace) }
         }
     }
 
@@ -361,7 +368,7 @@ final class Notifier {
         }
     }
 
-    func post(_ n: Note) {
+    func post(_ n: Note, view: WorkspaceView, workspace: String) {
         var info: [String: Any] = [:]
         switch n.target {
         case .channel(let c, let thread):
@@ -374,17 +381,32 @@ final class Notifier {
         case .task(let id): info["task"] = id
         case .people: break
         }
-        post(key: n.key, title: title(n), body: body(n), info: info, thread: n.target)
+        post(key: n.key, title: title(n), body: body(n), info: info, thread: n.target, from: sender(n, view: view, workspace: workspace))
     }
 
-    func post(key: String, title: String, body: String, info: [String: Any], thread: Note.Target? = nil) {
+    /// Who a message's note is from, for showing it as Slack does (their
+    /// photo, the channel under their name); nil for anything else.
+    func sender(_ n: Note, view: WorkspaceView, workspace: String) -> MessageSender? {
+        guard [.direct, .channel, .keyword, .mention, .reply].contains(n.kind), case .channel(let c, _) = n.target, !n.who.isEmpty else { return nil }
+        return MessageSender(member: n.author, name: n.who, photo: n.author.flatMap { view.member($0)?.photo?.file },
+                             place: n.place, channel: c, workspace: workspace)
+    }
+
+    func post(key: String, title: String, body: String, info: [String: Any], thread: Note.Target? = nil, from sender: MessageSender? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         if prefs.sound { content.sound = .default }
         if case .channel(let c, _)? = thread { content.threadIdentifier = "ch-\(c)" }
         content.userInfo = info
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
+        guard let sender else {
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: content, trigger: nil))
+            return
+        }
+        Task {
+            let styled = await MessageNotification.styled(content, from: sender)
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: key, content: styled, trigger: nil))
+        }
     }
 
     func updateBadge(_ data: JSON, view: WorkspaceView, me: UInt64, inbox: [InboxItem]) {

@@ -30,6 +30,11 @@
 // to one device per merge; the rest become one "N more new messages".
 // Each notification carries its message's "id" and "ts", so the phone can
 // take it away once that message is read.
+// A message's notification (not a call's) also says who wrote it, as Slack's
+// do: "from" {"id", "name", "photo": their profile photo's file, or none}
+// and, in a channel, "place" ("#general"), with "mutable-content" so the
+// iPhone's notification extension (ios/WorkboardNotifications) shows it with
+// their photo and the channel under their name (`sender_card`).
 //
 // Read elsewhere: when a member's reading state (mine.rs) changes, their
 // iPhones that aren't connected get a quiet background push a little later
@@ -668,6 +673,9 @@ pub struct Chat {
     pub raw: String,
     /// when it was written (seconds)
     pub ts: i64,
+    /// who wrote it, for the phone's picture of them (`sender_card`); null
+    /// for a call
+    pub from: Value,
 }
 
 /// A notification's title and body, English then Korean.
@@ -730,6 +738,42 @@ pub fn payload(title: &str, body: &str, channel: u64, parent: Option<u64>) -> Va
         p["parent"] = json!(parent);
     }
     p
+}
+
+/// Who wrote a message, for the iPhone to show their photo on its
+/// notification: {"id", "name", "photo"}, without "id" and "photo" for a
+/// bot (it posts under its own name). `photo` is their profile photo's file
+/// on this server (`/files/<sha256>`), when they have one.
+pub fn sender_card(author: Option<u64>, name: &str, photo: Option<&str>) -> Value {
+    let mut c = json!({ "name": name });
+    if let Some(id) = author {
+        c["id"] = json!(id);
+        if let Some(f) = photo {
+            c["photo"] = json!(f);
+        }
+    }
+    c
+}
+
+/// Marks `p` as a message from `from` (`sender_card`) in `place` ("#general";
+/// None in a direct message), for the iPhone's notification extension.
+fn with_sender(p: &mut Value, from: &Value, place: Option<&str>) {
+    if from.is_null() {
+        return;
+    }
+    p["aps"]["mutable-content"] = json!(1);
+    p["from"] = from.clone();
+    if let Some(place) = place {
+        p["place"] = json!(place);
+    }
+}
+
+/// A member's profile photo: its file's name (a sha256), when it is one.
+fn photo_file(m: &Value) -> Option<String> {
+    let f = m.pointer("/photo/file")?.as_str()?;
+    // as the apps name files (FileAPI.isFileName): 64 lowercase hex digits
+    (f.len() == 64 && f.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .then(|| f.to_string())
 }
 
 /// A message's text without the formatting marks that read badly in a
@@ -826,6 +870,16 @@ pub fn notes_in(
             ))
         })
         .collect();
+    let photos: Vec<(u64, String)> = array_at(canon, "members")
+        .iter()
+        .filter_map(|m| Some((u64_field(m, "id")?, photo_file(m)?)))
+        .collect();
+    let photo = |id: u64| {
+        photos
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, f)| f.as_str())
+    };
     let name = |id: u64| {
         people
             .iter()
@@ -837,15 +891,16 @@ pub fn notes_in(
     // who a message comes from: a bot (the workspace's own, a webhook)
     // posts for its author but under its own name
     let own_bot = crate::hooks::workboard_bot_name(canon);
-    let sender = |author: u64, m: &Value| {
+    let bot_name = |m: &Value| {
         if m.get("workboard_bot").and_then(Value::as_bool) == Some(true) {
-            return own_bot.clone();
+            return Some(own_bot.clone());
         }
         match m.get("bot").and_then(Value::as_str) {
-            Some(b) if !b.trim().is_empty() => b.to_string(),
-            _ => name(author),
+            Some(b) if !b.trim().is_empty() => Some(b.to_string()),
+            _ => None,
         }
     };
+    let sender = |author: u64, m: &Value| bot_name(m).unwrap_or_else(|| name(author));
     // the app's rule (wb_sync::mentions): the ids a message keeps, else its text
     let named: Vec<(u64, &str)> = people
         .iter()
@@ -919,7 +974,17 @@ pub fn notes_in(
             to.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
             to.dedup_by_key(|x| x.0);
             let who = sender(author, m);
+            let call = m.get("call").is_some_and(|c| !c.is_null());
+            let from = if call {
+                Value::Null
+            } else if bot_name(m).is_some() {
+                sender_card(None, &who, None)
+            } else {
+                sender_card(Some(author), &who, photo(author))
+            };
+            let place = format!("#{}", ch_name);
             let mut p = payload(&title(&who), &body_of(m), cid, parent);
+            with_sender(&mut p, &from, (!direct).then_some(place.as_str()));
             // which message, and its time: the phone takes the notification
             // away once that is read (on any of the member's devices)
             p["id"] = json!(id);
@@ -931,10 +996,11 @@ pub fn notes_in(
                 name: ch_name.clone(),
                 dm: direct,
                 parent,
-                call: m.get("call").is_some_and(|c| !c.is_null()),
+                call,
                 preview: [preview(m, Lang::En), preview(m, Lang::Ko)],
                 raw: cut(&text, 140),
                 ts,
+                from,
             };
             let target = match parent {
                 Some(t) => format!("chat:{}:{}", cid, t),
@@ -1215,6 +1281,10 @@ pub fn device_payload(n: &Note, p: &wb_net::PushPrefs, now_secs: i64) -> Option<
         // which message, and its time: the phone takes it away once read
         p["id"] = json!(n.id);
         p["ts"] = n.payload.get("ts").cloned().unwrap_or(json!(c.ts));
+        if kind == Kind::Message {
+            let place = format!("#{}", c.name);
+            with_sender(&mut p, &c.from, (!c.dm).then_some(place.as_str()));
+        }
     }
     if let Some(task) = n
         .target
@@ -1423,9 +1493,56 @@ mod tests {
         let ts = c["channels"][0]["messages"][0]["ts"].clone();
         assert_eq!(
             n[0].payload,
-            json!({"aps": {"alert": {"title": "Alex Kim", "body": "lunch?"}, "sound": "default", "thread-id": "ch-301"}, "channel": 301, "id": 5, "ts": ts})
+            json!({"aps": {"alert": {"title": "Alex Kim", "body": "lunch?"}, "sound": "default", "thread-id": "ch-301", "mutable-content": 1},
+                   "channel": 301, "id": 5, "ts": ts, "from": {"id": 1, "name": "Alex Kim"}})
         );
         assert_eq!(push_kind(&n[0].payload), ("alert", "10"));
+    }
+
+    /// A message's push says who wrote it and where, as Slack's do: the
+    /// iPhone shows their profile photo and "#general" under their name.
+    /// Bots have no photo, and a call keeps its own words.
+    #[test]
+    fn a_message_push_carries_its_author_and_channel_for_the_photo() {
+        let sha = "a".repeat(64);
+        let mut c = ws(json!([
+            {"id": 10, "name": "general", "kind": "Channel", "members": [], "messages": [
+                msg(5, 2, "@Alex Kim look"),
+                {"id": 6, "author": 2, "text": "@Alex Kim deploy done", "ts": now(), "bot": "Deploy bot"},
+                {"id": 7, "author": 2, "text": "@Alex Kim", "ts": now(), "call": "huddle"}
+            ]},
+            {"id": 301, "name": "", "kind": "Direct", "members": [1, 2], "messages": [msg(8, 2, "lunch?")]}
+        ]));
+        c["members"][1]["photo"] = json!({"file": sha, "name": "Profile photo.png"});
+        c["members"][2]["photo"] = json!({"file": "../etc", "name": "x.png"});
+        let n = super::notes(&c, &HashSet::new(), &[], now());
+        let to_alex = |id: u64| n.iter().find(|x| x.id == id && x.member == 1).unwrap();
+        let p = &to_alex(5).payload;
+        assert_eq!(p["from"], json!({"id": 2, "name": "Bo", "photo": sha}));
+        assert_eq!(p["place"], "#general");
+        assert_eq!(p["aps"]["mutable-content"], 1);
+        assert_eq!(p["aps"]["alert"]["title"], "Bo in #general", "older apps still read the title");
+        assert_eq!(to_alex(6).payload["from"], json!({"name": "Deploy bot"}));
+        assert!(to_alex(7).payload.get("from").is_none());
+        assert!(to_alex(7).payload["aps"].get("mutable-content").is_none());
+        let dm = &to_alex(8).payload;
+        assert_eq!(dm["from"]["photo"], json!(sha));
+        assert!(dm.get("place").is_none(), "a DM has no channel");
+
+        // worded for a phone that said its language: the same card
+        let mut prefs = wb_net::PushPrefs {
+            lang: Some("ko".into()),
+            ..Default::default()
+        };
+        prefs.mentions = true;
+        prefs.direct = true;
+        let (_, p) = device_payload(to_alex(5), &prefs, now()).unwrap();
+        assert_eq!(p["from"], json!({"id": 2, "name": "Bo", "photo": sha}));
+        assert_eq!(p["place"], "#general");
+        assert_eq!(p["aps"]["mutable-content"], 1);
+        let (_, p) = device_payload(to_alex(8), &prefs, now()).unwrap();
+        assert_eq!(p["from"]["id"], 2);
+        assert!(p.get("place").is_none());
     }
 
     /// What changed in someone's reading state goes to their phone as a

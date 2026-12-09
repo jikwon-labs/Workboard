@@ -261,6 +261,12 @@ public struct Note: Equatable, Sendable {
     public var subject = ""
     /// For a keyword: the word.
     public var word = ""
+    /// A message's: the member who wrote it (nil for a bot, which posts
+    /// under its own name in `who`), and "#general" when it is in a channel
+    /// (nil in a direct message). The iPhone shows them as Slack does: the
+    /// author's photo, and the channel under their name (MessageSender).
+    public var author: UInt64?
+    public var place: String?
 
     public init(key: String, kind: Kind, title: String, body: String, target: Target, ts: Int64?, who: String = "", subject: String = "") {
         self.key = key; self.kind = kind; self.title = title; self.body = body; self.target = target; self.ts = ts; self.who = who; self.subject = subject
@@ -350,17 +356,24 @@ public enum Notify {
                 if author != me && !old(ts) && !MessageView.isImported(m) && m["thread_of"]?.uint == nil {
                     // a bot (the workspace's own, a webhook) posts under its own name
                     let from = m["workboard_bot"]?.bool == true ? botName : (m["bot"]?.string ?? who(author))
+                    let human: UInt64? = m["workboard_bot"]?.bool == true || m["bot"]?.string != nil ? nil : author
+                    func said(_ note: Note) -> Note {
+                        var note = note
+                        note.author = human
+                        note.place = dm ? nil : place
+                        return note
+                    }
                     if m["call"]?.string != nil {
                         if n.huddles {
                             add(Note(key: key, kind: .huddle, title: "\(from) started a huddle",
                                      body: dm ? "Join from the conversation" : "Join in \(place)", target: .channel(cid, thread: nil), ts: ts, who: from, subject: dm ? "" : place))
                         }
                     } else if dm {
-                        if n.direct { add(Note(key: key, kind: .direct, title: from, body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from)) }
+                        if n.direct { add(said(Note(key: key, kind: .direct, title: from, body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from))) }
                     } else if mode == "all" {
-                        add(Note(key: key, kind: .channel, title: "\(from) in \(place)", body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from, subject: place))
+                        add(said(Note(key: key, kind: .channel, title: "\(from) in \(place)", body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from, subject: place)))
                     } else if let word = keywordHit(m) {
-                        var note = Note(key: key, kind: .keyword, title: "\(from) said \"\(word)\" in \(place)", body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from, subject: place)
+                        var note = said(Note(key: key, kind: .keyword, title: "\(from) said \"\(word)\" in \(place)", body: preview(m), target: .channel(cid, thread: nil), ts: ts, who: from, subject: place))
                         note.word = word
                         add(note)
                     }
@@ -373,13 +386,17 @@ public enum Notify {
                         let ra = r["author"]?.uint ?? 0
                         var note = Note(key: "chat:\(cid):\(rid)", kind: .keyword, title: "\(who(ra)) said \"\(word)\" in \(place)", body: preview(r), target: .channel(cid, thread: mid), ts: r["ts"]?.int, who: who(ra), subject: place)
                         note.word = word
+                        note.author = ra
+                        note.place = place
                         add(note)
                     }
                 }
                 if dm && n.direct {
                     for r in replies where (r["author"]?.uint ?? 0) != me && !old(r["ts"]?.int) && !MessageView.isImported(r) {
                         guard let rid = r["id"]?.uint else { continue }
-                        add(Note(key: "chat:\(cid):\(rid)", kind: .direct, title: who(r["author"]?.uint ?? 0), body: preview(r), target: .channel(cid, thread: mid), ts: r["ts"]?.int, who: who(r["author"]?.uint ?? 0)))
+                        var note = Note(key: "chat:\(cid):\(rid)", kind: .direct, title: who(r["author"]?.uint ?? 0), body: preview(r), target: .channel(cid, thread: mid), ts: r["ts"]?.int, who: who(r["author"]?.uint ?? 0))
+                        note.author = r["author"]?.uint
+                        add(note)
                     }
                 }
                 if n.reactions {
@@ -400,6 +417,7 @@ public enum Notify {
         let myName = fullName(me)
         let tasks = Dictionary((data["tasks"]?.array ?? []).compactMap { t in t["id"]?.uint.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
         let plainChannels = Set((data["channels"]?.array ?? []).filter { $0["kind"]?.string == "Channel" }.compactMap { $0["id"]?.uint })
+        let directChannels = Set((data["channels"]?.array ?? []).filter { $0["kind"]?.string == "Direct" }.compactMap { $0["id"]?.uint })
         var looked = ImportedLookup(data)
         for it in inbox ?? Inbox.items(data, me: me) where it.author != me && !old(it.ts) {
             let key: String, target: Note.Target
@@ -417,7 +435,7 @@ public enum Notify {
                 target = .channel(ch, thread: thread)
             }
             let mine = everyTask || (task.map { Inbox.watches($0, me: me) } ?? false)
-            let note: Note
+            var note: Note
             if it.mention {
                 guard n.mentions else { continue }
                 note = Note(key: key, kind: .mention, title: "\(who(it.author)) mentioned you in \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
@@ -438,6 +456,11 @@ public enum Notify {
                 note = Note(key: key, kind: .taskChange, title: it.title, body: "\(who(it.author)) \(t)", target: target, ts: it.ts, who: who(it.author), subject: t)
             } else {
                 continue
+            }
+            // a mention or reply in a conversation: who wrote it, and where
+            if case .chat(let ch, _, _) = it.source, note.kind == .mention || note.kind == .reply {
+                note.author = it.author
+                note.place = directChannels.contains(ch) ? nil : it.title
             }
             add(note)
         }

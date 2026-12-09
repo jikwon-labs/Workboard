@@ -674,7 +674,7 @@ impl App {
             n => n.to_string(),
         };
         self.pending.template = Some(tp.clone());
-        self.apply(Action::Add {
+        let id = self.add_now(Action::Add {
             list,
             name,
             status: None,
@@ -685,7 +685,7 @@ impl App {
             open: false,
         });
         self.pending.template = None;
-        let id = self.data.tasks.last().map(|t| t.id)?;
+        let id = id?;
         self.section = Section::Home;
         self.loc = Location::List(list);
         self.apply(Action::Open(id));

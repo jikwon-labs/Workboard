@@ -5936,7 +5936,9 @@ impl App {
             return;
         };
         let name: String = text.lines().next().unwrap_or("").chars().take(80).collect();
-        self.apply(Action::Add {
+        // refused (the first list is in a space shared to view only): leave
+        // the message alone rather than writing into some other task
+        let Some(tid) = self.add_now(Action::Add {
             list,
             name,
             status: None,
@@ -5945,8 +5947,9 @@ impl App {
             due: None,
             parent: None,
             open: true,
-        });
-        let tid = self.data.next_id;
+        }) else {
+            return;
+        };
         if let Some(task) = self.data.tasks.iter_mut().find(|x| x.id == tid) {
             task.description = text.clone();
         }

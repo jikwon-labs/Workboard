@@ -2707,6 +2707,18 @@ impl App {
         }
     }
 
+    /// Applies an `Action::Add` now and returns the new task's id, or
+    /// `None` when it was refused (a space shared to view or comment only).
+    /// Callers that change the new task afterwards use this instead of
+    /// guessing it from `next_id` or the last task, which belong to
+    /// something else when the Add was refused.
+    pub(super) fn add_now(&mut self, add: Action) -> Option<u64> {
+        let n = self.data.tasks.len();
+        self.apply(add);
+        // add_task pushes the new task at the end
+        self.data.tasks.get(n).map(|t| t.id)
+    }
+
     fn finish_rename(&mut self, tg: Target, name: String) {
         let name = name.trim().to_string();
         if name.is_empty() {

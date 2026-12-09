@@ -1925,3 +1925,110 @@ fn find_spans_ignore_case_and_keep_the_texts_places() {
     assert_eq!(find_spans("aaaa", "aa").len(), 2, "not overlapping");
     assert!(find_spans("anything", "").is_empty());
 }
+
+/// Turning a message into a task in a space shared with me to view only is
+/// turned down, and nothing else changes: no other task gets the message
+/// as its description and the message links to no task.
+#[test]
+fn message_to_task_refused_changes_nothing() {
+    let mut a = app();
+    a.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    a.sync_rt.role = Some(wb_net::Role::Member);
+    let cid = channel_id(&a, "general");
+    a.apply_chat(vec![ChatAction::Send {
+        ch: cid,
+        text: "Turn me into a task".into(),
+        parent: None,
+        files: vec![],
+    }]);
+    let mid = a
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .id;
+    let list = a.data.first_list().unwrap();
+    let sid = a.data.space_of_list(list).unwrap().id;
+    a.data
+        .spaces
+        .iter_mut()
+        .find(|s| s.id == sid)
+        .unwrap()
+        .sharing = Some(SpaceSharing {
+        everyone: false,
+        people: vec![SpaceGrant {
+            member: a.data.me,
+            level: "view".into(),
+        }],
+    });
+    // the last id made is someone else's task
+    let other = a.data.tasks.last().unwrap().id;
+    a.data.next_id = other;
+    let before = serde_json::to_string(&a.data.tasks).unwrap();
+    a.apply_chat(vec![ChatAction::Task { ch: cid, msg: mid }]);
+    assert_eq!(
+        serde_json::to_string(&a.data.tasks).unwrap(),
+        before,
+        "no task made or changed"
+    );
+    let m = a
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages
+        .iter()
+        .find(|m| m.id == mid)
+        .unwrap();
+    assert_eq!(m.task, None);
+    assert_eq!(
+        a.toast.as_ref().map(|t| t.0.as_str()),
+        Some("You can only view this space.")
+    );
+}
+
+/// A task from a template in a space shared with me to view only is turned
+/// down, and no other task is opened in its place.
+#[test]
+fn template_task_refused_opens_nothing() {
+    let mut a = app();
+    a.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    a.sync_rt.role = Some(wb_net::Role::Member);
+    let list = a.data.first_list().unwrap();
+    let sid = a.data.space_of_list(list).unwrap().id;
+    a.data
+        .spaces
+        .iter_mut()
+        .find(|s| s.id == sid)
+        .unwrap()
+        .sharing = Some(SpaceSharing {
+        everyone: false,
+        people: vec![SpaceGrant {
+            member: a.data.me,
+            level: "view".into(),
+        }],
+    });
+    let n = a.data.tasks.len();
+    let tp = TaskTemplate {
+        task_name: "From template".into(),
+        ..Default::default()
+    };
+    assert_eq!(a.make_task_from_template(&tp, list, ""), None);
+    assert_eq!(a.data.tasks.len(), n);
+    assert_eq!(a.open_task, None);
+}

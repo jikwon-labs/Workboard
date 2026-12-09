@@ -127,6 +127,16 @@ final class JSONTests: XCTestCase {
         XCTAssertEqual(try JSON(parsing: j.serialized()), j)
     }
 
+    func testBrokenSurrogateEscapesBecomeAReplacementCharacter() throws {
+        // these used to crash on UInt32 underflow (Slack exports, AI answers, pastes)
+        XCTAssertEqual(try JSON(parsing: #""\ud83d\ud83d""#).string, "\u{FFFD}\u{FFFD}")
+        XCTAssertEqual(try JSON(parsing: #""\ud83dA""#).string, "\u{FFFD}A")
+        XCTAssertEqual(try JSON(parsing: #""\ud83d\u0041""#).string, "\u{FFFD}A")
+        XCTAssertEqual(try JSON(parsing: #""\ude00x""#).string, "\u{FFFD}x")
+        XCTAssertEqual(try JSON(parsing: #""\ud83d""#).string, "\u{FFFD}")
+        XCTAssertEqual(try JSON(parsing: #""\ud83d\ude00""#).string, "😀")
+    }
+
     func testRejectsBrokenText() {
         XCTAssertThrowsError(try JSON(parsing: "{\"a\":"))
         XCTAssertThrowsError(try JSON(parsing: "[1,]x"))

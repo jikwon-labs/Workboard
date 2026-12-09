@@ -254,10 +254,18 @@ private struct Parser {
             case UInt8(ascii: "t"): out.append(0x09)
             case UInt8(ascii: "u"):
                 var cp = try hex4()
+                // A high surrogate joins only a following low one; anything
+                // else (a lone half, two highs, a high then a letter) is
+                // U+FFFD, and what follows a lone high is read on its own.
                 if cp >= 0xD800 && cp < 0xDC00, i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "u") {
+                    let back = i
                     i += 2
                     let lo = try hex4()
-                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                    if lo >= 0xDC00 && lo < 0xE000 {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                    } else {
+                        i = back
+                    }
                 }
                 let scalar = Unicode.Scalar(cp) ?? "\u{FFFD}"
                 out.append(contentsOf: Array(String(Character(scalar)).utf8))

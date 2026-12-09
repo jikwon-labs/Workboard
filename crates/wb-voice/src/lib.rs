@@ -136,6 +136,8 @@ enum Cmd {
     Speaker(String),
     /// The camera to use, by name (None: the first).
     CameraDevice(Option<String>),
+    /// Drop the connection and connect again from scratch (tests).
+    FullReconnect,
     Leave,
 }
 
@@ -437,6 +439,14 @@ impl Call {
 
     pub fn leave(&self) {
         let _ = self.tx.send(Cmd::Leave);
+    }
+
+    /// Lose the connection and connect again from scratch, as after a
+    /// network change or sleep (your tracks are sent again under new ids).
+    /// For tests.
+    #[doc(hidden)]
+    pub fn simulate_full_reconnect(&self) {
+        let _ = self.tx.send(Cmd::FullReconnect);
     }
 
     /// Everything that happened since the last call.
@@ -802,7 +812,7 @@ async fn run(
         (None, Audio::Platform) => unreachable!(),
     };
     let track = LocalAudioTrack::create_audio_track("microphone", source);
-    let publication = match room
+    let mut publication = match room
         .local_participant()
         .publish_track(
             LocalTrack::Audio(track),
@@ -823,6 +833,8 @@ async fn run(
         started_ms: Some(room.creation_time()).filter(|t| *t > 0),
     });
     emit(devices(platform.as_ref()));
+    // your microphone is muted (set_muted)
+    let mut muted = false;
     // raised hands (yours, and the others' from their messages)
     let mut my_hand = false;
     let mut hands: HashMap<String, bool> = HashMap::new();
@@ -922,12 +934,32 @@ async fn run(
                     camera_limits.set(quality::limits(quality::Kind::Camera, net));
                     screen_limits.set(quality::limits(quality::Kind::Screen, net));
                 }
+                // after a full reconnect (a network change, sleep) LiveKit sends
+                // each of your tracks again under a new id: what's held here
+                // follows, or muting, turning the camera off and stopping a
+                // share would act on the old ones, which are gone
+                Some(RoomEvent::LocalTrackRepublished { previous_sid, publication: new, .. }) => {
+                    if publication.sid() == previous_sid {
+                        // a mute asked meanwhile reached no track
+                        if muted { new.mute() } else { new.unmute() }
+                        publication = new;
+                    } else if let Some(c) = camera.as_mut().filter(|c| c.0.sid() == previous_sid) {
+                        c.0 = new;
+                    } else if let Some(s) = screen.as_mut().filter(|s| s.0.sid() == previous_sid) {
+                        s.0 = new;
+                    } else {
+                        // a camera or share turned off while it was being sent again
+                        let _ = room.local_participant().unpublish_track(&new.sid()).await;
+                    }
+                }
                 Some(_) => {}
             },
             // what the app asks, as soon as it asks
             cmd = crx.recv() => match cmd {
-                Some(Cmd::Mute(true)) => publication.mute(),
-                Some(Cmd::Mute(false)) => publication.unmute(),
+                Some(Cmd::Mute(m)) => {
+                    muted = m;
+                    if m { publication.mute() } else { publication.unmute() }
+                }
                 Some(Cmd::Deafen(d)) => {
                     deaf = d;
                     hear_others(&room, !d);
@@ -1035,6 +1067,9 @@ async fn run(
                     pacer.set_shown(v.keys().cloned());
                     views = v;
                     ask_layers(&room, &views, &mut asked);
+                }
+                Some(Cmd::FullReconnect) => {
+                    let _ = room.simulate_scenario(livekit::SimulateScenario::FullReconnect).await;
                 }
                 Some(Cmd::Leave) | None => {
                     let _ = room.close().await;

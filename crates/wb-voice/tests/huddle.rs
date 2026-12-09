@@ -1029,3 +1029,78 @@ fn notes_lost_in_a_restart_say_so() {
     assert_eq!(by_id(102)["text"], "Joined the workspace.");
     drop(server);
 }
+
+/// A call token straight from the LiveKit key, without a workboard-server.
+fn direct_token(lk_port: u16, identity: &str, name: &str) -> Join {
+    let cfg = workboard_server::LiveKitCfg {
+        url: format!("ws://127.0.0.1:{}", lk_port),
+        key: "testkey".into(),
+        secret: SECRET.into(),
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    Join {
+        url: cfg.url.clone(),
+        token: workboard_server::call_token(&cfg, "wb-reconnect", identity, name, now),
+    }
+}
+
+// After a network change or sleep the call connects again from scratch and
+// LiveKit sends your tracks again under new ids. Muting, turning the camera
+// off and stopping a share still work afterwards: before, they acted on the
+// old tracks, which were gone (the button said muted while the others still
+// heard you, and your last picture stayed frozen for them).
+#[test]
+fn mute_camera_and_screen_still_work_after_a_full_reconnect() {
+    let Some(bin) = livekit_bin() else {
+        eprintln!("skipped: livekit-server isn't installed (brew install livekit)");
+        return;
+    };
+    let lk = start_livekit(&bin, "testkey", SECRET).expect("start livekit-server");
+    let mut a = Talker::with_video(direct_token(lk.port, "1-rc", "Ann"), 440.0, [220, 30, 30]);
+    let mut b = Talker::new(direct_token(lk.port, "2-rc", "Bo"), 660.0);
+    a.until("Ann joined", |t| t.joined);
+    b.until("Bo hears Ann", |t| {
+        t.other().is_some_and(|p| p.name == "Ann" && p.heard > 0.02)
+    });
+    a.call.set_camera(true);
+    a.call.share_screen(Some(Share::Pattern([30, 200, 60])));
+    let ann = screen_key("1-rc");
+    b.until("Bo sees Ann's camera and screen", |t| {
+        t.other().is_some_and(|p| p.camera && p.screen)
+            && t.pictures.contains_key("1-rc")
+            && t.pictures.contains_key(&ann)
+    });
+
+    a.call.simulate_full_reconnect();
+    // Bo loses Ann for a moment, then has her back with everything
+    a.throughout("Ann reconnecting", 4, |_| true);
+    b.until("Ann back with sound, camera and screen", |t| {
+        t.other()
+            .is_some_and(|p| p.heard > 0.02 && p.camera && p.screen && !p.muted)
+            && t.pictures.contains_key("1-rc")
+            && t.pictures.contains_key(&ann)
+    });
+
+    a.call.set_muted(true);
+    b.until("Bo sees Ann muted and silent", |t| {
+        t.other().is_some_and(|p| p.muted && p.heard < 0.005)
+    });
+    a.until("Ann sees herself muted", |t| {
+        t.people.iter().any(|p| p.me && p.muted)
+    });
+    a.call.set_muted(false);
+    b.until("Ann heard again", |t| {
+        t.other().is_some_and(|p| !p.muted && p.heard > 0.02)
+    });
+    a.call.share_screen(None);
+    b.until("Ann's screen is gone", |t| {
+        t.other().is_some_and(|p| !p.screen) && !t.pictures.contains_key(&ann)
+    });
+    a.call.set_camera(false);
+    b.until("Ann's camera is gone", |t| {
+        t.other().is_some_and(|p| !p.camera) && !t.pictures.contains_key("1-rc")
+    });
+}

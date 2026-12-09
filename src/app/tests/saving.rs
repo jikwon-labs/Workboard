@@ -129,3 +129,27 @@ fn a_save_that_panics_doesnt_leave_the_app_waiting() {
     assert!(p.exists());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_workspace_list_that_cant_be_understood_isnt_replaced() {
+    let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = temp_home("home-ws-list");
+    std::fs::create_dir_all(&home).unwrap();
+    point_home(&home);
+    let p = Data::dir().join("workspaces.json");
+    std::fs::create_dir_all(Data::dir()).unwrap();
+    std::fs::write(&p, "[{\"file\": cut short").unwrap();
+    assert!(Data::workspaces().is_empty());
+    let mut list = Data::workspaces();
+    list.push(crate::model::WsEntry {
+        file: "ws-new.json".into(),
+        name: "New".into(),
+    });
+    Data::save_workspaces(&list);
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        "[{\"file\": cut short",
+        "left for the person to fix"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}

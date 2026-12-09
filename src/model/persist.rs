@@ -62,12 +62,28 @@ impl Data {
         p
     }
 
+    /// The workspaces on this computer. A list that is there but can't be
+    /// read or understood counts as empty and is kept off for this run
+    /// (`save_workspaces` doesn't write over it), or adding a workspace
+    /// would leave only that one in it.
     pub fn workspaces() -> Vec<WsEntry> {
         let p = Self::dir().join("workspaces.json");
-        std::fs::read_to_string(p)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        let list = match std::fs::read_to_string(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
+            Err(e) => Err(e.to_string()),
+            Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string()),
+        };
+        list.unwrap_or_else(|e| {
+            if !super::kept_off(&p) {
+                eprintln!(
+                    "workboard: couldn't read {} ({}); it is left as it is",
+                    p.display(),
+                    e
+                );
+                super::keep_off(&p);
+            }
+            vec![]
+        })
     }
 
     /// The workspace file open when the app last ran.
@@ -129,6 +145,9 @@ impl Data {
     }
 
     pub fn save_workspaces(list: &[WsEntry]) {
+        if super::kept_off(&Self::dir().join("workspaces.json")) {
+            return;
+        }
         let _ = std::fs::create_dir_all(Self::dir());
         if let Ok(s) = serde_json::to_string_pretty(list) {
             let _ = std::fs::write(Self::dir().join("workspaces.json"), s);

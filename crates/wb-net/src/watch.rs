@@ -43,13 +43,16 @@ const MAX_BACKOFF_SECS: u64 = 60;
 /// into its copy (each fold goes over the whole copy).
 const FOLD_AT: usize = 64;
 
-/// The team's copy a following watcher keeps.
+/// The team's copy a following watcher keeps. The app's window reads it
+/// (`Watcher::copy_rev`, `take_copy`), so nothing slow is done holding its
+/// lock: the whole copy is fingerprinted, and changes folded into it,
+/// outside (`whole_copy`, `take_part`), shared as `Arc`s meanwhile.
 #[derive(Default)]
 struct Held {
     /// the last whole copy, with the changes before `parts` folded in
-    base: Option<Value>,
+    base: Option<Arc<Value>>,
     /// the changes since, oldest first
-    parts: Vec<Value>,
+    parts: Vec<Arc<Value>>,
     /// what the server keeps from this person, as of the last of them
     hidden: Vec<u64>,
     /// the server's run (`Msg::Watching`) and the revision of the copy
@@ -61,37 +64,62 @@ struct Held {
     taken: bool,
 }
 
+/// Changes to fold into the copy they came after (`Held::part`), done
+/// without holding the lock (`take_part`).
+struct Fold {
+    base: Arc<Value>,
+    parts: Vec<Arc<Value>>,
+}
+
+impl Fold {
+    /// The copy with the changes in it.
+    fn merged(&self) -> Value {
+        let mut copy = (*self.base).clone();
+        let parts: Vec<Value> = self.parts.iter().map(|p| (**p).clone()).collect();
+        wb_sync::merge_unhashed(&mut copy, &parts);
+        copy
+    }
+}
+
+/// What an `Arc` holds, moved out when nothing else holds it.
+fn unshare(v: Arc<Value>) -> Value {
+    Arc::try_unwrap(v).unwrap_or_else(|v| (*v).clone())
+}
+
 impl Held {
     /// The server sent the whole copy (after `watching`, or when a change
-    /// goes whole).
-    fn whole(&mut self, data: Value, rev: u64, hidden: Vec<u64>) {
+    /// goes whole), with its fingerprints (`server`).
+    fn whole(&mut self, data: Value, server: wb_sync::Summary, rev: u64, hidden: Vec<u64>) {
         if self.taken {
             return;
         }
-        self.server = Some(wb_sync::Summary::of(&data));
-        self.base = Some(data);
+        self.server = Some(server);
+        self.base = Some(Arc::new(data));
         self.parts.clear();
         self.rev = rev;
         self.hidden = hidden;
     }
 
     /// A change (`Msg::Delta`). False when one went missing before it (the
-    /// whole copy is asked for again).
-    fn part(&mut self, data: Value, rev: u64, base: u64, hidden: Vec<u64>) -> bool {
+    /// whole copy is asked for again). With the changes to fold into the
+    /// copy when there are enough (`folded` takes the result).
+    fn part(&mut self, data: Value, rev: u64, base: u64, hidden: Vec<u64>) -> (bool, Option<Fold>) {
         if self.taken {
-            return true;
+            return (true, None);
         }
-        let Some(copy) = self.base.as_mut() else {
+        let Some(copy) = self.base.as_ref() else {
             // no copy to put it on yet (one is on its way)
-            return true;
+            return (true, None);
         };
+        let copy = copy.clone();
         if let Some(s) = self.server.as_mut() {
             s.absorb(&data);
         }
-        self.parts.push(data);
-        if self.parts.len() >= FOLD_AT {
-            wb_sync::merge_unhashed(copy, &std::mem::take(&mut self.parts));
-        }
+        self.parts.push(Arc::new(data));
+        let fold = (self.parts.len() >= FOLD_AT).then(|| Fold {
+            base: copy,
+            parts: self.parts.clone(),
+        });
         let followed = base <= self.rev;
         if !followed {
             // what went missing isn't in the copy: until the whole one comes
@@ -100,8 +128,47 @@ impl Held {
         }
         self.rev = self.rev.max(rev);
         self.hidden = hidden;
-        followed
+        (followed, fold)
     }
+
+    /// A fold `part` asked for is done: the copy it went over, unless that
+    /// was taken or replaced meanwhile, becomes `merged`.
+    fn folded(&mut self, fold: Fold, merged: Value) {
+        if self.taken
+            || !self
+                .base
+                .as_ref()
+                .is_some_and(|b| Arc::ptr_eq(b, &fold.base))
+        {
+            return;
+        }
+        let n = fold.parts.len().min(self.parts.len());
+        drop(fold);
+        self.base = Some(Arc::new(merged));
+        self.parts.drain(..n);
+    }
+}
+
+/// The whole copy came (`Held::whole`): fingerprinted outside the lock.
+fn whole_copy(held: &Mutex<Held>, data: Value, rev: u64, hidden: Vec<u64>) {
+    let lock = || held.lock().unwrap_or_else(|e| e.into_inner());
+    if lock().taken {
+        return;
+    }
+    let server = wb_sync::Summary::of(&data);
+    lock().whole(data, server, rev, hidden);
+}
+
+/// A change came (`Held::part`), folded into the copy outside the lock
+/// when it is time.
+fn take_part(held: &Mutex<Held>, data: Value, rev: u64, base: u64, hidden: Vec<u64>) -> bool {
+    let lock = || held.lock().unwrap_or_else(|e| e.into_inner());
+    let (followed, fold) = lock().part(data, rev, base, hidden);
+    if let Some(fold) = fold {
+        let merged = fold.merged();
+        lock().folded(fold, merged);
+    }
+    followed
 }
 
 /// What a following watcher heard of the team's copy (`Watcher::take_copy`).
@@ -216,25 +283,34 @@ impl Watcher {
     /// a server from before `follow`, or once taken), with the changes after
     /// it. Taking it ends the keeping: the workspace opens with it.
     pub fn take_copy(&self) -> Option<Caught> {
-        let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
-        if h.taken {
-            return None;
-        }
-        let base = h.base.take()?;
-        h.taken = true;
-        let mut parts = vec![base];
-        parts.append(&mut h.parts);
-        let known = match (h.epoch, h.server.take()) {
-            (Some(epoch), Some(server)) => Some(Known {
-                epoch,
-                rev: h.rev,
-                server,
-            }),
-            _ => None,
+        let (base, rest, hidden, known) = {
+            let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            if h.taken {
+                return None;
+            }
+            let base = h.base.take()?;
+            h.taken = true;
+            let known = match (h.epoch, h.server.take()) {
+                (Some(epoch), Some(server)) => Some(Known {
+                    epoch,
+                    rev: h.rev,
+                    server,
+                }),
+                _ => None,
+            };
+            (
+                base,
+                std::mem::take(&mut h.parts),
+                std::mem::take(&mut h.hidden),
+                known,
+            )
         };
+        // (copied only when a fold still has them: not holding the lock)
+        let mut parts = vec![unshare(base)];
+        parts.extend(rest.into_iter().map(unshare));
         Some(Caught {
             parts,
-            hidden: std::mem::take(&mut h.hidden),
+            hidden,
             known,
         })
     }
@@ -490,7 +566,7 @@ fn watch_session(
             Some(Msg::Welcome { .. }) => return Ended::Again(Some(OLD_SERVER_SECS)),
             // following: the team's copy, then its changes
             Some(Msg::Update { data, rev, hidden }) if watching => {
-                line.held().whole(data, rev, hidden);
+                whole_copy(&line.held, data, rev, hidden);
             }
             Some(Msg::Delta {
                 data,
@@ -498,7 +574,7 @@ fn watch_session(
                 base,
                 hidden,
             }) if watching => {
-                let followed = line.held().part(data, rev, base, hidden);
+                let followed = take_part(&line.held, data, rev, base, hidden);
                 // a revision went missing: the whole copy again
                 if !followed && send(ws, &Msg::Resync).is_err() {
                     return Ended::Again(None);
@@ -565,8 +641,10 @@ mod tests {
         // (ids are the workspace's: none the same as the channel's)
         let msg =
             |n: u64| json!({"id": 100 + n, "author": 2, "text": format!("m{:03}", n), "ts": n});
-        let mut h = Held::default();
-        h.whole(
+        let held = Mutex::new(Held::default());
+        let h = || held.lock().unwrap();
+        whole_copy(
+            &held,
             json!({"channels": [{"id": 10, "name": "general", "messages": [msg(1)]}]}),
             1,
             vec![],
@@ -574,21 +652,32 @@ mod tests {
         let n = FOLD_AT as u64 + 6;
         for i in 0..n {
             let part = json!({"channels": [{"id": 10, "messages": [msg(i + 2)]}]});
-            assert!(h.part(part, i + 2, i + 1, vec![]));
+            assert!(take_part(&held, part, i + 2, i + 1, vec![]));
         }
-        assert_eq!(h.parts.len(), 6, "folded after {}", FOLD_AT);
-        assert_eq!(h.rev, n + 1);
-        let mut d = h.base.clone().unwrap();
-        wb_sync::merge(&mut d, &h.parts);
+        assert_eq!(h().parts.len(), 6, "folded after {}", FOLD_AT);
+        assert_eq!(h().rev, n + 1);
+        let mut d = (**h().base.as_ref().unwrap()).clone();
+        let parts: Vec<Value> = h().parts.iter().map(|p| (**p).clone()).collect();
+        wb_sync::merge(&mut d, &parts);
         let want: Vec<String> = (1..=n + 1).map(|i| format!("m{:03}", i)).collect();
         assert_eq!(texts(&d), want);
-        assert!(h.server.is_some());
+        assert!(h().server.is_some());
+        // a fold over a copy replaced meanwhile is dropped
+        let (_, fold) = h().part(json!({}), n + 2, n + 1, vec![]);
+        assert!(fold.is_none());
+        let stale = Fold {
+            base: Arc::new(json!({"channels": []})),
+            parts: vec![],
+        };
+        let before = h().base.clone().unwrap();
+        h().folded(stale, json!({"stale": true}));
+        assert!(Arc::ptr_eq(h().base.as_ref().unwrap(), &before));
         // a change that skips a revision says so, and the copy can't be
         // caught up from until the whole one comes again
         let part = json!({"channels": [{"id": 10, "messages": [msg(999)]}]});
-        assert!(!h.part(part, n + 5, n + 4, vec![]));
-        assert!(h.server.is_none());
-        h.whole(json!({"channels": []}), n + 6, vec![]);
-        assert!(h.server.is_some());
+        assert!(!take_part(&held, part, n + 5, n + 4, vec![]));
+        assert!(h().server.is_none());
+        whole_copy(&held, json!({"channels": []}), n + 6, vec![]);
+        assert!(h().server.is_some());
     }
 }

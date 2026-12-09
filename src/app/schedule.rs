@@ -138,13 +138,23 @@ impl App {
         let Some(c) = self.data.channels.iter_mut().find(|c| c.id == item.channel) else {
             return;
         };
+        // a reply whose thread was deleted meanwhile goes to the
+        // conversation itself (as a reply sent then would, chat.rs send_chat)
+        let mut lost_thread = false;
         match item.parent {
-            Some(p) => {
-                if let Some(pm) = c.messages.iter_mut().find(|x| x.id == p) {
-                    pm.replies.push(m);
+            Some(p) => match c.messages.iter_mut().find(|x| x.id == p) {
+                Some(pm) => pm.replies.push(m),
+                None => {
+                    c.messages.push(m);
+                    lost_thread = true;
                 }
-            }
+            },
             None => c.messages.push(m),
+        }
+        if lost_thread {
+            self.toast(tr(
+                "The thread was deleted, so the reply was sent to the conversation",
+            ));
         }
         self.dirty = true;
         self.fetch_preview(item.channel, item.id, &item.text);
@@ -229,8 +239,14 @@ impl App {
         match act {
             Some((0, item)) => {
                 self.unschedule(item.id);
+                // (one whose thread is gone says where it went instead)
+                let lost = item
+                    .parent
+                    .is_some_and(|p| !self.thread_exists(item.channel, p));
                 self.post_scheduled(&item);
-                self.toast(tr("Sent"));
+                if !lost {
+                    self.toast(tr("Sent"));
+                }
             }
             Some((1, item)) => {
                 // back into its conversation's box, to change and send or schedule again

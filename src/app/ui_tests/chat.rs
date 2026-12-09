@@ -5513,3 +5513,29 @@ fn find_bar_finds_words_across_bold_marks() {
     assert!(shown(&h, "1/1"));
     assert_eq!(lit(&h, FOUND_AT_BG).concat(), "Hello world");
 }
+
+/// A scheduled reply whose thread was deleted before its time goes to the
+/// conversation itself, said so, rather than nowhere.
+#[test]
+fn a_scheduled_reply_to_a_deleted_thread_goes_to_the_conversation() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    let id = h.app.data.new_id();
+    h.app.data.extra.scheduled.push(wb_net::ScheduledMsg {
+        id,
+        channel: cid,
+        parent: Some(987_654_321),
+        text: "still going out".into(),
+        at: now_ts() - 1,
+        mentions: vec![],
+    });
+    h.settle();
+    let m = last_in(&h, cid);
+    assert_eq!((m.id, m.text.as_str()), (id, "still going out"));
+    assert!(h.app.data.extra.scheduled.is_empty());
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("The thread was deleted, so the reply was sent to the conversation")
+    );
+}

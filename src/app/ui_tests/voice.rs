@@ -161,3 +161,138 @@ fn a_voice_message_plays_where_sounds_play_and_is_a_file_elsewhere() {
     // the record button only where it records
     assert_eq!(h.has("Record a voice message"), crate::os::records_audio());
 }
+
+// The recording went on with the microphone on and nothing showing it once
+// its box was gone: another conversation, another page or a closed thread.
+// Now it stops and waits in the box it was recorded in.
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "only macOS records voice messages (os::records_audio)"
+)]
+fn leaving_the_box_stops_a_recording_and_keeps_it_there() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let general = h.app.chat.open.unwrap();
+    set_secs(Some(3.0));
+    h.click("Record a voice message");
+    h.frame(vec![]);
+    assert!(h.app.recording_in(false));
+    // another conversation: stopped, and back in general it is in its box
+    h.click("website-redesign");
+    assert!(!h.app.recording_in(false), "stopped on leaving");
+    assert!(h
+        .app
+        .toast
+        .as_ref()
+        .is_some_and(|t| t.0 == "Recording stopped. The voice message is in its message box."));
+    assert!(
+        h.app.chat.channel.files.is_empty(),
+        "not in the other conversation's box"
+    );
+    assert!(!h.has("Discard recording"), "no recording bar here");
+    h.click("general");
+    assert_eq!(h.app.chat.open, Some(general));
+    assert_eq!(h.app.chat.channel.files.len(), 1, "kept in general's box");
+    h.app.chat.channel.files.clear();
+    // (the note lies over the box)
+    h.app.toast = None;
+    h.settle();
+
+    // another page: stopped too, once the bar isn't drawn
+    h.click("Record a voice message");
+    h.frame(vec![]);
+    assert!(h.app.recording_in(false));
+    h.click("Inbox");
+    h.settle();
+    h.frame(vec![]);
+    assert!(!h.app.recording_in(false), "stopped on another page");
+    h.click("general");
+    assert_eq!(h.app.chat.channel.files.len(), 1);
+    h.app.chat.channel.files.clear();
+    h.app.toast = None;
+    h.settle();
+
+    // the thread's box: closing the thread stops it, kept in the thread's box
+    h.send_message("question");
+    let mid = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == general)
+        .unwrap()
+        .messages
+        .last()
+        .unwrap()
+        .id;
+    h.app.show_thread(general, Some(mid));
+    h.frame(vec![]);
+    h.click_side("Record a voice message", true);
+    h.frame(vec![]);
+    assert!(h.app.recording_in(true));
+    // moving the thread out to its own window keeps recording
+    h.click("Open in new window");
+    h.settle();
+    assert!(h.app.chat.thread_window.is_some());
+    assert!(h.app.recording_in(true), "still recording in the window");
+    assert!(h.has("Discard recording"), "its bar in the window");
+    h.click("Close thread");
+    h.frame(vec![]);
+    assert!(!h.app.recording_in(true), "stopped with the thread closed");
+    h.app.show_thread(general, Some(mid));
+    h.frame(vec![]);
+    assert_eq!(h.app.chat.thread.files.len(), 1, "kept in the thread's box");
+    set_secs(None);
+}
+
+// Over five minutes it stops by itself even when its bar isn't drawn (only
+// the bar checked the limit, so a recording left behind went on and on).
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "only macOS records voice messages (os::records_audio)"
+)]
+fn the_five_minute_limit_holds_without_the_bar() {
+    let mut h = Ui1::new();
+    h.click("general");
+    set_secs(Some(3.0));
+    h.click("Record a voice message");
+    h.frame(vec![]);
+    // only the time passes; the bar is drawn after the check
+    set_secs(Some(301.0));
+    h.frame(vec![]);
+    set_secs(None);
+    assert!(!h.app.recording_in(false));
+    assert_eq!(h.app.chat.channel.files.len(), 1);
+    assert!(h
+        .app
+        .toast
+        .as_ref()
+        .is_some_and(|t| t.0 == "Voice messages can be up to 5 minutes long."));
+}
+
+// Another workspace has no box for it: a recording going on is thrown away
+// rather than left recording.
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "only macOS records voice messages (os::records_audio)"
+)]
+fn switching_workspaces_ends_a_recording() {
+    let mut h = Ui1::new();
+    h.click("general");
+    set_secs(Some(3.0));
+    h.click("Record a voice message");
+    h.frame(vec![]);
+    assert!(h.app.voice_recording());
+    h.app.forget_drafts();
+    set_secs(None);
+    assert!(!h.app.voice_recording());
+    h.frame(vec![]);
+    assert!(h
+        .app
+        .toast
+        .as_ref()
+        .is_some_and(|t| t.0 == "The voice message being recorded was discarded."));
+}

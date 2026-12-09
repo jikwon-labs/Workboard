@@ -449,7 +449,11 @@ mod test_mic {
             0.3
         }
         pub fn stop(self) -> Option<PathBuf> {
-            let path = self.dir.join(voice_name("wav"));
+            // a folder of its own: tests running together record in the
+            // same second, under the same name
+            let dir = self.dir.join(format!("{:x}", wb_sync::random_u64()));
+            std::fs::create_dir_all(&dir).ok()?;
+            let path = dir.join(voice_name("wav"));
             std::fs::write(&path, silent_wav(self.secs())).ok()?;
             Some(path)
         }
@@ -1192,6 +1196,7 @@ mod mac {
     pub struct Recorder {
         rec: *mut Object,
         path: PathBuf,
+        started: std::time::Instant,
     }
 
     /// Whether the microphone may be used. The first time, the system asks
@@ -1244,18 +1249,37 @@ mod mac {
                     return Err("The microphone can't be used.".into());
                 }
                 let _: () = msg_send![rec, setMeteringEnabled: YES];
-                let ok: BOOL = msg_send![rec, record];
+                // it stops by itself at the longest a voice message can be,
+                // even when the app isn't drawing (a hidden window) to stop it
+                let ok: BOOL = msg_send![rec, recordForDuration: super::VOICE_MAX_SECS as f64];
                 if ok == NO {
                     let _: () = msg_send![rec, release];
                     return Err("The microphone can't be used.".into());
                 }
-                Ok(Recorder { rec, path })
+                Ok(Recorder {
+                    rec,
+                    path,
+                    started: std::time::Instant::now(),
+                })
             })
         }
 
-        /// How long it has been recording.
+        /// How long it has been recording. (Once it stopped by itself at
+        /// VOICE_MAX_SECS the recorder says 0: then as long as it ran.)
         pub fn secs(&self) -> f32 {
-            let t: f64 = unsafe { msg_send![self.rec, currentTime] };
+            let (on, t): (BOOL, f64) = unsafe {
+                (
+                    msg_send![self.rec, isRecording],
+                    msg_send![self.rec, currentTime],
+                )
+            };
+            if on == NO {
+                return self
+                    .started
+                    .elapsed()
+                    .as_secs_f32()
+                    .min(super::VOICE_MAX_SECS);
+            }
             t as f32
         }
 

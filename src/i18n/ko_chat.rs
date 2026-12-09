@@ -353,6 +353,8 @@ pub const T: &[(&str, &str)] = &[
     ("Too short to send", "너무 짧아서 보낼 수 없습니다"),
     ("The recording couldn't be saved.", "녹음을 저장하지 못했습니다."),
     ("Voice messages can be up to 5 minutes long.", "음성 메시지는 5분까지 녹음할 수 있습니다."),
+    ("Recording stopped. The voice message is in its message box.", "녹음을 멈췄습니다. 음성 메시지는 녹음하던 메시지 입력란에 있습니다."),
+    ("The voice message being recorded was discarded.", "녹음 중이던 음성 메시지를 버렸습니다."),
     ("Allow the microphone, then press record again.", "마이크를 허용한 뒤 녹음 버튼을 다시 누르세요."),
     ("Workboard can't use the microphone. Turn it on in System Settings > Privacy & Security > Microphone.", "Workboard가 마이크를 쓸 수 없습니다. 시스템 설정 > 개인정보 보호 및 보안 > 마이크에서 켜 주세요."),
     ("The microphone can't be used.", "마이크를 쓸 수 없습니다."),

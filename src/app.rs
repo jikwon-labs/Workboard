@@ -6078,6 +6078,8 @@ impl App {
     fn ui_frame_inner(&mut self, ctx: &egui::Context) {
         self.menu_was_open = any_menu_was_open(ctx);
         self.bring_back_drafts();
+        // (while the box it records into is still the one it was for)
+        self.voice_tick(ctx);
         self.drafts
             .chat
             .swap(self.chat.open, &mut self.chat.channel);
@@ -6577,6 +6579,11 @@ impl App {
     /// here would show up, and be saved, in the other one's place with the
     /// same id. The new workspace's own drafts come back on the next frame.
     pub(super) fn forget_drafts(&mut self) {
+        // a voice message being recorded has no box left to go in
+        if self.voice_recording() {
+            self.stop_recording(false);
+            self.toast(tr("The voice message being recorded was discarded."));
+        }
         self.drafts = Drafts::default();
         self.chat.channel = Composer::default();
         self.chat.thread = Composer::default();

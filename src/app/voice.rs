@@ -17,13 +17,24 @@ use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct VoiceRt {
-    /// Recording now: in the thread's box (true) or the channel's, and the
-    /// recorder.
-    rec: Option<(bool, media::Recorder)>,
+    /// Recording now.
+    rec: Option<Rec>,
     /// The sound playing or paused: its file (sha256) and its player.
     player: RefCell<Option<(String, media::Player)>>,
     /// A sound asked to play that isn't fetched yet: it starts once it is.
     wanted: RefCell<Option<String>>,
+}
+
+/// A voice message being recorded.
+struct Rec {
+    /// In the thread's box (true) or the channel's.
+    thread: bool,
+    /// The conversation (or thread) that box was for.
+    place: Option<u64>,
+    /// The pass its bar was last drawn in (`Kept::pass`); None until the
+    /// first pass after it started.
+    drawn: Option<u64>,
+    recorder: media::Recorder,
 }
 
 /// Where recordings wait until they are in the cache (files.rs copies them
@@ -74,7 +85,47 @@ pub(super) fn voice_tool(ui: &mut Ui, t: &Theme, recording: bool) -> Response {
 impl App {
     /// Recording in this box now.
     pub(super) fn recording_in(&self, thread: bool) -> bool {
-        self.voice.rec.as_ref().is_some_and(|r| r.0 == thread)
+        self.voice.rec.as_ref().is_some_and(|r| r.thread == thread)
+    }
+
+    /// A voice message is being recorded (in either box).
+    pub(super) fn voice_recording(&self) -> bool {
+        self.voice.rec.is_some()
+    }
+
+    /// Once a pass, before the message boxes follow the open conversation:
+    /// a recording ends at `media::VOICE_MAX_SECS`, and when its box isn't
+    /// shown any more (another conversation or page, the thread closed) it
+    /// stops and stays in its box, so the microphone is never left on with
+    /// nothing showing it.
+    pub(super) fn voice_tick(&mut self, ctx: &egui::Context) {
+        let Some(rec) = self.voice.rec.as_mut() else {
+            return;
+        };
+        // checked again soon even with nothing else to draw
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        if rec.recorder.secs() >= media::VOICE_MAX_SECS {
+            self.stop_recording(true);
+            self.toast(tr("Voice messages can be up to 5 minutes long."));
+            return;
+        }
+        let now = if rec.thread {
+            self.chat.thread_open
+        } else {
+            self.chat.open
+        };
+        // (a pass or two without it: a thread moving out to its window)
+        let pass = self.kept.pass().unwrap_or(0);
+        let drawn = *rec.drawn.get_or_insert(pass);
+        if now != rec.place || pass > drawn + 2 {
+            // still the box it was for: the draft it is put away with keeps it
+            self.stop_recording(true);
+            if self.voice.rec.is_none() && self.toast.is_none() {
+                self.toast(tr(
+                    "Recording stopped. The voice message is in its message box.",
+                ));
+            }
+        }
     }
 
     /// The microphone button was pressed in a box: start recording there,
@@ -105,14 +156,30 @@ impl App {
         let dir = recordings_dir();
         clear_old_recordings(&dir);
         match media::Recorder::start(&dir) {
-            Ok(r) => self.voice.rec = Some((thread, r)),
+            Ok(recorder) => {
+                self.voice.rec = Some(Rec {
+                    thread,
+                    place: if thread {
+                        self.drafts.thread.text.on
+                    } else {
+                        self.drafts.chat.text.on
+                    },
+                    drawn: self.kept.pass(),
+                    recorder,
+                })
+            }
             Err(e) => self.toast(tr(&e)),
         }
     }
 
     /// Stop recording: into its box (`keep`) or thrown away.
     pub(super) fn stop_recording(&mut self, keep: bool) {
-        let Some((thread, r)) = self.voice.rec.take() else {
+        let Some(Rec {
+            thread,
+            recorder: r,
+            ..
+        }) = self.voice.rec.take()
+        else {
             return;
         };
         if !keep {
@@ -134,18 +201,16 @@ impl App {
     }
 
     /// Over a message box while it records: the time so far, how loud it
-    /// is, and buttons to throw it away or stop. Stops by itself at
-    /// `media::VOICE_MAX_SECS`.
+    /// is, and buttons to throw it away or stop. (`voice_tick` stops it at
+    /// `media::VOICE_MAX_SECS`, and when this isn't drawn.)
     pub(super) fn recording_bar(&mut self, ui: &mut Ui, thread: bool) {
-        let Some((_, r)) = self.voice.rec.as_ref().filter(|r| r.0 == thread) else {
+        let pass = self.kept.pass();
+        let Some(rec) = self.voice.rec.as_mut().filter(|r| r.thread == thread) else {
             return;
         };
-        let secs = r.secs();
-        if secs >= media::VOICE_MAX_SECS {
-            self.stop_recording(true);
-            self.toast(tr("Voice messages can be up to 5 minutes long."));
-            return;
-        }
+        rec.drawn = pass.or(rec.drawn);
+        let r = &rec.recorder;
+        let secs = r.secs().min(media::VOICE_MAX_SECS);
         let level = r.level();
         let t = self.t();
         let mut stop = false;

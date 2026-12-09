@@ -842,8 +842,10 @@ struct MessageRow: View {
                 Text(verbatim: title).font(.headline)
             }
             if let tid = message.threadOf {
+                // a thread reply also sent here: the message it answers,
+                // quoted above it, opens the thread
                 NavigationLink(value: Nav.Route.thread(channel: channelId, message: tid)) {
-                    Text("Replied in a thread · View thread").font(.caption).foregroundStyle(Color.accentColor)
+                    ThreadQuote(channelId: channelId, threadId: tid)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("viewThread-\(message.id)")
@@ -2012,6 +2014,50 @@ struct ForwardedCard: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.top, 4)
+    }
+}
+
+/// Above a thread reply that was also sent to the channel: who started the
+/// thread and the start of what they wrote, with a bar on the left like a
+/// forwarded message (the Mac's `thread_quote`).
+struct ThreadQuote: View {
+    @Environment(SyncClient.self) private var client
+    let channelId: UInt64
+    let threadId: UInt64
+
+    var body: some View {
+        let v = client.view
+        let parent = v.channels.first { $0.id == channelId }?.messages.first { $0.id == threadId }
+        HStack(alignment: .top, spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5).fill(Color(.separator)).frame(width: 3)
+            VStack(alignment: .leading, spacing: 2) {
+                if let p = parent {
+                    Text("Replied to \(v.member(p.author)?.name ?? String(localized: "Someone"))'s thread")
+                        .font(.caption).foregroundStyle(.secondary)
+                    let text = Self.snippet(p)
+                    if !text.isEmpty {
+                        Text(verbatim: text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                } else {
+                    // the thread's first message was deleted
+                    Text("Replied in a thread").font(.caption).foregroundStyle(.secondary)
+                }
+                Text("View thread").font(.caption).foregroundStyle(Color.accentColor)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+
+    /// The thread's message on one line; a poll or attachments without text
+    /// are named instead.
+    static func snippet(_ m: MessageView) -> String {
+        let text = m.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if !text.isEmpty { return text }
+        if m.poll != nil { return String(localized: "Poll") }
+        if !m.attachments.isEmpty { return String(localized: "Attachment") }
+        return ""
     }
 }
 

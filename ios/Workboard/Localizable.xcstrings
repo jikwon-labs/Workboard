@@ -11167,12 +11167,52 @@
         }
       }
     },
-    "Replied in a thread · View thread": {
+    "Replied in a thread": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "스레드에 답장함 · 스레드 보기"
+            "value": "스레드에 답장함"
+          }
+        }
+      }
+    },
+    "Replied to %@'s thread": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 님의 스레드에 답장함"
+          }
+        }
+      }
+    },
+    "View thread": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스레드 보기"
+          }
+        }
+      }
+    },
+    "Poll": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "투표"
+          }
+        }
+      }
+    },
+    "Attachment": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "첨부 파일"
           }
         }
       }

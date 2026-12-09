@@ -4959,6 +4959,14 @@ impl App {
                         ui.add(egui::Label::new(job).wrap());
                     });
                 }
+                // a thread reply also sent here: the message it answers,
+                // quoted above it, opens the thread
+                if let Some(tid) = m.thread_of {
+                    if self.thread_quote(ui, cid, m.id, tid) {
+                        acts.push(ChatAction::Thread(tid));
+                    }
+                    ui.add_space(2.0);
+                }
                 if m.poll.is_some() && !editing {
                     self.poll_card(ui, cid, m, acts);
                 } else if editing {
@@ -5002,20 +5010,6 @@ impl App {
                 if let Some(gc) = &m.goal {
                     if let Some(id) = self.goal_chat_card(ui, gc) {
                         acts.push(ChatAction::OpenGoal(id));
-                    }
-                }
-                if let Some(tid) = m.thread_of {
-                    let b = ui.add(
-                        egui::Label::new(
-                            RichText::new(tr("Replied in a thread · View thread"))
-                                .small()
-                                .color(t.primary),
-                        )
-                        .sense(Sense::click()),
-                    );
-                    name_it(&b, "View thread");
-                    if b.clicked() {
-                        acts.push(ChatAction::Thread(tid));
                     }
                 }
                 if let Some(p) = &m.preview {
@@ -5520,6 +5514,71 @@ impl App {
 
     /// A forwarded message under a message's text: who wrote it, where and
     /// when, and what it said. A click opens where it came from.
+    /// Above a thread reply that was also sent to the channel: who started
+    /// the thread and the start of what they wrote, with a bar on the left
+    /// like a forwarded message. True when it is clicked (open the thread).
+    fn thread_quote(&mut self, ui: &mut Ui, cid: u64, mid: u64, tid: u64) -> bool {
+        let t = self.t();
+        let parent = self
+            .data
+            .channels
+            .iter()
+            .find(|c| c.id == cid)
+            .and_then(|c| c.messages.iter().find(|m| m.id == tid));
+        let (who, text) = match parent {
+            Some(p) => {
+                let text = shown_text_ref(p)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let text = if !text.is_empty() {
+                    text
+                } else if p.poll.is_some() {
+                    tr("Poll").to_string()
+                } else if !p.attachments.is_empty() {
+                    tr("Attachment").to_string()
+                } else {
+                    String::new()
+                };
+                (Some(self.who(p.author)), text)
+            }
+            // the thread's first message was deleted
+            None => (None, String::new()),
+        };
+        let inner = egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: 10,
+                right: 8,
+                top: 2,
+                bottom: 2,
+            })
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(match &who {
+                        Some(name) => trf!("Replied to {}'s thread", name),
+                        None => tr("Replied in a thread").to_string(),
+                    })
+                    .small()
+                    .color(t.text3),
+                );
+                if !text.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(text).color(t.text2)).truncate());
+                }
+                ui.label(RichText::new(tr("View thread")).small().color(t.primary));
+            });
+        let r = inner.response.rect;
+        ui.painter().rect_filled(
+            Rect::from_min_size(r.min, vec2(3.0, r.height())),
+            1.5,
+            t.border,
+        );
+        let b = ui
+            .interact(r, egui::Id::new(("thread_quote", cid, mid)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        name_it(&b, "View thread");
+        b.clicked()
+    }
+
     fn forwarded_card(&mut self, ui: &mut Ui, f: &Forwarded) {
         let t = self.t();
         let from = self

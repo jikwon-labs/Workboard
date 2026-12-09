@@ -2999,6 +2999,7 @@ fn a_thread_reply_can_also_go_to_the_channel() {
     let c = h.app.data.channels.iter().find(|c| c.id == cid).unwrap();
     let parent = c.messages.iter().find(|m| m.id == tid).unwrap();
     assert_eq!(parent.replies.last().unwrap().text, "done, see the doc");
+    let (started, starter) = (parent.text.clone(), parent.author);
     let copy = c.messages.last().unwrap();
     assert_eq!(copy.text, "done, see the doc");
     assert_eq!(copy.thread_of, Some(tid));
@@ -3008,9 +3009,15 @@ fn a_thread_reply_can_also_go_to_the_channel() {
     h.type_text("one more");
     h.key(egui::Key::Enter);
     assert_eq!(last_in(&h, cid).text, "done, see the doc");
-    // the copy's link opens the thread
+    // the copy quotes the message it answers above the reply, and the
+    // quote opens the thread
+    let who = h.app.who(starter);
     h.app.chat.thread_open = None;
     h.settle();
+    assert!(h.has(&format!("Replied to {who}'s thread")));
+    let quote = h.find(&started).expect("the thread's message is quoted");
+    let reply = h.find("done, see the doc").expect("the reply");
+    assert!(quote.y < reply.y, "quoted above the reply");
     h.click("View thread");
     assert_eq!(h.app.chat.thread_open, Some(tid));
 }

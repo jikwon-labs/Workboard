@@ -840,31 +840,127 @@ impl App {
             if self.persist {
                 Data::set_last_workspace(file);
             }
-            self.loc = self
-                .data
-                .first_list()
-                .map(Location::List)
-                .unwrap_or(Location::Home);
-            self.section = Section::Home;
-            self.open_task = None;
-            self.chat.open = None;
             self.forget_drafts();
-            self.posts_in_another_workspace();
-            self.recent.clear();
-            self.clear_history();
+            self.reset_workspace_ui();
             // the AI conversation stays with the workspace it was about
             self.ai_forget();
             self.sync_rt = Default::default();
             self.leave_huddle();
-            // its conversation is the workspace's left (ids repeat between
-            // workspaces, so it would show and send to another one)
-            self.forget_mini();
             // what was said there while it was closed, from its watcher's
             // copy (watch.rs): here at once, not once connected
             if let Some(c) = self.take_watched_copy(file) {
                 self.take_in_watched(c);
             }
         }
+    }
+
+    /// Another workspace takes the place of the open one (opened, joined,
+    /// or an empty one under the sign-in screen after logging out or
+    /// deleting): what the screen holds about the one left goes, and it
+    /// starts at the first List. Ids repeat between workspaces (each counts
+    /// up from the same number), so a task ticked, a thread in its own
+    /// window, a page moved out or a dialog about a channel would otherwise
+    /// act on whatever has the same id in the other one.
+    pub(super) fn reset_workspace_ui(&mut self) {
+        self.loc = self
+            .data
+            .first_list()
+            .map(Location::List)
+            .unwrap_or(Location::Home);
+        self.section = Section::Home;
+        self.open_task = None;
+        // tasks: ticked, folded, being renamed, dragged or deleted
+        self.selected.clear();
+        self.select_anchor = None;
+        self.confirm_bulk_delete = false;
+        self.undo_trash = None;
+        self.collapsed.clear();
+        self.expanded_tasks.clear();
+        self.adding = None;
+        self.rename = None;
+        self.confirm_delete = None;
+        self.edit_statuses = None;
+        self.status_edit = None;
+        self.sub_adding = None;
+        self.assignee_filter = None;
+        self.row.focus = None;
+        self.row.drag = None;
+        self.row.rename = None;
+        self.row.order.clear();
+        self.comment = CommentUi::default();
+        self.pending = PendingTask::default();
+        self.reminder_about = (None, None);
+        // chat: the conversation and thread open, and what was being done
+        // to their messages
+        self.chat.open = None;
+        self.chat.thread_open = None;
+        self.chat.thread_window = None;
+        self.chat.thread_window_at = None;
+        self.chat.thread_marked = None;
+        self.chat.edit = None;
+        self.chat.delete = None;
+        self.chat.keep_unread = None;
+        self.chat.find_at = None;
+        self.chat.find_lit = None;
+        self.chat.jump_to = None;
+        self.chat.flash = None;
+        self.chat.read_line = None;
+        self.chat.bottom_seen = None;
+        self.chat.window = None;
+        self.chat.hidden_notice.clear();
+        self.chat.gallery = None;
+        self.channel_find = None;
+        self.side.new_group = None;
+        self.side.renaming_group = None;
+        self.posts_in_another_workspace();
+        // the small window's conversation is the workspace's left
+        self.forget_mini();
+        // the other pages
+        self.doc_open = None;
+        self.doc_title_select = None;
+        self.doc_mode_for = None;
+        self.doc_viewed = None;
+        self.dash_open = None;
+        self.meeting_open = None;
+        self.team_open = None;
+        self.goal = GoalPage {
+            filter: self.goal.filter,
+            ..Default::default()
+        };
+        self.form.open = None;
+        self.form.fill.clear();
+        self.sweep.form_for = None;
+        self.sweep.form_error = None;
+        self.sweep.forms.made.clear();
+        self.sweep.forms.error_at = None;
+        self.sweep.forms.choice = None;
+        self.sweep.forms.picked = None;
+        self.sweep.forms.drag = None;
+        self.sweep.reminder_edit = None;
+        self.sweep.confirm = None;
+        self.sweep.card_rename = None;
+        self.sweep.entry_edit = None;
+        self.sweep.planner_add = None;
+        // the boards' undo steps, picks and drags name the boards left; the
+        // pen and shape chosen stay
+        let old = std::mem::take(&mut self.sweep.wb);
+        let wb = &mut self.sweep.wb;
+        wb.tool = old.tool;
+        wb.color = old.color;
+        wb.width = old.width;
+        wb.kind = old.kind;
+        wb.line_style = old.line_style;
+        // pages moved out to their own windows close
+        self.pop.wins.clear();
+        self.pop.active = None;
+        self.pop.out = None;
+        // a file being picked on the iPad was for a task or box left
+        self.picking = None;
+        self.recent.clear();
+        self.clear_history();
+        self.modal = None;
+        self.palette = None;
+        self.quick_add = None;
     }
 
     pub(super) fn avatar_menu(&mut self, ui: &mut Ui) {

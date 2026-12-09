@@ -645,17 +645,7 @@ impl App {
         // teammates send leaves these out): a change to one, even the
         // first thing done here, is then noted as one (as the iPhone does)
         self.data.extra.sync.value_hashes = sync::value_hashes(&v);
-        self.loc = self
-            .data
-            .first_list()
-            .map(Location::List)
-            .unwrap_or(Location::Home);
-        self.section = Section::Home;
-        self.open_task = None;
-        self.chat.open = None;
-        self.posts_in_another_workspace();
-        self.recent.clear();
-        self.clear_history();
+        self.reset_workspace_ui();
         // a workspace I just joined: what is in it already isn't news
         self.notify_rt.seeded = false;
         self.save_local();

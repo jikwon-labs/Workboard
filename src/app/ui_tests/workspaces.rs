@@ -715,3 +715,64 @@ fn a_picture_in_the_box_survives_another_workspace() {
         .collect();
     assert_eq!(back, vec![sha], "the picture is back in its box");
 }
+
+/// Opening another workspace leaves nothing of the one left on screen:
+/// ids repeat between workspaces, so tasks ticked in one were other tasks
+/// in the next (and the bar's Delete or Archive acted on them), a thread in
+/// its own window showed the other one's thread with that id, and a dialog
+/// about a channel changed the other one's channel.
+#[test]
+fn another_workspace_starts_with_nothing_ticked_or_open_from_the_last() {
+    let _home = own_home("ws-reset-ui");
+    let mut h = Ui1::new();
+    h.app.data.save();
+    // the other workspace: a copy, so every id is there too
+    let side = format!("workspace-same-ids-{:x}.json", crate::sync::random_u64());
+    let mut copy = h.app.data.clone();
+    copy.workspace = "Same Ids".into();
+    copy.save_file(&side);
+    Data::save_workspaces(&[
+        WsEntry {
+            name: "My Workspace".into(),
+            file: "data.json".into(),
+        },
+        WsEntry {
+            name: "Same Ids".into(),
+            file: side.clone(),
+        },
+    ]);
+    h.settle();
+    h.hover(h.find("Task Write copy for landing page").unwrap());
+    h.click("Select Write copy for landing page");
+    h.click("Select Set up analytics dashboard");
+    assert!(h.has("2 tasks selected"));
+    let cid = h.app.data.channels[0].id;
+    let tid = h.app.data.tasks[0].id;
+    h.app.chat.thread_open = Some(cid);
+    h.app.chat.thread_window = Some(cid);
+    h.app.collapsed.insert("Done".into());
+    h.app.comment.drafts.insert(tid, "half a comment".into());
+    // a doc moved out beside the page
+    h.app.section = Section::Docs;
+    let doc = h.new_doc_focused();
+    h.click("Open in new window");
+    assert!(h.app.popped(crate::app::popout::Pop::Doc(doc)));
+    h.key_with(egui::Key::Num2, workspace_mods());
+    h.settle();
+    assert_eq!(h.app.ws_file, side);
+    assert!(h.app.selected.is_empty(), "nothing ticked in Same Ids");
+    assert!(!h.has("2 tasks selected"));
+    assert!(h.app.chat.thread_open.is_none() && h.app.chat.thread_window.is_none());
+    assert!(h.app.collapsed.is_empty());
+    assert!(
+        !h.app.popped(crate::app::popout::Pop::Doc(doc)) && !h.has("Back to main window"),
+        "the doc's window closed"
+    );
+    assert!(h.app.comment.drafts.is_empty());
+
+    // a dialog about a channel doesn't carry over either
+    h.app.modal = Some(Modal::ChannelSettings(cid));
+    h.app.switch_workspace("data.json");
+    assert_eq!(h.app.ws_file, "data.json");
+    assert!(h.app.modal.is_none());
+}

@@ -309,23 +309,7 @@ impl App {
             Data::set_last_workspace("data.json");
         }
         self.ws_places.clear();
-        self.loc = self
-            .data
-            .first_list()
-            .map(Location::List)
-            .unwrap_or(Location::Home);
-        self.section = Section::Home;
-        self.open_task = None;
-        self.chat.open = None;
-        self.posts_in_another_workspace();
-        self.chat.thread_open = None;
-        self.chat.thread_window = None;
-        self.forget_mini();
-        self.recent.clear();
-        self.clear_history();
-        self.palette = None;
-        self.quick_add = None;
-        self.modal = None;
+        self.reset_workspace_ui();
         self.notify_rt.seeded = false;
         self.login = Some(super::login::LoginScreen::start(
             &super::login::last_server(),

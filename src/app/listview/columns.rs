@@ -255,8 +255,10 @@ impl App {
                     let r = ui.add(field(&mut text).hint_text(tr("Empty")).desired_width(180.0));
                     name_field(&r, &format!("Edit {}", f.name));
                     focus_once(ui, &r);
-                    let ok =
-                        !number || text.trim().is_empty() || text.trim().parse::<f64>().is_ok();
+                    // ("nan" and "inf" parse as numbers but can't be sorted)
+                    let ok = !number
+                        || text.trim().is_empty()
+                        || text.trim().parse::<f64>().is_ok_and(f64::is_finite);
                     if number && !ok {
                         ui.label(RichText::new(tr("Enter a number")).small().color(t.danger));
                     }

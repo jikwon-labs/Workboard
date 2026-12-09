@@ -3150,3 +3150,67 @@ fn tasks_under_each_other_dont_hang_delete_or_duplicate() {
     a.delete_task(x);
     assert!(a.task(x).is_none() && a.task(y).is_none());
 }
+
+#[test]
+fn table_sorts_status_across_spaces_and_skips_nan() {
+    let mut a = app();
+    // a second space with its statuses the other way round
+    let mut sts = a.data.spaces[0].statuses.clone();
+    sts.reverse();
+    a.data.spaces[1].statuses = sts;
+    let (l0, l1) = (a.data.first_list().unwrap(), a.data.spaces[1].lists[0].id);
+    let names: Vec<String> = a.data.spaces[0]
+        .statuses
+        .iter()
+        .map(|s| s.name.clone())
+        .collect();
+    for (i, t) in a.data.tasks.iter_mut().enumerate() {
+        t.list_id = if i % 2 == 0 { l0 } else { l1 };
+        t.status = names[i % names.len()].clone();
+    }
+    a.loc = Location::Everything;
+    let order: Vec<String> = a.location_statuses().into_iter().map(|s| s.name).collect();
+    let data = a.data.clone();
+    let mut tasks: Vec<&Task> = data.tasks.iter().collect();
+    sort_table(
+        &mut tasks,
+        &data,
+        TableCol::Status,
+        false,
+        0,
+        &|_| false,
+        &order,
+    );
+    let pos: Vec<usize> = tasks
+        .iter()
+        .map(|t| {
+            order
+                .iter()
+                .position(|n| *n == data.status_ref(t).name)
+                .unwrap()
+        })
+        .collect();
+    assert!(pos.windows(2).all(|w| w[0] <= w[1]), "{pos:?}");
+    // a number column: "nan" and text count as empty, at the bottom
+    let fid = 77;
+    let mut data = a.data.clone();
+    for (t, v) in data
+        .tasks
+        .iter_mut()
+        .zip(["3", "nan", "1", "inf", "x", "2"])
+    {
+        t.custom.insert(fid, v.to_string());
+    }
+    let mut tasks: Vec<&Task> = data.tasks.iter().take(6).collect();
+    sort_table(
+        &mut tasks,
+        &data,
+        TableCol::Field(fid),
+        false,
+        0,
+        &|_| true,
+        &order,
+    );
+    let got: Vec<&str> = tasks.iter().map(|t| t.custom[&fid].as_str()).collect();
+    assert_eq!(&got[..3], &["1", "2", "3"]);
+}

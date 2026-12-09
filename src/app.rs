@@ -361,6 +361,7 @@ fn sort_table(
     desc: bool,
     now: i64,
     field_num: &dyn Fn(u64) -> bool,
+    status_order: &[String],
 ) {
     let first_name = |x: &Task| {
         x.assignees
@@ -368,6 +369,22 @@ fn sort_table(
             .and_then(|a| data.member(*a))
             .map(|m| m.shown().to_lowercase())
     };
+    // each task's place in the statuses of everything shown (one order for
+    // tasks of different spaces, or the sort would contradict itself)
+    let status_pos: HashMap<u64, usize> = if col == TableCol::Status {
+        tasks
+            .iter()
+            .map(|t| {
+                let name = &data.status_ref(t).name;
+                let pos = status_order.iter().position(|n| n == name);
+                (t.id, pos.unwrap_or(usize::MAX))
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    // a number cell that isn't a finite number counts as empty
+    let num = |v: &str| v.trim().parse::<f64>().ok().filter(|f| f.is_finite());
     tasks.sort_by(|a, b| {
         use std::cmp::Ordering;
         // empty cells stay at the bottom either way
@@ -375,15 +392,7 @@ fn sort_table(
         let o = match col {
             TableCol::Num | TableCol::Created => Some(a.created.cmp(&b.created)),
             TableCol::Name => Some(a.name.to_lowercase().cmp(&b.name.to_lowercase())),
-            TableCol::Status => {
-                let sts = data.statuses_for_list(a.list_id);
-                let pos = |x: &Task| {
-                    sts.iter()
-                        .position(|s| s.name == x.status)
-                        .unwrap_or(usize::MAX)
-                };
-                Some(pos(a).cmp(&pos(b)))
-            }
+            TableCol::Status => Some(status_pos.get(&a.id).cmp(&status_pos.get(&b.id))),
             TableCol::Assignee => match (first_name(a), first_name(b)) {
                 (Some(x), Some(y)) => Some(x.cmp(&y)),
                 (x, y) => return x.is_none().cmp(&y.is_none()),
@@ -405,13 +414,16 @@ fn sort_table(
             TableCol::Field(id) => {
                 let va = a.custom.get(&id).cloned().unwrap_or_default();
                 let vb = b.custom.get(&id).cloned().unwrap_or_default();
-                match (va.is_empty(), vb.is_empty()) {
-                    (false, false) if field_num(id) => va
-                        .parse::<f64>()
-                        .unwrap_or(0.0)
-                        .partial_cmp(&vb.parse::<f64>().unwrap_or(0.0)),
-                    (false, false) => Some(va.to_lowercase().cmp(&vb.to_lowercase())),
-                    (x, y) => return x.cmp(&y),
+                if field_num(id) {
+                    match (num(&va), num(&vb)) {
+                        (Some(x), Some(y)) => Some(x.total_cmp(&y)),
+                        (x, y) => return x.is_none().cmp(&y.is_none()),
+                    }
+                } else {
+                    match (va.is_empty(), vb.is_empty()) {
+                        (false, false) => Some(va.to_lowercase().cmp(&vb.to_lowercase())),
+                        (x, y) => return x.cmp(&y),
+                    }
                 }
             }
         };
@@ -4530,7 +4542,12 @@ impl App {
                     match kept {
                         Some(out) => out,
                         None => {
-                            sort_table(&mut tasks, &self.data, col, desc, now, &field_num);
+                            let order: Vec<String> = self
+                                .location_statuses()
+                                .into_iter()
+                                .map(|s| s.name)
+                                .collect();
+                            sort_table(&mut tasks, &self.data, col, desc, now, &field_num, &order);
                             let out: Vec<u64> = tasks.iter().map(|t| t.id).collect();
                             if keep {
                                 *self.kept.table.borrow_mut() = Some((key, input, out.clone()));

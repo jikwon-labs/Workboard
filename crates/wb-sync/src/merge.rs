@@ -522,6 +522,33 @@ pub(crate) fn read_part(
     counts.then_some(sd.base)
 }
 
+/// When copy `item` of item `id`, with its copy's bookkeeping `meta`, set
+/// its version of `part` ("text", "reactions/👍/3", "votes/3"), as the
+/// merge reads it (`read_part`): None when the copy can't tell. Of two
+/// copies, the one with the later time has the version the merge keeps;
+/// an earlier one is a copy that hadn't heard of the change yet.
+pub fn part_stamp(meta: &SyncMeta, id: u64, item: &Value, part: &str) -> Option<i64> {
+    let obj = item.as_object()?;
+    let present = parts_of(obj).iter().any(|(p, _)| p == part);
+    let listed = meta.fields.get(&id);
+    let stamp = meta.stamps.get(&id).copied().unwrap_or(0);
+    let sd = Side {
+        obj,
+        parts: vec![],
+        by_name: HashMap::new(),
+        base: listed.and_then(|e| e.get("")).copied().unwrap_or(stamp),
+        listed,
+        // as `sources_meta` tells it
+        omits: meta.v >= 2,
+    };
+    let in_vec = timer_list(obj)
+        .into_iter()
+        .filter(|t| t.2)
+        .map(|t| t.0)
+        .collect();
+    read_part(&sd, part, present, &in_vec)
+}
+
 /// Whether `a` beats `b` when both were set at the same moment, the same
 /// way on every device (and in the iPhone app): a value beats none, then
 /// the larger as JSON text (keys in order).

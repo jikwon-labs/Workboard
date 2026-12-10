@@ -7482,6 +7482,188 @@ fn a_plain_member_cant_post_as_a_bot_or_change_what_others_marked() {
     server.stop();
 }
 
+/// Message `id` in the first channel of `d`.
+fn message_in(d: &Value, id: u64) -> Option<&Value> {
+    d["channels"][0]["messages"]
+        .as_array()?
+        .iter()
+        .find(|m| m["id"] == id)
+}
+
+/// The (emoji, member) pairs of message `id`'s reactions, in order.
+fn reacted(d: &Value, id: u64) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = message_in(d, id)
+        .and_then(|m| m["reactions"].as_array())
+        .into_iter()
+        .flatten()
+        .flat_map(|r| {
+            let e = r["emoji"].as_str().unwrap_or("").to_string();
+            r["users"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|u| u.as_u64())
+                .map(move |u| (e.clone(), u))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Bo and Cy as plain members beside Ann; Cy is member 3.
+fn ann_bo_and_cy(port: u16) -> (App, App, App) {
+    let (mut a, b) = two_apps(port);
+    let code = a.invite(3, Role::Member);
+    let mut c = App::join(port, &code);
+    c.wait("C gets the team's copy", |d| {
+        task_names(d) == ["Plan", "Ship"]
+    });
+    (a, b, c)
+}
+
+/// What Bo's copy sends while it hasn't heard yet of Cy's newer reaction
+/// and vote (he reacts as they are on their way to him, or sends what he did
+/// offline) takes neither away and isn't turned down: Cy's stay, Bo's own
+/// go in, and Bo isn't told anything was put back.
+#[test]
+fn a_copy_behind_on_someone_elses_reaction_is_not_turned_down() {
+    let home = TempHome::new("behind-marks");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b, mut c) = ann_bo_and_cy(server.port);
+    a.change(|d| {
+        d["channels"][0]["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": 6101, "author": 1, "text": "Lunch?", "ts": 1,
+                "poll": {"question": "Lunch?", "options": ["Pizza", "Noodles"]},
+                "votes": {"1": [0]},
+                "reactions": []
+            }));
+    });
+    b.wait("Ann's poll at Bo", |d| message_in(d, 6101).is_some());
+    c.wait("Ann's poll at Cy", |d| message_in(d, 6101).is_some());
+    let mark = |d: &mut Value, member: u64, emoji: &str, vote: u64| {
+        let msgs = d["channels"][0]["messages"].as_array_mut().unwrap();
+        let m = msgs.iter_mut().find(|m| m["id"] == 6101).unwrap();
+        m["reactions"] = json!([{"emoji": emoji, "users": [member]}]);
+        m["votes"][member.to_string()] = json!([vote]);
+    };
+    // Cy reacts and votes; Bo doesn't hear of it yet
+    c.change(|d| mark(d, 3, "👍", 1));
+    a.wait("Cy's 👍 at Ann", |d| {
+        reacted(d, 6101) == [("👍".to_string(), 3)]
+    });
+    b.change(|d| mark(d, 2, "🎉", 0));
+    round_trip(&mut b, &mut a, "after Bo's vote", 6102);
+    round_trip(&mut a, &mut b, "Ann after Bo's vote", 6103);
+    let everyone = |d: &Value| {
+        reacted(d, 6101) == [("🎉".to_string(), 2), ("👍".to_string(), 3)]
+            && message_in(d, 6101).unwrap()["votes"] == json!({"1": [0], "2": [0], "3": [1]})
+    };
+    a.wait("everyone's marks at Ann", everyone);
+    b.wait("everyone's marks at Bo", everyone);
+    c.wait("everyone's marks at Cy", everyone);
+    assert!(b.put_back.is_empty(), "Bo is told: {:?}", b.put_back);
+    assert!(c.put_back.is_empty(), "Cy is told: {:?}", c.put_back);
+    server.stop();
+}
+
+/// Ann edits her message and renames the channel while Bo, who hasn't
+/// heard of it yet, reacts to that message and writes in the channel: the
+/// older words and name his copy still has don't count as changing them.
+/// Ann's stay, Bo's reaction and message go in, and he isn't told
+/// anything was put back.
+#[test]
+fn a_copy_behind_on_an_edit_or_a_rename_is_not_turned_down() {
+    let home = TempHome::new("behind-edit");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b, mut c) = ann_bo_and_cy(server.port);
+    a.change(|d| {
+        d["channels"][0]["name"] = json!("lobby");
+        d["channels"][0]["messages"][0]["text"] = json!("hi, edited");
+    });
+    c.wait("Ann's edit at Cy", |d| {
+        d["channels"][0]["name"] == "lobby"
+            && message_in(d, 11).is_some_and(|m| m["text"] == "hi, edited")
+    });
+    b.change(|d| {
+        d["channels"][0]["messages"][0]["reactions"] = json!([{"emoji": "🎉", "users": [2]}]);
+    });
+    b.change(say_as("Bo's words", 6201, 2));
+    round_trip(&mut b, &mut a, "after Bo's words", 6202);
+    round_trip(&mut a, &mut b, "Ann after Bo's words", 6203);
+    let both = |d: &Value| {
+        d["channels"][0]["name"] == "lobby"
+            && message_in(d, 11).is_some_and(|m| m["text"] == "hi, edited")
+            && reacted(d, 11) == [("🎉".to_string(), 2)]
+            && texts(d).contains(&"Bo's words".to_string())
+    };
+    a.wait("both at Ann", both);
+    b.wait("both at Bo", both);
+    c.wait("both at Cy", both);
+    assert!(b.put_back.is_empty(), "Bo is told: {:?}", b.put_back);
+    server.stop();
+}
+
+/// Bo renames himself just as Ann takes his admin role away, before he
+/// hears of it: the old role his copy still has isn't a change of it. His
+/// new name goes in, the role stays Ann's choice, and he isn't told
+/// anything was put back.
+#[test]
+fn a_copy_behind_on_a_role_change_is_not_turned_down() {
+    let home = TempHome::new("behind-role");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b) = two_apps(server.port);
+    a.client.send(Msg::SetRole {
+        member: 2,
+        role: Role::Admin,
+    });
+    b.wait("Bo is an admin in his copy", |d| {
+        d["members"][1]["role"] == "Admin"
+    });
+    a.client.send(Msg::SetRole {
+        member: 2,
+        role: Role::Member,
+    });
+    a.wait("Bo is a member again in Ann's copy", |d| {
+        d["members"][1]["role"] == "Member"
+    });
+    b.change(|d| d["members"][1]["name"] = json!("Bo B."));
+    round_trip(&mut b, &mut a, "after Bo's rename", 6401);
+    round_trip(&mut a, &mut b, "Ann after Bo's rename", 6402);
+    let both =
+        |d: &Value| d["members"][1]["name"] == "Bo B." && d["members"][1]["role"] == "Member";
+    a.wait("Bo's name and Ann's role at Ann", both);
+    b.wait("Bo's name and Ann's role at Bo", both);
+    assert!(b.put_back.is_empty(), "Bo is told: {:?}", b.put_back);
+    server.stop();
+}
+
+/// A reaction of someone else a plain member's copy makes up, and someone
+/// else's words it changes, with nothing newer to hear of first, are still
+/// put back, and he is told.
+#[test]
+fn a_plain_member_making_up_someone_elses_reaction_is_turned_down() {
+    let home = TempHome::new("forged-mark");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b) = two_apps(server.port);
+    b.change(|d| {
+        let m = &mut d["channels"][0]["messages"][0];
+        m["reactions"] = json!([{"emoji": "🎉", "users": [1, 2]}]);
+        m["text"] = json!("hi, says Bo");
+    });
+    b.until("Bo is told", |b| !b.put_back.is_empty());
+    round_trip(&mut b, &mut a, "after Bo's change", 6301);
+    let team = |d: &Value| {
+        message_in(d, 11).is_some_and(|m| m["text"] == "hi")
+            && reacted(d, 11) == [("🎉".to_string(), 2)]
+    };
+    a.wait("only Bo's own 🎉 at Ann", team);
+    b.wait("Bo's copy is the team's again", team);
+    server.stop();
+}
+
 /// Who a Slack user comes in as is set by Import from Slack, which only the
 /// owner and admins run: a plain member's copy can't change it.
 #[test]

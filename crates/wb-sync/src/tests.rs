@@ -3316,3 +3316,26 @@ fn one_bad_bookkeeping_entry_does_not_bring_deleted_items_back() {
     assert_eq!(names, vec!["one"], "the deleted task stays deleted");
     assert!(meta_of(&a).tombs.contains_key(&2));
 }
+
+/// When a copy set each part of an item, as the merge reads it: a part
+/// changed since the item came in at its own time, the rest at the item's
+/// earlier time (a reaction it doesn't have too, as it has others), and a
+/// field it leaves out it can't tell.
+#[test]
+fn part_stamp_reads_when_a_copy_set_each_part() {
+    let mut m = SyncMeta::default();
+    let msg = |reactions: Value| {
+        json!([{"id": 10, "name": "general", "kind": "Channel", "topic": "", "members": [], "messages": [
+            {"id": 11, "author": 1, "text": "hi", "ts": 1, "reactions": reactions}
+        ], "last_read": 0}])
+    };
+    let a = ws(json!([]), msg(json!([])), &m);
+    stamp(&a, &mut m, 100);
+    let b = ws(json!([]), msg(json!([{"emoji": "👍", "users": [2]}])), &m);
+    stamp(&b, &mut m, 200);
+    let item = &b["channels"][0]["messages"][0];
+    assert_eq!(part_stamp(&m, 11, item, "reactions/👍/2"), Some(200));
+    assert_eq!(part_stamp(&m, 11, item, "text"), Some(100));
+    assert_eq!(part_stamp(&m, 11, item, "reactions/🎉/3"), Some(100));
+    assert_eq!(part_stamp(&m, 11, item, "poll"), None);
+}

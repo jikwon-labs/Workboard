@@ -191,6 +191,20 @@ impl Cx {
         self.their(&self.dmeta.stamps, id).max(fields)
     }
 
+    /// Whether their copy `e` of the team's item `t` (`id`) sets its own
+    /// version of `part`: one at least as new as the team's (or the team's
+    /// can't tell when it set its own), which the merge would keep. An
+    /// older one is from a copy that hadn't heard of the team's yet (sent
+    /// while offline, or before their app took in the team's copy): the
+    /// merge keeps the team's anyway and their app takes it with the next
+    /// update, so it turns nothing down and needs no telling.
+    fn sets(&self, id: u64, t: &Value, e: &Value, part: &str) -> bool {
+        let Some(theirs) = wb_sync::part_stamp(&self.dmeta, id, e, part) else {
+            return false;
+        };
+        wb_sync::part_stamp(&self.cmeta, id, t, part).is_none_or(|team| theirs >= team)
+    }
+
     /// Their change bookkeeping for an item goes, so none of it wins.
     fn forget(&mut self, id: u64) {
         self.dmeta.stamps.remove(&id);
@@ -426,6 +440,7 @@ impl Cx {
                         let mut mine = item;
                         // (a copy that leaves the field out changes nothing)
                         if mine.get("role").is_some_and(|r| Some(r) != t.get("role")) {
+                            let sets = self.sets(id, t, &mine, "role");
                             match t.get("role") {
                                 Some(r) => mine["role"] = r.clone(),
                                 None => {
@@ -436,14 +451,19 @@ impl Cx {
                             }
                             // their stamp for it goes; the item may still be
                             // newer (a rename), and then carries the team's
-                            // role. Afterwards the team's copy is the newer,
-                            // so their app takes the role back.
+                            // role. When their copy set the role, the team's
+                            // copy is made the newer afterwards, so their app
+                            // takes the role back (an older role in their
+                            // copy, from before the team's change, their app
+                            // takes back as it is).
                             let change = self.their_change(id);
                             if let Some(f) = self.dmeta.fields.get_mut(&id) {
                                 f.remove("role");
                             }
-                            self.out.bump.insert(id, (change, 0));
-                            self.out.refused = true;
+                            if sets {
+                                self.out.bump.insert(id, (change, 0));
+                                self.out.refused = true;
+                            }
                         }
                         out.push(mine);
                     }
@@ -538,6 +558,7 @@ impl Cx {
                     continue;
                 }
                 let change = self.their_change(id);
+                let sets = self.sets(id, t, c, key);
                 match (t.get(*key), c.as_object_mut()) {
                     (Some(n), Some(o)) => {
                         o.insert(key.to_string(), n.clone());
@@ -550,8 +571,12 @@ impl Cx {
                 if let Some(f) = self.dmeta.fields.get_mut(&id) {
                     f.remove(*key);
                 }
-                self.out.bump.entry(id).or_insert((change, 0));
-                self.out.refused = true;
+                // (an older name, from before the owner's rename, their
+                // app takes back with the next update as it is)
+                if sets {
+                    self.out.bump.entry(id).or_insert((change, 0));
+                    self.out.refused = true;
+                }
             }
         }
     }
@@ -674,12 +699,47 @@ fn others_entries(e: &Value, member: u64) -> bool {
         || vote_map(e).keys().any(|k| k.parse() != Ok(member))
 }
 
+/// The entries of someone other than `member` ("reactions/<emoji>/<who>",
+/// "votes/<who>", as wb-sync names the parts) that `theirs` has otherwise
+/// than `team`: added, changed or taken away. A copy that leaves the field
+/// out has none (an app from before polls has no votes).
+fn others_differing(team: &Value, theirs: &Value, member: u64) -> Vec<String> {
+    let mut out = vec![];
+    if theirs.get("reactions").is_some() {
+        let others = |v: &Value| -> BTreeSet<(String, u64)> {
+            reaction_pairs(v)
+                .into_iter()
+                .filter(|(_, u)| *u != member)
+                .collect()
+        };
+        let (team_pairs, their_pairs) = (others(team), others(theirs));
+        out.extend(
+            team_pairs
+                .symmetric_difference(&their_pairs)
+                .map(|(e, u)| format!("reactions/{}/{}", e, u)),
+        );
+    }
+    if theirs.get("votes").is_some_and(|v| v.is_object()) {
+        let mine = member.to_string();
+        let (team_votes, their_votes) = (vote_map(team), vote_map(theirs));
+        let keys: BTreeSet<&String> = team_votes.keys().chain(their_votes.keys()).collect();
+        out.extend(
+            keys.into_iter()
+                .filter(|k| **k != mine && team_votes.get(*k) != their_votes.get(*k))
+                .map(|k| format!("votes/{}", k)),
+        );
+    }
+    out
+}
+
 /// `theirs` with everyone's reactions and votes but `member`'s as `team`
 /// has them: each person's own entries in a message or comment, which
 /// anyone adds or takes back for themselves only (wb-sync merges them one
 /// by one, "reactions/<emoji>/<member>" and "votes/<member>"). True when that changed something: their copy
-/// added, changed or took away someone else's. A copy that leaves the
-/// field out changes nothing (an app from before polls has no votes).
+/// has someone else's otherwise than the team (`others_differing`), made
+/// up or from before a newer one it hadn't heard of yet. A copy that
+/// leaves the field out changes nothing (an app from before polls has no
+/// votes).
 fn keep_others_entries(team: &Value, theirs: &mut Value, member: u64) -> bool {
     let mut changed = false;
     if theirs.get("reactions").is_some() {
@@ -1072,9 +1132,10 @@ impl Cx {
     }
 
     /// Field `k` of their copy `e` of the team's message or comment `t`
-    /// goes back to the team's; true when their copy changed it (a copy
-    /// that leaves the field out changes nothing). `loose`: left out, null
-    /// and false count as the same (fields the apps write either way).
+    /// goes back to the team's; true when their copy sets it (`sets`: not
+    /// a field it leaves out, nor an older version from before the team's
+    /// change). `loose`: left out, null and false count as the same (fields
+    /// the apps write either way).
     fn keep_field(&mut self, id: u64, t: &Value, e: &mut Value, k: &str, loose: bool) -> bool {
         let same = if loose {
             e.get(k) == t.get(k) || (!is_set(e.get(k)) && !is_set(t.get(k)))
@@ -1084,7 +1145,7 @@ impl Cx {
         if same {
             return false;
         }
-        let changed = e.get(k).is_some();
+        let changed = self.sets(id, t, e, k);
         match (t.get(k), e.as_object_mut()) {
             (Some(v), Some(o)) => {
                 o.insert(k.to_string(), v.clone());
@@ -1146,8 +1207,13 @@ impl Cx {
                             changed |= self.keep_field(id, t, &mut e, k, true);
                         }
                     }
+                    // (an entry their copy misses or still has because it
+                    // hadn't heard of someone's newer reaction or vote yet
+                    // changes nothing: `sets`)
+                    changed |= others_differing(t, &e, member)
+                        .iter()
+                        .any(|p| self.sets(id, t, &e, p));
                     if keep_others_entries(t, &mut e, member) {
-                        changed = true;
                         if let Some(f) = self.dmeta.fields.get_mut(&id) {
                             f.retain(|k, _| !someone_elses_entry(k, member));
                         }

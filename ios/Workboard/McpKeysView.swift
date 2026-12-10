@@ -5,7 +5,8 @@ import WorkboardKit
 /// Settings > MCP connections, as on the Mac (src/app/mcp_keys.rs): keys
 /// that let an AI tool such as Claude Code use this workspace as me. A key
 /// reads, or also writes; nothing can be deleted through it. The secret
-/// shows once, right after it is made, with the Claude Code line.
+/// shows once, right after it is made, with the Claude Code line and the
+/// Codex settings.
 struct McpKeysView: View {
     @Environment(SyncClient.self) private var client
     @State private var name = ""
@@ -35,6 +36,12 @@ struct McpKeysView: View {
                         .font(.caption.monospaced())
                     Button("Copy Claude Code command") { copy(McpKeys.claudeCommand(address: client.mcpAddress, key: secret), "command") }
                         .accessibilityIdentifier("mcpCopyCommand")
+                    Text("To add it to Codex, put this in ~/.codex/config.toml:")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Text(verbatim: breakable(McpKeys.codexSettings(address: client.mcpAddress, key: secret)))
+                        .font(.caption.monospaced())
+                    Button("Copy Codex settings") { copy(McpKeys.codexSettings(address: client.mcpAddress, key: secret), "settings") }
+                        .accessibilityIdentifier("mcpCopyCodex")
                     Button("Done") { client.mcpSecret = nil }
                         .accessibilityIdentifier("mcpHideKey")
                 } header: {

@@ -257,6 +257,8 @@ pub const T: &[(&str, &str)] = &[
     ("Copy key", "키 복사"),
     ("To add it to Claude Code, run this in a terminal:", "Claude Code 에 추가하려면 터미널에서 아래 명령을 실행하세요:"),
     ("Copy command", "명령 복사"),
+    ("To add it to Codex, put this in ~/.codex/config.toml:", "Codex 에 추가하려면 ~/.codex/config.toml 에 아래 내용을 넣으세요:"),
+    ("Copy settings", "설정 복사"),
     ("New key", "새 키"),
     ("Name, like Claude Code on my MacBook", "이름 (예: 내 맥북의 Claude Code)"),
     ("Reads only", "읽기만"),

@@ -36,6 +36,13 @@ public enum McpKeys {
     public static func claudeCommand(address: String, key: String) -> String {
         "claude mcp add --transport http workboard \(address) --header \"Authorization: Bearer \(key)\""
     }
+
+    /// The `~/.codex/config.toml` lines for a key at `address`. `codex mcp
+    /// add` can only read a key from an environment variable, so the header
+    /// goes straight into Codex's settings.
+    public static func codexSettings(address: String, key: String) -> String {
+        "[mcp_servers.workboard]\nurl = \"\(address)\"\nhttp_headers = { Authorization = \"Bearer \(key)\" }"
+    }
 }
 
 extension SyncClient {

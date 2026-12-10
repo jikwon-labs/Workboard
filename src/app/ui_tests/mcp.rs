@@ -61,6 +61,9 @@ fn an_mcp_key_made_in_settings_writes_what_the_app_reads() {
     h.net_until("the new key", |h| h.app.sync_rt.mcp_secret.is_some());
     let key = h.app.sync_rt.mcp_secret.clone().unwrap();
     assert!(h.has("Copy MCP key") && h.has("Copy Claude Code command"));
+    h.click("Copy Codex settings");
+    let codex = crate::app::mcp_keys::codex_settings(&h.app.mcp_address(), &key);
+    assert_eq!(h.copied.as_deref(), Some(codex.as_str()));
     let keys = h.app.sync_rt.mcp_keys.clone().unwrap();
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].name, "Claude Code");

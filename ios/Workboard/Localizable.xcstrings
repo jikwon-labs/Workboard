@@ -16170,6 +16170,26 @@
         }
       }
     },
+    "Copy Codex settings": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 설정 복사"
+          }
+        }
+      }
+    },
+    "To add it to Codex, put this in ~/.codex/config.toml:": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 에 추가하려면 ~/.codex/config.toml 에 아래 내용을 넣으세요."
+          }
+        }
+      }
+    },
     "Copy this key now. It won't be shown again.": {
       "localizations": {
         "ko": {

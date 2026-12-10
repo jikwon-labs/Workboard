@@ -1,7 +1,7 @@
 import XCTest
 
 /// Settings > MCP connections: making a key, seeing it once with the Claude
-/// Code line, and turning it off (the Mac's src/app/mcp_keys.rs).
+/// Code line and the Codex settings, and turning it off (the Mac's src/app/mcp_keys.rs).
 final class McpKeysUITests: WorkboardUITestCase {
     func testMakeAKeyAndTurnItOff() {
         let a = launchApp(["-wbReset", "YES", "-wbServer", signInServer])
@@ -20,6 +20,7 @@ final class McpKeysUITests: WorkboardUITestCase {
         XCTAssertTrue(key.label.hasPrefix("wbm_"), key.label)
         XCTAssertFalse(a.keyboards.firstMatch.exists, "the keyboard goes away")
         XCTAssertTrue(a.buttons["mcpCopyCommand"].exists)
+        XCTAssertTrue(a.buttons["mcpCopyCodex"].exists)
         shot(a, "mcp-new-key")
         a.buttons["mcpCopyKey"].tap()
         XCTAssertTrue(a.staticTexts["mcpCopied"].waitForExistence(timeout: 5))

@@ -1,4 +1,4 @@
-# MCP 연결: Claude Code 에서 Workboard 쓰기
+# MCP 연결: Claude Code·Codex 에서 Workboard 쓰기
 
 팀 서버의 `/mcp` 주소로 Claude Code 같은 AI 도구가 내 대신 워크스페이스를 읽고 쓴다(2026-11-29). 코드는 `server/src/mcp.rs`(맨 위에 규칙), 앱 화면은 Mac `src/app/mcp_keys.rs`, iPhone `ios/Workboard/McpKeysView.swift`(키 요청·모델은 `ios/WorkboardKit/Sources/WorkboardKit/McpKeys.swift`).
 
@@ -12,6 +12,12 @@
 
    다른 워크스페이스는 주소가 `https://wb.wlrnjs.xyz/w/<id>/mcp` 다. 화면의 명령에 맞는 주소가 들어 있다.
 4. Claude Code 에서 `/mcp` 로 `workboard` 가 연결됐는지 본다. "이번 주 마감인데 안 끝난 내 작업 알려줘" 처럼 물으면 된다.
+
+Codex 는 같은 화면에 함께 보이는 설정을 **설정 복사** 로 복사해 `~/.codex/config.toml` 끝에 붙인다(2026-12-11). `codex mcp add` 는 키를 환경 변수로만 받아서, 헤더를 설정 파일에 바로 적는다. 이미 `[mcp_servers.workboard]` 가 있으면 그 줄들을 바꾼다(같은 이름이 두 번 있으면 Codex 가 설정을 읽지 못한다). `codex mcp get workboard` 로 확인한다.
+
+    [mcp_servers.workboard]
+    url = "https://wb.wlrnjs.xyz/mcp"
+    http_headers = { Authorization = "Bearer wbm_..." }
 
 키를 그만 쓰려면 같은 화면에서 **끄기**(iPhone 은 키를 왼쪽으로 밀어서). 바로 막힌다. 그 사람의 접근을 없애면(People 에서 제거) 그 사람의 키도 모두 없어진다.
 
@@ -34,4 +40,4 @@
 
 MCP streamable HTTP 의 필수 부분만 한다. `POST /mcp` 에 JSON-RPC 메시지 하나, `Authorization: Bearer <키>`. 요청에는 JSON 하나로 답하고 알림(notification)에는 202. 이벤트 스트림(GET)과 세션은 없다(GET·DELETE 는 405). 지원 버전 `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`(요청한 버전이 목록에 있으면 그대로, 없으면 `2025-06-18`). 키가 없거나 틀리면 401, 너무 많으면 429. 도구 응답의 글자(`content`)는 들여쓰기 없는 JSON 이다. AI 컨텍스트에 그대로 들어가서 공백이 자리만 차지하기 때문이다(들여쓴 것보다 3분의 1쯤 작다). 같은 내용이 `structuredContent` 에도 있다.
 
-claude.ai 웹의 "커스텀 커넥터"는 OAuth 로그인을 요구해서 아직 쓸 수 없다. Claude Code 와 헤더를 넣을 수 있는 MCP 클라이언트(Claude 데스크톱의 `mcp-remote` 등)는 된다.
+claude.ai 웹의 "커스텀 커넥터"는 OAuth 로그인을 요구해서 아직 쓸 수 없다. Claude Code, Codex, 헤더를 넣을 수 있는 MCP 클라이언트(Claude 데스크톱의 `mcp-remote` 등)는 된다.

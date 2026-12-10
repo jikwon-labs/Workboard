@@ -106,7 +106,7 @@ Mac: `docs/testing.md`.
   left, and how each stage was built
 - `docs/ios-design.md`: the iPhone app's design, build and tests
 - `docs/ipad.md`: the desktop app on iPad (Workboard Desk)
-- `docs/mcp.md`: connecting Claude Code to a workspace over MCP
+- `docs/mcp.md`: connecting Claude Code or Codex to a workspace over MCP
 - `deploy/README.md`: running the server on the Mac mini (auto start, power,
   voice, email, push, admin commands, checking after a restart)
 - `docs/release/README.md`: building, notarizing and publishing app updates

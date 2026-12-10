@@ -1,8 +1,8 @@
 // Settings > MCP connections: keys that let an AI tool such as Claude Code
 // reach the workspace on the team server as me (server/src/mcp.rs). A key
 // reads, or also writes; it never deletes. Its secret is shown once, right
-// after it is made, with the line that adds it to Claude Code. Turning a
-// key off ends it at once.
+// after it is made, with the line that adds it to Claude Code and the
+// settings that add it to Codex. Turning a key off ends it at once.
 
 use super::*;
 use wb_net::McpKeyInfo;
@@ -18,6 +18,16 @@ pub struct McpForm {
 pub(super) fn claude_command(addr: &str, key: &str) -> String {
     format!(
         "claude mcp add --transport http workboard {} --header \"Authorization: Bearer {}\"",
+        addr, key
+    )
+}
+
+/// The `~/.codex/config.toml` lines for a key at `addr`. `codex mcp add`
+/// can only read a key from an environment variable, so the header goes
+/// straight into Codex's settings, as `claude mcp add` keeps it in Claude's.
+pub(super) fn codex_settings(addr: &str, key: &str) -> String {
+    format!(
+        "[mcp_servers.workboard]\nurl = \"{}\"\nhttp_headers = {{ Authorization = \"Bearer {}\" }}",
         addr, key
     )
 }
@@ -94,19 +104,31 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(&cmd).monospace().small());
                     });
-                    ui.horizontal(|ui| {
-                        let c = ui.button(tr("Copy command"));
-                        name_it(&c, "Copy Claude Code command");
-                        if c.clicked() {
-                            ui.ctx().copy_text(cmd.clone());
-                            self.toast(tr("Copied"));
-                        }
-                        let d = ui.button(tr("Done"));
-                        name_it(&d, "Hide the new MCP key");
-                        if d.clicked() {
-                            self.sync_rt.mcp_secret = None;
-                        }
-                    });
+                    let c = ui.button(tr("Copy command"));
+                    name_it(&c, "Copy Claude Code command");
+                    if c.clicked() {
+                        ui.ctx().copy_text(cmd.clone());
+                        self.toast(tr("Copied"));
+                    }
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(tr("To add it to Codex, put this in ~/.codex/config.toml:"))
+                            .color(t.text2),
+                    );
+                    let codex = codex_settings(&addr, &secret);
+                    ui.label(RichText::new(&codex).monospace().small());
+                    let c = ui.button(tr("Copy settings"));
+                    name_it(&c, "Copy Codex settings");
+                    if c.clicked() {
+                        ui.ctx().copy_text(codex.clone());
+                        self.toast(tr("Copied"));
+                    }
+                    ui.add_space(8.0);
+                    let d = ui.button(tr("Done"));
+                    name_it(&d, "Hide the new MCP key");
+                    if d.clicked() {
+                        self.sync_rt.mcp_secret = None;
+                    }
                 });
             ui.add_space(14.0);
         }
@@ -222,6 +244,14 @@ mod tests {
         assert_eq!(
             claude_command("https://wb.example.com/mcp", "wbm_1"),
             "claude mcp add --transport http workboard https://wb.example.com/mcp --header \"Authorization: Bearer wbm_1\""
+        );
+    }
+
+    #[test]
+    fn the_codex_settings_name_the_address_and_key() {
+        assert_eq!(
+            codex_settings("https://wb.example.com/mcp", "wbm_1"),
+            "[mcp_servers.workboard]\nurl = \"https://wb.example.com/mcp\"\nhttp_headers = { Authorization = \"Bearer wbm_1\" }"
         );
     }
 }

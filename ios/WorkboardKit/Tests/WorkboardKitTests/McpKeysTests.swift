@@ -26,6 +26,11 @@ final class McpKeysTests: FakeServerTestCase {
                        #"claude mcp add --transport http workboard https://wb.example.com/mcp --header "Authorization: Bearer wbm_1""#)
     }
 
+    func testTheCodexSettings() {
+        XCTAssertEqual(McpKeys.codexSettings(address: "https://wb.example.com/mcp", key: "wbm_1"),
+                       "[mcp_servers.workboard]\nurl = \"https://wb.example.com/mcp\"\nhttp_headers = { Authorization = \"Bearer wbm_1\" }")
+    }
+
     /// Asked for after welcome; a new key's secret comes once; turning one off takes it away.
     func testKeysAreMadeAndTurnedOff() async throws {
         let server = FakeServer(snapshot: SampleWorkspace.make())

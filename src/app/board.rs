@@ -7,12 +7,11 @@ use egui::Response;
 
 // ---------------------------------------------------------------- board view
 
-/// A card being dragged: the task and the key of the column it was picked
-/// up in (a task shows in a column for each of its people or tags).
-#[derive(Clone)]
-struct BoardDrag {
-    task: u64,
-    from: String,
+/// Where the key of the column a dragged card was picked up in is kept (a
+/// task shows in a column for each of its people or tags). The drag's
+/// payload stays the task id, which the sidebar's Lists take too.
+fn drag_from_id() -> egui::Id {
+    egui::Id::new("board_drag_from")
 }
 
 /// A card's widget id: its task in its column, so the copies of a task with
@@ -69,7 +68,7 @@ impl App {
         // cards scrolled out of view are widgets only for the accessibility
         // tree or a menu open on one; otherwise they only hold their place
         let named = accesskit_on(ui.ctx()) || any_menu_was_open(ui.ctx());
-        let mut dropped: Option<(BoardDrag, usize)> = None;
+        let mut dropped: Option<(u64, usize)> = None;
         // a board others can look at too (live.rs): a place's, not one of
         // my own lists of tasks
         let here = match self.loc {
@@ -122,7 +121,7 @@ impl App {
                                 .fill(tint)
                                 .corner_radius(10)
                                 .inner_margin(egui::Margin::same(8));
-                            let (_, payload) = ui.dnd_drop_zone::<BoardDrag, ()>(frame, |ui| {
+                            let (_, payload) = ui.dnd_drop_zone::<u64, ()>(frame, |ui| {
                                 ui.set_width(col_w - 16.0);
                                 if folded {
                                     let (r, resp) = ui.allocate_exact_size(
@@ -239,7 +238,7 @@ impl App {
                                     });
                             });
                             if let Some(p) = payload {
-                                dropped = Some(((*p).clone(), gi));
+                                dropped = Some((*p, gi));
                             }
                         });
                     }
@@ -267,9 +266,12 @@ impl App {
                     }
                 });
             });
-        if let Some((drag, gi)) = dropped {
-            if let Some(mut task) = self.task(drag.task).cloned() {
-                let from = groups.iter().find(|g| g.key == drag.from);
+        if let Some((tid, gi)) = dropped {
+            let from_key: Option<String> = ui.data_mut(|d| d.remove_temp(drag_from_id()));
+            if let Some(mut task) = self.task(tid).cloned() {
+                let from = from_key
+                    .and_then(|k| groups.iter().find(|g| g.key == k))
+                    .or_else(|| groups.iter().find(|g| g.tasks.contains(&tid)));
                 let to = &groups[gi];
                 if from.is_none_or(|f| f.key != to.key) {
                     self.move_to_group(&mut task, from, to);
@@ -381,13 +383,8 @@ impl App {
         let id = card_id(col, task.id);
         let h_id = id.with("h");
         if ui.ctx().is_being_dragged(id) {
-            egui::DragAndDrop::set_payload(
-                ui.ctx(),
-                BoardDrag {
-                    task: task.id,
-                    from: col.to_string(),
-                },
-            );
+            egui::DragAndDrop::set_payload(ui.ctx(), task.id);
+            ui.data_mut(|d| d.insert_temp(drag_from_id(), col.to_string()));
             let layer = egui::LayerId::new(egui::Order::Tooltip, id);
             let r = ui
                 .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {

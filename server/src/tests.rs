@@ -2564,6 +2564,64 @@ fn what_is_left_out_is_every_id_inside_the_hidden_items() {
     }
 }
 
+/// A member's own state the server keeps can't grow without end from
+/// pieces that each fit: near MAX_MINE_KEPT, entries long gone (a deleted
+/// AI chat, a row put back) go, what they still have stays, and a piece
+/// that would make it bigger than that is not taken.
+#[test]
+fn a_members_own_state_stays_within_its_most() {
+    let home = std::env::temp_dir().join(format!("wb-mine-cap-{:x}", wb_sync::random_u64()));
+    std::fs::create_dir_all(&home).unwrap();
+    let hub = Arc::new(test_hub(
+        &home,
+        Some(json!({"workspace": "one"})),
+        Saved::default(),
+    ));
+    let old = now_ms() - (mine::MINE_GONE_DAYS + 1) * 86_400_000;
+    let big = "x".repeat(1024 * 1024);
+    // real chats near the most, and many old deleted ones
+    let mut chats = serde_json::Map::new();
+    for i in 0..(mine::MAX_MINE_KEPT / (1024 * 1024) - 4) {
+        chats.insert(
+            format!("{}", i + 1),
+            json!({"chat": {"title": big}, "at": old}),
+        );
+    }
+    for i in 0..20_000 {
+        chats.insert(format!("{}", 100_000 + i), json!({"gone": true, "at": old}));
+    }
+    let recent_gone = json!({"gone": true, "at": now_ms()});
+    chats.insert("999999".into(), recent_gone.clone());
+    hub.state()
+        .saved
+        .mine
+        .insert(1, Arc::new(json!({"ai_chats": chats, "inbox": {"r1": {"tab": "", "at": old}, "r2": {"tab": "later", "at": old}}})));
+    // a small piece: the long gone entries go, the rest stays, it is taken
+    hub.take_mine(1, &json!({"read": {"10": {"ts": 9, "at": now_ms()}}}), true);
+    let kept = hub.state().saved.mine[&1].clone();
+    let chats = kept["ai_chats"].as_object().unwrap();
+    assert!(chats.get("100000").is_none());
+    assert_eq!(chats.get("999999"), Some(&recent_gone));
+    assert!(chats.get("1").is_some());
+    assert!(kept["inbox"].get("r1").is_none());
+    assert_eq!(kept["inbox"]["r2"]["tab"], "later");
+    assert_eq!(kept["read"]["10"]["ts"], 9);
+    // pieces of new chats that would take it past the most: not taken
+    for round in 0..3 {
+        let piece = json!({"ai_chats": {
+            format!("{}", 500 + 2 * round): {"chat": {"title": big}, "at": now_ms()},
+            format!("{}", 501 + 2 * round): {"chat": {"title": big}, "at": now_ms()}
+        }});
+        hub.take_mine(1, &piece, true);
+    }
+    let kept = hub.state().saved.mine[&1].clone();
+    assert!(mine::json_fits(&kept, mine::MAX_MINE_KEPT));
+    assert!(kept["ai_chats"].get("501").is_some(), "taken while it fit");
+    assert!(kept["ai_chats"].get("502").is_none(), "not past the most");
+    assert_eq!(kept["read"]["10"]["ts"], 9);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn reading_state_is_written_on_its_own_and_moved_out_of_an_older_server_json() {
     let home = std::env::temp_dir().join(format!("wb-mine-file-{:x}", wb_sync::random_u64()));

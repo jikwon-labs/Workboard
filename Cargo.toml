@@ -136,6 +136,12 @@ winresource = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 arboard = "3"
 
+# JPEG photos decoded at 1/2, 1/4 or 1/8 of their size while decoding, for
+# the chat's pictures on Windows (src/media.rs; the `image` crate's decoder
+# can't, and a 48 MP photo was 144 MB of pixels before being shrunk)
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
+jpeg-decoder = { version = "0.3", default-features = false }
+
 # one-line fix in nokhwa's macOS camera bindings (see third_party/nokhwa-bindings-macos/README.md)
 # and Mac text-editing keys in egui (see third_party/egui/PATCHES.md)
 [patch.crates-io]

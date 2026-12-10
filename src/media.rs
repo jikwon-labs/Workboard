@@ -604,11 +604,62 @@ mod other {
         }
     }
 
+    /// A JPEG larger than `max` decoded at the smallest of 1/2, 1/4 or 1/8
+    /// of its size that still covers `max`, the scaling done while
+    /// decoding, and turned upright: a 48 MP photo was 144 MB of pixels
+    /// (twice that while turned) before being shrunk, on each of the two
+    /// decoder threads. None for anything else, and for a JPEG this
+    /// decoder doesn't read (CMYK, 16 bit): `open` reads it whole.
+    pub(super) fn small_jpeg(path: &Path, max: u32) -> Option<image::DynamicImage> {
+        use std::io::{Read, Seek};
+        let mut f = std::fs::File::open(path).ok()?;
+        let mut magic = [0u8; 3];
+        f.read_exact(&mut magic).ok()?;
+        if magic != [0xFF, 0xD8, 0xFF] {
+            return None;
+        }
+        f.rewind().ok()?;
+        let mut dec = jpeg_decoder::Decoder::new(std::io::BufReader::new(f));
+        dec.read_info().ok()?;
+        let info = dec.info()?;
+        if (info.width as u32) <= max && (info.height as u32) <= max {
+            return None;
+        }
+        // the longer side decides (either side reaching `max` will do)
+        let m = max.clamp(1, u16::MAX as u32) as u16;
+        let (w, h) = dec.scale(m, m).ok()?;
+        type Make = fn(u32, u32, Vec<u8>) -> Option<image::DynamicImage>;
+        let make: Make = match info.pixel_format {
+            jpeg_decoder::PixelFormat::RGB24 => {
+                |w, h, px| image::RgbImage::from_raw(w, h, px).map(image::DynamicImage::ImageRgb8)
+            }
+            jpeg_decoder::PixelFormat::L8 => {
+                |w, h, px| image::GrayImage::from_raw(w, h, px).map(image::DynamicImage::ImageLuma8)
+            }
+            _ => return None,
+        };
+        let px = dec.decode().ok()?;
+        let mut img = make(w as u32, h as u32, px)?;
+        if img.width() > max || img.height() > max {
+            img = img.thumbnail(max, max);
+        }
+        if let Some(t) = dec
+            .exif_data()
+            .and_then(image::metadata::Orientation::from_exif_chunk)
+        {
+            img.apply_orientation(t);
+        }
+        Some(img)
+    }
+
     /// A picture no larger than `max` on its longer side (never enlarged).
     /// None for a video: no still can be taken from one here.
     pub fn thumbnail(path: &Path, kind: MediaKind, max: u32) -> Option<Rgba> {
         if kind != MediaKind::Image {
             return None;
+        }
+        if let Some(img) = small_jpeg(path, max) {
+            return Some(premultiplied(img.into_rgba8()));
         }
         let mut img = open(path)?;
         if img.width() > max || img.height() > max {
@@ -2065,6 +2116,73 @@ mod other_tests {
         std::fs::write(&bad, b"not a picture").unwrap();
         assert!(probe(&bad, MediaKind::Image).is_err());
         assert!(thumbnail(&bad, MediaKind::Image, 100).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `jpeg` with an Exif block saying how it is turned (`o`, 1 to 8).
+    fn with_orientation(jpeg: &[u8], o: u16) -> Vec<u8> {
+        let mut tiff = b"II*\0".to_vec();
+        tiff.extend(8u32.to_le_bytes());
+        tiff.extend(1u16.to_le_bytes());
+        tiff.extend(0x0112u16.to_le_bytes());
+        tiff.extend(3u16.to_le_bytes());
+        tiff.extend(1u32.to_le_bytes());
+        tiff.extend(o.to_le_bytes());
+        tiff.extend([0, 0]);
+        tiff.extend(0u32.to_le_bytes());
+        let mut app1 = b"Exif\0\0".to_vec();
+        app1.extend(tiff);
+        let mut out = jpeg[..2].to_vec();
+        out.extend([0xFF, 0xE1]);
+        out.extend(((app1.len() + 2) as u16).to_be_bytes());
+        out.extend(app1);
+        out.extend(&jpeg[2..]);
+        out
+    }
+
+    /// A big JPEG is decoded at a fraction of its size and still comes out
+    /// upright at the size asked for; a PNG and a small JPEG are read whole.
+    #[test]
+    fn a_big_jpeg_is_shrunk_while_decoded_and_turned_upright() {
+        let dir = temp("bigjpeg");
+        // 1600×1200: red on the left half, blue on the right
+        let img = image::RgbImage::from_fn(1600, 1200, |x, _| {
+            if x < 800 {
+                image::Rgb([220, 20, 20])
+            } else {
+                image::Rgb([20, 20, 220])
+            }
+        });
+        let mut jpeg = vec![];
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode(&img, 1600, 1200, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let plain = dir.join("plain.jpg");
+        std::fs::write(&plain, &jpeg).unwrap();
+        let small = other::small_jpeg(&plain, 200).expect("decoded small");
+        assert_eq!((small.width(), small.height()), (200, 150));
+        let t = thumbnail(&plain, MediaKind::Image, 200).unwrap();
+        assert_eq!((t.w, t.h), (200, 150));
+        let at = |t: &Rgba, x: u32, y: u32| {
+            let i = ((y * t.w + x) * 4) as usize;
+            [t.px[i], t.px[i + 1], t.px[i + 2], t.px[i + 3]]
+        };
+        assert!(at(&t, 20, 75)[0] > 180 && at(&t, 180, 75)[2] > 180);
+        // filmed turned (Exif 6: turn a quarter clockwise to show it)
+        let turned = dir.join("turned.jpg");
+        std::fs::write(&turned, with_orientation(&jpeg, 6)).unwrap();
+        assert_eq!(probe(&turned, MediaKind::Image).unwrap(), (1200, 1600, 0.0));
+        let t = thumbnail(&turned, MediaKind::Image, 200).unwrap();
+        assert_eq!((t.w, t.h), (150, 200), "upright");
+        // the left half is now on top
+        let (top, bottom) = (at(&t, 75, 20), at(&t, 75, 180));
+        assert!(top[0] > 180 && top[2] < 60, "{top:?}");
+        assert!(bottom[2] > 180 && bottom[0] < 60, "{bottom:?}");
+        // at its size or larger: read whole, as before
+        assert!(other::small_jpeg(&plain, 1600).is_none());
+        let png = dir.join("pic.png");
+        img.save(&png).unwrap();
+        assert!(other::small_jpeg(&png, 200).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

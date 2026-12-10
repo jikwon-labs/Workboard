@@ -112,6 +112,68 @@ fn open_tasks_per_person_agree_on_dashboard_and_teams() {
 }
 
 #[test]
+fn dashboard_numbers_follow_a_task_that_changes() {
+    let mut h = Ui1::sized(1440.0, 1400.0);
+    h.app.section = Section::Dashboards;
+    h.app.new_dashboard("Board");
+    h.settle();
+    let open_counts = |h: &Ui1| -> Vec<usize> {
+        let mut v: Vec<usize> = h
+            .texts()
+            .iter()
+            .filter_map(|x| x.strip_suffix(" open")?.parse().ok())
+            .collect();
+        v.sort();
+        v
+    };
+    let before = open_counts(&h);
+    // an open task with no date, taken by nobody
+    let d = &h.app.data;
+    let task = d
+        .tasks
+        .iter()
+        .find(|t| t.parent.is_none() && d.task_live(t) && !d.is_closed(t) && t.due.is_none())
+        .expect("an open task without a due date")
+        .clone();
+    assert!(h.painted_text(&task.name).is_empty(), "not overdue yet");
+    // a day late and given to someone: on the overdue card, and their count
+    // goes up (the numbers are kept between frames, not stuck)
+    let who = h.app.data.members[0].id;
+    let mut late = task.clone();
+    late.due = Some(today() - chrono::Duration::days(1));
+    if !late.assignees.contains(&who) {
+        late.assignees.push(who);
+    }
+    let added = !task.assignees.contains(&who);
+    h.app.actions.push(Action::Replace(late));
+    h.settle();
+    assert!(
+        !h.painted_text(&task.name).is_empty(),
+        "on the overdue card"
+    );
+    if added {
+        assert_ne!(open_counts(&h), before, "their open count changed");
+    }
+    // done: off the card again
+    let mut done = h.app.task(task.id).unwrap().clone();
+    done.status = h
+        .app
+        .data
+        .statuses_for_list(done.list_id)
+        .iter()
+        .find(|s| matches!(s.kind, StatusKind::Done | StatusKind::Closed))
+        .unwrap()
+        .name
+        .clone();
+    h.app.actions.push(Action::Replace(done));
+    h.settle();
+    assert!(
+        h.painted_text(&task.name).is_empty(),
+        "closed tasks aren't overdue"
+    );
+}
+
+#[test]
 fn workload_bars_say_what_they_compare_and_go_away_when_alone() {
     let caption = "Bars compare open tasks with the busiest person.";
     let mut h = Ui1::sized(1440.0, 1400.0);

@@ -849,31 +849,9 @@ impl App {
             ui.label(RichText::new(tr("No cards. Add one with + Add card.")).color(t.text3));
             return;
         }
-        let space_lists: Option<Vec<u64>> = dash
-            .as_ref()
-            .and_then(|d| d.space)
-            .and_then(|sid| self.data.lists_in(Location::Space(sid)));
-        // the Space filter, and nothing archived (tasks, or their list or space)
-        let in_view = |x: &Task| {
-            space_lists
-                .as_ref()
-                .map(|l| l.contains(&x.list_id))
-                .unwrap_or(true)
-                && self.data.task_live(x)
-        };
-        // borrowed, not copied: the cards only read them
-        let scope: Vec<&Task> = self.data.tasks.iter().filter(|x| in_view(x)).collect();
-        // time tracked stays counted after its task is archived (Timesheets
-        // shows it too), so the time cards take archived tasks as well
-        let tracked: Vec<&Task> = self
-            .data
-            .tasks
-            .iter()
-            .filter(|x| {
-                space_lists.as_ref().is_none_or(|l| l.contains(&x.list_id))
-                    && (!x.time_entries.is_empty() || !x.running_timers().is_empty())
-            })
-            .collect();
+        // what the cards show, worked out once for the tasks as they are
+        // (not for every card on every frame)
+        let stats = self.dash_stats(dash.as_ref().and_then(|d| d.space));
         let w = ui.available_width();
         let half = (w - 12.0) / 2.0;
         let full = |k: &str| k == "stats" || k == "overdue";
@@ -963,13 +941,9 @@ impl App {
                                 });
                                 ui.add_space(6.0);
                                 // subtasks count like any task, as on the Teams page
-                                if let Some(id) = self.dash_card_body(
-                                    ui,
-                                    &cards[ci].kind,
-                                    cw - 34.0,
-                                    &scope,
-                                    &tracked,
-                                ) {
+                                if let Some(id) =
+                                    self.dash_card_body(ui, &cards[ci].kind, cw - 34.0, &stats)
+                                {
                                     open = Some(id);
                                 }
                             });
@@ -979,8 +953,6 @@ impl App {
             ui.add_space(12.0);
             i += row.len();
         }
-        drop(scope);
-        drop(tracked);
         self.sweep.card_rename = card_rename;
         if let Some(id) = open {
             self.actions.push(Action::Open(id));
@@ -1026,35 +998,173 @@ impl App {
         self.dirty = true;
     }
 
-    /// One card's contents; returns a task clicked in it. `tasks` are the
-    /// tasks in view, subtasks included; `scope` every task with tracked
-    /// time, archived ones included.
-    fn dash_card_body(
-        &self,
-        ui: &mut Ui,
-        kind: &str,
-        w: f32,
-        tasks: &[&Task],
-        scope: &[&Task],
-    ) -> Option<u64> {
-        let t = self.t();
-        let td = today();
+    /// What the dashboard's cards show (`dash_stats`): `space` its Space
+    /// filter. Kept until the tasks, the minute or the week change.
+    fn dash_stats(&self, space: Option<u64>) -> std::rc::Rc<DashStats> {
         let now = now_ts();
+        let key = (self.kept.pass().is_some() && !self.dirty).then(|| DashKey {
+            gen: self.data_gen.get(),
+            tasks: self.data.tasks.len(),
+            members: self.data.members.len(),
+            me: self.data.me,
+            space,
+            minute: now.div_euclid(60),
+            week: self.data.week_start(today()),
+        });
+        if let (Some(k), Some((kept, stats))) = (&key, &*self.kept.dash.borrow()) {
+            if k == kept {
+                return stats.clone();
+            }
+        }
+        let stats = std::rc::Rc::new(self.work_out_dash_stats(space, now));
+        if let Some(k) = key {
+            *self.kept.dash.borrow_mut() = Some((k, stats.clone()));
+        }
+        stats
+    }
+
+    fn work_out_dash_stats(&self, space: Option<u64>, now: i64) -> DashStats {
+        let td = today();
         let now_at = now_local();
-        let overdue: Vec<&&Task> = tasks
+        let space_lists: Option<Vec<u64>> =
+            space.and_then(|sid| self.data.lists_in(Location::Space(sid)));
+        let in_space = |x: &Task| space_lists.as_ref().is_none_or(|l| l.contains(&x.list_id));
+        // each task's list (its statuses, whether it's archived) looked up
+        // once, not by walking the spaces for every task and card
+        let info = list_infos(&self.data);
+        // the Space filter, and nothing archived (tasks, or their list or
+        // space); subtasks count like any task, as on the Teams page
+        let tasks: Vec<&Task> = self
+            .data
+            .tasks
             .iter()
-            .filter(|x| !self.data.is_closed(x) && x.is_overdue_at(now_at))
+            .filter(|x| {
+                in_space(x) && !x.archived && !info.get(&x.list_id).is_some_and(|l| l.archived)
+            })
             .collect();
+        let closed: Vec<bool> = tasks.iter().map(|x| closed_in(&info, x)).collect();
+        let open = closed.iter().filter(|c| !**c).count();
+        // the oldest first
+        let mut overdue: Vec<&Task> = tasks
+            .iter()
+            .zip(&closed)
+            .filter(|(x, c)| !**c && x.is_overdue_at(now_at))
+            .map(|(x, _)| *x)
+            .collect();
+        overdue.sort_by_key(|x| x.due_moment());
+        let mut statuses: Vec<(Status, usize)> = vec![];
+        for s in &self.data.spaces {
+            for st in &s.statuses {
+                if !statuses.iter().any(|x| x.0.name == st.name) {
+                    statuses.push((st.clone(), 0));
+                }
+            }
+        }
+        // no space yet: the statuses a new space starts with, all at 0
+        if statuses.is_empty() {
+            statuses = default_statuses().into_iter().map(|s| (s, 0)).collect();
+        }
+        let mut priority = [0usize; 5];
+        let mut per_member: HashMap<u64, usize> = HashMap::new();
+        for (x, c) in tasks.iter().zip(&closed) {
+            let name = &status_in(&info, x).name;
+            if let Some(s) = statuses.iter_mut().find(|s| s.0.name == *name) {
+                s.1 += 1;
+            }
+            if !*c {
+                if let Some(p) = priority.get_mut(x.priority as usize) {
+                    *p += 1;
+                }
+                for (i, a) in x.assignees.iter().enumerate() {
+                    // (someone listed twice counts once)
+                    if !x.assignees[..i].contains(a) {
+                        *per_member.entry(*a).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let workload = self
+            .data
+            .members
+            .iter()
+            .map(|m| {
+                (
+                    m.shown().to_string(),
+                    per_member.get(&m.id).copied().unwrap_or(0),
+                    rgb(m.color),
+                )
+            })
+            .collect();
+        // time tracked stays counted after its task is archived (Timesheets
+        // shows it too), so the time cards take archived tasks as well
+        let ws = self.data.week_start(td);
+        let solo = self.data.solo();
+        let me = self.data.me;
+        let mut per: HashMap<u64, i64> = HashMap::new();
+        let mut per_day = [0i64; 7];
+        for task in self.data.tasks.iter().filter(|x| in_space(x)) {
+            for e in &task.time_entries {
+                let i = (local_date(e.start) - ws).num_days();
+                if (0..7).contains(&i) {
+                    let o = match task.entry_owner(e) {
+                        0 if solo => me,
+                        o => o,
+                    };
+                    *per.entry(o).or_default() += e.end - e.start;
+                    per_day[i as usize] += e.end - e.start;
+                }
+            }
+            for (by, st) in task.running_timers() {
+                let i = (local_date(st) - ws).num_days();
+                if !(0..7).contains(&i) {
+                    continue;
+                }
+                per_day[i as usize] += now - st;
+                if let Some(by) = by.or(if solo { Some(me) } else { None }) {
+                    *per.entry(by).or_default() += now - st;
+                }
+            }
+        }
+        let time_people = self
+            .data
+            .members
+            .iter()
+            .map(|m| {
+                (
+                    m.shown().to_string(),
+                    per.get(&m.id).copied().unwrap_or(0),
+                    rgb(m.color),
+                )
+            })
+            .collect();
+        DashStats {
+            total: tasks.len(),
+            open,
+            overdue: overdue.iter().map(|x| x.id).collect(),
+            statuses,
+            priority,
+            workload,
+            time_people,
+            week: ws,
+            per_day,
+        }
+    }
+
+    /// One card's contents (from `stats`, see `dash_stats`); returns a
+    /// task clicked in it.
+    fn dash_card_body(&self, ui: &mut Ui, kind: &str, w: f32, stats: &DashStats) -> Option<u64> {
+        let t = self.t();
         match kind {
             "stats" => {
-                let open = tasks.iter().filter(|x| !self.data.is_closed(x)).count();
+                let open = stats.open;
+                let total = stats.total;
                 ui.horizontal(|ui| {
                     let tw = (w - 36.0) / 4.0;
                     for (label, v, c) in [
-                        ("Total tasks", tasks.len(), t.text),
+                        ("Total tasks", total, t.text),
                         ("Open", open, rgb([0x5f, 0x55, 0xee])),
-                        ("Overdue", overdue.len(), t.danger),
-                        ("Completed", tasks.len() - open, rgb([0x00, 0x88, 0x44])),
+                        ("Overdue", stats.overdue.len(), t.danger),
+                        ("Completed", total - open, rgb([0x00, 0x88, 0x44])),
                     ] {
                         egui::Frame::new()
                             .fill(t.bg)
@@ -1081,34 +1191,13 @@ impl App {
                 });
             }
             "status" => {
-                let mut sts: Vec<Status> = vec![];
-                for s in &self.data.spaces {
-                    for st in &s.statuses {
-                        if !sts.iter().any(|x| x.name == st.name) {
-                            sts.push(st.clone());
-                        }
-                    }
-                }
-                // no space yet: the statuses a new space starts with, all at 0
-                if sts.is_empty() {
-                    sts = default_statuses();
-                }
-                let counts: Vec<usize> = sts
-                    .iter()
-                    .map(|st| {
-                        tasks
-                            .iter()
-                            .filter(|x| self.data.status_of(x).name == st.name)
-                            .count()
-                    })
-                    .collect();
-                let max = counts.iter().copied().max().unwrap_or(1) as f32;
-                for (st, n) in sts.iter().zip(counts) {
+                let max = stats.statuses.iter().map(|s| s.1).max().unwrap_or(1) as f32;
+                for (st, n) in &stats.statuses {
                     bar_row(
                         ui,
                         &t,
                         &crate::i18n::status_text(&st.name).to_uppercase(),
-                        n as f32,
+                        *n as f32,
                         max,
                         rgb(st.color),
                         n.to_string(),
@@ -1116,14 +1205,7 @@ impl App {
                 }
             }
             "priority" => {
-                let counts: Vec<usize> = (0..5u8)
-                    .map(|p| {
-                        tasks
-                            .iter()
-                            .filter(|x| x.priority == p && !self.data.is_closed(x))
-                            .count()
-                    })
-                    .collect();
+                let counts = &stats.priority;
                 let max = counts.iter().copied().max().unwrap_or(1) as f32;
                 for p in [1u8, 2, 3, 4, 0] {
                     bar_row(
@@ -1138,21 +1220,7 @@ impl App {
                 }
             }
             "workload" => {
-                let counts: Vec<(String, usize, Color32)> = self
-                    .data
-                    .members
-                    .iter()
-                    .map(|m| {
-                        (
-                            m.shown().to_string(),
-                            tasks
-                                .iter()
-                                .filter(|x| x.assignees.contains(&m.id) && !self.data.is_closed(x))
-                                .count(),
-                            rgb(m.color),
-                        )
-                    })
-                    .collect();
+                let counts = &stats.workload;
                 // one person: a bar against themselves is always full and
                 // reads like progress, so show the number alone
                 if counts.len() == 1 {
@@ -1173,67 +1241,19 @@ impl App {
                 );
                 let max = counts.iter().map(|c| c.1).max().unwrap_or(1) as f32;
                 for (name, n, c) in counts {
-                    bar_row(ui, &t, &name, n as f32, max, c, trf!("{} open", n));
+                    bar_row(ui, &t, name, *n as f32, max, *c, trf!("{} open", n));
                 }
             }
             "time_people" => {
-                let ws = self.data.week_start(td);
-                let solo = self.data.solo();
-                let me = self.data.me;
-                let mut per: HashMap<u64, i64> = HashMap::new();
-                for task in scope {
-                    for e in &task.time_entries {
-                        if (0..7).contains(&(local_date(e.start) - ws).num_days()) {
-                            let o = match task.entry_owner(e) {
-                                0 if solo => me,
-                                o => o,
-                            };
-                            *per.entry(o).or_default() += e.end - e.start;
-                        }
-                    }
-                    for (by, st) in task.running_timers() {
-                        let Some(by) = by.or(if solo { Some(me) } else { None }) else {
-                            continue;
-                        };
-                        if (0..7).contains(&(local_date(st) - ws).num_days()) {
-                            *per.entry(by).or_default() += now - st;
-                        }
-                    }
-                }
-                let rows: Vec<(String, i64, Color32)> = self
-                    .data
-                    .members
-                    .iter()
-                    .map(|m| {
-                        (
-                            m.shown().to_string(),
-                            per.get(&m.id).copied().unwrap_or(0),
-                            rgb(m.color),
-                        )
-                    })
-                    .collect();
+                let rows = &stats.time_people;
                 let max = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1) as f32;
                 for (name, secs, c) in rows {
-                    bar_row(ui, &t, &name, secs as f32, max, c, fmt_hm(secs));
+                    bar_row(ui, &t, name, *secs as f32, max, *c, fmt_hm(*secs));
                 }
             }
             "time" => {
-                let ws = self.data.week_start(td);
-                let mut per_day = [0i64; 7];
-                for task in scope {
-                    for e in &task.time_entries {
-                        let i = (local_date(e.start) - ws).num_days();
-                        if (0..7).contains(&i) {
-                            per_day[i as usize] += e.end - e.start;
-                        }
-                    }
-                    for (_, st) in task.running_timers() {
-                        let i = (local_date(st) - ws).num_days();
-                        if (0..7).contains(&i) {
-                            per_day[i as usize] += now - st;
-                        }
-                    }
-                }
+                let ws = stats.week;
+                let per_day = &stats.per_day;
                 let max = per_day.iter().copied().max().unwrap_or(1).max(1) as f32;
                 for (i, secs) in per_day.iter().enumerate() {
                     let d = ws + Duration::days(i as i64);
@@ -1249,15 +1269,14 @@ impl App {
                 }
             }
             _ => {
+                let overdue = &stats.overdue;
                 if overdue.is_empty() {
                     ui.label(RichText::new(tr("Nothing is overdue")).color(t.text3));
                 }
                 let mut open = None;
                 // the oldest first, and only so many: the count says the rest
-                let mut overdue = overdue;
-                overdue.sort_by_key(|x| x.due_moment());
                 const ROWS: usize = 10;
-                for task in overdue.iter().take(ROWS) {
+                for task in overdue.iter().take(ROWS).filter_map(|id| self.task(*id)) {
                     let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
                     if resp.hovered() {
                         ui.painter().rect_filled(r, 5.0, t.hover);
@@ -1300,4 +1319,39 @@ impl App {
         }
         None
     }
+}
+
+/// What the dashboard's cards show, worked out at once (`App::dash_stats`).
+pub(super) struct DashStats {
+    /// Tasks in view (subtasks too) and how many are open.
+    total: usize,
+    open: usize,
+    /// Open overdue tasks in view, the oldest first.
+    overdue: Vec<u64>,
+    /// Every status in the workspace (each name once) and its tasks.
+    statuses: Vec<(Status, usize)>,
+    /// Open tasks by priority.
+    priority: [usize; 5],
+    /// Open tasks per person: (name, count, colour).
+    workload: Vec<(String, usize, Color32)>,
+    /// Time tracked this week per person: (name, seconds, colour).
+    time_people: Vec<(String, i64, Color32)>,
+    /// The week's first day and the time tracked on each of its days.
+    week: NaiveDate,
+    per_day: [i64; 7],
+}
+
+/// What `DashStats` are kept under.
+#[derive(Clone, PartialEq)]
+pub(super) struct DashKey {
+    /// The workspace's change count (see `FilteredKey::gen`), with counts
+    /// as a check.
+    gen: u64,
+    tasks: usize,
+    members: usize,
+    me: u64,
+    space: Option<u64>,
+    /// What's overdue and the running timers change with the time.
+    minute: i64,
+    week: NaiveDate,
 }

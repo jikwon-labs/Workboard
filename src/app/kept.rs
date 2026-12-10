@@ -117,6 +117,8 @@ pub(super) struct Kept {
     /// key of the tasks shown with closed ones.
     #[allow(clippy::type_complexity)]
     pub(super) board_hidden: RefCell<Option<(FilteredKey, Rc<HashMap<String, usize>>)>>,
+    /// The open dashboard's numbers (`App::dash_stats`).
+    pub(super) dash: RefCell<Option<(pages::DashKey, Rc<pages::DashStats>)>>,
     /// `App::groups` for the last few keys.
     pub(super) groups: RefCell<Vec<(GroupsKey, Rc<Vec<Group>>)>>,
     /// The Table's rows in the order of a clicked column: ((change, column,

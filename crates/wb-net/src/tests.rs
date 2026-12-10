@@ -505,6 +505,7 @@ fn a_call_refusal_names_its_conversation_and_old_errors_still_read() {
 #[test]
 fn requests_wait_while_reconnecting_but_pings_and_pushes_do_not() {
     let mut q = vec![];
+    let queue = |q: &mut Vec<Msg>, m: Msg| assert_eq!(queue(q, m), None);
     queue(&mut q, Msg::CallJoin { channel: 1 });
     queue(&mut q, Msg::Ping);
     queue(&mut q, Msg::Push { data: Value::Null });
@@ -541,11 +542,65 @@ fn requests_wait_while_reconnecting_but_pings_and_pushes_do_not() {
     }
     assert_eq!(q, made.to_vec());
     q.clear();
-    for _ in 0..MAX_QUEUED {
-        queue(&mut q, Msg::AccessList);
+    for id in 0..MAX_QUEUED as u64 {
+        queue(&mut q, Msg::Unschedule { id });
     }
     assert_eq!(q.len(), MAX_QUEUED);
-    assert_eq!(q[0], Msg::AccessList, "the oldest went first");
+}
+
+/// Requests made while not connected are kept up to `MAX_QUEUED`; one
+/// more drops the oldest, and the app hears so (not a silent loss).
+#[test]
+fn a_request_dropped_while_offline_is_told() {
+    let mut q = vec![];
+    for id in 0..MAX_QUEUED as u64 {
+        assert_eq!(queue(&mut q, Msg::Unschedule { id }), None);
+    }
+    assert_eq!(
+        queue(&mut q, Msg::Unschedule { id: 99 }),
+        Some(Event::Dropped(QUEUE_FULL.into()))
+    );
+    assert_eq!(q.len(), MAX_QUEUED);
+    assert_eq!(q[0], Msg::Unschedule { id: 1 }, "the oldest went");
+    assert_eq!(q[MAX_QUEUED - 1], Msg::Unschedule { id: 99 });
+    // what never waits drops nothing
+    assert_eq!(queue(&mut q, Msg::Ping), None);
+
+    // a connection that can't reach its server says so too
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let client = Client::start(
+        &format!("ws://127.0.0.1:{}", port),
+        SignIn {
+            device: "d".into(),
+            token: Some("t".into()),
+            ..Default::default()
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    for id in 0..=MAX_QUEUED as u64 {
+        client.send(Msg::Unschedule { id });
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut dropped = 0;
+    while dropped == 0 {
+        assert!(std::time::Instant::now() < deadline, "never told");
+        dropped += client
+            .events()
+            .iter()
+            .filter(|e| matches!(e, Event::Dropped(_)))
+            .count();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    dropped += client
+        .events()
+        .iter()
+        .filter(|e| matches!(e, Event::Dropped(_)))
+        .count();
+    assert_eq!(dropped, 1, "once, for the one request dropped");
 }
 
 #[test]

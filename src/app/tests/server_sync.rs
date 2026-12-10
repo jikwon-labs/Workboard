@@ -404,6 +404,19 @@ fn a_bad_server_address_is_explained() {
     assert!(a.sync_rt.joining.is_none());
 }
 
+/// A request made offline that didn't fit in what waits for the
+/// connection is said, not lost without a word.
+#[test]
+fn a_request_dropped_while_offline_is_said() {
+    let mut a = app();
+    a.toast = None;
+    a.take_net_events(vec![wb_net::Event::Dropped(wb_net::QUEUE_FULL.into())]);
+    assert!(a
+        .toast
+        .as_ref()
+        .is_some_and(|(t, _)| t.contains("oldest was dropped")));
+}
+
 #[test]
 fn old_shared_settings_still_load() {
     let old = r#"{"folder":"/tmp/x","device":"abc","tag":7}"#;

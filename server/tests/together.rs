@@ -348,7 +348,9 @@ impl App {
                     self.people = people;
                     self.role = Some(role);
                 }
-                Event::Denied(why) | Event::CallDenied { why, .. } => self.denied.push(why),
+                Event::Denied(why) | Event::CallDenied { why, .. } | Event::Dropped(why) => {
+                    self.denied.push(why)
+                }
                 Event::PutBack(why) => self.put_back.push(why),
                 Event::CallToken { .. } => {}
                 Event::Backups(b) => self.backups = Some(b),

@@ -65,6 +65,9 @@ pub enum Event {
     },
     /// A request was turned down; the connection stays.
     Denied(String),
+    /// A request made while not connected was dropped: more were waiting
+    /// than are kept (`QUEUE_FULL`, see `Msg::waits_for_connection`).
+    Dropped(String),
     /// Changes in the copy this app sent were turned down (a space shared
     /// with it at a level that doesn't allow them); the team's version of
     /// them comes back with the next update.
@@ -406,17 +409,26 @@ pub(crate) fn connect(addr: &str) -> Result<WebSocket<Conn>, End> {
 /// twice by itself (see Msg::safe_to_resend).
 pub const UNSURE_SEND: &str = "The connection broke while sending that, so it may not have reached the server. Check whether it happened, then try again.";
 
-/// Requests kept while not connected; older ones beyond this are dropped.
+/// Requests kept while not connected; older ones beyond this are dropped
+/// (and the app hears so, `Event::Dropped`).
 pub(crate) const MAX_QUEUED: usize = 32;
 
-/// Keep a request for after the next welcome.
-pub(crate) fn queue(queued: &mut Vec<Msg>, m: Msg) {
-    if m.waits_for_connection() {
-        queued.push(m);
-        if queued.len() > MAX_QUEUED {
-            queued.remove(0);
-        }
+/// Said when a request made while not connected was dropped, as more were
+/// waiting than are kept (`MAX_QUEUED`).
+pub const QUEUE_FULL: &str = "Too many things were waiting for the connection, so the oldest was dropped. Once connected again, check what you did while offline and do it again if it's missing.";
+
+/// Keep a request for after the next welcome. The event to tell the app
+/// when that dropped the oldest one.
+#[must_use]
+pub(crate) fn queue(queued: &mut Vec<Msg>, m: Msg) -> Option<Event> {
+    if !m.waits_for_connection() {
+        return None;
     }
+    queued.push(m);
+    (queued.len() > MAX_QUEUED).then(|| {
+        queued.remove(0);
+        Event::Dropped(QUEUE_FULL.into())
+    })
 }
 
 /// Sending `m` failed, though it may have reached the server anyway: try it
@@ -465,18 +477,24 @@ fn luck() -> u64 {
 
 /// Wait before trying again; false when the app asked to stop.
 fn wait(
+    line: &Line,
     crx: &Receiver<Cmd>,
     pending: &mut Option<Value>,
     queued: &mut Vec<Msg>,
     pause: Duration,
 ) -> bool {
-    wait_until(crx, pending, queued, Instant::now() + pause)
+    wait_until(line, crx, pending, queued, Instant::now() + pause)
 }
 
 /// While the app is away (away.rs): false when the app asked to stop.
-fn wait_back(crx: &Receiver<Cmd>, pending: &mut Option<Value>, queued: &mut Vec<Msg>) -> bool {
+fn wait_back(
+    line: &Line,
+    crx: &Receiver<Cmd>,
+    pending: &mut Option<Value>,
+    queued: &mut Vec<Msg>,
+) -> bool {
     while crate::away::is_away() {
-        if !wait(crx, pending, queued, Duration::from_secs(1)) {
+        if !wait(line, crx, pending, queued, Duration::from_secs(1)) {
             return false;
         }
     }
@@ -484,6 +502,7 @@ fn wait_back(crx: &Receiver<Cmd>, pending: &mut Option<Value>, queued: &mut Vec<
 }
 
 fn wait_until(
+    line: &Line,
     crx: &Receiver<Cmd>,
     pending: &mut Option<Value>,
     queued: &mut Vec<Msg>,
@@ -496,7 +515,11 @@ fn wait_until(
         }
         match crx.recv_timeout(left) {
             Ok(Cmd::Push(v)) => *pending = Some(v),
-            Ok(Cmd::Send(m)) => queue(queued, m),
+            Ok(Cmd::Send(m)) => {
+                if let Some(e) = queue(queued, m) {
+                    line.emit(e);
+                }
+            }
             // the bell of a connection that is over
             Ok(Cmd::Readable(_)) => {}
             Ok(Cmd::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return false,
@@ -533,7 +556,7 @@ fn run(
     line.emit(Event::Status(Status::Connecting));
     loop {
         // away: no connection until the app is back
-        if crate::away::is_away() && !wait_back(&crx, &mut pending, &mut queued) {
+        if crate::away::is_away() && !wait_back(&line, &crx, &mut pending, &mut queued) {
             return;
         }
         let end = match connect(&addr) {
@@ -586,7 +609,13 @@ fn run(
         }
         // about 1, 2, 4, 8... seconds, up to a minute
         tries += 1;
-        if !wait(&crx, &mut pending, &mut queued, retry_wait(tries, luck())) {
+        if !wait(
+            &line,
+            &crx,
+            &mut pending,
+            &mut queued,
+            retry_wait(tries, luck()),
+        ) {
             return;
         }
     }
@@ -682,7 +711,11 @@ fn session_on(
             match c {
                 Cmd::Push(v) => *pending = Some(v),
                 Cmd::Send(m) if st.welcomed => queued.push(m),
-                Cmd::Send(m) => queue(queued, m),
+                Cmd::Send(m) => {
+                    if let Some(e) = queue(queued, m) {
+                        line.emit(e);
+                    }
+                }
                 Cmd::Stop => stopping = true,
                 Cmd::Readable(id) if id == bell.id && !readable => {
                     readable = true;

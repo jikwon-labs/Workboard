@@ -384,6 +384,9 @@ impl App {
                     self.huddle.record_want = None;
                     self.toast(server_text(&why));
                 }
+                // a request made offline didn't fit in what waits for the
+                // connection: said, so it can be made again
+                NetEvent::Dropped(why) => self.toast(server_text(&why)),
                 NetEvent::PutBack(why) => {
                     // the team's version of what was put back comes with the next update
                     self.toast(server_text(&why));

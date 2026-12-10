@@ -122,6 +122,8 @@ pub const T: &[(&str, &str)] = &[
     ("This workspace is on a server. The owner or an admin gives each person their invite code.", "이 워크스페이스는 서버에 있습니다. 초대 코드는 소유자나 관리자가 각 사람에게 전달합니다."),
     // wb_net::UNSURE_SEND, shown when a request may or may not have gone
     ("The connection broke while sending that, so it may not have reached the server. Check whether it happened, then try again.", "보내는 중에 연결이 끊겨 서버에 닿았는지 알 수 없습니다. 반영됐는지 확인한 뒤 필요하면 다시 시도하세요."),
+    // wb_net::QUEUE_FULL, when a request made offline was dropped
+    ("Too many things were waiting for the connection, so the oldest was dropped. Once connected again, check what you did while offline and do it again if it's missing.", "연결을 기다리는 요청이 너무 많아 가장 오래된 것을 버렸습니다. 다시 연결되면 오프라인에서 한 일을 확인하고, 빠진 것이 있으면 다시 하세요."),
     // wb_net::UPDATE_NEEDED, from a server that takes no changes from this version
     ("This version of Workboard is too old to send changes to your team's server. Update Workboard to keep working together; until then you only see what others change.", "이 버전의 Workboard는 너무 오래되어 팀 서버에 변경 사항을 보낼 수 없습니다. 계속 함께 작업하려면 Workboard를 업데이트하세요. 그전까지는 다른 사람의 변경만 보입니다."),
     // someone in a shared folder runs an older app

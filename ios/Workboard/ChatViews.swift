@@ -1326,7 +1326,7 @@ struct Composer: View {
             recorder.stop(keep: true)
             return
         }
-        if let note = await recorder.start(for: recId, inCall: calls.isActive, done: { recorded($0) }) {
+        if let note = await recorder.start(for: recId, done: { recorded($0) }) {
             client.showNotice(note)
         }
     }

@@ -276,20 +276,25 @@ final class VoiceRecorder {
     @ObservationIgnored private var deliver: ((Outcome) -> Void)?
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var saved: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+    /// A huddle is starting or going on (CallManager sets it): no recording
+    /// then, as the huddle has the microphone and the audio session.
+    @ObservationIgnored var callActive: () -> Bool = { false }
 
     func isRecording(_ id: UUID) -> Bool { owner == id }
 
     /// Start recording for the box `id`; what comes of it goes to `done`.
     /// Returns a note to show when it can't start. A recording going on in
     /// another box is stopped and kept there first (as on the Mac).
-    func start(for id: UUID, inCall: Bool, done: @escaping (Outcome) -> Void) async -> String? {
-        if inCall { return String(localized: "You can't record a voice message during a huddle.") }
+    func start(for id: UUID, done: @escaping (Outcome) -> Void) async -> String? {
+        if callActive() { return Self.inCallNote }
         if owner != nil { stop(keep: true) }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: break
         case .undetermined:
             // the system asks; a yes starts it right away
             guard await AVAudioApplication.requestRecordPermission() else { return Self.deniedNote }
+            // a huddle may have started while the system asked
+            if callActive() { return Self.inCallNote }
         default:
             return Self.deniedNote
         }
@@ -356,6 +361,10 @@ final class VoiceRecorder {
         }
     }
 
+    static var inCallNote: String {
+        String(localized: "You can't record a voice message during a huddle.")
+    }
+
     static var deniedNote: String {
         String(localized: "Workboard can't use the microphone. Turn it on in Settings > Workboard > Microphone.")
     }
@@ -365,6 +374,11 @@ final class VoiceRecorder {
 
     /// Throw away a recording going on in the box `id` (the box went away).
     func cancel(for id: UUID) { if owner == id { stop(keep: false) } }
+
+    /// A huddle is starting: a recording going on stops and goes into its
+    /// box, before the huddle sets up the audio session. Stopped later, its
+    /// session would be put back over the huddle's and cut its sound.
+    func yieldToCall() { finish(keep: true, limit: false) }
 
     private func finish(keep: Bool, limit: Bool) {
         guard let r = rec else { return }

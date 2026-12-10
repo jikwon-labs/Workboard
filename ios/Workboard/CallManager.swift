@@ -107,6 +107,7 @@ final class CallManager {
         HuddleLiveActivity.endLeftovers()
         HuddleControls.shared.toggleMute = { [weak self] in await self?.toggleMic() }
         HuddleControls.shared.leave = { [weak self] in await self?.leave() }
+        VoiceRecorder.shared.callActive = { [weak self] in self?.isActive ?? false }
     }
 
     /// People in the call, me included (not the meeting-notes recorder).
@@ -129,6 +130,9 @@ final class CallManager {
             showCall = true
             return nil
         }
+        // a voice message being recorded stops now, before the huddle
+        // takes the microphone and the audio session
+        VoiceRecorder.shared.yieldToCall()
         attempt += 1
         let mine = attempt
         // false once Leave was pressed while joining (or another join began)

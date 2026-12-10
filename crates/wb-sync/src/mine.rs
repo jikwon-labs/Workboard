@@ -246,17 +246,30 @@ fn tab_in(view: &MineView, key: &str) -> &'static str {
     }
 }
 
+/// The stamp of a change to an entry stamped as `before` (None: new):
+/// `now`, or right after `before` when this computer's clock is behind it
+/// (set back, or another device's ran ahead), so the change still counts
+/// as the newer one and isn't undone by the value it replaces. 0 stays 0
+/// (nothing agreed yet, see `collect`).
+fn stamp_after(now: i64, before: Option<&Value>) -> i64 {
+    match before {
+        Some(e) if now != 0 => now.max(at(e).saturating_add(1)),
+        _ => now,
+    }
+}
+
 /// The state to send: `known` (the last state agreed with the server, `{}`
 /// at first) with what differs in `view` stamped `now` (milliseconds; 0
-/// while nothing is agreed yet). Nothing this device lacks is taken as a
-/// change.
+/// while nothing is agreed yet; always after the change it replaces, see
+/// `stamp_after`). Nothing this device lacks is taken as a change.
 pub fn collect(view: &MineView, known: &Value, now: i64) -> Value {
     let now = if fresh(known) { 0 } else { now };
     let mut read = obj(known, "read").cloned().unwrap_or_default();
     for (id, t) in &view.read {
         let key = id.to_string();
         if read.get(&key).map(ts) != Some(*t) {
-            read.insert(key, json!({"ts": t, "at": now}));
+            let at = stamp_after(now, read.get(&key));
+            read.insert(key, json!({"ts": t, "at": at}));
         }
     }
     let replies_seen = known
@@ -282,7 +295,8 @@ pub fn collect(view: &MineView, known: &Value, now: i64) -> Value {
             .and_then(|t| t.as_str())
             .unwrap_or("");
         if here != there {
-            inbox.insert(k.to_string(), json!({"tab": here, "at": now}));
+            let at = stamp_after(now, known_inbox.get(k));
+            inbox.insert(k.to_string(), json!({"tab": here, "at": at}));
         }
     }
 
@@ -301,14 +315,16 @@ pub fn collect(view: &MineView, known: &Value, now: i64) -> Value {
             .and_then(|o| o.as_bool())
             .unwrap_or(false);
         if here != there {
-            replies_read.insert(k.to_string(), json!({"on": here, "at": now}));
+            let at = stamp_after(now, known_rr.get(k));
+            replies_read.insert(k.to_string(), json!({"on": here, "at": at}));
         }
     }
 
     let mut set = obj(known, "set").cloned().unwrap_or_default();
     for (k, v) in &view.settings {
         if set.get(k).and_then(|e| e.get("value")) != Some(v) {
-            set.insert(k.clone(), json!({"value": v, "at": now}));
+            let at = stamp_after(now, set.get(k));
+            set.insert(k.clone(), json!({"value": v, "at": at}));
         }
     }
 
@@ -326,9 +342,10 @@ pub fn collect(view: &MineView, known: &Value, now: i64) -> Value {
         let here = k.parse::<u64>().ok().and_then(|id| view.ai_chats.get(&id));
         let there = known_ai.get(&k).and_then(|e| e.get("chat"));
         if here != there {
+            let at = stamp_after(now, known_ai.get(&k));
             let entry = match here {
-                Some(c) => json!({"chat": c, "at": now}),
-                None => json!({"gone": true, "at": now}),
+                Some(c) => json!({"chat": c, "at": at}),
+                None => json!({"gone": true, "at": at}),
             };
             ai_chats.insert(k, entry);
         }
@@ -353,7 +370,8 @@ pub fn collect(view: &MineView, known: &Value, now: i64) -> Value {
         for k in keys {
             let is_on = here.contains(k);
             if is_on != on(known_l.get(k)) {
-                l.insert(k.to_string(), json!({"on": is_on, "at": now}));
+                let at = stamp_after(now, known_l.get(k));
+                l.insert(k.to_string(), json!({"on": is_on, "at": at}));
             }
         }
         lists.insert(part.to_string(), Value::Object(l));
@@ -765,6 +783,55 @@ mod tests {
         let mut s = json!({"replies_seen": 80});
         merge(&mut s, &json!({"replies_seen": 50}));
         assert_eq!(resolve(&s).replies_seen, 80);
+    }
+
+    /// A change made on a computer whose clock is behind the stamp of what
+    /// it replaces (set back, or the iPhone's clock ran ahead) still wins:
+    /// it is stamped right after that one, not with the earlier time.
+    #[test]
+    fn a_change_on_a_clock_that_is_behind_still_wins() {
+        let fav = fav_key(&json!({ "List": 7 }));
+        let mut phone = view();
+        phone.read.insert(10, 900);
+        phone.inbox_cleared.insert("k".into());
+        phone.replies_read.insert("r".into());
+        phone.settings.insert("muted_until".into(), json!(5));
+        phone.ai_chats.insert(3, json!({"id": 3, "title": "a"}));
+        phone.favorites = vec![fav.clone()];
+        phone.starred = vec!["task:5".to_string()];
+        let mut server = collect(&view(), &agreed(), 1);
+        let first = collect(&phone, &server, 5000);
+        merge(&mut server, &first);
+        // the Mac, its clock an hour behind, changes all of it
+        let known = server.clone();
+        let mut mac = resolve(&known);
+        mac.read.insert(10, 700);
+        mac.inbox_cleared.clear();
+        mac.inbox_later.insert("k".into());
+        mac.replies_read.clear();
+        mac.settings.insert("muted_until".into(), json!(0));
+        mac.ai_chats.clear();
+        mac.favorites.clear();
+        mac.starred.clear();
+        let sent = collect(&mac, &known, 1000);
+        assert_eq!(sent["read"]["10"]["at"], json!(5001));
+        merge(&mut server, &changes(&sent, &known));
+        let got = resolve(&server);
+        assert_eq!(got.read.get(&10), Some(&700), "mark unread holds");
+        assert!(got.inbox_later.contains("k") && got.inbox_cleared.is_empty());
+        assert!(got.replies_read.is_empty());
+        assert_eq!(got.settings["muted_until"], json!(0));
+        assert!(got.ai_chats.is_empty());
+        assert!(got.favorites.is_empty() && got.starred.is_empty());
+        // a clock that is ahead keeps its own time
+        mac.read.insert(10, 800);
+        let sent = collect(&mac, &server, 9000);
+        assert_eq!(sent["read"]["10"]["at"], json!(9000));
+        // and nothing agreed yet still stamps 0
+        assert_eq!(
+            collect(&mac, &json!({}), 9000)["read"]["10"]["at"],
+            json!(0)
+        );
     }
 
     #[test]

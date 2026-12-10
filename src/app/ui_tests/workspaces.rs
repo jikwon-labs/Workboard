@@ -1033,3 +1033,30 @@ fn leaving_a_workspace_takes_back_its_planned_notices() {
         vec![("reminder:3".to_string(), now - 60)]
     );
 }
+
+/// The doc being edited when another workspace opens keeps its version
+/// there, as when quitting: the editing session belonged to the workspace
+/// left and was dropped without one.
+#[test]
+fn a_doc_being_edited_keeps_its_version_when_switching() {
+    let _home = own_home("ws-doc-version");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    let side = same_ids_workspace(&mut h);
+    let id = h.new_doc_focused();
+    h.type_text("Written here");
+    assert!(h.app.doc_editing());
+    h.app.switch_workspace(&side);
+    assert_eq!(h.app.ws_file, side);
+    Data::finish_saving();
+    let left = Data::load();
+    let d = left.docs.iter().find(|d| d.id == id).unwrap();
+    assert_eq!(d.body, "Written here");
+    assert_eq!(
+        d.versions_newest()
+            .first()
+            .map(|v| v.body.as_str()),
+        Some("Written here"),
+        "kept as a version"
+    );
+}

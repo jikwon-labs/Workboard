@@ -776,6 +776,15 @@ impl App {
         // this workspace) like on closing it, and it doesn't stay open on
         // the next workspace
         self.finish_status_edit();
+        // a doc being edited keeps its version, as when quitting (its
+        // session belongs to this workspace and ends here)
+        self.finish_doc_editing();
+        // changes made this frame (that version too) are noted as changes
+        // in the copy saved, as they are at the end of a frame
+        if self.dirty || self.doc_dirty {
+            self.data.fix_activity_ids();
+            self.sync_mark_change();
+        }
         // its notices on the clock handed to macOS go with it
         self.unplan_clock();
         // written on the background writer: opening a file waits for a

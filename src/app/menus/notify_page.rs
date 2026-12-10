@@ -90,6 +90,8 @@ impl App {
         let while_quit_was = while_quit;
         let mut spotlight = self.spotlight.on;
         let spotlight_was = spotlight;
+        let mut menu_bar = self.menubar.on;
+        let menu_bar_was = menu_bar;
         // (a direct message muted on its own stays so, whatever channels do)
         let dms: std::collections::HashSet<u64> = self
             .data
@@ -166,6 +168,23 @@ impl App {
                 RowOpts::default(),
                 |_, _| false,
             );
+            // the icon in the Mac's menu bar (src/menubar.rs)
+            if cfg!(target_os = "macos") {
+                setting_row(
+                    ui,
+                    t,
+                    &tn,
+                    Icon::Pin,
+                    "Show Workboard in the menu bar",
+                    &mut menu_bar,
+                    true,
+                    RowOpts {
+                        desc: Some("Unread count, tasks due today and the huddle you're in"),
+                        ..Default::default()
+                    },
+                    |_, _| false,
+                );
+            }
             let (o, s) = delivery_footer(ui, t);
             (open_settings, test) = (o, s);
         });
@@ -390,6 +409,9 @@ impl App {
         }
         if spotlight != spotlight_was {
             self.set_show_in_spotlight(spotlight);
+        }
+        if menu_bar != menu_bar_was {
+            self.set_menu_bar_icon(menu_bar);
         }
         if open_settings && persist {
             crate::os::open_notification_settings();

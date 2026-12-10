@@ -113,4 +113,16 @@ pub const T: &[(&str, &str)] = &[
     ("Hours", "시간"),
     ("Days", "요일"),
     ("next day", "다음 날"),
+    // the menu bar icon (src/menubar.rs) and its switch in Settings
+    ("Nothing unread", "읽지 않은 항목 없음"),
+    ("1 unread", "읽지 않음 1개"),
+    ("{} unread", "읽지 않음 {}개"),
+    ("Open Inbox", "받은 편지함 열기"),
+    ("No tasks due today", "오늘 마감인 작업 없음"),
+    ("{} more\u{2026}", "{}개 더\u{2026}"),
+    ("Leave huddle", "허들 나가기"),
+    ("Open Workboard", "Workboard 열기"),
+    ("Quit Workboard", "Workboard 종료"),
+    ("Show Workboard in the menu bar", "메뉴 막대에 Workboard 보기"),
+    ("Unread count, tasks due today and the huddle you're in", "읽지 않은 수, 오늘 마감인 작업, 참여 중인 허들"),
 ];

@@ -37,6 +37,7 @@ mod look;
 mod mcp;
 mod media;
 mod meetings;
+mod menubar;
 mod mini;
 mod narrow;
 mod navigation;

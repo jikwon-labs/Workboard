@@ -23,6 +23,7 @@ mod spotlight;
 mod startup;
 use wb_sync as sync;
 mod media;
+mod menubar;
 mod theme;
 mod timefmt;
 mod updater;

@@ -138,6 +138,20 @@ impl Data {
         );
     }
 
+    /// Whether the Mac's menu bar shows Workboard's icon (Settings >
+    /// Notifications, src/menubar.rs): on unless turned off here.
+    pub fn menu_bar_icon() -> bool {
+        std::fs::read_to_string(Self::dir().join("menu-bar-icon"))
+            .map_or(true, |s| s.trim() != "off")
+    }
+
+    pub fn set_menu_bar_icon(on: bool) {
+        let _ = super::write_file_atomic(
+            &Self::dir().join("menu-bar-icon"),
+            if on { b"on" } else { b"off" },
+        );
+    }
+
     /// Where each workspace was left on this computer (the app keeps what
     /// goes in it): read back on the next start. Never sent to the team.
     pub fn workspace_spots<T: serde::de::DeserializeOwned>() -> std::collections::HashMap<String, T>

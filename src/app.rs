@@ -42,6 +42,7 @@ mod live;
 mod login;
 mod mcp_keys;
 mod menu_rows;
+mod menubar;
 use menu_rows::{
     menu_item, menu_item_arrow, menu_item_danger, menu_item_hint, menu_pick, menu_pick_painted,
     menu_sub, tighten,
@@ -760,6 +761,8 @@ pub struct App {
     push_rt: push::PushRt,
     /// What this Mac's Spotlight has of the workspace (spotlight.rs).
     spotlight: spotlight::SpotlightRt,
+    /// the Mac's menu bar icon (menubar.rs)
+    menubar: menubar::MenubarRt,
     /// Where each workspace file lives (team server, shared folder, this computer), read once.
     ws_places: HashMap<String, &'static str>,
     /// The page each workspace showed when it was left, and its open task:
@@ -1310,6 +1313,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> Self {
         setup_fonts(&cc.egui_ctx);
         crate::links::wake(&cc.egui_ctx);
+        crate::menubar::wake(&cc.egui_ctx);
         crate::notifier::attach(cc);
         crate::os::attach_window(cc);
         crate::spotlight::listen();
@@ -1545,6 +1549,7 @@ impl App {
                 persist && cfg!(target_os = "macos"),
                 !persist || Data::show_in_spotlight(),
             ),
+            menubar: menubar::MenubarRt::new(persist),
             ws_places: HashMap::new(),
             ws_spots: if persist {
                 Data::workspace_spots()
@@ -6430,6 +6435,7 @@ impl App {
         self.huddle_tick(Some(ctx));
         self.notify_tick(Some(ctx));
         self.spotlight_tick(Some(ctx));
+        self.menubar_tick(ctx, signing_in);
         self.huddle_bar(ctx);
         if signing_in {
             // signed out: nothing of the workspace stays on the screen
@@ -6638,7 +6644,8 @@ impl App {
             }
         }
         let closing = ctx.input(|i| i.viewport().close_requested());
-        let menu = crate::os::take_quit_request();
+        // Cmd+Q, or Quit in the menu bar icon's menu
+        let menu = crate::os::take_quit_request() | std::mem::take(&mut self.menubar.quit);
         if !closing && !menu {
             return;
         }

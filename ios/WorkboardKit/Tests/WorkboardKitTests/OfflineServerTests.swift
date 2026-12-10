@@ -63,6 +63,39 @@ final class OfflineServerTests: FakeServerTestCase {
         await until("key gone on the server", timeout: 8) { c.mcpKeys?.isEmpty == true }
     }
 
+    /// The server brings change times more than five minutes past its own
+    /// clock down to that. From an iPhone whose clock is an hour fast every
+    /// change came back earlier than made and "changes waiting" never went;
+    /// with the server's clock known from its Date, it goes once the server
+    /// has the change.
+    func testAChangeFromAFastClockStopsWaitingOnceTheServerHasIt() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make())
+        server.clockOffset = -3600
+        let url = "ws://127.0.0.1:\(try await server.start(port: 0))"
+        defer { server.stop() }
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.pushDelay = 0.05
+        c.setMe(1)
+        c.setServer(url)
+        await until("connected", timeout: 8) { c.state.isConnected && c.canEdit }
+        let ahead = try XCTUnwrap(c.serverClockAhead)
+        XCTAssertTrue((-3_602_000 ... -3_598_000).contains(ahead), "\(ahead)")
+        c.edit { d, me in Edits.sendMessage(&d, channel: 302, text: "From a fast clock", me: me, id: c.newId(), ts: nowTs()) }
+        XCTAssertEqual(c.waitingCount, 1)
+        await until("shown back", timeout: 8) { c.waitingCount == 0 }
+        XCTAssertTrue(server.current!.serialized().contains("From a fast clock"))
+    }
+
+    func testTheTimeAChangeShowsBackAtTheLeast() {
+        let t: Int64 = 1_800_000_000_000
+        XCTAssertEqual(SyncClient.shownBack(t, serverAhead: nil), t, "server clock not known: as made")
+        XCTAssertEqual(SyncClient.shownBack(t, serverAhead: 0), t)
+        XCTAssertEqual(SyncClient.shownBack(t, serverAhead: -60_000), t, "a minute fast is within what the server takes")
+        XCTAssertEqual(SyncClient.shownBack(t, serverAhead: -3_600_000), t - 3_600_000 + SyncClient.futureSkewMs - 1000)
+        XCTAssertEqual(SyncClient.httpDate("Thu, 10 Dec 2026 09:30:00 GMT"), ISO8601DateFormatter().date(from: "2026-12-10T09:30:00Z"))
+        XCTAssertNil(SyncClient.httpDate("yesterday"))
+    }
+
     /// After a reconnect the copy goes up before the requests that waited,
     /// as wb-net's client sends it: a conversation made offline is on the
     /// server before a message scheduled in it, which the server would

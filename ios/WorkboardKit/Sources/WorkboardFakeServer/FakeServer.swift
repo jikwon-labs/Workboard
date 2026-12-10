@@ -190,6 +190,27 @@ public final class FakeServer: @unchecked Sendable {
     var callAnswerDelay: TimeInterval?
     /// Tests: answer each call_join `secs` later (nil answers at once).
     public func answerCallsLate(after secs: TimeInterval?) { queue.sync { callAnswerDelay = secs } }
+    /// How far this server's clock is off the real one, in seconds (tests:
+    /// an iPhone whose clock is fast). It says its time in the Date of its
+    /// answer to a connection, and brings change times more than five
+    /// minutes past it down to that, as the real server does.
+    public var clockOffset: TimeInterval = 0
+
+    /// clamp_future in server/src/spaces.rs, with this server's clock.
+    func clampFuture(_ copy: inout JSON) {
+        let limit = Int64(((Date().timeIntervalSince1970 + clockOffset) * 1000).rounded()) + 5 * 60_000
+        var meta = SyncMeta(of: copy)
+        var over = false
+        func clamp(_ t: inout Int64) { if t > limit { t = limit; over = true } }
+        for k in Array(meta.stamps.keys) { clamp(&meta.stamps[k]!) }
+        for k in Array(meta.tombs.keys) { clamp(&meta.tombs[k]!) }
+        for k in Array(meta.revived.keys) { clamp(&meta.revived[k]!) }
+        for k in Array(meta.moved.keys) { clamp(&meta.moved[k]!) }
+        for k in Array(meta.values.keys) { clamp(&meta.values[k]!) }
+        for id in Array(meta.fields.keys) { for f in Array(meta.fields[id]!.keys) { clamp(&meta.fields[id]![f]!) } }
+        if over { copy.set("extra.sync", meta.json) }
+    }
+
     /// DELETE /w/<id> answers this many seconds late (tests: the app
     /// switching workspaces while it waits).
     var deleteAnswerDelay: TimeInterval?
@@ -481,6 +502,7 @@ public final class FakeServer: @unchecked Sendable {
         case .hello:
             break
         case var .push(s):
+            clampFuture(&s)
             if let before = snapshot, keepTeamVersions(&s, before) {
                 send(.error(code: "denied", message: Self.putBackMessage, putBack: true), to: p)
             }

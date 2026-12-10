@@ -35,7 +35,12 @@ extension FakeServer {
         }
         if headers["upgrade"]?.lowercased() == "websocket", let key = headers["sec-websocket-key"] {
             let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
-            let resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = TimeZone(identifier: "GMT")
+            f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+            let date = f.string(from: Date().addingTimeInterval(clockOffset))
+            let resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\nDate: \(date)\r\n\r\n"
             p.conn.send(content: Data(resp.utf8), completion: .contentProcessed { _ in })
             p.isWebSocket = true
             readFrames(p)

@@ -362,6 +362,10 @@ public final class SyncClient {
     /// The run of the server (Welcome.epoch) and its address, for
     /// `serverSummary` and `rev`.
     @ObservationIgnored private var serverRun: (epoch: Int64, server: String)?
+    /// How far the server's clock is ahead of this iPhone's, in
+    /// milliseconds (negative: behind), from the Date of its answer to the
+    /// connection; nil until a server said.
+    @ObservationIgnored var serverClockAhead: Int64?
     /// call_join requests waiting for the server's answer, by channel.
     /// Huddle requests waiting for the server, per channel; the number tells
     /// each request apart, so a request's own timer ends only that one.
@@ -971,6 +975,10 @@ public final class SyncClient {
         switch m {
         case let .welcome(w):
             aiWelcomed()
+            // (a dummy connection in tests has no answer)
+            if let date = (ws.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date").flatMap(Self.httpDate) {
+                serverClockAhead = Int64((date.timeIntervalSinceNow * 1000).rounded())
+            }
             attempt = 0
             lastError = nil
             needsSignIn = false
@@ -1238,16 +1246,42 @@ public final class SyncClient {
     /// Drop the waiting marks the server has now shown back (or overtaken).
     private func clearWaiting(seenIn s: SyncMeta) {
         let before = (settings.waitingStamps, settings.waitingTombs)
+        let ahead = serverClockAhead
         settings.waitingStamps = settings.waitingStamps.filter { id, t in
-            if let st = s.stamps[id], st >= t { return false }
+            if let st = s.stamps[id], st >= Self.shownBack(t, serverAhead: ahead) { return false }
             if let tomb = s.tombs[id], (s.revived[id] ?? 0) < tomb { return false } // deleted by someone: nothing to wait for
             return true
         }
         settings.waitingTombs = settings.waitingTombs.filter { id, t in
-            if let tomb = s.tombs[id], tomb >= t { return false }
+            if let tomb = s.tombs[id], tomb >= Self.shownBack(t, serverAhead: ahead) { return false }
             return true
         }
         if before != (settings.waitingStamps, settings.waitingTombs) { storage.save(settings) }
+    }
+
+    /// How far past its own clock the server lets a change time be
+    /// (FUTURE_SKEW_MS in server/src/util.rs).
+    nonisolated static let futureSkewMs: Int64 = 5 * 60_000
+
+    /// The time a change made here at `t` (this iPhone's clock) shows back
+    /// from the server at the least. The server brings change times more
+    /// than futureSkewMs past its own clock down to that (clamp_future in
+    /// server/src/spaces.rs), so from an iPhone whose clock is fast it
+    /// comes back earlier than made, and would wait for good. `serverAhead`:
+    /// the server's clock against this one's (nil: not known, as made).
+    /// A second less, for the Date header's whole seconds.
+    nonisolated static func shownBack(_ t: Int64, serverAhead: Int64?) -> Int64 {
+        guard let ahead = serverAhead else { return t }
+        return min(t, t + ahead + futureSkewMs - 1000)
+    }
+
+    /// An HTTP Date header ("Wed, 10 Dec 2026 09:30:00 GMT").
+    nonisolated static func httpDate(_ s: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return f.date(from: s)
     }
 
     /// How old a message may be and still notify: it was just written.

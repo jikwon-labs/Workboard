@@ -115,7 +115,45 @@ pub fn enter<R>(ui: &mut Ui, id: Id, key: u64, from: Vec2, add: impl FnOnce(&mut
 struct Kept {
     shapes: Arc<Vec<ClippedShape>>,
     viewport: egui::ViewportId,
+    /// The last pass the panel was shown in, and the pass `shapes` were
+    /// copied in.
     pass: u64,
+    copied: u64,
+}
+
+/// Passes a kept picture is used for at most before it is copied again
+/// (see `copy_due`).
+const KEEP_PASSES: u64 = 30;
+
+/// Whether `kept` copies what the panel painted in this pass. A panel
+/// closes on a click or a key (or an action from the accessibility
+/// tree), in the pass that takes it: only then is a fresh picture needed,
+/// and copying every shape of a busy panel on every other frame (each
+/// hover, each animation step) cost more than drawing it. Copied too when
+/// there's none from the pass before, and now and then, so a panel closed
+/// some other way (its message deleted elsewhere) slides away close to as
+/// it looked.
+fn copy_due(ctx: &egui::Context, old: Option<&Kept>) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    let Some(k) = old else {
+        return true;
+    };
+    if k.pass + 1 < pass || k.copied + KEEP_PASSES <= pass || k.viewport != ctx.viewport_id() {
+        return true;
+    }
+    ctx.input(|i| {
+        i.events.iter().any(|e| {
+            !matches!(
+                e,
+                egui::Event::PointerMoved(_)
+                    | egui::Event::MouseMoved(_)
+                    | egui::Event::PointerGone
+                    | egui::Event::MouseWheel { .. }
+                    | egui::Event::Zoom(_)
+                    | egui::Event::WindowFocused(_)
+            )
+        })
+    })
 }
 
 /// A picture sliding away (`leave`): when it set off and which way.
@@ -141,12 +179,20 @@ pub fn kept<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
     let start = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0);
     let out = add(ui);
     let ctx = ui.ctx().clone();
-    let shapes: Vec<ClippedShape> =
-        ctx.graphics_mut(|g| g.entry(layer).all_entries().skip(start).cloned().collect());
-    let kept = Kept {
-        shapes: Arc::new(shapes),
-        viewport: ctx.viewport_id(),
-        pass: ctx.cumulative_pass_nr(),
+    let pass = ctx.cumulative_pass_nr();
+    let old = ctx.data(|d| d.get_temp::<Kept>(id));
+    let kept = match old {
+        Some(k) if !copy_due(&ctx, Some(&k)) => Kept { pass, ..k },
+        _ => {
+            let shapes: Vec<ClippedShape> =
+                ctx.graphics_mut(|g| g.entry(layer).all_entries().skip(start).cloned().collect());
+            Kept {
+                shapes: Arc::new(shapes),
+                viewport: ctx.viewport_id(),
+                pass,
+                copied: pass,
+            }
+        }
     };
     ctx.data_mut(|d| d.insert_temp(id, kept));
     out
@@ -313,6 +359,61 @@ mod tests {
         assert_eq!(since_change(&ctx, Id::new("x"), 1, ENTER), 1.0);
         assert_eq!(since_change(&ctx, Id::new("x"), 2, ENTER), 1.0);
         assert_eq!(toggle(&ctx, Id::new("y"), true, TOGGLE), 1.0);
+    }
+
+    #[test]
+    fn a_panels_picture_is_copied_when_a_click_or_key_could_close_it() {
+        let ctx = egui::Context::default();
+        let run = |events: Vec<egui::Event>| {
+            let mut due = false;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    let pass = ctx.cumulative_pass_nr();
+                    let k = Kept {
+                        shapes: Arc::new(vec![]),
+                        viewport: ctx.viewport_id(),
+                        pass: pass.saturating_sub(1),
+                        copied: pass.saturating_sub(1),
+                    };
+                    due = copy_due(ctx, Some(&k));
+                    assert!(copy_due(ctx, None), "none kept yet");
+                    let old = Kept {
+                        copied: 0,
+                        ..k.clone()
+                    };
+                    if pass >= KEEP_PASSES {
+                        assert!(copy_due(ctx, Some(&old)), "kept too long");
+                    }
+                    let away = Kept { pass: 0, ..k };
+                    if pass > 1 {
+                        assert!(copy_due(ctx, Some(&away)), "not shown just now");
+                    }
+                },
+            );
+            due
+        };
+        for _ in 0..3 {
+            run(vec![]);
+        }
+        assert!(!run(vec![]), "nothing happened: the picture from before");
+        assert!(!run(vec![egui::Event::PointerMoved(egui::pos2(1.0, 1.0))]));
+        assert!(run(vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]));
+        assert!(run(vec![egui::Event::PointerButton {
+            pos: egui::pos2(1.0, 1.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        }]));
     }
 
     #[test]

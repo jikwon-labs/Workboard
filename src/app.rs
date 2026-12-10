@@ -2595,6 +2595,7 @@ impl App {
             order,
             custom: Default::default(),
             recur: None,
+            recur_day: None,
             archived: false,
             done_at: None,
             closed_at: None,

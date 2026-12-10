@@ -353,6 +353,38 @@ final class EditTests: XCTestCase {
         XCTAssertEqual(d["tasks"]!.array!.first { $0["id"] == 202 }!["status"], "complete")
     }
 
+    /// As next_recur on the Mac: a monthly repeat on the 31st comes back on
+    /// the 31st after February, and a date moved by hand starts over.
+    func testAMonthlyRepeatKeepsItsDayAfterAShortMonth() {
+        var d = SampleWorkspace.make()
+        let today = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 1, day: 31, hour: 12))!
+        d.updateItem(at: "tasks", id: 204) { t in
+            t["recur"] = "monthly"
+            t["due"] = "2026-01-31"
+        }
+        var dues: [String] = []
+        for _ in 0..<4 {
+            XCTAssertTrue(Edits.setDone(&d, task: 204, done: true, me: 1, ts: 500, today: today))
+            dues.append(d["tasks"]!.array!.first { $0["id"] == 204 }!["due"]!.string!)
+        }
+        XCTAssertEqual(dues, ["2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"])
+        XCTAssertEqual(d["tasks"]!.array!.first { $0["id"] == 204 }!["recur_day"], 31)
+        d.updateItem(at: "tasks", id: 204) { $0["due"] = "2026-06-15" }
+        XCTAssertTrue(Edits.setDone(&d, task: 204, done: true, me: 1, ts: 500, today: today))
+        XCTAssertEqual(d["tasks"]!.array!.first { $0["id"] == 204 }!["due"], "2026-07-15")
+        // yearly from Feb 29: Feb 28 until the next leap year
+        d.updateItem(at: "tasks", id: 204) { t in
+            t["recur"] = "yearly"
+            t["due"] = "2028-02-29"
+        }
+        var years: [String] = []
+        for _ in 0..<4 {
+            XCTAssertTrue(Edits.setDone(&d, task: 204, done: true, me: 1, ts: 500, today: today))
+            years.append(d["tasks"]!.array!.first { $0["id"] == 204 }!["due"]!.string!)
+        }
+        XCTAssertEqual(years, ["2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"])
+    }
+
     func testStatusAutomationsRun() {
         var d = SampleWorkspace.make()
         d.set("extra.automations", [

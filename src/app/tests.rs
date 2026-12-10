@@ -971,9 +971,88 @@ fn closing_a_recurring_task_reopens_it_with_the_next_date() {
     assert_eq!(t.due, Some(due + Duration::days(7)));
     assert!(!t.checklist[0].done);
     assert_eq!(
-        next_recur(NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(), "monthly"),
-        NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()
+        next_recur(
+            NaiveDate::from_ymd_opt(2026, 1, 31).unwrap(),
+            "monthly",
+            None
+        ),
+        (NaiveDate::from_ymd_opt(2026, 2, 28).unwrap(), Some(31))
     );
+}
+
+/// A monthly repeat keeps its day through a short month (Jan 31, Feb 28,
+/// Mar 31, Apr 30, May 31), and a yearly one set on Feb 29 comes back on
+/// Feb 29 in the next leap year. A date moved by hand starts over from its
+/// own day.
+#[test]
+fn a_monthly_repeat_keeps_its_day_after_a_short_month() {
+    let ymd = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    let mut a = app();
+    let list = list_ids(&a)[0];
+    let id = add_task(&mut a, list, "Pay rent");
+    let mut t = a.task(id).unwrap().clone();
+    t.due = Some(ymd(2026, 1, 31));
+    t.recur = Some("monthly".into());
+    a.apply(Action::Replace(t));
+    let mut dues = vec![];
+    for _ in 0..4 {
+        let mut t = a.task(id).unwrap().clone();
+        t.status = "complete".into();
+        a.apply(Action::Replace(t));
+        dues.push(a.task(id).unwrap().due.unwrap());
+    }
+    assert_eq!(
+        dues,
+        vec![
+            ymd(2026, 2, 28),
+            ymd(2026, 3, 31),
+            ymd(2026, 4, 30),
+            ymd(2026, 5, 31)
+        ]
+    );
+    // moved by hand to the 15th: from then on the 15th
+    let mut t = a.task(id).unwrap().clone();
+    t.due = Some(ymd(2026, 6, 15));
+    a.apply(Action::Replace(t));
+    let mut t = a.task(id).unwrap().clone();
+    t.status = "complete".into();
+    a.apply(Action::Replace(t));
+    assert_eq!(a.task(id).unwrap().due, Some(ymd(2026, 7, 15)));
+
+    let mut d = ymd(2028, 2, 29);
+    let mut day = None;
+    let mut years = vec![];
+    for _ in 0..4 {
+        (d, day) = next_recur(d, "yearly", day);
+        years.push(d);
+    }
+    assert_eq!(
+        years,
+        vec![
+            ymd(2029, 2, 28),
+            ymd(2030, 2, 28),
+            ymd(2031, 2, 28),
+            ymd(2032, 2, 29)
+        ]
+    );
+    assert_eq!(
+        next_recur(ymd(2026, 2, 28), "monthly", Some(31)).0,
+        ymd(2026, 3, 31)
+    );
+    assert_eq!(
+        next_recur(ymd(2026, 2, 27), "monthly", Some(31)).0,
+        ymd(2026, 3, 27),
+        "not a shortened 31st: its own day"
+    );
+    // the day goes along in the file and is left out when there is none
+    let mut t = a.task(id).unwrap().clone();
+    t.recur_day = Some(31);
+    let v = serde_json::to_value(&t).unwrap();
+    assert_eq!(v["recur_day"], 31);
+    let back: Task = serde_json::from_value(v).unwrap();
+    assert_eq!(back.recur_day, Some(31));
+    t.recur_day = None;
+    assert!(serde_json::to_value(&t).unwrap().get("recur_day").is_none());
 }
 
 #[test]

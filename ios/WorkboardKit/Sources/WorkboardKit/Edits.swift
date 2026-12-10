@@ -268,8 +268,22 @@ public enum Edits {
         switch r {
         case "daily": next = cal.date(byAdding: .day, value: 1, to: base) ?? base
         case "weekly": next = cal.date(byAdding: .day, value: 7, to: base) ?? base
-        case "monthly": next = cal.date(byAdding: .month, value: 1, to: base) ?? base
-        case "yearly": next = cal.date(byAdding: .month, value: 12, to: base) ?? base
+        case "monthly", "yearly":
+            // next_recur in src/widgets/format.rs: the day of the month is
+            // kept through shorter months (Jan 31, Feb 28, Mar 31) in
+            // recur_day, which counts only while the date still stands for
+            // it; a date moved by hand starts over from its own day
+            let monthDays = { (d: Date) in cal.range(of: .day, in: .month, for: d)?.count ?? 28 }
+            let today = cal.component(.day, from: base)
+            var keep = today
+            if let k = j["recur_day"]?.int.map(Int.init), (1...31).contains(k), min(k, monthDays(base)) == today { keep = k }
+            let first = cal.date(from: cal.dateComponents([.year, .month], from: base)) ?? base
+            if let month = cal.date(byAdding: .month, value: r == "monthly" ? 1 : 12, to: first) {
+                next = cal.date(byAdding: .day, value: min(keep, monthDays(month)) - 1, to: month) ?? month
+            } else {
+                next = base
+            }
+            if j["recur_day"]?.int != Int64(keep) { j["recur_day"] = .int(Int64(keep)) }
         default: next = base
         }
         let shift = cal.dateComponents([.day], from: base, to: next).day ?? 0

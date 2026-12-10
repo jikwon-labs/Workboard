@@ -82,9 +82,12 @@ impl App {
         }
         let first = self.data.statuses_for_list(new.list_id)[0].name.clone();
         let base = new.due.unwrap_or_else(today);
-        let next = next_recur(base, &r);
+        let (next, day) = next_recur(base, &r, new.recur_day);
         let shift = next - base;
         new.due = Some(next);
+        if day != new.recur_day {
+            new.recur_day = day;
+        }
         if let Some(s) = new.start {
             new.start = Some(s + shift);
         }

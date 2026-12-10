@@ -160,19 +160,38 @@ pub fn recur_label(r: &Option<String>) -> &'static str {
         .unwrap_or("Never")
 }
 
-/// The next date of a repeating task.
-pub fn next_recur(d: NaiveDate, r: &str) -> NaiveDate {
-    match r {
-        "daily" => d + Duration::days(1),
-        "weekly" => d + Duration::days(7),
-        "monthly" => d
-            .checked_add_months(chrono::Months::new(1))
-            .unwrap_or(d + Duration::days(30)),
-        "yearly" => d
-            .checked_add_months(chrono::Months::new(12))
-            .unwrap_or(d + Duration::days(365)),
-        _ => d,
-    }
+/// The next date of a repeating task, and the day of the month a monthly
+/// or yearly repeat keeps (the task's `recur_day`). Those keep the day they
+/// were set on even through shorter months: a 31st goes to Feb 28 and then
+/// back to Mar 31, not the 28th from then on. `day` is the day kept so far;
+/// it counts only while `d` still stands for it (the 28th of February for a
+/// 31st), so a date someone moved by hand (or an older app rolled on) starts
+/// over from its own day.
+pub fn next_recur(d: NaiveDate, r: &str, day: Option<u32>) -> (NaiveDate, Option<u32>) {
+    let months = match r {
+        "daily" => return (d + Duration::days(1), day),
+        "weekly" => return (d + Duration::days(7), day),
+        "monthly" => 1,
+        "yearly" => 12,
+        _ => return (d, day),
+    };
+    let keep = day
+        .filter(|k| (1..=31).contains(k) && (*k).min(month_days(d)) == d.day())
+        .unwrap_or(d.day());
+    let next = d
+        .with_day(1)
+        .and_then(|first| first.checked_add_months(chrono::Months::new(months)))
+        .and_then(|m| m.with_day(keep.min(month_days(m))))
+        .unwrap_or(d + Duration::days(if months == 1 { 30 } else { 365 }));
+    (next, Some(keep))
+}
+
+/// How many days the month of `d` has.
+fn month_days(d: NaiveDate) -> u32 {
+    (28..=31)
+        .rev()
+        .find(|n| d.with_day(*n).is_some())
+        .unwrap_or(28)
 }
 
 /// `s` in at most `n` characters: whole when it fits, else its first n - 1

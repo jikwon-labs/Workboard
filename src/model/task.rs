@@ -200,6 +200,13 @@ pub struct Task {
     /// Repeats when closed: daily, weekly, monthly or yearly.
     #[serde(default)]
     pub recur: Option<String>,
+    /// The day of the month a monthly or yearly repeat keeps (see
+    /// `next_recur`), set when it first rolls on, so a task due on the 31st
+    /// comes back on the 31st after February. Only ever changed, never
+    /// removed, so wb-sync needs no default rule for it; older apps don't
+    /// read it, and a date they roll on starts the count over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recur_day: Option<u32>,
     /// Archived tasks stay out of every view until unarchived.
     #[serde(default)]
     pub archived: bool,

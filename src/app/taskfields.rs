@@ -611,6 +611,14 @@ impl App {
                     .max_rect(r)
                     .layout(Layout::left_to_right(Align::Center)),
             );
+            // which of the items with this text it is: with the text, what
+            // the assignee menu goes by (a teammate's change can take an
+            // earlier item away while it is open, and its place would be
+            // the next item's)
+            let same = task.checklist[..i]
+                .iter()
+                .filter(|c| c.text == task.checklist[i].text)
+                .count();
             let item = &mut task.checklist[i];
             let label = item.text.clone();
             let cb = check(&mut row, &mut item.done, "");
@@ -661,7 +669,7 @@ impl App {
                     ))
                 };
                 // the assignee shows always once set; the button only on hover
-                let pid = id.with(("ck_as", tid, i));
+                let pid = id.with(("ck_as", tid, label.as_str(), same));
                 if item.assignee.is_some() || hover || ui.memory(|m| m.is_popup_open(pid)) {
                     let (ar, aresp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
                     hover_bg(ui, &aresp, ar, 11.0);

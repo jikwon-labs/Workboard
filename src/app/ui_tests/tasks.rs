@@ -2426,3 +2426,38 @@ fn statuses_a_teammate_reorders_keep_their_tasks_while_the_editor_is_open() {
     assert_eq!(h.app.task(a).unwrap().status, "to do");
     assert_eq!(h.app.task(b).unwrap().status, "in progress");
 }
+
+#[test]
+fn a_checklist_assignee_goes_to_its_item_when_a_teammate_removes_an_earlier_one() {
+    let mut h = Ui1::new();
+    let id = open_design_task(&mut h);
+    let items = |h: &Ui1| -> Vec<(String, Option<u64>)> {
+        h.app
+            .task(id)
+            .unwrap()
+            .checklist
+            .iter()
+            .map(|c| (c.text.clone(), c.assignee))
+            .collect()
+    };
+    let was = items(&h);
+    assert_eq!(was[1].0, "Sketch three options");
+    assert!(was.iter().all(|c| c.1.is_none()));
+    let p = h.find("Sketch three options").unwrap();
+    h.hover(p);
+    h.click("Assign item Sketch three options");
+    // a teammate's change takes the first item away
+    let t = h.app.data.tasks.iter_mut().find(|t| t.id == id).unwrap();
+    t.checklist.remove(0);
+    h.app.dirty = true;
+    h.settle();
+    h.click_side("Sam Lee", true);
+    h.app.apply_actions();
+    assert_eq!(
+        items(&h),
+        [
+            ("Sketch three options".to_string(), Some(3)),
+            (was[2].0.clone(), None),
+        ]
+    );
+}

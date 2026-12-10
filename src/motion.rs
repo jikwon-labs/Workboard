@@ -119,6 +119,10 @@ struct Kept {
     /// copied in.
     pass: u64,
     copied: u64,
+    /// How many shapes the panel painted when they were copied, and the
+    /// font atlas their text points into (`copy_due`).
+    count: usize,
+    fonts: crate::fonts_stamp::FontsStamp,
 }
 
 /// Passes a kept picture is used for at most before it is copied again
@@ -130,15 +134,28 @@ const KEEP_PASSES: u64 = 30;
 /// tree), in the pass that takes it: only then is a fresh picture needed,
 /// and copying every shape of a busy panel on every other frame (each
 /// hover, each animation step) cost more than drawing it. Copied too when
-/// there's none from the pass before, and now and then, so a panel closed
-/// some other way (its message deleted elsewhere) slides away close to as
-/// it looked.
-fn copy_due(ctx: &egui::Context, old: Option<&Kept>) -> bool {
+/// there's none from the pass before, when the panel painted another
+/// number of shapes (what it shows changed: a message came or went, a
+/// picture finished loading), and now and then, so a panel closed some
+/// other way (its message deleted elsewhere) slides away as it looked.
+/// And when egui made its font atlas anew: the kept text points into the
+/// old one.
+fn copy_due(
+    ctx: &egui::Context,
+    old: Option<&Kept>,
+    count: usize,
+    fonts: &crate::fonts_stamp::FontsStamp,
+) -> bool {
     let pass = ctx.cumulative_pass_nr();
     let Some(k) = old else {
         return true;
     };
-    if k.pass + 1 < pass || k.copied + KEEP_PASSES <= pass || k.viewport != ctx.viewport_id() {
+    if k.pass + 1 < pass
+        || k.copied + KEEP_PASSES <= pass
+        || k.viewport != ctx.viewport_id()
+        || k.count != count
+        || k.fonts != *fonts
+    {
         return true;
     }
     ctx.input(|i| {
@@ -181,8 +198,10 @@ pub fn kept<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
     let ctx = ui.ctx().clone();
     let pass = ctx.cumulative_pass_nr();
     let old = ctx.data(|d| d.get_temp::<Kept>(id));
+    let count = ctx.graphics_mut(|g| g.entry(layer).next_idx().0) - start;
+    let fonts = crate::fonts_stamp::FontsStamp::now(&ctx);
     let kept = match old {
-        Some(k) if !copy_due(&ctx, Some(&k)) => Kept { pass, ..k },
+        Some(k) if !copy_due(&ctx, Some(&k), count, &fonts) => Kept { pass, ..k },
         _ => {
             let shapes: Vec<ClippedShape> =
                 ctx.graphics_mut(|g| g.entry(layer).all_entries().skip(start).cloned().collect());
@@ -191,6 +210,8 @@ pub fn kept<R>(ui: &mut Ui, id: Id, add: impl FnOnce(&mut Ui) -> R) -> R {
                 viewport: ctx.viewport_id(),
                 pass,
                 copied: pass,
+                count,
+                fonts,
             }
         }
     };
@@ -373,25 +394,40 @@ mod tests {
                 },
                 |ctx| {
                     let pass = ctx.cumulative_pass_nr();
+                    let fonts = crate::fonts_stamp::FontsStamp::now(ctx);
                     let k = Kept {
                         shapes: Arc::new(vec![]),
                         viewport: ctx.viewport_id(),
                         pass: pass.saturating_sub(1),
                         copied: pass.saturating_sub(1),
+                        count: 5,
+                        fonts: fonts.clone(),
                     };
-                    due = copy_due(ctx, Some(&k));
-                    assert!(copy_due(ctx, None), "none kept yet");
+                    let due_now = |k: &Kept| copy_due(ctx, Some(k), 5, &fonts);
+                    due = due_now(&k);
+                    assert!(copy_due(ctx, None, 5, &fonts), "none kept yet");
                     let old = Kept {
                         copied: 0,
                         ..k.clone()
                     };
                     if pass >= KEEP_PASSES {
-                        assert!(copy_due(ctx, Some(&old)), "kept too long");
+                        assert!(due_now(&old), "kept too long");
                     }
-                    let away = Kept { pass: 0, ..k };
+                    let away = Kept {
+                        pass: 0,
+                        ..k.clone()
+                    };
                     if pass > 1 {
-                        assert!(copy_due(ctx, Some(&away)), "not shown just now");
+                        assert!(due_now(&away), "not shown just now");
                     }
+                    // what the panel shows changed without a click (a
+                    // teammate's message came or went)
+                    assert!(copy_due(ctx, Some(&k), 6, &fonts), "other content");
+                    let other_atlas = Kept {
+                        fonts: Default::default(),
+                        ..k
+                    };
+                    assert!(due_now(&other_atlas), "a new font atlas");
                 },
             );
             due

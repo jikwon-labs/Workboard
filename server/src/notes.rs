@@ -400,15 +400,10 @@ impl Hub {
             load_whisper(self.setup_home(WHISPER_FILE)).ok_or("whisper isn't set up any more")?;
         let _one = WRITING.locked();
         let began = Instant::now();
-        let samples: Vec<Vec<i16>> = recorded
-            .tracks
-            .iter()
-            .map(|t| read_pcm(&t.path))
-            .collect::<Result<_, _>>()?;
         let wav = job.dir.join("mix.wav");
-        write_wav(&wav, &mix(&samples)).map_err(|e| format!("can't write the mix: {}", e))?;
+        let paths: Vec<PathBuf> = recorded.tracks.iter().map(|t| t.path.clone()).collect();
+        let energy = mix_files(&paths, &wav)?;
         let segments = transcribe(&whisper, &wav, &job.lang)?;
-        let energy: Vec<Vec<f32>> = samples.iter().map(|s| loudness(s)).collect();
         let names = self.speaker_names(&recorded.tracks);
         let lines = attribute(&segments, &energy, &names);
         println!(
@@ -691,15 +686,72 @@ pub fn down_sample(carry: &mut Vec<i16>, data: &[i16]) -> Vec<i16> {
 
 // ------------------------------------------------------- writing it down
 
-fn read_pcm(path: &Path) -> Result<Vec<i16>, String> {
-    let mut bytes = vec![];
-    std::fs::File::open(path)
-        .and_then(|mut f| f.read_to_end(&mut bytes))
-        .map_err(|e| format!("can't read {}: {}", path.display(), e))?;
-    Ok(bytes
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
-        .collect())
+/// Samples read from each track at a time while mixing (`mix_files`): ten
+/// seconds, a whole number of loudness windows.
+const MIX_CHUNK: usize = RATE as usize * 10;
+
+/// Mix the tracks' PCM files (`Track::path`) into the WAV file `wav` and
+/// measure how loud each track is on the way (`loudness`, per track). A
+/// piece at a time: a long huddle of many people is gigabytes of samples,
+/// which mustn't all be read in at once.
+pub fn mix_files(tracks: &[PathBuf], wav: &Path) -> Result<Vec<Vec<f32>>, String> {
+    let mut readers = tracks
+        .iter()
+        .map(|p| {
+            std::fs::File::open(p)
+                .map(std::io::BufReader::new)
+                .map_err(|e| format!("can't read {}: {}", p.display(), e))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut energy = vec![vec![]; tracks.len()];
+    let written = (|| -> std::io::Result<()> {
+        let mut w = BufWriter::new(std::fs::File::create(wav)?);
+        // the length goes in once the samples are written
+        wav_header(&mut w, 0)?;
+        let mut bytes = vec![0u8; MIX_CHUNK * 2];
+        let mut samples_out: u64 = 0;
+        loop {
+            let mut chunks = Vec::with_capacity(readers.len());
+            for (r, e) in readers.iter_mut().zip(energy.iter_mut()) {
+                let n = fill(r, &mut bytes)?;
+                let chunk: Vec<i16> = bytes[..n / 2 * 2]
+                    .chunks_exact(2)
+                    .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                    .collect();
+                e.extend(loudness(&chunk));
+                chunks.push(chunk);
+            }
+            let mixed = mix(&chunks);
+            if mixed.is_empty() {
+                break;
+            }
+            for s in &mixed {
+                w.write_all(&s.to_le_bytes())?;
+            }
+            samples_out += mixed.len() as u64;
+        }
+        let mut f = w.into_inner().map_err(|e| e.into_error())?;
+        use std::io::Seek;
+        f.seek(std::io::SeekFrom::Start(0))?;
+        wav_header(&mut f, samples_out)?;
+        f.flush()
+    })();
+    written.map_err(|e| format!("can't write the mix: {}", e))?;
+    Ok(energy)
+}
+
+/// Read `r` into `buf` until it is full or `r` ends: how many bytes.
+fn fill(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match r.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(n)
 }
 
 /// Everyone's audio added together (held within range).
@@ -719,8 +771,18 @@ pub fn mix(tracks: &[Vec<i16>]) -> Vec<i16> {
 
 /// A 16-bit mono WAV file at RATE.
 pub fn write_wav(path: &Path, samples: &[i16]) -> std::io::Result<()> {
-    let data_len = (samples.len() * 2) as u32;
     let mut w = BufWriter::new(std::fs::File::create(path)?);
+    wav_header(&mut w, samples.len() as u64)?;
+    for s in samples {
+        w.write_all(&s.to_le_bytes())?;
+    }
+    w.flush()
+}
+
+/// The 44 bytes before the samples of a 16-bit mono WAV at RATE with
+/// `samples` of them.
+fn wav_header(w: &mut impl Write, samples: u64) -> std::io::Result<()> {
+    let data_len = (samples * 2).min(u32::MAX as u64 - 36) as u32;
     w.write_all(b"RIFF")?;
     w.write_all(&(36 + data_len).to_le_bytes())?;
     w.write_all(b"WAVEfmt ")?;
@@ -732,11 +794,7 @@ pub fn write_wav(path: &Path, samples: &[i16]) -> std::io::Result<()> {
     w.write_all(&2u16.to_le_bytes())?;
     w.write_all(&16u16.to_le_bytes())?;
     w.write_all(b"data")?;
-    w.write_all(&data_len.to_le_bytes())?;
-    for s in samples {
-        w.write_all(&s.to_le_bytes())?;
-    }
-    w.flush()
+    w.write_all(&data_len.to_le_bytes())
 }
 
 /// How loud a track is in each WINDOW_MS window (root mean square, 0..1).
@@ -1112,6 +1170,39 @@ mod tests {
     fn a_mix_adds_everyone_and_stays_in_range() {
         let m = mix(&[vec![100, 30_000, -30_000], vec![1, 30_000]]);
         assert_eq!(m, vec![101, i16::MAX, -30_000]);
+    }
+
+    /// Mixing a piece at a time from the files makes the same WAV and the
+    /// same loudness as mixing everything at once: across pieces, with
+    /// tracks of different lengths and a file cut mid-sample.
+    #[test]
+    fn mixing_from_files_a_piece_at_a_time_is_the_same_as_all_at_once() {
+        let home = std::env::temp_dir().join(format!("wb-mixf-{:x}", wb_sync::random_u64()));
+        std::fs::create_dir_all(&home).unwrap();
+        let n = MIX_CHUNK * 2 + MIX_CHUNK / 2 + 7;
+        let a: Vec<i16> = (0..n).map(|i| ((i * 37) % 40_000) as i32 as i16).collect();
+        let b: Vec<i16> = (0..MIX_CHUNK + 1234)
+            .map(|i| (((i * 91) % 50_000) as i32 - 20_000) as i16)
+            .collect();
+        let write = |name: &str, s: &[i16], extra: &[u8]| -> PathBuf {
+            let p = home.join(name);
+            let mut bytes: Vec<u8> = s.iter().flat_map(|x| x.to_le_bytes()).collect();
+            bytes.extend_from_slice(extra);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let pa = write("a.pcm", &a, &[]);
+        let pb = write("b.pcm", &b, &[9]);
+        let streamed = home.join("streamed.wav");
+        let energy = mix_files(&[pa, pb], &streamed).unwrap();
+        let whole = home.join("whole.wav");
+        write_wav(&whole, &mix(&[a.clone(), b.clone()])).unwrap();
+        assert_eq!(
+            std::fs::read(&streamed).unwrap(),
+            std::fs::read(&whole).unwrap()
+        );
+        assert_eq!(energy, vec![loudness(&a), loudness(&b)]);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

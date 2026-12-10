@@ -1023,6 +1023,7 @@ fn the_cache_drops_unused_files_after_a_while_and_old_team_files_past_its_size()
     put('f', 1000, 2); // a shared workspace's, used lately: stays
     put('9', 1000, 40); // a workspace only on this computer: never goes
     std::fs::write(dir.join(format!("{}.mov", sha('a'))), b"x").unwrap();
+    std::fs::write(crate::app::files::kept_path(&dir, &sha('a'), 720), b"x").unwrap();
     std::fs::write(dir.join(".uploads.json"), b"[]").unwrap();
     std::fs::write(dir.join(".task-files.json"), b"[]").unwrap();
     old_file(&dir.join(".task-files.json"), 3);
@@ -1051,6 +1052,10 @@ fn the_cache_drops_unused_files_after_a_while_and_old_team_files_past_its_size()
     assert!(
         !dir.join(format!("{}.mov", sha('a'))).exists(),
         "its link goes too"
+    );
+    assert!(
+        !crate::app::files::kept_path(&dir, &sha('a'), 720).exists(),
+        "and its picture kept decoded"
     );
     assert!(dir.join(".uploads.json").is_file(), "the backlog stays");
     assert!(
@@ -1651,4 +1656,55 @@ fn an_album_never_leaves_one_picture_alone_on_a_row() {
         assert_eq!(rows.iter().sum::<usize>(), n);
         assert!(rows.iter().all(|&k| k == 2 || k == 3), "{n}: {rows:?}");
     }
+}
+
+/// A big picture decoded for the chat is kept decoded beside it, and read
+/// from there the next time (after a restart, or once it was let go); a
+/// picture opened large and a small file are always read from the file.
+#[test]
+fn a_picture_decoded_for_the_chat_is_kept_and_read_back_next_time() {
+    use crate::app::files::{decode_for_screen, kept_path, FULL, THUMB};
+    let dir = temp_home("kept-decoded");
+    std::fs::create_dir_all(&dir).unwrap();
+    // noise, so the PNG is big (over KEEP_DECODED_MIN_BYTES)
+    let (w, h) = (1200u32, 800u32);
+    let mut n: u32 = 12345;
+    let img = image::RgbaImage::from_fn(w, h, |_, _| {
+        n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+        let [a, b, c, _] = n.to_le_bytes();
+        image::Rgba([a, b, c, 255])
+    });
+    let src = dir.join("noise.png");
+    img.save(&src).unwrap();
+    let (sha, bytes) = wb_net::sha256_file(&src).unwrap();
+    assert!(bytes > 256 << 10, "{} bytes", bytes);
+    std::fs::copy(&src, dir.join(&sha)).unwrap();
+
+    let first = decode_for_screen(&dir, &sha, "png", MediaKind::Image, THUMB).unwrap();
+    assert_eq!((first.w, first.h), (720, 480));
+    let kept = kept_path(&dir, &sha, THUMB);
+    assert!(kept.is_file(), "kept");
+    assert!(std::fs::metadata(&kept).unwrap().len() < bytes / 2);
+    // read from the kept copy: put a different picture there to tell
+    let other = crate::app::tests::test_picture("kept-other.png", 30, 20);
+    std::fs::copy(&other, &kept).unwrap();
+    let again = decode_for_screen(&dir, &sha, "png", MediaKind::Image, THUMB).unwrap();
+    assert_eq!((again.w, again.h), (30, 20), "the kept copy was read");
+    // a broken kept copy: decoded from the file again, and kept anew
+    std::fs::write(&kept, b"not a picture").unwrap();
+    let fixed = decode_for_screen(&dir, &sha, "png", MediaKind::Image, THUMB).unwrap();
+    assert_eq!((fixed.w, fixed.h), (720, 480));
+    assert!(std::fs::metadata(&kept).unwrap().len() > 100);
+
+    // opened large: from the file, nothing kept
+    let large = decode_for_screen(&dir, &sha, "png", MediaKind::Image, FULL).unwrap();
+    assert_eq!((large.w, large.h), (w, h));
+    assert!(!kept_path(&dir, &sha, FULL).exists());
+    // a small file: nothing kept
+    let small = crate::app::tests::test_picture("kept-small.png", 900, 600);
+    let (small_sha, small_bytes) = wb_net::sha256_file(&small).unwrap();
+    assert!(small_bytes < 256 << 10);
+    std::fs::copy(&small, dir.join(&small_sha)).unwrap();
+    assert!(decode_for_screen(&dir, &small_sha, "png", MediaKind::Image, THUMB).is_some());
+    assert!(!kept_path(&dir, &small_sha, THUMB).exists());
 }

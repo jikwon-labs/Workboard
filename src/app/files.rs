@@ -448,8 +448,7 @@ impl Files {
                     else {
                         continue;
                     };
-                    touch(&dir.join(&sha));
-                    let img = media::thumbnail(&with_ext(&dir, &sha, &ext), kind, max);
+                    let img = decode_for_screen(&dir, &sha, &ext, kind, max);
                     if done_tx.send(Done::Decoded { key, img }).is_err() {
                         return;
                     }
@@ -1424,6 +1423,55 @@ const TEXTURE_BYTES: usize = 160 << 20;
 const FORGET_EVERY: Duration = Duration::from_secs(1);
 /// How long a picture not shown is kept before it may be let go.
 const UNSEEN_SECS: u64 = 10;
+
+/// Pictures decoded at up to this size are also kept on disk, beside the
+/// file (`kept_path`): chat pictures, the Files grid and avatars come back
+/// after a restart, or after being let go (`forget_unseen`), without
+/// decoding the original again. A picture opened large is always read from
+/// the original.
+const KEEP_DECODED_MAX: u32 = THUMB;
+/// Files smaller than this decode quickly as they are: no copy is kept.
+const KEEP_DECODED_MIN_BYTES: u64 = 256 << 10;
+
+/// Where the picture `sha` decoded at `max` pixels is kept: beside the
+/// file under its hash, so the cache cleaning drops it with the file
+/// (`cache_base`). It has no ending: it's a JPEG or a PNG.
+pub(super) fn kept_path(dir: &Path, sha: &str, max: u32) -> PathBuf {
+    dir.join(format!("{}.at{}", sha, max))
+}
+
+/// A cached file decoded for the screen at `max`: from its kept copy when
+/// there is one, else from the file, keeping a copy for next time (on a
+/// decoder thread).
+pub(super) fn decode_for_screen(
+    dir: &Path,
+    sha: &str,
+    ext: &str,
+    kind: MediaKind,
+    max: u32,
+) -> Option<Rgba> {
+    let file = dir.join(sha);
+    touch(&file);
+    let keep = max <= KEEP_DECODED_MAX
+        && std::fs::metadata(&file).is_ok_and(|m| m.len() >= KEEP_DECODED_MIN_BYTES);
+    let kept = kept_path(dir, sha, max);
+    if keep {
+        if let Some(img) = media::thumbnail(&kept, MediaKind::Image, max) {
+            return Some(img);
+        }
+    }
+    let img = media::thumbnail(&with_ext(dir, sha, ext), kind, max)?;
+    if keep {
+        if let Some(bytes) = media::picture_file(&img) {
+            let tmp = dir.join(format!(".kept-{:x}", wb_sync::random_u64()));
+            if std::fs::write(&tmp, bytes).is_ok() {
+                let _ = std::fs::rename(&tmp, &kept);
+            }
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    Some(img)
+}
 
 fn key(sha: &str, max: u32) -> String {
     format!("{}@{}", sha, max)

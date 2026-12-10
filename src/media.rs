@@ -527,7 +527,7 @@ pub fn is_tiff(bytes: &[u8]) -> bool {
 #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 pub use mac::pasteboard;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use mac::{converted, pick_files, probe, thumbnail, video_still_jpeg, Player};
+pub use mac::{converted, pick_files, picture_file, probe, thumbnail, video_still_jpeg, Player};
 #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(test)))]
 pub use other::pasteboard;
 
@@ -636,6 +636,38 @@ mod other {
                 .ok()?;
             Some((out, "jpg"))
         }
+    }
+
+    /// Decoded pixels written as a file again: a JPEG, or a PNG when any of
+    /// them is see-through. What the chat keeps of a picture decoded for
+    /// the screen (files.rs, `kept_path`).
+    pub fn picture_file(img: &Rgba) -> Option<Vec<u8>> {
+        if img.w == 0 || img.h == 0 || img.px.len() != img.w as usize * img.h as usize * 4 {
+            return None;
+        }
+        if img.px.chunks_exact(4).all(|p| p[3] == 255) {
+            let rgb: Vec<u8> = img
+                .px
+                .chunks_exact(4)
+                .flat_map(|p| [p[0], p[1], p[2]])
+                .collect();
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+                .encode(&rgb, img.w, img.h, image::ExtendedColorType::Rgb8)
+                .ok()?;
+            return Some(out);
+        }
+        // a PNG holds colours not yet multiplied by their alpha
+        let mut px = img.px.clone();
+        for p in px.chunks_exact_mut(4) {
+            let a = p[3] as u32;
+            if a > 0 && a < 255 {
+                for c in &mut p[..3] {
+                    *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        super::png_of(img.w, img.h, &px)
     }
 
     fn premultiplied(img: image::RgbaImage) -> Rgba {
@@ -755,7 +787,9 @@ mod other {
     }
 }
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-pub use other::{converted, pick_files, pick_zip, probe, thumbnail, video_still_jpeg, Player};
+pub use other::{
+    converted, pick_files, pick_zip, picture_file, probe, thumbnail, video_still_jpeg, Player,
+};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod mac {
@@ -856,6 +890,7 @@ mod mac {
             info: u32,
         ) -> CFRef;
         fn CGContextDrawImage(ctx: CFRef, rect: CGRect, img: CFRef);
+        fn CGBitmapContextCreateImage(ctx: CFRef) -> CFRef;
     }
     #[link(name = "ImageIO", kind = "framework")]
     extern "C" {
@@ -1182,6 +1217,39 @@ mod mac {
 
     /// Whether any pixel of the picture is (partly) see-through: one with an
     /// alpha channel is often fully solid all the same.
+    /// Decoded pixels written as a file again: a JPEG, or a PNG when any of
+    /// them is see-through. What the chat keeps of a picture decoded for
+    /// the screen (files.rs, `kept_path`).
+    pub fn picture_file(img: &Rgba) -> Option<Vec<u8>> {
+        let (w, h) = (img.w as usize, img.h as usize);
+        if w == 0 || h == 0 || img.px.len() != w * h * 4 {
+            return None;
+        }
+        autoreleasepool(|| unsafe {
+            let space = CGColorSpaceCreateDeviceRGB();
+            // kCGImageAlphaPremultipliedLast, as `pixels` makes them; the
+            // context only reads them
+            let ctx =
+                CGBitmapContextCreate(img.px.as_ptr() as *mut c_void, w, h, 8, w * 4, space, 1);
+            CFRelease(space);
+            if ctx.is_null() {
+                return None;
+            }
+            let cg = CGBitmapContextCreateImage(ctx);
+            CFRelease(ctx);
+            if cg.is_null() {
+                return None;
+            }
+            let out = if img.px.chunks_exact(4).all(|p| p[3] == 255) {
+                encode(cg, "public.jpeg", Some(0.9))
+            } else {
+                encode(cg, "public.png", None)
+            };
+            CFRelease(cg);
+            out
+        })
+    }
+
     unsafe fn see_through(img: CFRef) -> bool {
         // kCGImageAlphaPremultipliedLast/First, Last, First, Only
         if !matches!(CGImageGetAlphaInfo(img), 1..=4 | 7) {
@@ -1839,6 +1907,47 @@ fn the_next_video_frame_is_waited_for() {
     assert!((ms(until_next_frame(1.0 + 0.010, 30.0)) - 25.33).abs() < 0.1);
     assert!(ms(until_next_frame(5.0, 240.0)) >= 16.6);
     assert!(ms(until_next_frame(0.0333, 30.0)) >= 4.0);
+}
+
+/// A picture decoded for the screen, written as a file again, reads back
+/// at its size and colours: a JPEG when solid, a PNG (colours kept) when
+/// any of it is see-through. The file has no ending.
+#[cfg(test)]
+#[test]
+fn a_decoded_picture_written_again_reads_back() {
+    let dir = std::env::temp_dir().join(format!("wb-picture-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (w, h) = (40u32, 30u32);
+    let solid = Rgba {
+        w,
+        h,
+        px: (0..w * h).flat_map(|_| [200u8, 60, 20, 255]).collect(),
+    };
+    let bytes = picture_file(&solid).expect("written");
+    assert_eq!(&bytes[..2], &[0xFF, 0xD8], "a JPEG");
+    let p = dir.join("solid");
+    std::fs::write(&p, &bytes).unwrap();
+    let back = thumbnail(&p, MediaKind::Image, 720).expect("read back");
+    assert_eq!((back.w, back.h), (w, h), "not enlarged");
+    let c = &back.px[(15 * w as usize + 20) * 4..][..4];
+    assert!(
+        c[0].abs_diff(200) < 8 && c[1].abs_diff(60) < 8 && c[2].abs_diff(20) < 8 && c[3] == 255,
+        "{c:?}"
+    );
+    // half see-through red, premultiplied
+    let clear = Rgba {
+        w,
+        h,
+        px: (0..w * h).flat_map(|_| [128u8, 0, 0, 128]).collect(),
+    };
+    let bytes = picture_file(&clear).expect("written");
+    assert_eq!(&bytes[1..4], b"PNG");
+    let p = dir.join("clear");
+    std::fs::write(&p, &bytes).unwrap();
+    let back = thumbnail(&p, MediaKind::Image, 720).expect("read back");
+    let c = &back.px[..4];
+    assert!(c[0].abs_diff(128) <= 2 && c[3].abs_diff(128) <= 2, "{c:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A photo from the camera goes as a JPEG of the same size, whatever the

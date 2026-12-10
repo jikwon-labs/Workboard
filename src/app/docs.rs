@@ -812,34 +812,42 @@ impl App {
         let empty = d.body.is_empty();
         // Markdown markers show only on the cursor's lines
         let shown = if focused {
-            let n = d.body.chars().count();
-            let a: usize = ui.data(|m| m.get_temp(body_id.with("cursor"))).unwrap_or(n);
+            let a: usize = ui
+                .data(|m| m.get_temp(body_id.with("cursor")))
+                .unwrap_or_else(|| d.body.chars().count());
             let b: usize = ui.data(|m| m.get_temp(body_id.with("sel"))).unwrap_or(a);
             cursor_lines(&d.body, a, b)
         } else {
             0..0
         };
-        // the layout job is made again only when the text, the width, the
+        // the layout is made again only when the text, the width, the
         // lines showing their markers or the colours change: building it
-        // reads every line of the doc, and egui asks on every frame
+        // reads every line of the doc, and egui asks on every frame. Kept
+        // as the finished layout with the text it was made from, so a
+        // frame with nothing new costs one comparison of the text (not a
+        // hash of it, a copy of the job and egui's own hash of that)
         let job_id = body_id.with("job");
+        let look = (t.dark, t.text, t.text2, t.text3, t.column_bg);
         let mut layouter = |ui: &Ui, s: &str, wrap: f32| {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            (s, wrap.to_bits(), shown.start, shown.end, t.dark).hash(&mut h);
-            (t.text, t.text2, t.text3, t.column_bg).hash(&mut h);
-            let key = h.finish();
-            let kept: Option<(u64, std::sync::Arc<egui::text::LayoutJob>)> =
-                ui.data(|m| m.get_temp(job_id));
-            let job = match kept {
-                Some((k, job)) if k == key => job,
-                _ => {
-                    let job = std::sync::Arc::new(doc_layout_job_live(s, &t, wrap, shown.clone()));
-                    ui.data_mut(|m| m.insert_temp(job_id, (key, job.clone())));
-                    job
-                }
-            };
-            ui.fonts(|f| f.layout_job((*job).clone()))
+            let key = (wrap.to_bits(), shown.start, shown.end, look);
+            let kept = ui.data_mut(|m| {
+                let k = m.get_temp_mut_or_default::<BodyLayout>(job_id);
+                k.galley
+                    .clone()
+                    .filter(|_| k.key == Some(key) && k.text == s)
+            });
+            if let Some(g) = kept {
+                return g;
+            }
+            let g = ui.fonts(|f| f.layout_job(doc_layout_job_live(s, &t, wrap, shown.clone())));
+            ui.data_mut(|m| {
+                let k = m.get_temp_mut_or_default::<BodyLayout>(job_id);
+                k.text.clear();
+                k.text.push_str(s);
+                k.key = Some(key);
+                k.galley = Some(g.clone());
+            });
+            g
         };
         let out = egui::TextEdit::multiline(&mut d.body)
             .id(body_id)
@@ -863,7 +871,7 @@ impl App {
         } else {
             None
         };
-        let tick = paint_line_marks(ui, &t, &out, &d.body, click);
+        let tick = paint_line_marks(ui, &t, &out, &d.body, click, body_id.with("marks"));
         if let Some(line) = jump {
             if let Some((_, start, _)) = line_kinds(&d.body).get(line) {
                 let row = out
@@ -2553,29 +2561,27 @@ fn paint_line_marks(
     out: &egui::text_edit::TextEditOutput,
     body: &str,
     click: Option<egui::Pos2>,
+    marks_id: egui::Id,
 ) -> Option<usize> {
     let mut tick: Option<usize> = None;
     let galley = &out.galley;
-    // the first row of each line, found in one walk over the rows (asking
-    // the galley for each line walks all rows before it every time, which
-    // made a long doc slow to edit)
-    let mut firsts: Vec<usize> = vec![];
-    let mut starts_line = true;
-    for (ri, row) in galley.rows.iter().enumerate() {
-        if starts_line {
-            firsts.push(ri);
+    // the lines with a mark and where they start, worked out once for the
+    // layout (kept with it, see `BodyMarks`)
+    let marks = ui.data_mut(|m| {
+        let k = m.get_temp_mut_or_default::<BodyMarks>(marks_id);
+        if !k
+            .galley
+            .as_ref()
+            .is_some_and(|g| std::sync::Arc::ptr_eq(g, galley))
+        {
+            *k = BodyMarks::of(galley, body);
         }
-        starts_line = row.ends_with_newline;
-    }
-    let kinds = line_kinds(body);
-    if firsts.len() != kinds.len() {
-        // not one row start per line (never expected): ask the galley
-        firsts.clear();
-    }
+        k.lines.clone()
+    });
     // where character `col` of line `i` (starting at character `start`)
     // is: the same as the galley's `pos_from_cursor(from_ccursor(..))`
-    let pos = |i: usize, start: usize, col: usize| -> Rect {
-        if let Some(row) = firsts.get(i).map(|&ri| &galley.rows[ri]) {
+    let pos = |first: Option<usize>, start: usize, col: usize| -> Rect {
+        if let Some(row) = first.map(|ri| &galley.rows[ri]) {
             if col <= row.char_count_excluding_newline() {
                 let x = row.x_offset(col);
                 return Rect::from_min_max(pos2(x, row.min_y()), pos2(x, row.max_y()));
@@ -2583,25 +2589,26 @@ fn paint_line_marks(
         }
         galley.pos_from_cursor(&galley.from_ccursor(egui::text::CCursor::new(start + col)))
     };
-    for (i, ((kind, start, _), line)) in kinds.into_iter().zip(body.split('\n')).enumerate() {
-        if !matches!(
-            kind,
-            LineKind::Bullet | LineKind::Check(_) | LineKind::Quote | LineKind::Divider
-        ) {
-            // nothing painted on it
+    // only the lines in sight get their marks (a long doc's thousands of
+    // bullets were painted on every frame)
+    let clip = ui.clip_rect();
+    for &MarkLine {
+        kind,
+        start,
+        indent: ind,
+        first,
+    } in marks.iter()
+    {
+        let row = pos(first, start, 0);
+        let row_y = row.y_range();
+        let top = out.galley_pos.y + row_y.min;
+        if top > clip.bottom() {
+            break;
+        }
+        if out.galley_pos.y + row_y.max < clip.top() {
             continue;
         }
-        // list items may be indented; the mark sits at the marker
-        let ind = if matches!(
-            kind,
-            LineKind::Bullet | LineKind::Check(_) | LineKind::Numbered
-        ) {
-            indent_of(line)
-        } else {
-            0
-        };
-        let at = out.galley_pos + pos(i, start, ind).min.to_vec2();
-        let row = pos(i, start, 0);
+        let at = out.galley_pos + pos(first, start, ind).min.to_vec2();
         let h = row.height();
         let mid = at.y + h / 2.0;
         let p = ui.painter();
@@ -2657,6 +2664,87 @@ fn paint_line_marks(
         }
     }
     tick
+}
+
+/// The doc body's layout as last made in the editor (see its layouter):
+/// the text it was made from, what else it depends on (width, the lines
+/// showing their markers, the colours) and the layout.
+#[derive(Clone, Default)]
+struct BodyLayout {
+    text: String,
+    #[allow(clippy::type_complexity)]
+    key: Option<(
+        u32,
+        usize,
+        usize,
+        (bool, Color32, Color32, Color32, Color32),
+    )>,
+    galley: Option<std::sync::Arc<egui::Galley>>,
+}
+
+/// A line of the doc body that gets a painted mark (bullet, checkbox,
+/// quote bar, divider): its kind, its first character, where its marker
+/// sits (list items may be indented) and its first row in the layout.
+#[derive(Clone, Copy)]
+struct MarkLine {
+    kind: LineKind,
+    start: usize,
+    indent: usize,
+    first: Option<usize>,
+}
+
+/// The lines with marks for one layout of the body (`paint_line_marks`).
+#[derive(Clone, Default)]
+struct BodyMarks {
+    galley: Option<std::sync::Arc<egui::Galley>>,
+    lines: std::sync::Arc<Vec<MarkLine>>,
+}
+
+impl BodyMarks {
+    fn of(galley: &std::sync::Arc<egui::Galley>, body: &str) -> BodyMarks {
+        // the first row of each line, found in one walk over the rows
+        // (asking the galley for each line walks all rows before it every
+        // time, which made a long doc slow to edit)
+        let mut firsts: Vec<usize> = vec![];
+        let mut starts_line = true;
+        for (ri, row) in galley.rows.iter().enumerate() {
+            if starts_line {
+                firsts.push(ri);
+            }
+            starts_line = row.ends_with_newline;
+        }
+        let kinds = line_kinds(body);
+        if firsts.len() != kinds.len() {
+            // not one row start per line (never expected): ask the galley
+            firsts.clear();
+        }
+        let lines = kinds
+            .into_iter()
+            .zip(body.split('\n'))
+            .enumerate()
+            .filter(|(_, ((kind, _, _), _))| {
+                matches!(
+                    kind,
+                    LineKind::Bullet | LineKind::Check(_) | LineKind::Quote | LineKind::Divider
+                )
+            })
+            .map(|(i, ((kind, start, _), line))| MarkLine {
+                kind,
+                start,
+                // the mark sits at the marker
+                indent: if matches!(kind, LineKind::Bullet | LineKind::Check(_)) {
+                    indent_of(line)
+                } else {
+                    0
+                },
+                first: firsts.get(i).copied(),
+            })
+            .collect();
+        BodyMarks {
+            galley: Some(galley.clone()),
+            lines: std::sync::Arc::new(lines),
+        }
+    }
 }
 
 /// Keeps the body's cursor and selection (`a`, `b`) for the next frame, and

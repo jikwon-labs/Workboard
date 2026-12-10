@@ -251,6 +251,58 @@ fn doc_checkbox_toggles_and_new_page_opens_in_edit() {
     assert!(!h.app.doc_preview, "a new page opens in Edit");
 }
 
+/// The editor keeps the body's layout between frames: a long list paints
+/// only the bullets in sight, and a change to the text (typed, or from a
+/// teammate) is laid out at once.
+#[test]
+fn a_long_doc_paints_only_the_bullets_in_sight_and_follows_changes() {
+    let mut h = Ui1::new();
+    h.app.new_doc(None);
+    let id = h.app.doc_open.unwrap();
+    let body: Vec<String> = (0..400).map(|i| format!("- item {}", i)).collect();
+    for d in h.app.data.docs.iter_mut().filter(|d| d.id == id) {
+        d.body = body.join("\n");
+    }
+    h.settle();
+    if h.app.doc_preview {
+        h.click("Edit");
+    }
+    assert!(h.has("Doc body"));
+    let dots = |h: &Ui1| -> Vec<egui::Pos2> {
+        let mut at = vec![];
+        each_shape(&h.shapes, |s, _| {
+            if let egui::Shape::Circle(c) = s {
+                if c.radius == 2.6 {
+                    at.push(c.center);
+                }
+            }
+        });
+        at.sort_by(|a, b| a.y.total_cmp(&b.y));
+        at
+    };
+    let seen = dots(&h);
+    assert!(!seen.is_empty(), "the bullets in sight are painted");
+    assert!(seen.len() < 100, "not all 400: {}", seen.len());
+    assert!(seen.iter().all(|p| p.y < h.size.y), "all inside the window");
+    // a teammate turns the first item into plain text: its bullet goes
+    let first = seen[0];
+    for d in h.app.data.docs.iter_mut().filter(|d| d.id == id) {
+        d.body = d.body.replacen("- item 0", "item 0", 1);
+    }
+    h.settle();
+    let now = dots(&h);
+    assert!(
+        !now.iter().any(|p| (p.y - first.y).abs() < 1.0),
+        "no bullet left on the plain line"
+    );
+    // and it comes back when the line is a list item again
+    for d in h.app.data.docs.iter_mut().filter(|d| d.id == id) {
+        d.body = d.body.replacen("item 0", "- item 0", 1);
+    }
+    h.settle();
+    assert_eq!(dots(&h), seen);
+}
+
 /// A doc opens to read: clicking into a meeting's notes put the cursor in
 /// them and typing changed them. Edit is a click away, the doc's other
 /// pages keep it, and the doc opens in View again the next time. An empty

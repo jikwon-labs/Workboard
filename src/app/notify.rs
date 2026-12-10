@@ -1412,6 +1412,11 @@ impl App {
         if std::mem::replace(&mut self.notify_rt.settled, true) {
             return;
         }
+        // nothing was handed over where nothing keeps it (Windows): what
+        // came due meanwhile is told by the clock
+        if !crate::notifier::KEEPS_PLANNED {
+            return;
+        }
         let shown: Vec<String> = self
             .data
             .extra
@@ -1608,7 +1613,9 @@ impl App {
     /// each look at the clock, and when quitting (`wait`: until macOS has
     /// them).
     pub(super) fn plan_clock(&mut self, now: i64, wait: bool) {
-        if !self.persist {
+        // (where nothing keeps them, nothing is noted as handed over:
+        // `settle_planned` and `os_showed` would take them as shown)
+        if !self.persist || !crate::notifier::KEEPS_PLANNED {
             return;
         }
         let plan = self.clock_plan(now);
@@ -1666,6 +1673,36 @@ impl App {
         }
         self.notify_rt.planned = None;
     }
+
+    /// Workspace `file`, not the open one, is gone from this computer
+    /// (deleted, or its copy dropped on logging out): its notices on the
+    /// clock it left with macOS on a switch are taken back from its file.
+    pub(super) fn unplan_clock_of(&self, file: &str) {
+        if !self.persist || !crate::notifier::KEEPS_PLANNED || file == self.ws_file {
+            return;
+        }
+        let gone = left_clock_keys(file, now_ts());
+        if !gone.is_empty() {
+            crate::notifier::schedule(&[], &gone, false);
+        }
+    }
+}
+
+/// The keys macOS keeps workspace `file`'s notices still to come under, as
+/// its saved copy notes them handed over (`os_clock_keys`).
+pub(super) fn left_clock_keys(file: &str, now: i64) -> Vec<String> {
+    let Some(d) = Data::load_file(file) else {
+        return vec![];
+    };
+    let gone: Vec<String> = d
+        .extra
+        .notify
+        .scheduled
+        .into_iter()
+        .filter(|(_, at)| *at > now)
+        .map(|(k, _)| k)
+        .collect();
+    os_clock_keys(file, &[], &gone).1
 }
 
 /// The clock notices `plan` and the keys handed over before (`old`) as

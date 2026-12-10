@@ -63,6 +63,11 @@ pub struct Sender {
     pub conversation: String,
 }
 
+/// Whether banners can be handed over to show later (`schedule`): only
+/// macOS and iPadOS keep them. Elsewhere the app tells each one itself when
+/// its time comes, while it runs.
+pub const KEEPS_PLANNED: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+
 /// The identifier macOS keeps a planned banner under.
 pub const PLANNED_PREFIX: &str = "wb-clock-";
 

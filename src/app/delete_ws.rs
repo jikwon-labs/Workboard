@@ -274,6 +274,9 @@ impl App {
     /// a file name comes back (data.json after logging out): another
     /// workspace there would take them as its own.
     pub(super) fn forget_workspace_leftovers(&mut self, file: &str) {
+        // its notices on the clock left with macOS on a switch don't show
+        // over the next workspace or the sign-in screen
+        self.unplan_clock_of(file);
         self.forget_view_prefs(file);
         if self.ws_spots.remove(file).is_some() && self.persist {
             Data::save_workspace_spots(&self.ws_spots);

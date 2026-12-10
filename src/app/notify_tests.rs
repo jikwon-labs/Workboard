@@ -1613,6 +1613,10 @@ fn goals_are_planned_for_the_day_before_and_the_day_they_are_due() {
 }
 
 #[test]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios")),
+    ignore = "only macOS keeps notices handed over ahead of time"
+)]
 fn what_macos_showed_while_the_app_was_quit_is_not_told_again() {
     let n = now_ts();
     let setup = || {
@@ -1670,6 +1674,10 @@ fn what_macos_showed_while_the_app_was_quit_is_not_told_again() {
 }
 
 #[test]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios")),
+    ignore = "only macOS keeps notices handed over ahead of time"
+)]
 fn handing_over_keeps_what_just_showed_and_skips_when_nothing_changed() {
     let mut a = clock_app();
     a.persist = true;

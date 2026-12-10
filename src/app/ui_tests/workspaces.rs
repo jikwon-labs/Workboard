@@ -1097,6 +1097,10 @@ fn a_banner_opens_its_own_workspaces_item() {
 /// one's plan neither replaces nor keeps them). What macOS showed of the
 /// next one's while it was closed isn't told again when it opens.
 #[test]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "ios")),
+    ignore = "only macOS keeps notices handed over ahead of time"
+)]
 fn leaving_a_workspace_keeps_its_planned_notices_with_macos() {
     let _home = own_home("ws-unplan");
     let mut h = Ui1::new();
@@ -1143,6 +1147,29 @@ fn leaving_a_workspace_keeps_its_planned_notices_with_macos() {
         ],
         "still with macOS"
     );
+}
+
+/// A workspace left with its notices on the clock with macOS, then logged
+/// out of or deleted: the keys macOS keeps its notices still to come under
+/// are read back from its copy to take them back.
+#[test]
+fn a_workspace_gone_takes_back_the_notices_it_left_with_macos() {
+    let _home = own_home("ws-unplan-gone");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    let side = same_ids_workspace(&mut h);
+    let now = now_ts();
+    let mut d = Data::load_file(&side).unwrap();
+    d.extra.notify.scheduled = vec![
+        ("reminder:3".into(), now - 60),
+        ("reminder:4".into(), now + 3600),
+    ];
+    d.save_file(&side);
+    assert_eq!(
+        super::super::notify::left_clock_keys(&side, now),
+        vec![format!("{}/reminder:4", side), "reminder:4".to_string()]
+    );
+    assert!(super::super::notify::left_clock_keys("workspace-none.json", now).is_empty());
 }
 
 /// A click on another workspace's note waits for its conversation to come

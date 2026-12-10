@@ -813,8 +813,7 @@ impl App {
     /// into the one left (by its owner or an admin), so it doesn't open
     /// its dialog over this one.
     pub(super) fn drop_slack_load(&mut self) {
-        if self.slack_load.take().is_some()
-            && self.toast.as_ref().is_some_and(|t| t.0 == reading())
+        if self.slack_load.take().is_some() && self.toast.as_ref().is_some_and(|t| t.0 == reading())
         {
             self.toast = None;
         }

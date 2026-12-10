@@ -986,7 +986,15 @@ fn another_workspace_closes_the_picture_open_large_and_the_docs_folder() {
     let side = same_ids_workspace(&mut h);
     h.settle();
     let cid = h.channel_id("general");
-    let mid = h.app.data.channels.iter().find(|c| c.id == cid).unwrap().messages[0].id;
+    let mid = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| c.id == cid)
+        .unwrap()
+        .messages[0]
+        .id;
     h.app.viewer = Some(crate::app::files::Viewer::new(cid, mid, 0));
     let folder = h.app.new_doc_folder("Plans");
     h.app.hub.doc_folder = Some(folder);
@@ -1000,7 +1008,10 @@ fn another_workspace_closes_the_picture_open_large_and_the_docs_folder() {
     h.app.switch_workspace(&side);
     assert_eq!(h.app.ws_file, side);
     assert!(h.app.viewer.is_none(), "the picture closed");
-    assert_eq!(h.app.hub.doc_folder, None, "the Docs folder is the one left's");
+    assert_eq!(
+        h.app.hub.doc_folder, None,
+        "the Docs folder is the one left's"
+    );
     assert!(!h.app.chat.also_channel);
     assert!(h.app.chat.post_title.is_empty());
     assert_eq!((h.app.chat.profile, h.app.people_profile), (None, None));
@@ -1070,7 +1081,10 @@ fn a_banner_opens_its_own_workspaces_item() {
     h.app.open_task = None;
     h.app.open_target(&target);
     h.settle();
-    assert_eq!((h.app.ws_file.as_str(), h.app.open_task), ("data.json", Some(tid)));
+    assert_eq!(
+        (h.app.ws_file.as_str(), h.app.open_task),
+        ("data.json", Some(tid))
+    );
     // an old banner (no workspace) opens in the open one
     h.app.open_task = None;
     h.app.open_target(&format!("task:{}", tid));
@@ -1096,7 +1110,10 @@ fn leaving_a_workspace_takes_back_its_planned_notices() {
     h.app.notify_rt.planned = Some(vec![]);
     h.app.switch_workspace(&side);
     assert_eq!(h.app.ws_file, side);
-    assert!(h.app.notify_rt.planned.is_none(), "the next one plans its own");
+    assert!(
+        h.app.notify_rt.planned.is_none(),
+        "the next one plans its own"
+    );
     Data::finish_saving();
     let left = Data::load();
     assert_eq!(
@@ -1210,9 +1227,7 @@ fn a_doc_being_edited_keeps_its_version_when_switching() {
     let d = left.docs.iter().find(|d| d.id == id).unwrap();
     assert_eq!(d.body, "Written here");
     assert_eq!(
-        d.versions_newest()
-            .first()
-            .map(|v| v.body.as_str()),
+        d.versions_newest().first().map(|v| v.body.as_str()),
         Some("Written here"),
         "kept as a version"
     );

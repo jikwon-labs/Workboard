@@ -823,10 +823,20 @@ mod apple {
 }
 
 /// A toast's XML: title and body as plain text, silent unless `sound`.
+/// Characters XML can't hold at all, even escaped (control characters other
+/// than tab and line breaks, U+FFFE and U+FFFF, as a pasted message can
+/// carry), are left out: with one in it Windows refused the whole XML and
+/// the notification never showed.
 #[cfg(any(windows, test))]
 fn toast_xml(title: &str, body: &str, sound: bool) -> String {
     let esc = |s: &str| {
-        s.replace('&', "&amp;")
+        s.chars()
+            .filter(|c| {
+                (*c >= ' ' || matches!(c, '\t' | '\n' | '\r'))
+                    && !matches!(c, '\u{fffe}' | '\u{ffff}')
+            })
+            .collect::<String>()
+            .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
             .replace('"', "&quot;")
@@ -1149,6 +1159,10 @@ mod tests {
         assert!(x.contains("<text>Tom &amp; &quot;Jerry&quot;</text>"));
         assert!(x.contains("silent=\"true\""));
         assert!(!toast_xml("a", "b", true).contains("silent"));
+        // characters XML can't hold are left out; tab and line breaks stay
+        let x = toast_xml("A\u{1}b\u{1b}", "one\ntwo\tthree\u{0}\u{ffff}\u{7f}", false);
+        assert!(x.contains("<text>Ab</text>"), "{x}");
+        assert!(x.contains("<text>one\ntwo\tthree\u{7f}</text>"), "{x}");
     }
 
     #[test]

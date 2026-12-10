@@ -421,33 +421,36 @@ pub(crate) fn swap_hidden(canon: &Value, data: &mut Value, member: u64, role: Ro
     if hidden.is_empty() {
         return;
     }
-    let items: Vec<Value> = wb_sync::SHARED
-        .iter()
-        .flat_map(|path| wb_sync::json::array_at(canon, path))
-        .filter(|x| {
-            x.get("id")
-                .and_then(|i| i.as_u64())
-                .is_some_and(|i| hidden.contains(&i))
-        })
-        .cloned()
-        .collect();
-    let ids: Vec<u64> = wb_sync::fingerprints(&json!({ "channels": items }))
-        .into_keys()
-        .collect();
-    for item in &items {
-        let id = item.get("id").and_then(|i| i.as_u64());
-        for path in wb_sync::SHARED {
-            if let Some(x) = wb_sync::json::array_at_mut(data, path).and_then(|a| {
-                a.iter_mut()
-                    .find(|c| c.get("id").and_then(|i| i.as_u64()) == id)
-            }) {
-                *x = item.clone();
+    let wanted: std::collections::HashSet<u64> = hidden.iter().copied().collect();
+    // the hidden items their copy has go back to the team's (only those
+    // are copied: a hidden channel holds all its messages)
+    for path in wb_sync::SHARED {
+        let Some(theirs) = wb_sync::json::array_at_mut(data, path) else {
+            continue;
+        };
+        for x in theirs.iter_mut() {
+            let Some(id) = x.get("id").and_then(|i| i.as_u64()) else {
+                continue;
+            };
+            if !wanted.contains(&id) {
+                continue;
+            }
+            if let Some(team) = wb_sync::SHARED
+                .iter()
+                .flat_map(|p| wb_sync::json::array_at(canon, p))
+                .find(|t| t.get("id").and_then(|i| i.as_u64()) == Some(id))
+            {
+                *x = team.clone();
             }
         }
     }
-    drop_ids(
-        data.get_mut("extra").and_then(|e| e.get_mut("sync")),
-        &["stamps", "tombs", "revived", "moved", "fields"],
-        &ids,
-    );
+    // and none of their bookkeeping for anything in them counts
+    let inside: std::collections::HashSet<u64> = left_out(canon, &hidden).into_iter().collect();
+    if let Some(meta) = data.get_mut("extra").and_then(|e| e.get_mut("sync")) {
+        for k in ["stamps", "tombs", "revived", "moved", "fields"] {
+            if let Some(m) = meta.get_mut(k).and_then(|m| m.as_object_mut()) {
+                m.retain(|id, _| id.parse::<u64>().map_or(true, |i| !inside.contains(&i)));
+            }
+        }
+    }
 }

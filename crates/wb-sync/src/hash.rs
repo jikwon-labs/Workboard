@@ -391,6 +391,45 @@ pub(crate) fn walk(v: &Value, parent: Option<u64>, placed: bool, out: &mut BTree
     }
 }
 
+/// `fingerprints` of only the items `wanted` picks: the server checks a
+/// copy someone sent against the team's items it names, without
+/// fingerprinting the whole team's copy. `wanted` is asked about every
+/// item, in the order `fingerprints` walks them (so it can also note what
+/// is there).
+pub fn fingerprints_where(data: &Value, wanted: &mut dyn FnMut(u64) -> bool) -> BTreeMap<u64, u64> {
+    fn go(
+        v: &Value,
+        parent: Option<u64>,
+        wanted: &mut dyn FnMut(u64) -> bool,
+        out: &mut BTreeMap<u64, u64>,
+    ) {
+        for item in v.as_array().into_iter().flatten() {
+            if let (Some(id), Some(obj)) = (id_of(item), item.as_object()) {
+                if wanted(id) {
+                    let h = own_hash(obj);
+                    let h = match parent {
+                        Some(p) => fnv(format!("{}/{}", h, p).as_bytes()),
+                        None => h,
+                    };
+                    out.insert(id, h);
+                }
+                for (_, child) in obj {
+                    if is_id_array(child) {
+                        go(child, Some(id), wanted, out);
+                    }
+                }
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    for path in SHARED {
+        if let Some(v) = get_path(data, path) {
+            go(v, None, wanted, &mut out);
+        }
+    }
+    out
+}
+
 pub(crate) fn fingerprints_with(data: &Value, placed: bool) -> BTreeMap<u64, u64> {
     let mut out = BTreeMap::new();
     for path in SHARED {

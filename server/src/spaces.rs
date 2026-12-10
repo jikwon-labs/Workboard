@@ -150,12 +150,82 @@ fn telling_fields(v: &Value, ignore: &[&str]) -> Map<String, Value> {
     m
 }
 
-struct Cx {
-    cmeta: SyncMeta,
+/// The team's bookkeeping (extra.sync), read entry by entry as it is
+/// looked at: what `meta_of` gives, without reading a year of stamps for
+/// the few items a copy names.
+struct TeamMeta<'a>(Option<&'a Map<String, Value>>);
+
+impl<'a> TeamMeta<'a> {
+    fn of(canon: &'a Value) -> TeamMeta<'a> {
+        TeamMeta(
+            canon
+                .get("extra")
+                .and_then(|e| e.get("sync"))
+                .and_then(|s| s.as_object()),
+        )
+    }
+
+    /// The entry for `key` in the map `kind` ("stamps", "tombs", "values"...),
+    /// as `meta_of` reads it (one that isn't a time isn't there).
+    fn get(&self, kind: &str, key: &str) -> Option<i64> {
+        self.0?.get(kind)?.as_object()?.get(key)?.as_i64()
+    }
+
+    fn of_id(&self, kind: &str, id: u64) -> i64 {
+        self.get(kind, &id.to_string()).unwrap_or(0)
+    }
+
+    fn has(&self, kind: &str, id: u64) -> bool {
+        self.get(kind, &id.to_string()).is_some()
+    }
+
+    fn value(&self, path: &str) -> i64 {
+        self.get("values", path).unwrap_or(0)
+    }
+}
+
+/// Every item id in a copy, at any depth, as `wb_sync::fingerprints` finds
+/// them (without fingerprinting them).
+fn ids_in(copy: &Value) -> crate::IdSet {
+    fn items(v: &Value) -> Option<&Vec<Value>> {
+        // as wb_sync's is_id_array: objects, at least one with an id
+        let a = v.as_array()?;
+        (!a.is_empty()
+            && a.iter().all(|x| x.is_object())
+            && a.iter().any(|x| wb_sync::json::id_of(x).is_some()))
+        .then_some(a)
+    }
+    fn walk(a: &[Value], out: &mut crate::IdSet) {
+        for item in a {
+            let (Some(id), Some(obj)) = (wb_sync::json::id_of(item), item.as_object()) else {
+                continue;
+            };
+            out.insert(id);
+            for child in obj.values() {
+                if let Some(inner) = items(child) {
+                    walk(inner, out);
+                }
+            }
+        }
+    }
+    let mut out = crate::IdSet::default();
+    for path in wb_sync::SHARED {
+        // (any list at the top, as fingerprints walks it)
+        if let Some(a) = get_path(copy, path).and_then(|v| v.as_array()) {
+            walk(a, &mut out);
+        }
+    }
+    out
+}
+
+struct Cx<'a> {
+    cmeta: TeamMeta<'a>,
     dmeta: SyncMeta,
-    /// fingerprints of every item in the team's copy (what is there)
+    /// every item in the team's copy (what is there)
+    team: crate::IdSet,
+    /// the team's fingerprints of the items in their copy
     cfp: BTreeMap<u64, u64>,
-    /// and in theirs, from before it was fixed up
+    /// and theirs, from before it was fixed up
     dfp: BTreeMap<u64, u64>,
     out: PutBack,
     now: i64,
@@ -170,9 +240,9 @@ struct Cx {
     server: bool,
 }
 
-impl Cx {
+impl Cx<'_> {
     fn in_team(&self, id: u64) -> bool {
-        self.cfp.contains_key(&id)
+        self.team.contains(&id)
     }
 
     fn their(&self, m: &BTreeMap<u64, i64>, id: u64) -> i64 {
@@ -221,10 +291,10 @@ impl Cx {
             self.leave_out(&[id]);
             return;
         }
-        let (ds, cs) = (self.their_change(id), self.their(&self.cmeta.stamps, id));
+        let (ds, cs) = (self.their_change(id), self.cmeta.of_id("stamps", id));
         let (dm, cm) = (
             self.their(&self.dmeta.moved, id),
-            self.their(&self.cmeta.moved, id),
+            self.cmeta.of_id("moved", id),
         );
         let differs = self
             .dfp
@@ -244,7 +314,7 @@ impl Cx {
         let Some(t) = self.dmeta.tombs.get(&id).copied() else {
             return;
         };
-        if self.in_team(id) && t > self.their(&self.cmeta.tombs, id) {
+        if self.in_team(id) && t > self.cmeta.of_id("tombs", id) {
             self.dmeta.tombs.remove(&id);
             self.out.revive.insert(id, t);
             self.out.refused = true;
@@ -260,8 +330,8 @@ impl Cx {
                 self.keep(id, true);
                 continue;
             }
-            let ctomb = self.their(&self.cmeta.tombs, id);
-            let dead = ctomb > 0 && self.their(&self.cmeta.revived, id) < ctomb;
+            let ctomb = self.cmeta.of_id("tombs", id);
+            let dead = ctomb > 0 && self.cmeta.of_id("revived", id) < ctomb;
             let (ds, dr) = (self.their_change(id), self.their(&self.dmeta.revived, id));
             // a deleted item still in a copy that hasn't heard is no news
             if !dead || dr > ctomb {
@@ -417,7 +487,7 @@ impl Cx {
     }
 }
 
-impl Cx {
+impl Cx<'_> {
     /// A plain member (not an owner or admin): only the owner and admins
     /// bring people in, take them out or change anyone else's entry, change
     /// the workspace's name, colour and features, and make, change or delete
@@ -493,9 +563,7 @@ impl Cx {
                 .dmeta
                 .values
                 .iter()
-                .filter(|(k, s)| {
-                    k.starts_with(&prefix) && **s > self.cmeta.values.get(*k).copied().unwrap_or(0)
-                })
+                .filter(|(k, s)| k.starts_with(&prefix) && **s > self.cmeta.value(k))
                 .map(|(k, s)| (k.clone(), *s))
                 .collect();
             if newer.is_empty() {
@@ -521,7 +589,7 @@ impl Cx {
     fn guard_values(&mut self, canon: &Value, data: &mut Value, paths: &[&str]) {
         for path in paths {
             let theirs = self.dmeta.values.get(*path).copied().unwrap_or(0);
-            let team_stamp = self.cmeta.values.get(*path).copied().unwrap_or(0);
+            let team_stamp = self.cmeta.value(path);
             let team_value = get_path(canon, path).cloned();
             if theirs > team_stamp && get_path(data, path).cloned() != team_value {
                 self.out.values.insert(path.to_string(), theirs);
@@ -539,7 +607,7 @@ impl Cx {
 /// their order in the sidebar (`pos`).
 pub const OWNER_CHANNEL_KEYS: &[&str] = &["name", "pos"];
 
-impl Cx {
+impl Cx<'_> {
     /// Not the owner: the team's channels keep their names and their order
     /// (`OWNER_CHANNEL_KEYS`). A channel they make they name; afterwards
     /// only the owner renames or moves it.
@@ -808,7 +876,7 @@ fn is_comment(v: &Value) -> bool {
     v.get("comment").and_then(|c| c.as_bool()) == Some(true)
 }
 
-impl Cx {
+impl Cx<'_> {
     /// A plain member doesn't hide from everyone else what the team has:
     /// a shared space made their Personal one, someone's doc made their
     /// private one, a team list moved into their Personal space. Whatever
@@ -824,7 +892,7 @@ impl Cx {
                 .is_some();
         // (the trial merge below is a second merge of the whole workspace:
         // only when the copy changes what hiding goes by)
-        if !touches || !may_hide(canon, data, &self.cfp) {
+        if !touches || !may_hide(canon, data, &|i| self.team.contains(&i)) {
             return;
         }
         // an admin who owns nothing: hidden from them is private to someone
@@ -878,7 +946,7 @@ impl Cx {
 /// channel's kind, privacy or members), or moves a folder or list the
 /// team has into another space. Editing a doc's text does none of that.
 /// A "yes" that turns out to hide nothing only costs the trial merge.
-pub fn may_hide(canon: &Value, data: &Value, team: &BTreeMap<u64, u64>) -> bool {
+pub fn may_hide(canon: &Value, data: &Value, team: &dyn Fn(u64) -> bool) -> bool {
     const GOES_BY: &[(&str, &[&str])] = &[
         ("spaces", &["private_owner"]),
         ("docs", &["private", "owner", "space", "parent"]),
@@ -917,7 +985,7 @@ pub fn may_hide(canon: &Value, data: &Value, team: &BTreeMap<u64, u64>) -> bool 
                     .unwrap_or_default();
                 if wb_sync::ids_within(item)
                     .into_iter()
-                    .any(|i| i != id && team.contains_key(&i) && !inside.contains(&i))
+                    .any(|i| i != id && team(i) && !inside.contains(&i))
                 {
                     return true;
                 }
@@ -1047,6 +1115,47 @@ pub fn written_ids(canon: &Value) -> HashSet<u64> {
     out
 }
 
+/// `written_ids` of only the messages and comments `wanted` names: which
+/// of them are still there.
+pub fn written_ids_among(canon: &Value, wanted: &HashSet<u64>) -> HashSet<u64> {
+    let mut messages = HashMap::new();
+    for ch in array_at(canon, "channels") {
+        collect_messages_among(array_at(ch, "messages"), wanted, &mut messages);
+    }
+    let mut out: HashSet<u64> = messages.into_keys().collect();
+    out.extend(
+        array_at(canon, "tasks")
+            .iter()
+            .flat_map(|t| array_at(t, "activity"))
+            .filter(|a| is_comment(a))
+            .filter_map(written_id)
+            .filter(|i| wanted.contains(i)),
+    );
+    out
+}
+
+/// The ids of chat messages, with their thread replies.
+fn message_ids_into(msgs: &[Value], out: &mut HashSet<u64>) {
+    for m in msgs {
+        out.extend(written_id(m));
+        message_ids_into(array_at(m, "replies"), out);
+    }
+}
+
+/// `collect_messages` of only the messages and replies `wanted` names.
+fn collect_messages_among<'a>(
+    msgs: &'a [Value],
+    wanted: &HashSet<u64>,
+    out: &mut HashMap<u64, &'a Value>,
+) {
+    for m in msgs {
+        if let Some(id) = written_id(m).filter(|i| wanted.contains(i)) {
+            out.insert(id, m);
+        }
+        collect_messages_among(array_at(m, "replies"), wanted, out);
+    }
+}
+
 /// Chat messages, with their thread replies, by id.
 fn collect_messages<'a>(msgs: &'a [Value], out: &mut HashMap<u64, &'a Value>) {
     for m in msgs {
@@ -1057,7 +1166,7 @@ fn collect_messages<'a>(msgs: &'a [Value], out: &mut HashMap<u64, &'a Value>) {
     }
 }
 
-impl Cx {
+impl Cx<'_> {
     /// A plain member: chat messages (with their thread replies) and task
     /// comments belong to whoever wrote them, as the app has it (Edit and
     /// Delete only on one's own). They may react to anyone's, pin it, make
@@ -1065,16 +1174,64 @@ impl Cx {
     /// else, change what someone else wrote, or delete it. History brought
     /// in by an import comes only from an owner or admin (Import from Slack).
     fn guard_authors(&mut self, canon: &Value, data: &mut Value, member: u64) {
-        let mut messages = HashMap::new();
-        for ch in array_at(canon, "channels") {
-            collect_messages(array_at(ch, "messages"), &mut messages);
+        // the team's messages and comments their copy has (only those are
+        // looked up below): first in the conversations and tasks it has,
+        // then, for those still missing that the team has somewhere, in
+        // the rest (a message moved away from where it was)
+        let mut wanted = HashSet::new();
+        for ch in array_at(data, "channels") {
+            message_ids_into(array_at(ch, "messages"), &mut wanted);
         }
-        let comments: HashMap<u64, &Value> = array_at(canon, "tasks")
+        let mut messages = HashMap::new();
+        let theirs: HashSet<u64> = array_at(data, "channels")
+            .iter()
+            .filter_map(written_id)
+            .collect();
+        for near in [true, false] {
+            if !near
+                && wanted
+                    .iter()
+                    .all(|i| messages.contains_key(i) || !self.team.contains(i))
+            {
+                break;
+            }
+            for ch in array_at(canon, "channels") {
+                if written_id(ch).is_some_and(|i| theirs.contains(&i)) == near {
+                    collect_messages_among(array_at(ch, "messages"), &wanted, &mut messages);
+                }
+            }
+        }
+        let wanted: HashSet<u64> = array_at(data, "tasks")
             .iter()
             .flat_map(|t| array_at(t, "activity"))
-            .filter(|a| is_comment(a))
-            .filter_map(|a| written_id(a).map(|i| (i, a)))
+            .filter_map(written_id)
             .collect();
+        let theirs: HashSet<u64> = array_at(data, "tasks")
+            .iter()
+            .filter_map(written_id)
+            .collect();
+        let mut comments: HashMap<u64, &Value> = HashMap::new();
+        for near in [true, false] {
+            if !near
+                && wanted
+                    .iter()
+                    .all(|i| comments.contains_key(i) || !self.team.contains(i))
+            {
+                break;
+            }
+            for t in array_at(canon, "tasks") {
+                if written_id(t).is_some_and(|i| theirs.contains(&i)) != near {
+                    continue;
+                }
+                for a in array_at(t, "activity") {
+                    if let Some(id) = written_id(a).filter(|i| wanted.contains(i)) {
+                        if is_comment(a) {
+                            comments.insert(id, a);
+                        }
+                    }
+                }
+            }
+        }
         for ch in array_at_mut(data, "channels").into_iter().flatten() {
             if let Some(m) = ch.get_mut("messages") {
                 self.fix_written(m, &messages, member, true);
@@ -1087,7 +1244,10 @@ impl Cx {
         }
         // deletes of what someone else wrote are undone, unless what it is
         // in goes (a channel or task they may delete, their own message
-        // with its thread)
+        // with its thread); a copy that deletes nothing undoes nothing
+        if self.dmeta.tombs.is_empty() {
+            return;
+        }
         for ch in array_at(canon, "channels") {
             if written_id(ch).is_some_and(|c| !self.dmeta.tombs.contains_key(&c)) {
                 self.keep_messages(array_at(ch, "messages"), member);
@@ -1233,7 +1393,7 @@ impl Cx {
                     // one the team deleted coming back from the Trash is no
                     // forgery, when it says just what it said then (any
                     // deleted id is known to all: no other words under it)
-                    let back = self.cmeta.tombs.contains_key(&id)
+                    let back = self.cmeta.has("tombs", id)
                         && self.graves.get(&id) == Some(&written_mark(&e, chat));
                     if (forged || marked || others) && !back {
                         self.leave_out(&wb_sync::ids_within(&e));
@@ -1355,11 +1515,19 @@ pub fn guard(
     if !all_theirs || !manages {
         wb_sync::fill_activity_ids(data);
     }
+    let dfp = wb_sync::fingerprints(data);
+    // (one walk: every id the team has, and its fingerprints of theirs)
+    let mut team = crate::IdSet::default();
+    let cfp = wb_sync::fingerprints_where(canon, &mut |id| {
+        team.insert(id);
+        dfp.contains_key(&id)
+    });
     let mut cx = Cx {
-        cmeta: meta_of(canon),
+        cmeta: TeamMeta::of(canon),
         dmeta: meta_of(data),
-        cfp: wb_sync::fingerprints(canon),
-        dfp: wb_sync::fingerprints(data),
+        team,
+        cfp,
+        dfp,
         out: PutBack::default(),
         now,
         graves: graves.iter().map(|(id, (m, _))| (*id, *m)).collect(),
@@ -1517,10 +1685,10 @@ pub fn put_back(canon: &mut Value, fix: &PutBack) {
     {
         return;
     }
-    let present = wb_sync::fingerprints(canon);
+    let present = ids_in(canon);
     let mut meta = meta_of(canon);
     for (id, (stamp, moved)) in &fix.bump {
-        if !present.contains_key(id) {
+        if !present.contains(id) {
             continue;
         }
         // without field stamps every field counts as changed at the item's
@@ -1542,7 +1710,7 @@ pub fn put_back(canon: &mut Value, fix: &PutBack) {
         *e = (*e).max(*t);
     }
     for (id, t) in &fix.revive {
-        if !present.contains_key(id) {
+        if !present.contains(id) {
             continue;
         }
         let tomb = meta.tombs.entry(*id).or_insert(0);

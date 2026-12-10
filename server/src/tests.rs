@@ -2883,8 +2883,8 @@ fn only_changes_to_what_hiding_goes_by_need_the_trial_merge() {
         "tasks": [{"id": 6, "name": "T", "list_id": 2}],
         "channels": [{"id": 8, "kind": "Channel", "members": []}]
     });
-    let team = wb_sync::fingerprints(&canon);
-    let may = |data: Value| spaces::may_hide(&canon, &data, &team);
+    let team: std::collections::HashSet<u64> = wb_sync::fingerprints(&canon).into_keys().collect();
+    let may = |data: Value| spaces::may_hide(&canon, &data, &|i| team.contains(&i));
     // typing in a doc, renaming a space or task: no
     assert!(!may(
         json!({"docs": [{"id": 5, "title": "Doc", "body": "ab", "owner": 7}]})
@@ -3588,4 +3588,56 @@ fn perf_push_steps() {
     step("write the workspace out", &mut || {
         std::hint::black_box(serde_json::to_string(&c).unwrap());
     });
+}
+
+#[test]
+fn fingerprints_of_some_items_are_theirs_in_the_whole_copy() {
+    let canon = crate::testing::perf_workspace_with(5, 20, 3, 10);
+    let all = wb_sync::fingerprints(&canon);
+    let mut met = std::collections::BTreeSet::new();
+    let some = wb_sync::fingerprints_where(&canon, &mut |id| {
+        met.insert(id);
+        id % 3 == 0
+    });
+    // every item is asked about, and only the picked ones come back, each
+    // as the whole copy's fingerprints have it
+    assert!(met.iter().eq(all.keys()));
+    let picked: BTreeMap<u64, u64> = all.into_iter().filter(|(id, _)| id % 3 == 0).collect();
+    assert!(!picked.is_empty());
+    assert_eq!(some, picked);
+}
+
+#[test]
+fn a_hidden_conversation_in_a_members_copy_goes_back_to_the_teams() {
+    let canon = json!({
+        "members": [{"id": 1, "name": "A"}, {"id": 5, "name": "E"}],
+        "channels": [
+            {"id": 10, "name": "open", "kind": "Channel", "members": [],
+             "messages": [{"id": 11, "author": 1, "text": "hi", "ts": 1}]},
+            {"id": 20, "name": "secret", "kind": "Channel", "private": true, "members": [1],
+             "messages": [{"id": 21, "author": 1, "text": "plan", "ts": 1,
+                           "replies": [{"id": 22, "author": 1, "text": "yes", "ts": 2}]}]}
+        ],
+        "extra": {"sync": {"stamps": {"10": 1, "11": 1, "20": 1, "21": 1, "22": 1}}}
+    });
+    // member 5 isn't in the private channel, but their copy has it changed
+    let mut data = json!({
+        "channels": [
+            {"id": 10, "name": "open", "kind": "Channel", "members": [],
+             "messages": [{"id": 12, "author": 5, "text": "new", "ts": 3}]},
+            {"id": 20, "name": "mine now", "kind": "Channel", "private": true, "members": [1, 5],
+             "messages": []}
+        ],
+        "extra": {"sync": {"stamps": {"10": 1, "12": 3, "20": 9, "21": 9, "22": 9, "007": 9}}}
+    });
+    swap_hidden(&canon, &mut data, 5, Role::Member);
+    // the private channel is the team's again, with all its messages
+    assert_eq!(data["channels"][1], canon["channels"][1]);
+    // and none of their stamps for it or what is in it count
+    assert_eq!(
+        data["extra"]["sync"]["stamps"],
+        json!({"10": 1, "12": 3, "007": 9})
+    );
+    // the rest of their copy is theirs
+    assert_eq!(data["channels"][0]["messages"][0]["id"], json!(12));
 }

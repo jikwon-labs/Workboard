@@ -22,6 +22,32 @@ pub(crate) fn on_async_worker() -> bool {
         .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
 }
 
+/// A set of item ids, hashed quickly (ids are spread out already): the
+/// server walks every id of a big workspace into one now and then.
+pub type IdSet = std::collections::HashSet<u64, std::hash::BuildHasherDefault<IdHasher>>;
+
+/// The hasher of `IdSet`: an id mixed (splitmix64's last step), as wb_sync
+/// hashes its own id sets.
+#[derive(Default)]
+pub struct IdHasher(u64);
+
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        z ^ (z >> 31)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 ^ *b as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+}
+
 /// Taking a lock that a panicking thread left poisoned: what it guards is
 /// used as it is, instead of every later request for the workspace failing.
 /// (The real server ends on a panic anyway, see main.rs; this keeps a

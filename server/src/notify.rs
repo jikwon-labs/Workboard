@@ -103,7 +103,11 @@ impl Hub {
                 spaces::put_back(c, &fix);
                 if changed {
                     let now = now_ms();
-                    let after = (!written.is_empty()).then(|| spaces::written_ids(c));
+                    let after = (!written.is_empty()).then(|| {
+                        let gone: std::collections::HashSet<u64> =
+                            written.keys().copied().collect();
+                        spaces::written_ids_among(c, &gone)
+                    });
                     let graves = &mut g.saved.graves;
                     if let Some(after) = after {
                         for (id, mark) in written {

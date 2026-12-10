@@ -223,9 +223,12 @@ impl App {
                     self.leave_deleted_workspace();
                     self.modal = None;
                 } else {
-                    // another one opened meanwhile: its file and sign-in go
+                    // another one opened meanwhile: its file, sign-in and
+                    // files waiting to go up there go
                     super::together::forget_token(&d.addr, &d.device);
                     self.remove_workspace_file(&d.file);
+                    self.files
+                        .forget_remote(&super::files::Remote::SignedOut(d.addr.clone()));
                 }
                 self.toast(trf!("Deleted {}", d.name));
             }
@@ -285,13 +288,17 @@ impl App {
     /// sync) and open another one, or the sign-in screen when none is left.
     pub(super) fn leave_deleted_workspace(&mut self) {
         let file = self.ws_file.clone();
+        // (before sharing stops: where its files went)
+        let remote = self.media_remote();
         self.finish_status_edit();
         // its notices on the clock handed to macOS don't show any more
         self.unplan_clock();
         self.stop_sharing();
-        // pictures waiting to go up belong to the copy deleted
+        // pictures waiting to go up belong to the copy deleted: they stay
+        // out of the backlog (tried for ever, and kept in the cache)
         self.task_files.clear();
         self.task_files_saved = None;
+        self.files.forget_remote(&remote);
         self.remove_workspace_file(&file);
         // the next one: the first left in the list, else this computer's own
         let next = if self.persist {
@@ -429,5 +436,79 @@ mod tests {
         assert_eq!(held, vec![kept.as_str()]);
         let files: Vec<String> = read_task_files(&dir).into_iter().map(|e| e.ws).collect();
         assert_eq!(files, vec![kept]);
+    }
+
+    /// A deleted workspace's pictures and videos waiting to go up to its
+    /// server leave the backlog (tried there for ever, and kept in the
+    /// cache for good); another server's stay.
+    #[test]
+    fn a_deleted_workspace_leaves_no_uploads_waiting() {
+        use super::super::files::Remote;
+        let mut a = App::build(None, Some(Data::seed()));
+        let (gone, other) = ("127.0.0.1:1/w/gone-up", "127.0.0.1:1/w/other-up");
+        let dir = a.files.dir().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let sha = "e".repeat(64);
+        std::fs::write(dir.join(&sha), b"picture").unwrap();
+        let att = Attachment {
+            file: sha.clone(),
+            name: "a.png".into(),
+            ..Default::default()
+        };
+        for addr in [gone, other] {
+            a.files
+                .upload_soon(&att, &Remote::SignedOut(addr.to_string()));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(())).unwrap();
+        a.deleting_ws = Some(DeletingWs {
+            rx,
+            file: "workspace-gone-up.json".into(),
+            name: "Gone".into(),
+            addr: gone.into(),
+            device: "dev-gone-up".into(),
+        });
+        a.deleting_ws_tick();
+        assert!(!a
+            .files
+            .is_waiting_for(&sha, &Remote::SignedOut(gone.to_string())));
+        assert!(a
+            .files
+            .is_waiting_for(&sha, &Remote::SignedOut(other.to_string())));
+        assert_eq!(
+            a.files.waiting().count(),
+            1,
+            "kept in the cache for the other"
+        );
+    }
+
+    /// Deleting the open workspace drops what waited to go up to its
+    /// server, as for one deleted after switching.
+    #[test]
+    fn deleting_the_open_workspace_leaves_no_uploads_waiting() {
+        use super::super::files::Remote;
+        let mut a = App::build(None, Some(Data::seed()));
+        let addr = "127.0.0.1:1/w/open-up";
+        a.data.extra.shared = Some(SharedCfg {
+            folder: String::new(),
+            device: "dev-open-up".into(),
+            tag: 1,
+            server: Some(addr.into()),
+        });
+        let dir = a.files.dir().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        let sha = "d".repeat(64);
+        std::fs::write(dir.join(&sha), b"picture").unwrap();
+        let att = Attachment {
+            file: sha.clone(),
+            name: "a.png".into(),
+            ..Default::default()
+        };
+        let remote = a.media_remote();
+        assert_eq!(remote, Remote::SignedOut(addr.into()));
+        a.files.upload_soon(&att, &remote);
+        assert!(a.files.is_waiting(&sha));
+        a.leave_deleted_workspace();
+        assert!(!a.files.is_waiting(&sha));
     }
 }

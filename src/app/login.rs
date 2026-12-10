@@ -760,6 +760,12 @@ impl App {
         for f in &gone {
             self.forget_workspace_leftovers(f);
         }
+        // their pictures and videos not on the server yet are lost, as
+        // the sign out said: out of the backlog, so the cache may let go
+        for a in others.iter().map(|w| &w.addr).chain([&addr]) {
+            self.files
+                .forget_remote(&super::files::Remote::SignedOut(a.clone()));
+        }
         let mut d = if self.persist {
             // a save still waiting would put the deleted copy back
             self.save_due.set(None);

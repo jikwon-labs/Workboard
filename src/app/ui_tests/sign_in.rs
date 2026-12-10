@@ -688,6 +688,27 @@ fn log_out_signs_out_of_the_other_team_workspaces_too() {
     ]);
     h.settle();
     assert_eq!(h.app.watch_rt.files(), vec![other.clone()], "watched");
+    // pictures waiting to go up to both servers, and to a shared folder
+    let dir = h.app.files.dir().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    let sha = "c".repeat(64);
+    std::fs::write(dir.join(&sha), b"picture").unwrap();
+    let att = Attachment {
+        file: sha.clone(),
+        name: "a.png".into(),
+        ..Default::default()
+    };
+    use crate::app::files::Remote;
+    let folder_dir = std::env::temp_dir().join(format!("wb-log-out-folder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder_dir);
+    let folder = Remote::Folder(folder_dir);
+    for r in [
+        Remote::SignedOut(addr.into()),
+        Remote::SignedOut(other_addr.into()),
+        folder.clone(),
+    ] {
+        h.app.files.upload_soon(&att, &r);
+    }
     h.click("Profile menu");
     h.click("Log out");
     assert!(h.has(
@@ -704,6 +725,16 @@ fn log_out_signs_out_of_the_other_team_workspaces_too() {
     let left: Vec<String> = Data::workspaces().into_iter().map(|w| w.file).collect();
     assert_eq!(left, vec![mine.clone()], "this computer's own stays");
     assert!(Data::dir().join(&mine).exists());
+    // the servers' waiting pictures are lost as it said; the folder's stay
+    assert!(!h
+        .app
+        .files
+        .is_waiting_for(&sha, &Remote::SignedOut(addr.into())));
+    assert!(!h
+        .app
+        .files
+        .is_waiting_for(&sha, &Remote::SignedOut(other_addr.into())));
+    assert!(h.app.files.is_waiting_for(&sha, &folder));
     h.settle();
     assert!(h.app.watch_rt.files().is_empty(), "nothing watched");
 }

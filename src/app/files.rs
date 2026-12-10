@@ -776,10 +776,13 @@ impl Files {
         self.background.values().map(|b| &b.att.file)
     }
 
-    /// Nothing more goes to `target` from here (its workspace was deleted
+    /// Nothing more goes to `remote` from here (its workspace was deleted
     /// from this computer): its waiting uploads are dropped, so their
     /// files may leave the cache.
-    pub fn forget_target(&mut self, target: &str) {
+    pub fn forget_remote(&mut self, remote: &Remote) {
+        let Some(target) = remote.target() else {
+            return;
+        };
         let before = self.background.len();
         self.background.retain(|_, b| b.target != target);
         if self.background.len() != before {

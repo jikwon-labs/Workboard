@@ -235,7 +235,7 @@ struct FileTile: View {
         defer { loading = false }
         file.error = nil
         await file.load(attachment, client: client)
-        guard let url = file.url else { return }
+        guard let url = file.url, FileAPI.isFileName(attachment.file) else { return }
         // under its own name, so Quick Look and Save show that, not the hash
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("open-\(attachment.file)", isDirectory: true)
         let dest = dir.appendingPathComponent(FileAPI.safeName(attachment.name))
@@ -448,6 +448,7 @@ private struct LargePicturePage: View {
 /// The cached file (named by its hash) under the attachment's own name, so
 /// Share and Save show that name.
 private func namedCopy(_ url: URL, _ a: AttachmentView) -> URL? {
+    guard FileAPI.isFileName(a.file) else { return nil }
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("open-\(a.file)", isDirectory: true)
     let dest = dir.appendingPathComponent(FileAPI.safeName(a.name))
     if FileManager.default.fileExists(atPath: dest.path) { return dest }

@@ -138,6 +138,31 @@ final class KeptBookkeepingTests: FakeServerTestCase {
         XCTAssertEqual(s.loadSnapshot().flatMap { WorkspaceView($0).tasks.first { $0.id == 201 }?.name }, "Backgrounded")
     }
 
+    /// An attachment's `file` comes from other people's copies: one that
+    /// isn't a file's hash never names a path or an address, so "../x"
+    /// can't write or read outside the cache.
+    func testAFileNameThatIsntAHashReachesNoPath() async throws {
+        let dir = folder().appendingPathComponent("cache")
+        let sha = String(repeating: "ab", count: 32)
+        for bad in ["../outside", "../../Documents/data.json", "/etc/passwd", sha + "/../x", "", sha.uppercased()] {
+            XCTAssertNil(FileAPI.cached(bad, folder: dir), bad)
+            XCTAssertNil(FileAPI.url(server: "ws://macmini:8787", sha: bad), bad)
+            FileAPI.keep(Data("x".utf8), sha: bad, folder: dir)
+            do {
+                _ = try await FileAPI.download(server: "ws://127.0.0.1:1", auth: nil, sha: bad, folder: dir)
+                XCTFail("downloaded \(bad)")
+            } catch {
+                XCTAssertEqual(error as? FileError, .missing)
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.deletingLastPathComponent().appendingPathComponent("outside").path))
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [], [])
+        // a hash is kept under it, with an extension only of letters and digits
+        XCTAssertEqual(FileAPI.cached(sha, ext: "mov", folder: dir)?.lastPathComponent, sha + ".mov")
+        XCTAssertEqual(FileAPI.cached(sha, ext: "a b", folder: dir)?.lastPathComponent, sha)
+        XCTAssertEqual(FileAPI.url(server: "ws://macmini:8787", sha: sha)?.absoluteString, "http://macmini:8787/files/" + sha)
+    }
+
     func testTheFileCacheLetsGoOfTheFilesUsedLongestAgo() throws {
         let dir = folder()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

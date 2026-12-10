@@ -32,8 +32,7 @@ enum AvatarPhotos {
     /// This iPhone's copy of the photo, downloading it first when needed.
     static func local(file: String, name: String, client: SyncClient) async -> URL? {
         let ext = (name as NSString).pathExtension.lowercased()
-        var dest = FileAPI.cached(file)
-        if !ext.isEmpty { dest.appendPathExtension(ext) }
+        guard let dest = FileAPI.cached(file, ext: ext) else { return nil }
         if FileManager.default.fileExists(atPath: dest.path) { return dest }
         if let t = loading[file] { return await t.value }
         if let at = failed[file], Date().timeIntervalSince(at) < 60 { return nil }

@@ -35,8 +35,11 @@ public enum FileAPI {
     /// The largest file the server takes (MAX_FILE).
     public static let maxBytes = 90 << 20
 
+    /// The file's address on the server; nil for a name that isn't a
+    /// file's hash (an attachment from another copy can say anything).
     public static func url(server: String, sha: String) -> URL? {
-        ServerAddress.http(server, path: "/files/" + sha)
+        guard isFileName(sha) else { return nil }
+        return ServerAddress.http(server, path: "/files/" + sha)
     }
 
     public static func sha256(_ data: Data) -> String {
@@ -119,9 +122,15 @@ public enum FileAPI {
         return sha
     }
 
-    /// Where a downloaded file is kept.
-    public static func cached(_ sha: String, folder: URL = defaultCache) -> URL {
-        folder.appendingPathComponent(sha)
+    /// Where a downloaded file is kept, with `ext` (like "mov") added when
+    /// it is letters and digits only. Nil for a name that isn't a file's
+    /// hash: an attachment from another copy can say anything, and its
+    /// name mustn't reach outside the folder.
+    public static func cached(_ sha: String, ext: String = "", folder: URL = defaultCache) -> URL? {
+        guard isFileName(sha) else { return nil }
+        let dest = folder.appendingPathComponent(sha)
+        guard !ext.isEmpty, ext.count <= 16, ext.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return dest }
+        return dest.appendingPathExtension(ext)
     }
 
     public static var defaultCache: URL {
@@ -131,8 +140,7 @@ public enum FileAPI {
     /// The file on this device, downloading it first when needed. `ext`
     /// (like "mov") is added to the local name so players know the type.
     public static func download(server: String, auth: String?, sha: String, ext: String = "", folder: URL = defaultCache, session: URLSession = .shared) async throws -> URL {
-        var dest = cached(sha, folder: folder)
-        if !ext.isEmpty { dest.appendPathExtension(ext) }
+        guard let dest = cached(sha, ext: ext, folder: folder) else { throw FileError.missing }
         if FileManager.default.fileExists(atPath: dest.path) { return dest }
         guard let url = url(server: server, sha: sha) else { throw FileError.failed("that server address doesn't look right") }
         let (tmp, resp): (URL, URLResponse)
@@ -200,18 +208,14 @@ public enum FileAPI {
     /// download would give it, so it never comes down again and can go up
     /// again after a restore from Trash.
     public static func keep(_ data: Data, sha: String, ext: String = "", folder: URL = defaultCache) {
-        var dest = cached(sha, folder: folder)
-        if !ext.isEmpty { dest.appendPathExtension(ext) }
-        guard !FileManager.default.fileExists(atPath: dest.path) else { return }
+        guard let dest = cached(sha, ext: ext, folder: folder), !FileManager.default.fileExists(atPath: dest.path) else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? data.write(to: dest, options: .atomic)
     }
 
     /// keep(_:sha:ext:folder:) for a file on disk (a video), copied, not read.
     public static func keep(file: URL, sha: String, ext: String = "", folder: URL = defaultCache) {
-        var dest = cached(sha, folder: folder)
-        if !ext.isEmpty { dest.appendPathExtension(ext) }
-        guard !FileManager.default.fileExists(atPath: dest.path) else { return }
+        guard let dest = cached(sha, ext: ext, folder: folder), !FileManager.default.fileExists(atPath: dest.path) else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? FileManager.default.copyItem(at: file, to: dest)
     }
@@ -252,8 +256,7 @@ public enum FileAPI {
 
     /// This device's copy of a file, whatever extension it was kept with.
     public static func localCopy(_ sha: String, folder: URL = defaultCache) -> URL? {
-        guard isFileName(sha) else { return nil }
-        let plain = cached(sha, folder: folder)
+        guard let plain = cached(sha, folder: folder) else { return nil }
         if FileManager.default.fileExists(atPath: plain.path) { return plain }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names.first { $0.hasPrefix(sha + ".") }.map { folder.appendingPathComponent($0) }

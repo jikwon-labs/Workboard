@@ -155,6 +155,14 @@ pub mod own {
     //! server as the zip, so only the signature tells a build from the
     //! release Mac from one someone else put on the server.
     //!
+    //! The signature covers the zip, not the feed's version line, so an
+    //! older signed zip could be passed off as a newer version (going back
+    //! to a build with a fixed bug). Each build carries its own version in
+    //! its program (`VERSION_MARK`); the workboard.exe unpacked must carry
+    //! the version the feed names, and the zip's name must be the one the
+    //! release script gives that version. A download longer than the feed's
+    //! length is stopped as it comes in.
+    //!
     //! The app reads that file every few hours (the red dot) and when asked.
     //! Installing downloads the zip, checks its size, sha256 and signature, unpacks it
     //! with Windows' own tar.exe, renames the running workboard.exe to
@@ -180,6 +188,44 @@ pub mod own {
 
     /// This build's version.
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+    /// This build's version as its program carries it, on a line of its
+    /// own: a downloaded workboard.exe must carry the version its feed
+    /// names (`program_version`). scripts/publish-windows.sh checks a build
+    /// has it before publishing.
+    const VERSION_MARK: &str = concat!("\nworkboard-version:", env!("CARGO_PKG_VERSION"), "\n");
+
+    /// `VERSION`, read from `VERSION_MARK` so the mark is surely in the
+    /// program (the check for a newer version uses it).
+    fn this_version() -> &'static str {
+        let mark = std::hint::black_box(VERSION_MARK);
+        mark.trim().split_once(':').map_or(VERSION, |(_, v)| v)
+    }
+
+    /// The version a program carries in its `VERSION_MARK`, if any.
+    fn program_version(exe: &[u8]) -> Option<String> {
+        // the mark's own start, so no second copy of it is in the program
+        let head = VERSION_MARK.split_inclusive(':').next()?.as_bytes();
+        let mut from = 0;
+        while let Some(i) = exe[from..].windows(head.len()).position(|w| w == head) {
+            let start = from + i + head.len();
+            let rest = &exe[start..];
+            let end = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
+            if let Some(v) = std::str::from_utf8(&rest[..end])
+                .ok()
+                .filter(|v| numbers(v).is_some())
+            {
+                return Some(v.to_string());
+            }
+            from = start;
+        }
+        None
+    }
+
+    /// The zip's name the release script gives a version.
+    fn zip_name(version: &str) -> String {
+        format!("Workboard-{}-windows-x64.zip", version)
+    }
 
     /// How often to look quietly: one small file on the team's own server.
     const PROBE_EVERY: Duration = Duration::from_secs(3 * 60 * 60);
@@ -427,6 +473,9 @@ pub mod own {
                         .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
             })
             .ok_or("no zip file")?;
+        if file != zip_name(version) {
+            return Err(format!("{} isn't the zip of version {}", file, version));
+        }
         let length = tag(xml, "length")
             .and_then(|l| l.parse::<u64>().ok())
             .filter(|l| *l > 0)
@@ -544,11 +593,11 @@ pub mod own {
             update(&shared, |s| match answer {
                 Ok(Some(xml)) => match parse_feed(&xml) {
                     // a newer build that isn't signed can't be installed
-                    Ok(r) if newer(&r.version, VERSION) && r.signature.is_none() => {
+                    Ok(r) if newer(&r.version, this_version()) && r.signature.is_none() => {
                         eprintln!("workboard: {} from {}: no signature", FEED, addr);
                         s.status = Status::Failed(Problem::BadFeed);
                     }
-                    Ok(r) if newer(&r.version, VERSION) => {
+                    Ok(r) if newer(&r.version, this_version()) => {
                         s.newest = Some(r.clone());
                         s.status = Status::Available(r);
                     }
@@ -649,6 +698,10 @@ pub mod own {
         let zip = dir.join(&r.file);
         let mut shown = 0u64;
         let got = wb_net::download_update(addr, &r.file, &zip, &mut |done, _| {
+            // more than the feed says: not the release, however long it goes on
+            if done > r.length {
+                return false;
+            }
             // repaint at most every percent
             if done.saturating_sub(shown) * 100 >= r.length.max(1) {
                 shown = done;
@@ -664,6 +717,7 @@ pub mod own {
             eprintln!("workboard: downloading {}: {}", r.file, e.explain());
             return Err(match e {
                 wb_net::FileError::Missing => Problem::NotOnServer,
+                wb_net::FileError::Cancelled => Problem::Damaged,
                 _ => Problem::Unreachable,
             });
         }
@@ -677,7 +731,7 @@ pub mod own {
             return Err(Problem::Damaged);
         }
         drop(bytes);
-        replace_from_zip(&zip, target)
+        replace_from_zip(&zip, target, &r.version)
     }
 
     /// tar.exe from Windows itself (since Windows 10 1803), which reads zip
@@ -717,8 +771,9 @@ pub mod own {
 
     /// Unpack `zip` beside it and put its workboard.exe where `target` is,
     /// the old one kept as <name>.old.exe (removed next start). If the new
-    /// one can't be put there, the old one goes back.
-    pub fn replace_from_zip(zip: &Path, target: &Path) -> Result<(), Problem> {
+    /// one can't be put there, the old one goes back. The new one must be
+    /// `version` (its `VERSION_MARK`), or nothing changes.
+    pub fn replace_from_zip(zip: &Path, target: &Path, version: &str) -> Result<(), Problem> {
         let folder = target
             .parent()
             .map(|p| p.display().to_string())
@@ -731,6 +786,14 @@ pub mod own {
         }
         let new = into.join("workboard.exe");
         if !new.is_file() {
+            return Err(Problem::Damaged);
+        }
+        let carries = std::fs::read(&new).ok().and_then(|b| program_version(&b));
+        if carries.as_deref() != Some(version) {
+            eprintln!(
+                "workboard: the update's program is version {:?}, not {}",
+                carries, version
+            );
             return Err(Problem::Damaged);
         }
         let old = target.with_extension("old.exe");
@@ -898,6 +961,31 @@ pub mod own {
     mod tests {
         use super::*;
 
+        /// A build carries its version in its program, where the updater
+        /// finds it in a downloaded workboard.exe.
+        #[test]
+        fn a_program_carries_its_version() {
+            assert_eq!(this_version(), VERSION);
+            assert_eq!(
+                program_version(b"..\nworkboard-version:0.1.15\n.."),
+                Some("0.1.15".into())
+            );
+            // the search's own text in a program, then the mark
+            assert_eq!(
+                program_version(b"\nworkboard-version:\x00junk\nworkboard-version:2.0.0\n"),
+                Some("2.0.0".into())
+            );
+            assert_eq!(program_version(b"an older program"), None);
+            assert_eq!(program_version(b"\nworkboard-version:soon\n"), None);
+            assert_eq!(
+                program_version(VERSION_MARK.as_bytes()).as_deref(),
+                Some(VERSION)
+            );
+            // and the release script looks for the same line
+            assert!(include_str!("../scripts/publish-windows.sh")
+                .contains("workboard-version:$VERSION"));
+        }
+
         #[test]
         fn later_versions_are_newer() {
             assert!(newer("0.1.15", "0.1.14"));
@@ -935,7 +1023,13 @@ pub mod own {
             assert!(!signed(b"another zip", &sig), "a changed zip");
             assert!(!signed(&zip, &[0; 64]));
             // the feed carries it as sign_update prints it
-            let xml = feed("0.1.15", "x.zip", "5", &"ab".repeat(32)).replace(
+            let xml = feed(
+                "0.1.15",
+                "Workboard-0.1.15-windows-x64.zip",
+                "5",
+                &"ab".repeat(32),
+            )
+            .replace(
                 "</update>",
                 &format!(
                     "  <edSignature>{}</edSignature>\n</update>",
@@ -998,9 +1092,14 @@ pub mod own {
                     file
                 );
             }
-            assert!(parse_feed(&feed("soon", "x.zip", "1", &sha)).is_err());
-            assert!(parse_feed(&feed("0.1.15", "x.zip", "0", &sha)).is_err());
-            assert!(parse_feed(&feed("0.1.15", "x.zip", "1", "abc")).is_err());
+            let zip = "Workboard-0.1.15-windows-x64.zip";
+            assert!(parse_feed(&feed("0.1.15", zip, "1", &sha)).is_ok());
+            assert!(parse_feed(&feed("soon", zip, "1", &sha)).is_err());
+            assert!(parse_feed(&feed("0.1.15", zip, "0", &sha)).is_err());
+            assert!(parse_feed(&feed("0.1.15", zip, "1", "abc")).is_err());
+            // a zip named for another version than the feed says
+            assert!(parse_feed(&feed("0.1.16", zip, "1", &sha)).is_err());
+            assert!(parse_feed(&feed("0.1.15", "x.zip", "1", &sha)).is_err());
             assert!(parse_feed("<html>not found</html>").is_err());
         }
 
@@ -1008,7 +1107,8 @@ pub mod own {
         fn installing_swaps_the_program_and_keeps_the_old_one_aside() {
             let dir = workboard_server::testing::temp_home("swap");
             std::fs::create_dir_all(dir.join("build")).unwrap();
-            std::fs::write(dir.join("build/workboard.exe"), b"new program").unwrap();
+            let program = b"new program\nworkboard-version:9.0.0\nmore".to_vec();
+            std::fs::write(dir.join("build/workboard.exe"), &program).unwrap();
             let zip = dir.join("Workboard-9.0.0-windows-x64.zip");
             let made = std::process::Command::new(tar())
                 .current_dir(dir.join("build"))
@@ -1022,8 +1122,14 @@ pub mod own {
             std::fs::create_dir_all(target.parent().unwrap()).unwrap();
             std::fs::write(&target, b"old program").unwrap();
 
-            replace_from_zip(&zip, &target).unwrap();
-            assert_eq!(std::fs::read(&target).unwrap(), b"new program");
+            // passed off as another version: nothing changes
+            assert_eq!(
+                replace_from_zip(&zip, &target, "9.1.0"),
+                Err(Problem::Damaged)
+            );
+            assert_eq!(std::fs::read(&target).unwrap(), b"old program");
+            replace_from_zip(&zip, &target, "9.0.0").unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), program);
             assert_eq!(
                 std::fs::read(dir.join("app/workboard.old.exe")).unwrap(),
                 b"old program"
@@ -1046,8 +1152,11 @@ pub mod own {
                 .arg("readme.txt")
                 .status()
                 .unwrap();
-            assert_eq!(replace_from_zip(&bad, &target), Err(Problem::Damaged));
-            assert_eq!(std::fs::read(&target).unwrap(), b"new program");
+            assert_eq!(
+                replace_from_zip(&bad, &target, "9.0.0"),
+                Err(Problem::Damaged)
+            );
+            assert_eq!(std::fs::read(&target).unwrap(), program);
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

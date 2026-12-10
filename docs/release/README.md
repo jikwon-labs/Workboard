@@ -60,6 +60,7 @@ Windows 판은 이 맥에서 빌드하지 못한다. GitHub Actions "Windows" �
 
      artifact 를 받아 `build/updates-windows/` 에 zip 과 `appcast-windows.xml` 을 두고, zip 먼저 그다음 xml 을 서버로 복사한다. 실행 번호를 인자로 주면 그 실행에서 받는다.
      zip 에는 Mac 판과 같은 Sparkle 키(키체인, 계정 `workboard`)로 EdDSA 서명을 붙여 `appcast-windows.xml` 의 `edSignature` 에 넣는다. 앱은 서명이 그 키와 맞지 않거나 없는 zip 을 설치하지 않는다(서버에 접근한 누군가가 zip 과 sha256 을 바꿔도 막힌다). 그래서 Sparkle 키가 있는 맥에서 올린다.
+     서명은 zip 만 덮고 appcast 의 버전 줄은 덮지 않는다. 그래서 각 빌드의 `workboard.exe` 안에 `workboard-version:<버전>` 줄이 들어 있고(`src/updater.rs` 의 `VERSION_MARK`), 앱은 그 줄이 appcast 의 버전과 다르거나 zip 이름이 `Workboard-<버전>-windows-x64.zip` 이 아니면 설치하지 않는다(옛 서명 zip 을 새 버전이라고 속이는 것을 막는다). 스크립트도 올리기 전에 그 줄을 확인하고, 없으면 멈춘다. 받는 중 appcast 의 크기를 넘으면 앱이 거기서 멈춘다.
   3. 확인: `curl https://wb.wlrnjs.xyz/updates/appcast-windows.xml`
 - 코드 서명이 없어 처음 받아 실행할 때 SmartScreen 경고("Windows의 PC 보호")가 뜬다. "추가 정보 > 실행"으로 연다. 앱 안 업데이트로 바뀐 exe 에는 뜨지 않는다.
 

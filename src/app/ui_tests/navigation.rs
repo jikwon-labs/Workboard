@@ -722,7 +722,8 @@ fn settle_until(h: &mut Ui1, name: &str) {
 
 #[test]
 fn on_windows_check_for_updates_finds_installs_and_swaps_the_program() {
-    let server = server_with_windows_build(b"new program");
+    let program = b"new program\nworkboard-version:99.0.0\n";
+    let server = server_with_windows_build(program);
     let dir = temp_home("winupdate");
     let target = dir.join("workboard.exe");
     std::fs::create_dir_all(&dir).unwrap();
@@ -746,7 +747,7 @@ fn on_windows_check_for_updates_finds_installs_and_swaps_the_program() {
 
     h.click("Install and restart");
     settle_until(&mut h, "Opening the new version...");
-    assert_eq!(std::fs::read(&target).unwrap(), b"new program");
+    assert_eq!(std::fs::read(&target).unwrap(), program);
     assert_eq!(
         std::fs::read(dir.join("workboard.old.exe")).unwrap(),
         b"old program",
@@ -758,13 +759,17 @@ fn on_windows_check_for_updates_finds_installs_and_swaps_the_program() {
 #[test]
 fn on_windows_a_build_not_signed_by_the_release_key_is_not_installed() {
     use crate::updater::own;
-    let server = server_with_windows_build(b"new program");
+    let server = server_with_windows_build(b"new program\nworkboard-version:99.0.0\n");
     // someone with access to the server swaps the zip and its sha256, but
     // can't sign it
     let updates = server.home.join(workboard_server::UPDATES_DIR);
     let zip = updates.join("Workboard-99.0.0-windows-x64.zip");
     let build = server.home.join("build");
-    std::fs::write(build.join("workboard.exe"), b"someone else's program").unwrap();
+    std::fs::write(
+        build.join("workboard.exe"),
+        b"someone else's program\nworkboard-version:99.0.0\n",
+    )
+    .unwrap();
     let _ = std::fs::remove_file(&zip);
     let made = std::process::Command::new(own::tar())
         .current_dir(&build)
@@ -803,6 +808,45 @@ fn on_windows_a_build_not_signed_by_the_release_key_is_not_installed() {
         b"old program",
         "left as it was"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An older build, signed by the release key, put on the server under a
+/// newer version's name: its program says which version it is, so it isn't
+/// installed. A zip longer than the feed says isn't either.
+#[test]
+fn on_windows_an_older_signed_build_passed_off_as_newer_is_not_installed() {
+    use crate::updater::own;
+    let server = server_with_windows_build(b"an old program\nworkboard-version:0.0.1\n");
+    let dir = temp_home("winupdate-older");
+    let target = dir.join("workboard.exe");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&target, b"old program").unwrap();
+    let mut h = Ui1::new();
+    own::pretend_windows(&format!("127.0.0.1:{}", server.port), &target);
+    h.click("Profile menu");
+    h.click("Check for updates");
+    settle_until(&mut h, "Install and restart");
+    h.click("Install and restart");
+    settle_until(&mut h, "The update arrived damaged. Try again.");
+    assert_eq!(std::fs::read(&target).unwrap(), b"old program");
+
+    // the feed says the zip is shorter than it is: stopped there
+    let feed_path = server
+        .home
+        .join(workboard_server::UPDATES_DIR)
+        .join(own::FEED);
+    let feed = std::fs::read_to_string(&feed_path).unwrap();
+    let start = feed.find("<length>").unwrap() + "<length>".len();
+    let end = start + feed[start..].find('<').unwrap();
+    std::fs::write(&feed_path, format!("{}10{}", &feed[..start], &feed[end..])).unwrap();
+    h.click("Close");
+    h.click("Profile menu");
+    h.click("Check for updates");
+    settle_until(&mut h, "Install and restart");
+    h.click("Install and restart");
+    settle_until(&mut h, "The update arrived damaged. Try again.");
+    assert_eq!(std::fs::read(&target).unwrap(), b"old program");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

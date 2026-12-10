@@ -54,6 +54,10 @@ fi
 
 ZIP="$OUT/$NAME"
 unzip -Z1 "$ZIP" | grep -qx 'workboard.exe' || fail "$NAME 안에 workboard.exe 가 없다."
+# 앱은 받은 workboard.exe 안의 버전 줄(src/updater.rs 의 VERSION_MARK)이 appcast 의 버전과
+# 같아야 설치한다(서명은 zip 만 덮어서, 옛 zip 을 새 버전이라고 속이는 걸 막는다).
+unzip -p "$ZIP" workboard.exe | LC_ALL=C grep -aqxF "workboard-version:$VERSION" \
+  || fail "$NAME 의 workboard.exe 에 버전 $VERSION 표시가 없다. 그 버전의 커밋에서 빌드한 zip 인지 확인한다."
 LENGTH="$(wc -c < "$ZIP" | tr -d ' ')"
 SHA256="$(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
 scripts/fetch-sparkle.sh

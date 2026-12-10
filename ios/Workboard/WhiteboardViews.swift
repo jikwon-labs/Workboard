@@ -170,6 +170,7 @@ struct BoardPick: Equatable {
 
 struct WhiteboardCanvas: View {
     @Environment(SyncClient.self) private var client
+    @Environment(Nav.self) private var nav
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var scenePhase
     let boardId: UInt64
@@ -305,6 +306,9 @@ struct WhiteboardCanvas: View {
             eraseTouched()
         }
         .onChange(of: scenePhase) { if scenePhase != .active { eraseTouched() } }
+        // a notification of a reply opens its comment, in the middle of the screen
+        .onChange(of: nav.boardComment, initial: true) { showAskedComment(board) }
+        .onChange(of: size) { showAskedComment(board) }
         .onAppear {
             // following someone: the board glides to their pointer
             hereLens.panTo = { p in withAnimation(.easeInOut(duration: 0.35)) { offset = CGSize(width: p.x, height: p.y) } }
@@ -409,6 +413,17 @@ struct WhiteboardCanvas: View {
         .sheet(item: Binding(get: { openComment.map(CommentRef.init) }, set: { openComment = $0?.id })) { c in
             BoardCommentSheet(boardId: boardId, commentId: c.id)
         }
+    }
+
+    /// The comment a notification or Inbox row asked for (Nav.boardComment):
+    /// the board moves it to the middle and its sheet opens.
+    func showAskedComment(_ board: WhiteboardView?) {
+        guard let ask = nav.boardComment, ask.board == boardId, size != .zero else { return }
+        nav.boardComment = nil
+        if let c = board?.comments.first(where: { $0.id == ask.comment }) {
+            offset = CGSize(width: size.width / 2 - c.pos[0] * zoom, height: size.height / 2 - c.pos[1] * zoom)
+        }
+        openComment = ask.comment
     }
 
     // MARK: drawing

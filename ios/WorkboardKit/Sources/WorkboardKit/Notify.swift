@@ -248,10 +248,12 @@ public struct NotifyPrefs: Codable, Equatable, Sendable {
 
 /// One thing to tell the person about.
 public struct Note: Equatable, Sendable {
-    public enum Kind: Sendable { case direct, channel, huddle, reaction, mention, keyword, reply, assigned, comment, taskChange, form, member }
+    public enum Kind: Sendable { case direct, channel, huddle, reaction, mention, keyword, reply, boardReply, assigned, comment, taskChange, form, member }
     public enum Target: Equatable, Sendable {
         case channel(UInt64, thread: UInt64?)
         case task(UInt64)
+        /// a whiteboard with one of its comments open
+        case board(UInt64, comment: UInt64)
         case people
     }
 
@@ -444,12 +446,19 @@ public enum Notify {
                 if looked.isImported(it) { continue }
                 key = it.key
                 target = .channel(ch, thread: thread)
+            case .board(let b, let c):
+                key = it.key
+                target = .board(b, comment: c)
             }
             let mine = everyTask || (task.map { Inbox.watches($0, me: me) } ?? false)
             var note: Note
             if it.mention {
                 guard n.mentions else { continue }
                 note = Note(key: key, kind: .mention, title: "\(who(it.author)) mentioned you in \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+            } else if it.reply, case .board = it.source {
+                guard n.replies else { continue }
+                let place = it.title.isEmpty ? "Untitled whiteboard" : it.title
+                note = Note(key: key, kind: .boardReply, title: "\(who(it.author)) replied to your comment on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
             } else if it.reply {
                 guard n.replies else { continue }
                 note = Note(key: key, kind: .reply, title: "\(who(it.author)) replied in \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)

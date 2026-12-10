@@ -155,6 +155,7 @@ struct WorkboardApp: App {
             case .chat(let ch, let thread): nv.open(channel: ch, parent: thread)
             case .task(let id): nv.open(task: id)
             case .goal(let id): nv.open(goal: id)
+            case .board(let b, let c): nv.open(board: b, comment: c)
             // people joining: no screen of its own here, so the app opens where it was
             case .people, .none: break
             }
@@ -337,6 +338,17 @@ final class Nav {
         path = [.place(.chats), .channel(channel)] + (parent.map { [.thread(channel: channel, message: $0)] } ?? [])
     }
 
+    /// A whiteboard comment to open once its board shows (a reply's
+    /// notification or Inbox row): WhiteboardCanvas opens it and clears this.
+    var boardComment: BoardCommentLink?
+
+    /// Open a whiteboard with one of its comments (a reply's notification).
+    func open(board: UInt64, comment: UInt64) {
+        showSettings = false
+        boardComment = BoardCommentLink(board: board, comment: comment)
+        path = Nav.path(to: .whiteboard(board))
+    }
+
     /// Open a task from a reminder.
     func open(task: UInt64) {
         showSettings = false
@@ -398,4 +410,10 @@ final class BackgroundTask: @unchecked Sendable {
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
     }
+}
+
+/// A comment on a whiteboard, to open from a notification or the Inbox.
+struct BoardCommentLink: Hashable {
+    let board: UInt64
+    let comment: UInt64
 }

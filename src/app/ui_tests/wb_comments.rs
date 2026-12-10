@@ -127,3 +127,50 @@ fn a_teammates_comment_can_be_replied_to_but_not_deleted() {
     h.settle();
     assert!(!h.has("Reply to comment"));
 }
+
+/// A teammate's reply under my comment shows in the Inbox; clicking the row
+/// opens the board with that comment's card, and the row is read.
+#[test]
+fn a_reply_to_my_comment_opens_it_from_the_inbox() {
+    let mut h = Ui1::new();
+    let wid = open_board(&mut h);
+    let me = h.app.data.me;
+    let (cid, rid) = (h.app.data.new_id(), h.app.data.new_id());
+    let wb = h
+        .app
+        .data
+        .extra
+        .whiteboards
+        .iter_mut()
+        .find(|w| w.id == wid)
+        .unwrap();
+    wb.name = "Launch plan".into();
+    wb.comments.push(WbComment {
+        id: cid,
+        author: me,
+        pos: [40.0, 40.0],
+        text: "Move it up?".into(),
+        ts: now_ts(),
+        replies: vec![crate::model::WbReply {
+            id: rid,
+            author: 2,
+            text: "Done".into(),
+            ts: now_ts(),
+        }],
+        ..Default::default()
+    });
+    h.app.data_changed();
+    h.click("Rail Home");
+    h.click("Inbox");
+    h.click("Launch plan");
+    h.settle();
+    assert_eq!(h.app.section, Section::Whiteboards);
+    assert_eq!(h.app.sweep.wb.talk.open, Some((wid, cid)));
+    assert!(h.has("Close comment"), "the comment's card is open");
+    assert!(h
+        .app
+        .data
+        .extra
+        .replies_read
+        .contains(&crate::app::nav::board_reply_key(wid, rid)));
+}

@@ -513,6 +513,12 @@ extension SyncClient {
         editLocal { Edits.markThreadRead(&$0, channel: channel, parent: parent, me: me) }
     }
 
+    /// Marks the replies under a whiteboard comment read (its sheet is open).
+    public func markBoardRepliesRead(board: UInt64, comment: UInt64) {
+        guard let me else { return }
+        editLocal { Edits.markBoardRepliesRead(&$0, board: board, comment: comment, me: me) }
+    }
+
     /// After a change here: send my state when it changed since my devices
     /// last agreed (only to a server that said it keeps it).
     func sendMineIfChanged() {

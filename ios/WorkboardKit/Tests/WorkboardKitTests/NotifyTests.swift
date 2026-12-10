@@ -330,6 +330,23 @@ final class NotifyTests: XCTestCase {
         XCTAssertEqual(Notify.callsNotPushed([call], shown: [shown(301, kind: "reaction")]).count, 1)
     }
 
+    /// A reply under my whiteboard comment is told (by the thread replies
+    /// choice) and opens the board with the comment.
+    func testAReplyToMyWhiteboardCommentIsTold() {
+        var d = SampleWorkspace.make()
+        XCTAssertTrue(Edits.addWhiteboard(&d, me: 1, id: 700))
+        XCTAssertTrue(Edits.addBoardComment(&d, board: 700, id: 701, me: 1, at: [10, 10], text: "Move up?", ts: 100))
+        XCTAssertTrue(Edits.replyToBoardComment(&d, board: 700, comment: 701, id: 703, me: 2, text: "Done", ts: 102))
+        let note = Notify.candidates(d, prefs: NotifyPrefs(), me: 1, manager: false).first { $0.key == "wb:700:703" }
+        XCTAssertEqual(note?.kind, .boardReply)
+        XCTAssertEqual(note?.target, .board(700, comment: 701))
+        XCTAssertEqual(note?.body, "Done")
+        XCTAssertTrue(note?.title.contains("replied to your comment on") ?? false)
+        var off = NotifyPrefs()
+        off.replies = false
+        XCTAssertFalse(Notify.candidates(d, prefs: off, me: 1, manager: false).contains { $0.key == "wb:700:703" })
+    }
+
     /// Where a tap on a notification goes: the server's "target" first,
     /// else the older "task", "channel" and "parent".
     func testATapOpensThePushTarget() {
@@ -341,6 +358,7 @@ final class NotifyTests: XCTestCase {
         XCTAssertEqual(t("chat:301:311", channel: 301, parent: 311), .chat(channel: 301, thread: 311))
         XCTAssertEqual(t("goal:7"), .goal(7))
         XCTAssertEqual(t("people"), .people)
+        XCTAssertEqual(t("wb:90:91"), .board(90, comment: 91))
         // older pushes and the app's own notifications
         XCTAssertEqual(t(nil, task: 5), .task(5))
         XCTAssertEqual(t(nil, channel: 301, parent: 311), .chat(channel: 301, thread: 311))

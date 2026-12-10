@@ -281,6 +281,26 @@
         }
       }
     },
+    "%@ replied to your comment on %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 님이 %2$@의 내 댓글에 답글을 남겼습니다"
+          }
+        }
+      }
+    },
+    "%@ replied to your comment: %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 님이 내 댓글에 답글: %2$@"
+          }
+        }
+      }
+    },
     "%@ replied: %@": {
       "localizations": {
         "ko": {
@@ -14845,6 +14865,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "제목 없는 문서"
+          }
+        }
+      }
+    },
+    "Untitled whiteboard": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "제목 없는 화이트보드"
           }
         }
       }

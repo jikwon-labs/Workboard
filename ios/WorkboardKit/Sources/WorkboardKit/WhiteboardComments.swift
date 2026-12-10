@@ -129,3 +129,21 @@ extension Edits {
         }
     }
 }
+
+extension Edits {
+    /// Marks the others' replies under a whiteboard comment read
+    /// (`extra.replies_read`, as the Mac does while its card is open).
+    public static func markBoardRepliesRead(_ data: inout JSON, board: UInt64, comment: UInt64, me: UInt64) {
+        guard let b = (data.at("extra.whiteboards")?.array ?? []).first(where: { $0["id"]?.uint == board }),
+              let c = (b["comments"]?.array ?? []).first(where: { $0["id"]?.uint == comment }) else { return }
+        let before = (data.at("extra.replies_read")?.array ?? []).compactMap(\.string)
+        var read = before
+        var have = Set(read)
+        for r in c["replies"]?.array ?? [] where r["author"]?.uint != me {
+            guard let id = r["id"]?.uint else { continue }
+            let k = Inbox.boardReplyKey(board: board, reply: id)
+            if have.insert(k).inserted { read.append(k) }
+        }
+        if read.count != before.count { data.set("extra.replies_read", .array(read.map(JSON.string))) }
+    }
+}

@@ -176,6 +176,8 @@ struct BoardCommentSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        // the replies I see are read (the Inbox row and the app icon's number go)
+        .task(id: comment?.replies.count) { client.markBoardRepliesRead(board: boardId, comment: commentId) }
     }
 
     /// A row of emoji: the quick ones, then any other one someone used

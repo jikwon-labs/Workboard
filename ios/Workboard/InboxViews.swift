@@ -7,6 +7,7 @@ import WorkboardKit
 
 struct InboxScreen: View {
     @Environment(SyncClient.self) private var client
+    @Environment(Nav.self) private var nav
     @State private var tab: Shown = .new
     @State private var showCleared = false
 
@@ -101,6 +102,10 @@ struct InboxScreen: View {
     func rows(_ items: [InboxItem], from tab: InboxItem.Tab) -> some View {
         ForEach(items.prefix(100)) { item in
             NavigationLink(value: route(item.source)) { InboxRow(item: item, fresh: tab == .primary) }
+                // a whiteboard reply opens its comment on the board
+                .simultaneousGesture(TapGesture().onEnded {
+                    if case .board(let b, let c) = item.source { nav.boardComment = BoardCommentLink(board: b, comment: c) }
+                })
                 .swipeActions(edge: .trailing) {
                     if tab == .cleared || tab == .later {
                         Button("Back to Inbox") { move([item.key], nil) }.tint(.blue)
@@ -120,6 +125,7 @@ struct InboxScreen: View {
         case .task(let id): return .task(id)
         case .chat(let ch, _, let thread?): return .thread(channel: ch, message: thread)
         case .chat(let ch, _, nil): return .channel(ch)
+        case .board(let b, _): return .whiteboard(b)
         }
     }
 
@@ -140,6 +146,7 @@ private struct InboxRow: View {
         case .chat: return String(localized: "\(who) mentioned you: \(item.text)")
         case .task where item.comment: return String(localized: "\(who) commented: \(item.text)")
         case .task: return History.line(who: who, text: item.text)
+        case .board: return String(localized: "\(who) replied to your comment: \(item.text)")
         }
     }
 
@@ -152,7 +159,7 @@ private struct InboxRow: View {
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(item.title.isEmpty && item.isBoard ? String(localized: "Untitled whiteboard") : item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Spacer()
                     Text(Fmt.relative(item.ts)).font(.caption2).foregroundStyle(.tertiary)
                 }

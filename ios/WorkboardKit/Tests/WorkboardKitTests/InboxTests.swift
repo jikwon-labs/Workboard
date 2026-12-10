@@ -26,6 +26,28 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(Inbox.line(byKey["205:101:2"]!, author: "Alex Kim"), "Alex Kim assigned to Jamie Park")
     }
 
+    /// A reply under my whiteboard comment, or under one I replied to, is a
+    /// Primary row (keyed as the Mac's board_reply_key); opening the comment
+    /// marks it read.
+    func testWhiteboardRepliesToMyCommentsAreRows() {
+        var d = SampleWorkspace.make()
+        XCTAssertTrue(Edits.addWhiteboard(&d, me: 1, id: 700))
+        XCTAssertTrue(Edits.addBoardComment(&d, board: 700, id: 701, me: 1, at: [10, 10], text: "Move up?", ts: 100))
+        XCTAssertTrue(Edits.addBoardComment(&d, board: 700, id: 702, me: 3, at: [50, 10], text: "Theirs", ts: 101))
+        XCTAssertTrue(Edits.replyToBoardComment(&d, board: 700, comment: 701, id: 703, me: 2, text: "Done", ts: 102))
+        XCTAssertTrue(Edits.replyToBoardComment(&d, board: 700, comment: 702, id: 704, me: 2, text: "Not for me", ts: 103))
+        XCTAssertTrue(Edits.replyToBoardComment(&d, board: 700, comment: 702, id: 705, me: 1, text: "Me too", ts: 104))
+        XCTAssertTrue(Edits.replyToBoardComment(&d, board: 700, comment: 702, id: 706, me: 3, text: "Thanks", ts: 105))
+        let rows = Inbox.items(d, me: 1).filter(\.isBoard)
+        XCTAssertEqual(rows.map(\.key), ["wb:700:706", "wb:700:703"])
+        XCTAssertEqual(rows.last?.source, .board(700, comment: 701))
+        XCTAssertEqual(rows.last?.tab, .primary)
+        XCTAssertEqual(rows.last?.reply, true)
+        XCTAssertEqual(Inbox.line(rows.last!, author: "Alex Kim"), "Alex Kim replied to your comment: Done")
+        Edits.markBoardRepliesRead(&d, board: 700, comment: 701, me: 1)
+        XCTAssertEqual(d.at("extra.replies_read"), ["wb:700:703"])
+    }
+
     /// What goes to Primary follows my notification settings (kept in step
     /// with the Mac), as inbox_items on the Mac does: comments, mentions and
     /// assignments each go to Other when turned off; thread replies are

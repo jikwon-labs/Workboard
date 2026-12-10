@@ -1226,6 +1226,41 @@ fn dashboard_cards_move_rename_remove_and_add() {
 }
 
 #[test]
+fn a_card_rename_stays_on_its_card_when_a_teammate_removes_an_earlier_one() {
+    let mut h = Ui1::new();
+    h.app.section = Section::Dashboards;
+    h.app.new_dashboard("Team board");
+    h.settle();
+    let did = h.app.dash_open.unwrap();
+    fn dash(h: &mut Ui1, did: u64) -> &mut crate::model::Dashboard {
+        let d = h.app.data.extra.dashboards.iter_mut().find(|d| d.id == did);
+        d.unwrap()
+    }
+    let cards = crate::app::more::default_dash_cards(&dash(&mut h, did).kind);
+    let first = cards[0].kind.clone();
+    let workload = cards.iter().position(|c| c.kind == "workload").unwrap();
+    assert!(workload > 0 && workload + 1 < cards.len());
+    h.click("Rename card Workload by assignee");
+    h.type_text(" now");
+    // a teammate's change takes the first card away
+    dash(&mut h, did).cards = Some(cards[1..].to_vec());
+    h.app.dirty = true;
+    h.settle();
+    h.key(egui::Key::Enter);
+    h.settle();
+    let now = dash(&mut h, did).cards.clone().unwrap();
+    assert!(!now.iter().any(|c| c.kind == first));
+    for c in &now {
+        let want = if c.kind == "workload" {
+            "Workload by assignee now"
+        } else {
+            ""
+        };
+        assert_eq!(c.title, want, "{}", c.kind);
+    }
+}
+
+#[test]
 fn timesheet_entry_edits_and_week_picker() {
     let mut h = Ui1::new();
     let td = today();

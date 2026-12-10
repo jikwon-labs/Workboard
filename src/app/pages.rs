@@ -858,7 +858,11 @@ impl App {
         let n = cards.len();
         let mut change: Option<(usize, i32)> = None; // (card, -1 up / 1 down / 0 remove / 2 rename)
                                                      // (held here while the cards borrow the tasks)
-        let mut card_rename = self.sweep.card_rename.take();
+        let mut card_rename = self
+            .sweep
+            .card_rename
+            .take()
+            .filter(|r| cards.iter().any(|c| c.kind == r.0));
         let mut open = None;
         let mut i = 0;
         while i < n {
@@ -883,7 +887,7 @@ impl App {
                                 let title = super::more::dash_card_title(&cards[ci]);
                                 ui.horizontal(|ui| {
                                     if let Some((_, text)) =
-                                        card_rename.as_mut().filter(|r| r.0 == ci)
+                                        card_rename.as_mut().filter(|r| r.0 == cards[ci].kind)
                                     {
                                         let r = ui.add(field(text).desired_width(200.0));
                                         name_it(&r, "Card name");
@@ -972,7 +976,10 @@ impl App {
                 cards.remove(ci);
             }
             2 => {
-                self.sweep.card_rename = Some((ci, super::more::dash_card_title(&cards[ci])));
+                self.sweep.card_rename = Some((
+                    cards[ci].kind.clone(),
+                    super::more::dash_card_title(&cards[ci]),
+                ));
                 return;
             }
             _ => {

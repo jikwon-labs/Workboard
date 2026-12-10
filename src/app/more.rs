@@ -88,8 +88,10 @@ pub struct SweepUi {
     /// What each hub sidebar's search holds, by hub ("docs", "dash", "wb",
     /// "teams", "meetings"; Forms keeps its own in `forms`).
     pub side_find: HashMap<&'static str, String>,
-    /// Dashboard card being renamed: (index, text).
-    pub card_rename: Option<(usize, String)>,
+    /// Dashboard card being renamed: (its kind, text). A dashboard has one
+    /// card of each kind, so the kind finds it again after a teammate's
+    /// change moves it; its place would be another card's then.
+    pub card_rename: Option<(String, String)>,
     /// Time entry being changed.
     pub entry_edit: Option<EntryEdit>,
 }

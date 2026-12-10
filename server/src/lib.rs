@@ -752,6 +752,9 @@ struct Hub {
     connections: AtomicUsize,
     /// password hashes being worked out (see HashSlot)
     hashing: AtomicUsize,
+    /// pushes holding the team's copy to check against it (notify.rs):
+    /// they don't keep it, so they don't call for a copy of it
+    peeking: AtomicUsize,
     /// the largest file /files takes
     max_file: u64,
     claim_wait: Duration,
@@ -975,6 +978,7 @@ impl Hub {
             stop,
             connections: AtomicUsize::new(0),
             hashing: AtomicUsize::new(0),
+            peeking: AtomicUsize::new(0),
             max_file: options.max_file,
             claim_wait: options.claim_wait,
             pusher,

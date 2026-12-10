@@ -33,6 +33,30 @@ impl Hub {
         spaces::clamp_future(&mut data, now_ms() + FUTURE_SKEW_MS);
         // only conversations this copy has can get new messages from it
         let chans = push::channel_ids(&data);
+        // the checks against the team's copy (spaces.rs) are made without
+        // holding the workspace's lock, on the copy as it is now; and when
+        // someone else still holds that copy (a connection making its
+        // update, the save writing it out), the copy this merges into is
+        // made here too, rather than by `Arc::make_mut` under the lock.
+        // Both count when the team's copy is still that one afterwards:
+        // nothing changes it in place while `held` holds it too.
+        // (other pushes doing the same hold it too, but don't keep it:
+        // only holders beyond them call for a copy)
+        let peeking = Peeking::new(&self.peeking);
+        let held_by_others =
+            |held: &Arc<Value>| Arc::strong_count(held) > 1 + self.peeking.load(Ordering::SeqCst);
+        let early = {
+            let g = self.state();
+            g.canon
+                .clone()
+                .map(|held| (held, GuardBy::of(&g.saved, member, server)))
+        };
+        let early = early.map(|(held, by)| {
+            let mut checked = data.clone();
+            let fix = guard_push(&held, &mut checked, member, &by);
+            let fresh = held_by_others(&held).then(|| Arc::new((*held).clone()));
+            (held, by, checked, fix, fresh)
+        });
         let mut g = self.state();
         let members_before = member_ids(g.canon.as_deref());
         let access_before = huddle_access(g.canon.as_deref());
@@ -53,10 +77,31 @@ impl Hub {
             Some(c) if pushes => Some(news::keys(c, &scope)),
             _ => None,
         };
-        let fix = match &g.canon {
-            Some(c) => guard_push(c, &mut data, member, &g.saved, server),
-            None => spaces::PutBack::default(),
+        let fix = match (early, &g.canon) {
+            (Some((held, by, checked, fix, fresh)), Some(c))
+                if Arc::ptr_eq(c, &held) && by == GuardBy::of(&g.saved, member, server) =>
+            {
+                data = checked;
+                // still held by someone else: merged into the copy made above
+                if let Some(fresh) = fresh.filter(|_| held_by_others(&held)) {
+                    if let Some(m) = g.merged.as_mut() {
+                        if m.now.as_ptr() == Arc::as_ptr(&held) {
+                            m.now = Arc::downgrade(&fresh);
+                        }
+                    }
+                    g.canon = Some(fresh);
+                    #[cfg(test)]
+                    COPIED_ASIDE.fetch_add(1, Ordering::Relaxed);
+                }
+                fix
+            }
+            // the team's copy changed meanwhile: checked again against it
+            _ => match &g.canon {
+                Some(c) => guard_push(c, &mut data, member, &GuardBy::of(&g.saved, member, server)),
+                None => spaces::PutBack::default(),
+            },
         };
+        drop(peeking);
         let claimer = g.saved.devices.contains_key(device);
         // the copy this push is merged into, to count what the merge
         // changes on top of the merges before it (`MergedSince`)
@@ -386,6 +431,27 @@ impl Hub {
         {
             g.dirty = true;
         }
+    }
+}
+
+/// Tests: how many pushes merged into a copy made outside the lock.
+#[cfg(test)]
+pub(crate) static COPIED_ASIDE: AtomicUsize = AtomicUsize::new(0);
+
+/// A push between taking the team's copy to check against and merging
+/// into it (`Hub::peeking`).
+struct Peeking<'a>(&'a AtomicUsize);
+
+impl<'a> Peeking<'a> {
+    fn new(n: &'a AtomicUsize) -> Peeking<'a> {
+        n.fetch_add(1, Ordering::SeqCst);
+        Peeking(n)
+    }
+}
+
+impl Drop for Peeking<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

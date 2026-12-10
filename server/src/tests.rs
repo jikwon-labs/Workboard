@@ -1165,6 +1165,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         stop: watch::channel(false).1,
         connections: AtomicUsize::new(0),
         hashing: AtomicUsize::new(0),
+        peeking: AtomicUsize::new(0),
         max_file: MAX_FILE,
         claim_wait: Duration::from_secs(CLAIM_WAIT_SECS),
         pusher: None,
@@ -3573,11 +3574,11 @@ fn perf_push_steps() {
     });
     step("check an owner's copy", &mut || {
         let mut d = rename(1);
-        std::hint::black_box(guard_push(&c, &mut d, 1, &saved, false));
+        std::hint::black_box(guard_push(&c, &mut d, 1, &GuardBy::of(&saved, 1, false)));
     });
     step("check a member's copy", &mut || {
         let mut d = rename(1);
-        std::hint::black_box(guard_push(&c, &mut d, 5, &saved, false));
+        std::hint::black_box(guard_push(&c, &mut d, 5, &GuardBy::of(&saved, 5, false)));
     });
     step("merge", &mut || {
         i += 1;
@@ -3764,5 +3765,125 @@ fn a_restarted_server_goes_on_from_the_copy_it_wrote() {
     let hub = open_hub(&home);
     assert_ne!(hub.epoch, epoch);
     drop(hub);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Pushes from several people at once, while connections hold the team's
+/// copy for a moment as they make their updates: the checks and the copy
+/// to merge into are made outside the workspace's lock, and redone when
+/// another push got there first. Every change lands, each in a revision
+/// of its own, and every update made from what the merges touched is the
+/// one made from the whole copy (checked in Order::send in tests).
+#[test]
+fn pushes_at_once_while_the_copy_is_held_all_land() {
+    let canon = crate::testing::sample_workspace(6, 40, 2, 20);
+    let home = crate::testing::temp_home("pushes-at-once");
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let hub = Arc::new(test_hub(&home, Some(canon.clone()), saved));
+    // a slow connection: holds each revision a little while
+    let mut rx = hub.updates.subscribe();
+    let reader = std::thread::spawn(move || {
+        let mut seen = 0;
+        while let Ok(c) = rx.blocking_recv() {
+            let _ = c.delta_for(5, &[]);
+            std::thread::sleep(Duration::from_millis(2));
+            seen += 1;
+        }
+        seen
+    });
+    let rev = hub.state().saved.rev;
+    let pushers: Vec<_> = [1u64, 2, 3, 5]
+        .into_iter()
+        .enumerate()
+        .map(|(k, member)| {
+            let (hub, canon) = (hub.clone(), canon.clone());
+            std::thread::spawn(move || {
+                for i in 0..10 {
+                    let at = k * 10 + i;
+                    let mut t = canon["tasks"][at].clone();
+                    let id = t["id"].as_u64().unwrap();
+                    t["name"] = json!(format!("renamed {at}"));
+                    let stamp = 1_795_000_000_000 + at as i64;
+                    let mut meta = wb_sync::SyncMeta {
+                        v: wb_sync::META_V,
+                        ..Default::default()
+                    };
+                    meta.stamps.insert(id, stamp);
+                    meta.fields
+                        .entry(id)
+                        .or_default()
+                        .insert("name".into(), stamp);
+                    hub.push(
+                        member,
+                        "dev",
+                        json!({"tasks": [t], "extra": {"sync": meta}}),
+                    );
+                }
+            })
+        })
+        .collect();
+    for p in pushers {
+        p.join().unwrap();
+    }
+    let g = hub.state();
+    let names: Vec<String> = g.canon.as_ref().unwrap()["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(40)
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    let want: Vec<String> = (0..40).map(|at| format!("renamed {at}")).collect();
+    assert_eq!(names, want);
+    assert_eq!(g.saved.rev, rev + 40);
+    drop(g);
+    drop(hub);
+    assert_eq!(reader.join().unwrap(), 40);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A push while a connection holds the team's copy merges into a copy
+/// made outside the lock; one that changes nothing makes no new revision.
+/// Either way the copy the connection holds stays as it was.
+#[test]
+fn a_push_leaves_the_copy_a_connection_holds_alone() {
+    let canon = crate::testing::sample_workspace(6, 10, 2, 10);
+    let home = crate::testing::temp_home("noop-push");
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let hub = Arc::new(test_hub(&home, Some(canon.clone()), saved));
+    let mut t = canon["tasks"][0].clone();
+    let id = t["id"].as_u64().unwrap();
+    t["name"] = json!("once");
+    let mut meta = wb_sync::SyncMeta {
+        v: wb_sync::META_V,
+        ..Default::default()
+    };
+    meta.stamps.insert(id, 1_795_000_000_000);
+    meta.fields
+        .entry(id)
+        .or_default()
+        .insert("name".into(), 1_795_000_000_000);
+    let part = json!({"tasks": [t], "extra": {"sync": meta}});
+    // a connection holds the team's copy: the change merges into a copy
+    // made outside the lock, and the held one stays as it was
+    let held = hub.state().canon.clone().unwrap();
+    let before = (*held).clone();
+    let aside = crate::notify::COPIED_ASIDE.load(Ordering::Relaxed);
+    hub.push(5, "dev", part.clone());
+    assert!(crate::notify::COPIED_ASIDE.load(Ordering::Relaxed) > aside);
+    assert_eq!(*held, before);
+    let rev = hub.state().saved.rev;
+    let now = hub.state().canon.clone().unwrap();
+    assert_eq!(now["tasks"][0]["name"], json!("once"));
+    drop(held);
+    // the same again changes nothing: no new revision, and the copy the
+    // connection holds now stays as it was
+    let after = (*now).clone();
+    hub.push(5, "dev", part);
+    assert_eq!(hub.state().saved.rev, rev);
+    assert_eq!(*now, after);
+    assert_eq!(hub.state().canon.as_deref(), Some(&after));
     let _ = std::fs::remove_dir_all(&home);
 }

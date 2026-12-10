@@ -393,34 +393,60 @@ pub(crate) fn guard_push(
     canon: &Value,
     data: &mut Value,
     member: u64,
-    saved: &Saved,
-    server: bool,
+    by: &GuardBy,
 ) -> spaces::PutBack {
-    let role = saved.role_of(member);
+    let role = by.role;
     guard_channels(canon, data, member, role);
-    // an admin manages people, but the owner's entry stays the owner's
-    let owners: Vec<u64> = match role {
-        Role::Admin => saved
-            .roles
-            .iter()
-            .filter(|(m, r)| **r == Role::Owner && **m != member)
-            .map(|(m, _)| *m)
-            .collect(),
-        _ => vec![],
-    };
     let fix = spaces::guard(
         canon,
         data,
         member,
         role.manages(),
-        &owners,
+        &by.owners,
         now_ms(),
-        &saved.graves,
-        &saved.trashed,
-        server,
+        &by.graves,
+        &by.trashed,
+        by.server,
     );
     swap_hidden(canon, data, member, role);
     fix
+}
+
+/// What `guard_push` goes by besides the two copies, taken from the
+/// server's state: the checks can then run without holding its lock
+/// (`Hub::push`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GuardBy {
+    role: Role,
+    /// for an admin: the owners, whose entries stay the owner's
+    owners: Vec<u64>,
+    graves: BTreeMap<u64, (u64, i64)>,
+    trashed: BTreeMap<u64, (u64, i64)>,
+    /// a copy the server made itself (`Hub::push_by_server`)
+    server: bool,
+}
+
+impl GuardBy {
+    pub(crate) fn of(saved: &Saved, member: u64, server: bool) -> GuardBy {
+        let role = saved.role_of(member);
+        // an admin manages people, but the owner's entry stays the owner's
+        let owners: Vec<u64> = match role {
+            Role::Admin => saved
+                .roles
+                .iter()
+                .filter(|(m, r)| **r == Role::Owner && **m != member)
+                .map(|(m, _)| *m)
+                .collect(),
+            _ => vec![],
+        };
+        GuardBy {
+            role,
+            owners,
+            graves: saved.graves.clone(),
+            trashed: saved.trashed.clone(),
+            server,
+        }
+    }
 }
 
 pub(crate) fn swap_hidden(canon: &Value, data: &mut Value, member: u64, role: Role) {

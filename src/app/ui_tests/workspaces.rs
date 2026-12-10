@@ -1062,6 +1062,64 @@ fn a_click_waiting_for_its_conversation_stays_with_its_workspace() {
     assert_ne!(h.app.chat.open, Some(cid), "not this workspace's general");
 }
 
+/// A Slack export being read when another workspace opens was picked for
+/// the one left: its dialog doesn't open over the next one (and bring it
+/// in there). The dialog needs the owner or an admin when it is used too.
+#[test]
+fn a_slack_export_read_during_a_switch_doesnt_open_in_the_next_workspace() {
+    let _home = own_home("ws-slack");
+    let mut h = Ui1::new();
+    let side = same_ids_workspace(&mut h);
+    h.settle();
+    let root = temp_home("ws-slack-zip");
+    let ex = root.join("export");
+    std::fs::create_dir_all(ex.join("design")).unwrap();
+    std::fs::write(
+        ex.join("users.json"),
+        r#"[{"id":"U1","name":"alex","real_name":"Alex Kim","profile":{}}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        ex.join("channels.json"),
+        r#"[{"id":"C1","name":"design","members":["U1"]}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        ex.join("design/2024-01-02.json"),
+        r#"[{"type":"message","user":"U1","text":"first sketch","ts":"1704189600.000100"}]"#,
+    )
+    .unwrap();
+    let zip = root.join("slack.zip");
+    crate::app::slack::zip_folder(&ex, &zip, false);
+    let gate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    crate::app::slack::READ_GATE.with(|g| *g.borrow_mut() = Some(gate.clone()));
+    h.app.open_slack_export(&zip);
+    h.app.switch_workspace(&side);
+    assert_eq!(h.app.ws_file, side);
+    gate.store(true, std::sync::atomic::Ordering::SeqCst);
+    h.app.finish_slack_load();
+    h.settle();
+    crate::app::slack::READ_GATE.with(|g| *g.borrow_mut() = None);
+    assert!(h.app.modal.is_none(), "no import dialog over Same Ids");
+
+    // the dialog, open when the role changes to a member's, imports nothing
+    h.app.open_slack_export(&zip);
+    h.app.finish_slack_load();
+    h.settle();
+    assert!(matches!(h.app.modal, Some(Modal::SlackImport(_))));
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    h.settle();
+    assert!(h.has("Only the owner or an admin of this workspace can import from Slack."));
+    assert!(!h.has("Import"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The doc being edited when another workspace opens keeps its version
 /// there, as when quitting: the editing session belonged to the workspace
 /// left and was dropped without one.

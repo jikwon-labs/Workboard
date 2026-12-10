@@ -809,11 +809,26 @@ impl App {
         self.slack_loaded(got);
     }
 
+    /// Another workspace opened: an export being read was picked to go
+    /// into the one left (by its owner or an admin), so it doesn't open
+    /// its dialog over this one.
+    pub(super) fn drop_slack_load(&mut self) {
+        if self.slack_load.take().is_some()
+            && self.toast.as_ref().is_some_and(|t| t.0 == reading())
+        {
+            self.toast = None;
+        }
+    }
+
     fn slack_loaded(&mut self, got: Result<Export, String>) {
         if self.toast.as_ref().is_some_and(|t| t.0 == reading()) {
             self.toast = None;
         }
         match got {
+            // no longer the owner or an admin (changed while it was read)
+            Ok(_) if !self.may_manage() => self.toast(tr(
+                "Only the owner or an admin of this workspace can import from Slack.",
+            )),
             Ok((users, channels)) => {
                 let p = plan(&self.data, users, channels);
                 self.modal = Some(Modal::SlackImport(Box::new(p)));

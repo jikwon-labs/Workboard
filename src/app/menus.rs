@@ -975,6 +975,7 @@ impl App {
         self.pop.out = None;
         // a file being picked on the iPad was for a task or box left
         self.picking = None;
+        self.drop_slack_load();
         self.recent.clear();
         self.clear_history();
         self.modal = None;
@@ -1855,12 +1856,15 @@ impl App {
             | Modal::CustomFields { .. }
             | Modal::Automations { .. }
             | Modal::TagManager { .. }
+            | Modal::SlackImport(_)
                 if !self.may_manage() =>
             {
                 // reached by a link or a stale screen: on a server these are
                 // the owner's and admins' (the server keeps them too)
                 ui.label(tr(if matches!(modal, Modal::Invite { .. }) {
                     "Only the owner or an admin of this workspace can invite people."
+                } else if matches!(modal, Modal::SlackImport(_)) {
+                    "Only the owner or an admin of this workspace can import from Slack."
                 } else {
                     "Only the owner or an admin of this workspace can change this."
                 }));

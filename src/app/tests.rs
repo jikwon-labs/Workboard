@@ -15,6 +15,7 @@ mod media_perf;
 mod saving;
 mod server_sync;
 mod slack;
+mod sync_perf;
 
 pub(super) fn app() -> App {
     App::build(None, Some(Data::seed()))

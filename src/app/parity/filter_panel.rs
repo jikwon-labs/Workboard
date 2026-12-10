@@ -194,7 +194,7 @@ impl App {
                         if *p == 0 {
                             tr("No priority").to_string()
                         } else {
-                            tr(PRIORITIES[*p as usize].label).to_string()
+                            tr(priority_def(*p).label).to_string()
                         },
                     )
                 })

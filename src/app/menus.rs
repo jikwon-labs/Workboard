@@ -2300,7 +2300,7 @@ impl App {
             let row = [
                 t.name.clone(),
                 t.status.clone(),
-                PRIORITIES[t.priority as usize].label.to_string(),
+                priority_def(t.priority).label.to_string(),
                 t.due.map(|d| d.to_string()).unwrap_or_default(),
                 who,
                 self.data.list_name(t.list_id),

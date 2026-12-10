@@ -1218,7 +1218,7 @@ impl App {
                     bar_row(
                         ui,
                         &t,
-                        tr(PRIORITIES[p as usize].label),
+                        tr(priority_def(p).label),
                         counts[p as usize] as f32,
                         max,
                         priority_color(p, &t),

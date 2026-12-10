@@ -2015,7 +2015,7 @@ impl App {
                     }
                     out.push(Group {
                         key: format!("p:{}", pr),
-                        label: tr(PRIORITIES[pr as usize].label).to_uppercase(),
+                        label: tr(priority_def(pr).label).to_uppercase(),
                         color: priority_color(pr, &t),
                         status: None,
                         priority: Some(pr),
@@ -4942,7 +4942,7 @@ impl App {
                                     ui.painter().text(
                                         cell.left_center() + vec2(24.0, 0.0),
                                         Align2::LEFT_CENTER,
-                                        tr(PRIORITIES[task.priority as usize].label),
+                                        tr(priority_def(task.priority).label),
                                         FontId::proportional(13.0),
                                         t.text,
                                     );
@@ -6127,7 +6127,7 @@ impl App {
                         date_menu(ui, &t, egui::Id::new("qa_cal"), &mut qa.due)
                     });
                     let p_txt = if qa.priority > 0 {
-                        tr(PRIORITIES[qa.priority as usize].label).to_string()
+                        tr(priority_def(qa.priority).label).to_string()
                     } else {
                         tr("Priority").into()
                     };

@@ -261,7 +261,7 @@ impl App {
                     // priority
                     let c = pos2(x + COLS[1].1 / 2.0, cy);
                     if task.priority > 0 {
-                        let label = tr(PRIORITIES[task.priority.min(4) as usize].label);
+                        let label = tr(priority_def(task.priority).label);
                         let g =
                             p.layout_no_wrap(label.to_string(), FontId::proportional(13.0), t.text);
                         let left = c.x - (14.0 + g.size().x) / 2.0;

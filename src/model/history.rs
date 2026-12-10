@@ -75,10 +75,7 @@ impl Data {
             }
         }
         if old.priority != new.priority {
-            let m = format!(
-                "set priority to {}",
-                PRIORITIES[new.priority as usize].label
-            );
+            let m = format!("set priority to {}", priority_def(new.priority).label);
             new.log(me, m);
         }
         // the history is shared with teammates: keep it in English
@@ -169,6 +166,28 @@ mod tests {
         (d, new, lines)
     }
 
+    /// A priority number this app doesn't know, as a newer app or a bad
+    /// edit synced in might carry, reads as No Priority (it used to crash
+    /// every screen that showed the task, and one past 255 failed the file).
+    #[test]
+    fn a_priority_this_app_does_not_know_reads_as_none() {
+        let mut v = serde_json::to_value(Data::seed()).unwrap();
+        v["tasks"][0]["priority"] = serde_json::json!(7);
+        v["tasks"][1]["priority"] = serde_json::json!(300);
+        v["tasks"][2]["priority"] = serde_json::json!("high");
+        v["tasks"][3]["priority"] = serde_json::json!(2);
+        let d: Data = serde_json::from_value(v).unwrap();
+        let p: Vec<u8> = d.tasks[..4].iter().map(|t| t.priority).collect();
+        assert_eq!(p, vec![0, 0, 0, 2]);
+        assert_eq!(priority_def(9).label, "No Priority");
+        assert_eq!(priority_def(1).label, "Urgent");
+        // and a change from one still writes its line
+        let old = d.tasks[0].clone();
+        let mut new = old.clone();
+        new.priority = 200;
+        d.log_task_changes(&old, &mut new, d.me);
+    }
+
     fn status_named(d: &Data, t: &Task, kind: StatusKind) -> String {
         d.statuses_for_list(t.list_id)
             .iter()
@@ -216,7 +235,7 @@ mod tests {
     #[test]
     fn priority_change_names_the_priority() {
         let (_, new, lines) = changed(|t| t.priority = if t.priority == 1 { 2 } else { 1 });
-        let label = PRIORITIES[new.priority as usize].label;
+        let label = priority_def(new.priority).label;
         assert_eq!(lines, vec![format!("set priority to {label}")]);
     }
 

@@ -153,6 +153,7 @@ pub struct Task {
     pub name: String,
     pub description: String,
     pub status: String,
+    #[serde(deserialize_with = "known_priority")]
     pub priority: u8,
     pub assignees: Vec<u64>,
     pub start: Option<NaiveDate>,

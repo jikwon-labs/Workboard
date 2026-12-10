@@ -61,7 +61,7 @@ pub fn priority_color(pr: u8, t: &Theme) -> Color32 {
     } else if pr == 4 && !t.dark {
         Color32::from_rgb(0xb0, 0xb0, 0xb0)
     } else {
-        rgb(PRIORITIES[pr.min(4) as usize].color)
+        rgb(priority_def(pr).color)
     }
 }
 

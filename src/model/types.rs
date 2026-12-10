@@ -99,6 +99,23 @@ pub const PRIORITIES: [PriorityDef; 5] = [
     },
 ];
 
+/// The priority `p` stands for. A number this app doesn't know (from a
+/// newer app or a bad edit) is No Priority, so drawing it never fails.
+pub fn priority_def(p: u8) -> &'static PriorityDef {
+    PRIORITIES.get(p as usize).unwrap_or(&PRIORITIES[0])
+}
+
+/// A priority in the file: one this app knows (an index into `PRIORITIES`),
+/// else No Priority. Anything else (a bigger number from a newer app or a
+/// teammate's bad edit, even one past what a u8 holds, or not a number)
+/// is read as 0 rather than crashing a screen or failing the whole file.
+pub(crate) fn known_priority<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let v = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(v.and_then(|v| v.as_u64())
+        .filter(|p| (*p as usize) < PRIORITIES.len())
+        .unwrap_or(0) as u8)
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct ListItem {
     pub id: u64,
@@ -110,7 +127,7 @@ pub struct ListItem {
     pub start: Option<NaiveDate>,
     #[serde(default)]
     pub end: Option<NaiveDate>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_priority")]
     pub priority: u8,
     #[serde(default)]
     pub owner: Option<u64>,

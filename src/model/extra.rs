@@ -582,6 +582,7 @@ pub struct TaskTemplate {
     pub description: String,
     pub checklist: Vec<String>,
     pub tags: Vec<String>,
+    #[serde(deserialize_with = "known_priority")]
     pub priority: u8,
     /// What it makes: "" a task, "list" a List with statuses and tasks, "doc" a Doc.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -608,7 +609,7 @@ pub struct TemplateTask {
     pub checklist: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_priority")]
     pub priority: u8,
 }
 

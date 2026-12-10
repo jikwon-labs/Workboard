@@ -1412,7 +1412,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Priority")).color(t.text2));
             let cur = if c.new_priority > 0 {
-                tr(PRIORITIES[c.new_priority as usize].label)
+                tr(priority_def(c.new_priority).label)
             } else {
                 tr("None")
             };
@@ -1502,9 +1502,9 @@ fn template_preview(ui: &mut Ui, t: &Theme, tp: &TaskTemplate) {
                     ));
                     if x.priority > 0 {
                         ui.label(
-                            RichText::new(tr(PRIORITIES[x.priority as usize].label))
+                            RichText::new(tr(priority_def(x.priority).label))
                                 .small()
-                                .color(rgb(PRIORITIES[x.priority as usize].color)),
+                                .color(rgb(priority_def(x.priority).color)),
                         );
                     }
                     if !x.checklist.is_empty() {
@@ -1541,10 +1541,10 @@ fn template_preview(ui: &mut Ui, t: &Theme, tp: &TaskTemplate) {
                         ui.label(
                             RichText::new(crate::trf!(
                                 "{} priority",
-                                tr(PRIORITIES[tp.priority as usize].label)
+                                tr(priority_def(tp.priority).label)
                             ))
                             .small()
-                            .color(rgb(PRIORITIES[tp.priority as usize].color)),
+                            .color(rgb(priority_def(tp.priority).color)),
                         );
                     }
                     for tag in &tp.tags {

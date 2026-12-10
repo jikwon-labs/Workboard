@@ -449,7 +449,7 @@ pub fn priority_pick(ui: &mut Ui, t: &Theme, current: u8) -> Option<u8> {
         let r = menu_row(
             ui,
             t,
-            tr(PRIORITIES[pr as usize].label),
+            tr(priority_def(pr).label),
             current == pr,
             // 1pt low: the flag's cloth sits at the top of its pole, so a
             // flag centred on the row looked higher than the text beside it

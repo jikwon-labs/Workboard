@@ -241,7 +241,11 @@ public struct TaskView: Identifiable, Hashable, Sendable {
         name = j["name"]?.string ?? ""
         description = j["description"]?.string ?? ""
         status = j["status"]?.string ?? ""
-        priority = Int(j["priority"]?.int ?? 0)
+        // a number this app doesn't know (a newer app, a bad edit) is No
+        // Priority, as on the Mac (known_priority in src/model/types.rs),
+        // so looking up its label or color can't crash
+        let p = Int(j["priority"]?.int ?? 0)
+        priority = Edits.priorityLabels.indices.contains(p) ? p : 0
         assignees = (j["assignees"]?.array ?? []).compactMap(\.uint)
         due = j["due"]?.string
         dueTime = due == nil ? nil : j["due_time"]?.string.flatMap(TaskView.hhmm)

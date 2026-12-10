@@ -153,6 +153,24 @@ final class TaskListTests: XCTestCase {
         XCTAssertEqual(sorted(.manual, desc: true), sorted(.manual), "Manual has no direction")
     }
 
+    /// A priority number the app doesn't know (from a newer app or a bad
+    /// edit) reads as No Priority, so the label lookups can't crash.
+    func testAPriorityTheAppDoesNotKnowReadsAsNone() {
+        var d = sample()
+        var tasks = d["tasks"]!.array!
+        tasks[0]["priority"] = 9
+        tasks[1]["priority"] = -1
+        d["tasks"] = .array(tasks)
+        let v = WorkspaceView(d)
+        let id0 = tasks[0]["id"]!.uint!, id1 = tasks[1]["id"]!.uint!
+        XCTAssertEqual(v.tasks.first { $0.id == id0 }?.priority, 0)
+        XCTAssertEqual(v.tasks.first { $0.id == id1 }?.priority, 0)
+        var p = ListPrefs()
+        p.groupBy = .priority
+        let keys = TaskList.groups(v, list: 111, tasks: TaskList.shown(v, list: 111, prefs: p, me: 1, at: m), prefs: p, at: m).map(\.key)
+        XCTAssertFalse(keys.contains("p:9"))
+    }
+
     func testGroupsEveryWayTheMacDoes() {
         let v = WorkspaceView(sample())
         var p = ListPrefs()

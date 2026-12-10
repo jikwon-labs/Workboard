@@ -371,7 +371,7 @@ impl App {
                 p.text(
                     c5.left_center() + vec2(16.0, 0.0),
                     Align2::LEFT_CENTER,
-                    tr(PRIORITIES[item.priority as usize].label),
+                    tr(priority_def(item.priority).label),
                     FontId::proportional(13.0),
                     tt.text,
                 );

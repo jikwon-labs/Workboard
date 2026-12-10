@@ -692,7 +692,7 @@ impl App {
                         ui.painter().text(
                             pr.left_center() + vec2(22.0, 0.0),
                             Align2::LEFT_CENTER,
-                            tr(PRIORITIES[task.priority as usize].label),
+                            tr(priority_def(task.priority).label),
                             FontId::proportional(13.0),
                             t.text,
                         );

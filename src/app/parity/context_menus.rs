@@ -103,7 +103,7 @@ impl App {
                     let label = if pr == 0 {
                         "Clear"
                     } else {
-                        PRIORITIES[pr as usize].label
+                        priority_def(pr).label
                     };
                     if menu_pick_painted(ui, &t, tr(label), task.priority == pr, |p, c| {
                         paint_flag(p, c + vec2(-4.0, 0.0), col, 13.0)

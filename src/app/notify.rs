@@ -112,6 +112,10 @@ impl NotifyRt {
         self.catch_up = true;
         self.pending = true;
         self.toast_target = None;
+        // the connection lost (or told lost) was the one left's: the next
+        // one's first connect isn't "connected again"
+        self.lost_since = None;
+        self.told_lost = false;
         // what was handed to macOS was the one left's notices
         self.planned = None;
     }

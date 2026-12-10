@@ -645,6 +645,34 @@ fn a_dropped_server_connection_is_announced_after_a_while_and_when_back() {
     assert_eq!(a.notify_rt.sent.len(), 2);
 }
 
+/// The connection lost (or told lost) is the open workspace's: after
+/// another one opens, its first connect isn't "connected again", and a drop
+/// just before the switch doesn't count towards the next one's.
+#[test]
+fn another_workspace_starts_the_connection_notices_over() {
+    let mut a = app();
+    a.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "d".into(),
+        tag: 1,
+        server: Some("macmini".into()),
+    });
+    let t0 = now_ts();
+    a.sync_rt.net_status = Some(wb_net::Status::Reconnecting("timed out".into()));
+    a.notify_connection(t0);
+    a.notify_connection(t0 + 40);
+    assert_eq!(kinds(&a), vec![Kind::Connection], "told lost");
+    a.notify_rt.another_workspace();
+    a.sync_rt.net_status = Some(wb_net::Status::Connected);
+    a.notify_connection(t0 + 50);
+    assert_eq!(a.notify_rt.sent.len(), 1, "no \"connected again\" there");
+    a.sync_rt.net_status = Some(wb_net::Status::Reconnecting("x".into()));
+    a.notify_connection(t0 + 60);
+    a.notify_rt.another_workspace();
+    a.notify_connection(t0 + 95);
+    assert_eq!(a.notify_rt.sent.len(), 1, "down only since the switch");
+}
+
 #[test]
 fn reactions_are_off_until_turned_on() {
     let mut a = app();

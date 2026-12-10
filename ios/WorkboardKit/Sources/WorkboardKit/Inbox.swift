@@ -53,6 +53,31 @@ public enum Inbox {
         }
     }
 
+    /// Everything of a copy that `items` reads: two copies with equal
+    /// inputs have the same Inbox. A change to my read position, a draft or
+    /// anything else the Inbox doesn't show leaves them equal. Comparing
+    /// parts that still share their storage costs next to nothing.
+    public struct Inputs: Equatable, Sendable {
+        let tasks: JSON?
+        let members: JSON?
+        let cleared: JSON?
+        let later: JSON?
+        let notify: JSON?
+        /// Each conversation's id, kind, members, privacy, name and messages.
+        let channels: [[JSON?]]
+
+        public init(_ data: JSON) {
+            tasks = data["tasks"]
+            members = data["members"]
+            cleared = data.at("extra.inbox_cleared")
+            later = data.at("extra.inbox_later")
+            notify = data.at("extra.notify")
+            channels = (data["channels"]?.array ?? []).map { c in
+                [c["id"], c["kind"], c["members"], c["private"], c["name"], c["messages"]]
+            }
+        }
+    }
+
     /// Every Inbox row, newest first.
     public static func items(_ data: JSON, me: UInt64) -> [InboxItem] {
         let members = Mentions.members(of: data)

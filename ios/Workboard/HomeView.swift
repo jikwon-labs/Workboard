@@ -100,7 +100,7 @@ struct HomeView: View {
         let v = client.view
         switch p {
         case .inbox:
-            PlaceRow(place: p, count: client.inboxItems(me: me).filter { $0.tab == .primary }.count)
+            InboxPlaceRow()
         case .today:
             PlaceRow(place: p, count: day.todo.count + day.evening.count, badge: day.overdue, badgeColor: .red, overdue: true)
         case .upcoming:
@@ -399,4 +399,34 @@ struct TaskRow: View {
         .padding(.vertical, 2)
         .contextMenu { TaskMenuItems(task: task) }
     }
+}
+
+/// The Inbox's row on Home. Its number needs every message and comment
+/// looked through, so it is worked out off the main thread after a change
+/// (Home stays under every screen, a conversation too, and redraws with
+/// each message); the last number shows meanwhile.
+struct InboxPlaceRow: View {
+    @Environment(SyncClient.self) private var client
+    @State private var count: Int?
+
+    struct Key: Hashable {
+        let me: UInt64
+        let revision: Int
+    }
+
+    var body: some View {
+        let me = client.me ?? 0
+        // reading `data` redraws this row on each change
+        let revision = client.data == nil ? -1 : client.dataRevision
+        let ready = client.cachedInboxItems(me: me).map(Self.primary)
+        PlaceRow(place: .inbox, count: ready ?? count ?? 0)
+            .task(id: Key(me: me, revision: revision)) {
+                if let ready { count = ready; return }
+                let items = await client.inboxItemsInBackground(me: me)
+                guard !Task.isCancelled else { return }
+                count = Self.primary(items)
+            }
+    }
+
+    static func primary(_ items: [InboxItem]) -> Int { items.filter { $0.tab == .primary }.count }
 }

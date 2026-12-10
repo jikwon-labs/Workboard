@@ -121,6 +121,53 @@ final class SnapshotTests: FakeServerTestCase {
         XCTAssertEqual(c.inboxItems(me: 2), Inbox.items(try XCTUnwrap(c.data), me: 2))
     }
 
+    /// Rows kept across a change the Inbox doesn't show (a read position)
+    /// are the same as worked out afresh, and every change it shows still
+    /// gives new ones.
+    func testInboxRowsSurviveOnlyChangesTheInboxDoesntShow() async throws {
+        let s = storage()
+        let c = client(s, delay: 60)
+        func check(_ why: String) throws {
+            XCTAssertEqual(c.inboxItems(me: 1), Inbox.items(try XCTUnwrap(c.data), me: 1), why)
+        }
+        try check("first")
+        let ch = try XCTUnwrap(c.view.channels.first { $0.kind == .channel }).id
+        c.editLocal { d in Edits.markRead(&d, channel: ch, ts: 9_999_999_999) }
+        XCTAssertNotNil(c.cachedInboxItems(me: 1), "a read position keeps the rows")
+        try check("read")
+        XCTAssertTrue(c.edit { d, _ in Edits.sendMessage(&d, channel: ch, text: "@Jamie Park look", me: 2, id: 990_001, ts: 200) })
+        XCTAssertNil(c.cachedInboxItems(me: 1), "a new message is shown")
+        try check("message")
+        XCTAssertTrue(c.edit { d, _ in _ = Edits.editMessage(&d, channel: ch, message: 990_001, text: "no one", me: 2, ts: 250) })
+        try check("edited message")
+        XCTAssertTrue(c.edit { d, _ in Edits.addComment(&d, task: 201, text: "hi", me: 2, ts: 300) })
+        try check("comment")
+        c.editLocal { d in d.set("extra.notify", ["comments": false]) }
+        try check("notification settings")
+        c.editLocal { d in Inbox.move(&d, keys: ["201:300:2"], to: .later) }
+        try check("later")
+        XCTAssertTrue(c.edit { d, _ in
+            var cs = d["channels"]!.array!
+            let i = cs.firstIndex { $0["id"]?.uint == ch }!
+            cs[i]["name"] = "renamed"
+            d["channels"] = .array(cs)
+        })
+        try check("renamed conversation")
+        XCTAssertTrue(c.edit { d, _ in
+            var ms = d["members"]!.array!
+            ms[0]["name"] = "Someone Else"
+            d["members"] = .array(ms)
+        })
+        try check("renamed person")
+
+        // worked out off the main thread: the same rows, kept for next time
+        XCTAssertTrue(c.edit { d, _ in Edits.sendMessage(&d, channel: ch, text: "@Jamie Park again", me: 2, id: 990_002, ts: 400) })
+        XCTAssertNil(c.cachedInboxItems(me: 1))
+        let bg = await c.inboxItemsInBackground(me: 1)
+        XCTAssertEqual(bg, Inbox.items(try XCTUnwrap(c.data), me: 1))
+        XCTAssertEqual(c.cachedInboxItems(me: 1), bg)
+    }
+
     func testNotifyGivesTheSameWithTheInboxPassedIn() {
         var d = SampleWorkspace.make()
         Edits.addComment(&d, task: 201, text: "Looks good", me: 2, ts: 100)

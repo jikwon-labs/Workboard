@@ -213,7 +213,7 @@ public final class SyncClient {
     }
     /// Bumped on every change to `data` (what the Inbox cache checks).
     @ObservationIgnored public private(set) var dataRevision = 0
-    @ObservationIgnored private var inboxCache: (rev: Int, me: UInt64, items: [InboxItem])?
+    @ObservationIgnored private var inboxCache: (rev: Int, me: UInt64, inputs: Inbox.Inputs, items: [InboxItem])?
     /// Read-only view of `data` for the screens.
     public internal(set) var view: WorkspaceView = .empty
     public internal(set) var rev: Int64 = 0
@@ -1764,11 +1764,43 @@ public final class SyncClient {
     /// Every Inbox row (Inbox.items), worked out once per change to `data`
     /// and shared by the Inbox screen, notifications and the icon's number.
     /// Reading `data` here keeps a screen that calls it observing changes.
+    /// A change the Inbox doesn't show (my read position) keeps the rows.
     public func inboxItems(me: UInt64) -> [InboxItem] {
         guard let d = data else { return [] }
-        if let c = inboxCache, c.rev == dataRevision, c.me == me { return c.items }
+        if let items = cachedInboxItems(me: me) { return items }
         let items = Inbox.items(d, me: me)
-        inboxCache = (dataRevision, me, items)
+        inboxCache = (dataRevision, me, Inbox.Inputs(d), items)
         return items
+    }
+
+    /// The Inbox rows when they are worked out for this copy already.
+    public func cachedInboxItems(me: UInt64) -> [InboxItem]? {
+        guard let d = data, var c = inboxCache, c.me == me else { return nil }
+        if c.rev == dataRevision { return c.items }
+        let inputs = Inbox.Inputs(d)
+        guard inputs == c.inputs else { return nil }
+        c.rev = dataRevision
+        c.inputs = inputs
+        inboxCache = c
+        return c.items
+    }
+
+    /// Works the Inbox rows out off the main thread when they aren't
+    /// already, and keeps them for `inboxItems`, so a screen or a scan that
+    /// asks for them next finds them ready. When the copy changed meanwhile
+    /// in a way the Inbox shows, these are the rows of the copy it started
+    /// from (asking again gives the newer ones).
+    @discardableResult
+    public func inboxItemsInBackground(me: UInt64) async -> [InboxItem] {
+        if let items = cachedInboxItems(me: me) { return items }
+        guard let d = data else { return [] }
+        let rev = dataRevision
+        let (inputs, items) = await Task.detached(priority: .userInitiated) { (Inbox.Inputs(d), Inbox.items(d, me: me)) }.value
+        // the copy may have changed meanwhile: the rows are kept for the
+        // copy they were made from, and found again only if they still fit
+        if inboxCache?.rev != dataRevision || inboxCache?.me != me {
+            inboxCache = (rev, me, inputs, items)
+        }
+        return cachedInboxItems(me: me) ?? items
     }
 }

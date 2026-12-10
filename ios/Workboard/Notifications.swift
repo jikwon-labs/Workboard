@@ -209,6 +209,10 @@ final class Notifier {
         }
         pendingScan = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+            // the Inbox is worked out off the main thread first, so the
+            // scan finds it ready
+            if let me = client.me { await client.inboxItemsInBackground(me: me) }
             guard let self, !Task.isCancelled else { return }
             self.pendingScan = nil
             self.scan(client: client, nav: nav)

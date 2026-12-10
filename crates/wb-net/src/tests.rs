@@ -1291,3 +1291,27 @@ fn a_connection_that_dies_after_each_welcome_waits_longer_each_time() {
     assert!(more <= 2, "{} more connections in 3.4 seconds", more);
     drop(client);
 }
+
+/// A connection's bell for the app going away leaves the list when its
+/// thread ends: on a Mac, which never goes away, nothing else would take
+/// it out, and each connection made would stay there for good.
+#[test]
+fn a_connections_away_bell_goes_with_it() {
+    let rung = crate::away::ring_me(Box::new(|| true));
+    let id = rung.0;
+    assert!(crate::away::ringing(id));
+    drop(rung);
+    assert!(!crate::away::ringing(id));
+    // a connection's thread holds its bell until it ends
+    let (tx, rx) = std::sync::mpsc::channel::<u64>();
+    let rung = crate::away::ring_me(Box::new(|| true));
+    let id = rung.0;
+    let t = std::thread::spawn(move || {
+        let _rung = rung;
+        let _ = rx.recv();
+    });
+    assert!(crate::away::ringing(id));
+    drop(tx);
+    t.join().unwrap();
+    assert!(!crate::away::ringing(id));
+}

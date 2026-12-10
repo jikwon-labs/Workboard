@@ -5,15 +5,29 @@
 // only to devices that aren't connected); they come back by themselves when
 // the app does. The app's iOS code sets it (src/os.rs); nothing else does.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 static AWAY: AtomicBool = AtomicBool::new(false);
 
 /// Each connection thread's bell, rung when `AWAY` changes; false once
-/// that thread is gone (it is forgotten then).
+/// that thread is gone (it is forgotten then). Each under its number
+/// (`Rung`), which takes it away when the thread ends: on a computer that
+/// never goes away nothing rings them, and every connection the app ever
+/// made would stay in the list.
 type Ring = Box<dyn Fn() -> bool + Send>;
-static RINGS: Mutex<Vec<Ring>> = Mutex::new(Vec::new());
+static RINGS: Mutex<Vec<(u64, Ring)>> = Mutex::new(Vec::new());
+static NEXT_RING: AtomicU64 = AtomicU64::new(0);
+
+/// A bell in `RINGS`, taken out when this is dropped (its thread ended).
+pub(crate) struct Rung(pub(crate) u64);
+
+impl Drop for Rung {
+    fn drop(&mut self) {
+        let mut rings = RINGS.lock().unwrap_or_else(|e| e.into_inner());
+        rings.retain(|(id, _)| *id != self.0);
+    }
+}
 
 /// Say the app went away (true) or came back (false).
 pub fn set_away(away: bool) {
@@ -21,7 +35,7 @@ pub fn set_away(away: bool) {
         return;
     }
     let mut rings = RINGS.lock().unwrap_or_else(|e| e.into_inner());
-    rings.retain(|ring| ring());
+    rings.retain(|(_, ring)| ring());
 }
 
 /// Whether the app is away.
@@ -29,7 +43,23 @@ pub fn is_away() -> bool {
     AWAY.load(Ordering::SeqCst)
 }
 
-/// A connection thread's bell (it wakes the thread to look at `is_away`).
-pub(crate) fn ring_me(ring: Ring) {
-    RINGS.lock().unwrap_or_else(|e| e.into_inner()).push(ring);
+/// A connection thread's bell (it wakes the thread to look at `is_away`),
+/// until the thread drops what this gives back.
+pub(crate) fn ring_me(ring: Ring) -> Rung {
+    let id = NEXT_RING.fetch_add(1, Ordering::Relaxed);
+    RINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((id, ring));
+    Rung(id)
+}
+
+/// Whether the bell `id` is in the list (tests).
+#[cfg(test)]
+pub(crate) fn ringing(id: u64) -> bool {
+    RINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|(i, _)| *i == id)
 }

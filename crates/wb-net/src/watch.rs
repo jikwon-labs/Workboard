@@ -263,7 +263,7 @@ impl Watcher {
         };
         let ring = stop.clone();
         let away_ring = stop.clone();
-        crate::away::ring_me(Box::new(move || {
+        let rung = crate::away::ring_me(Box::new(move || {
             away_ring.send(Ctl::Readable(u64::MAX)).is_ok()
         }));
         let held = Arc::new(Mutex::new(Held::default()));
@@ -274,7 +274,11 @@ impl Watcher {
         };
         std::thread::Builder::new()
             .name("workboard-watch".into())
-            .spawn(move || watch_run(addr, sign_in, srx, ring, line))
+            .spawn(move || {
+                // (the bell goes with the thread)
+                let _rung = rung;
+                watch_run(addr, sign_in, srx, ring, line)
+            })
             .expect("start watch thread");
         Watcher { stop, rx, held }
     }

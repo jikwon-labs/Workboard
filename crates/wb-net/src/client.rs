@@ -297,12 +297,16 @@ impl Client {
         let addr = addr.to_string();
         let ring = tx.clone();
         let away_ring = tx.clone();
-        crate::away::ring_me(Box::new(move || {
+        let rung = crate::away::ring_me(Box::new(move || {
             away_ring.send(Cmd::Readable(u64::MAX)).is_ok()
         }));
         std::thread::Builder::new()
             .name("workboard-net".into())
-            .spawn(move || run(addr, sign_in, known, crx, ring, etx, wake))
+            .spawn(move || {
+                // (the bell goes with the thread)
+                let _rung = rung;
+                run(addr, sign_in, known, crx, ring, etx, wake)
+            })
             .expect("start network thread");
         Client { tx, rx }
     }

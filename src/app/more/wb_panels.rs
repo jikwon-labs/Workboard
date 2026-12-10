@@ -46,7 +46,7 @@ pub(crate) fn wb_faces_at(rect: Rect) -> Pos2 {
     pos2(rect.right() - EDGE, zoom_top + BAR_H + 8.0)
 }
 /// The tools, top to bottom: (tool, icon, name).
-const TOOLS: [(WbTool, Icon, &str); 7] = [
+const TOOLS: [(WbTool, Icon, &str); 8] = [
     (WbTool::Select, Icon::Move, "Select"),
     (WbTool::Pen, Icon::Pen, "Pen"),
     (WbTool::Eraser, Icon::Eraser, "Eraser"),
@@ -55,6 +55,7 @@ const TOOLS: [(WbTool, Icon, &str); 7] = [
     (WbTool::Text, Icon::Edit, "Text"),
     (WbTool::Shape, Icon::Shapes, "Shape"),
     (WbTool::Line, Icon::Connector, "Line"),
+    (WbTool::Comment, Icon::Chat, "Comment"),
 ];
 /// The note a black pen colour makes (black paper would hide the text).
 const STICKY_FOR_BLACK: [u8; 3] = [0xf8, 0xae, 0x00];
@@ -645,6 +646,7 @@ impl App {
                 self.sweep.wb.group = None;
                 self.sweep.wb.edit = None;
                 self.sweep.wb.line_edit = None;
+                self.sweep.wb.talk.draft = None;
                 self.close_wb_start(wid);
             }
             y += TOOL + 4.0;
@@ -759,6 +761,7 @@ impl App {
             WbTool::Eraser => Some(tr("Click or drag over a stroke to erase it")),
             WbTool::Shape => Some(tr("Click the board to put it there")),
             WbTool::Line => Some(tr("Drag from one shape to another")),
+            WbTool::Comment => Some(tr("Click the board to leave a comment")),
             WbTool::Pen => None,
         }
         .map(|h| p.layout_no_wrap(h.to_string(), FontId::proportional(13.0), t.text2));

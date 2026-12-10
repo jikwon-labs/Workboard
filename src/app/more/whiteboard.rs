@@ -108,6 +108,8 @@ pub enum WbTool {
     Line,
     /// Writes words straight on the board (a label with no outline).
     Text,
+    /// Pins a short comment to a spot on the board (wb_comments.rs).
+    Comment,
 }
 
 /// Several shapes and lines picked together on one board (a drag over the
@@ -172,6 +174,8 @@ pub struct WhiteboardUi {
     pub shown: Option<(u64, u64)>,
     /// A picture pasted just now goes onto this board (`wb_paste_pictures`).
     pub pasting_into: Option<u64>,
+    /// The comment being written or read (wb_comments.rs).
+    pub talk: super::wb_comments::WbTalk,
 }
 
 impl Default for WhiteboardUi {
@@ -201,6 +205,7 @@ impl Default for WhiteboardUi {
             center: HashMap::new(),
             shown: None,
             pasting_into: None,
+            talk: Default::default(),
         }
     }
 }
@@ -224,6 +229,7 @@ pub struct WbMoment {
     shape_drag: Option<(u64, Vec<(u64, [f32; 2])>)>,
     link: Option<WbLink>,
     bars: Vec<egui::Rect>,
+    talk: super::wb_comments::WbTalk,
 }
 
 impl WhiteboardUi {
@@ -242,6 +248,7 @@ impl WhiteboardUi {
         std::mem::swap(&mut self.shape_drag, &mut m.shape_drag);
         std::mem::swap(&mut self.link, &mut m.link);
         std::mem::swap(&mut self.bars, &mut m.bars);
+        std::mem::swap(&mut self.talk, &mut m.talk);
     }
 }
 
@@ -641,6 +648,9 @@ impl App {
                 self.wb_pick_layer(ui, &t, rect, origin, view, wi);
                 self.wb_marquee_layer(ui, &t, rect, origin, view, wid);
                 self.wb_clip_keys(ui, rect, origin, view, wi);
+                // comment pins over everything on the board, and the card
+                // of the one open (or being written)
+                self.wb_comments_layer(ui, &t, rect, origin, view, wi, space, resp.clicked());
                 if let Some(pos) = resp.interact_pointer_pos().filter(|_| primary && !space) {
                     self.wb_tool_input(ui, &resp, at, pos);
                 }
@@ -760,7 +770,11 @@ impl App {
                 _ => resp.drag_delta(),
             };
         }
-        if ui.rect_contains_pointer(rect) {
+        // over a comment's card the wheel is the card's
+        let over_card = ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|q| self.sweep.wb.talk.card.is_some_and(|c| c.contains(q)));
+        if ui.rect_contains_pointer(rect) && !over_card {
             let (zoom, scroll, at) =
                 ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.pointer.hover_pos()));
             if zoom != 1.0 {
@@ -1287,6 +1301,11 @@ impl App {
                     self.wb_place_text(wid, wi, b);
                 }
             }
+            WbTool::Comment => {
+                if resp.clicked() {
+                    self.wb_comment_click(wid, b);
+                }
+            }
             WbTool::Line => {
                 let press = ui
                     .input(|i| i.pointer.press_origin())
@@ -1308,6 +1327,14 @@ impl App {
         panning: bool,
     ) {
         let drawing = resp.dragged_by(egui::PointerButton::Primary);
+        // over a comment's pin or card the pointer is not drawing
+        let talk = &self.sweep.wb.talk;
+        let on_talk = hover.is_some_and(|q| {
+            talk.pins.iter().any(|r| r.contains(q)) || talk.card.is_some_and(|c| c.contains(q))
+        });
+        if on_talk && !drawing {
+            return;
+        }
         if self.sweep.wb.tool == WbTool::Pen && !panning && (resp.hovered() || drawing) {
             if let Some(at) = hover.filter(|q| rect.contains(*q)) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::None);

@@ -863,6 +863,45 @@ fn strokes_drawn_at_once_are_all_kept_and_erasing_sticks() {
 }
 
 #[test]
+fn whiteboard_comment_replies_and_reactions_from_two_people_are_both_kept() {
+    let mut ma = SyncMeta::default();
+    let mut a = ws(json!([]), json!([]), &ma);
+    a["extra"]["whiteboards"] = json!([{"id": 50, "name": "B", "strokes": [], "notes": [],
+        "comments": [{"id": 60, "author": 1, "pos": [10.0, 20.0], "text": "Look here", "ts": 5}]}]);
+    save(&mut a, &mut ma, 10);
+    let (mut b, mut mb) = (a.clone(), ma.clone());
+    // A reacts and replies; B reacts with the same emoji and replies too
+    let ca = &mut a["extra"]["whiteboards"][0]["comments"][0];
+    ca["reactions"] = json!([{"emoji": "x", "users": [1]}]);
+    ca["replies"] = json!([{"id": 61, "author": 1, "text": "Yes", "ts": 6}]);
+    save(&mut a, &mut ma, 20);
+    let cb = &mut b["extra"]["whiteboards"][0]["comments"][0];
+    cb["reactions"] = json!([{"emoji": "x", "users": [2]}]);
+    cb["replies"] = json!([{"id": 62, "author": 2, "text": "Agreed", "ts": 7}]);
+    save(&mut b, &mut mb, 30);
+    swap(&mut a, &mut b);
+    for v in [&a, &b] {
+        let c = &v["extra"]["whiteboards"][0]["comments"][0];
+        let mut replies: Vec<u64> = c["replies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_u64().unwrap())
+            .collect();
+        replies.sort();
+        assert_eq!(replies, vec![61, 62], "{}", c);
+        let mut users: Vec<u64> = c["reactions"][0]["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u.as_u64().unwrap())
+            .collect();
+        users.sort();
+        assert_eq!(users, vec![1, 2], "{}", c);
+    }
+}
+
+#[test]
 fn touching_a_field_by_hand_wins_for_that_field_only() {
     let mut ma = SyncMeta::default();
     let mut a = ws(json!([]), json!([]), &ma);

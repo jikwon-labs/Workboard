@@ -451,6 +451,44 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// The most a whiteboard comment or reply can say, in characters.
+pub const WB_COMMENT_MAX: usize = 30;
+
+/// A comment pinned to a spot on a whiteboard (the Comment tool), shown as
+/// its author's face there. Teammates react to it and reply under it.
+/// Comments, their replies and their reactions merge one by one like any
+/// other item with an id: two people replying at once both keep theirs.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct WbComment {
+    pub id: u64,
+    pub author: u64,
+    /// The spot on the board it points at: the pin's bottom left corner.
+    pub pos: [f32; 2],
+    /// At most `WB_COMMENT_MAX` characters.
+    pub text: String,
+    /// When it was written (seconds).
+    pub ts: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reaction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<WbReply>,
+}
+
+/// A reply under a whiteboard comment.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct WbReply {
+    pub id: u64,
+    pub author: u64,
+    /// At most `WB_COMMENT_MAX` characters.
+    pub text: String,
+    pub ts: i64,
+}
+
+/// `text` cut to what a whiteboard comment can say.
+pub fn wb_comment_text(text: &str) -> String {
+    text.trim().chars().take(WB_COMMENT_MAX).collect()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Whiteboard {
     pub id: u64,
@@ -466,6 +504,9 @@ pub struct Whiteboard {
     /// Lines between shapes (or loose); older boards have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<WbLine>,
+    /// Comments pinned to spots on it; older boards have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<WbComment>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

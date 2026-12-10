@@ -15,6 +15,7 @@ mod inbox;
 mod overview;
 mod posts;
 mod search;
+mod wb_comments;
 mod wb_erd;
 mod wb_images;
 mod wb_library;

@@ -127,7 +127,12 @@ fn lines_join_table_columns_many_to_one() {
     let end = path[path.len() - 1];
     assert_eq!((end.x, end.y), (teams.pos[0], row_point(&teams, 1)[1]));
 
-    // the Line tool from users.email to teams.name
+    // the Line tool from users.email to teams.name. The pointer rests on
+    // the button first, as a hand does: in the one frame a pointer arrives,
+    // the button's tooltip, not yet placed, can sit under it and take the
+    // press
+    let line = h.find("Line").unwrap();
+    h.hover(line);
     h.click("Line");
     h.drag_by(
         on_screen(&h, row_point(&users, 2)),

@@ -3,8 +3,9 @@
 // folders by name, each with its docs, over the docs in no folder. A
 // folder's row works as a Folder's on Home: its icon folds it, the rest of
 // the row opens it as a page of its docs, and "..." and "+" show under the
-// pointer. A doc dragged onto a folder goes into it, onto the heading or a
-// doc in no folder comes out; a doc's menu has Move to folder too.
+// pointer. A doc dragged onto a folder goes into it, onto the heading it
+// comes out; dragged above or below another doc it goes there, in that
+// doc's folder (`Doc::rank`). A doc's menu has Move to folder too.
 
 use super::*;
 use crate::app::parity::close_any;
@@ -166,6 +167,62 @@ impl App {
         self.file_doc(doc, folder);
     }
 
+    /// A doc let go just above (or `below`) doc `target`'s row in folder
+    /// `folder` (none: the docs in no folder): filed there and put in that
+    /// place. The others in the folder are held where they are, so a later
+    /// change to one of them doesn't move it to the top.
+    fn place_doc(&mut self, doc: u64, folder: Option<u64>, target: u64, below: bool) {
+        if doc == target {
+            return;
+        }
+        if self.doc_level(doc) < Level::Edit {
+            self.toast(tr("You can only view this doc"));
+            return;
+        }
+        self.file_doc(doc, folder);
+        // the folder's docs as the sidebar lists them, the dragged one out
+        let mut group: Vec<(u64, f64)> = self
+            .data
+            .docs
+            .iter()
+            .filter(|d| {
+                d.parent.is_none()
+                    && d.id != doc
+                    && self.doc_shown(d)
+                    && self.doc_folder_of(d) == folder
+            })
+            .map(|d| (d.id, d.side_key()))
+            .collect();
+        group.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let Some(i) = group.iter().position(|g| g.0 == target) else {
+            return;
+        };
+        let (above, under) = if below {
+            (Some(group[i].1), group.get(i + 1).map(|g| g.1))
+        } else {
+            (i.checked_sub(1).map(|j| group[j].1), Some(group[i].1))
+        };
+        let rank = match (above, under) {
+            (Some(a), Some(b)) => (a + b) / 2.0,
+            (Some(a), None) => a + 1.0,
+            (None, Some(b)) => b - 1.0,
+            (None, None) => 0.0,
+        };
+        let hold: Vec<u64> = group
+            .iter()
+            .map(|g| g.0)
+            .filter(|id| self.doc_level(*id) >= Level::Edit)
+            .collect();
+        for d in self.data.docs.iter_mut() {
+            if d.id == doc {
+                d.rank = Some(rank);
+            } else if d.rank.is_none() && hold.contains(&d.id) {
+                d.rank = Some(d.side_key());
+            }
+        }
+        self.dirty = true;
+    }
+
     /// A new doc in folder `folder`, open with its title ready to type.
     pub(crate) fn new_doc_in_folder(&mut self, folder: u64) {
         self.new_doc(self.current_space());
@@ -241,7 +298,7 @@ impl App {
             .iter()
             .filter(|d| d.parent.is_none() && self.doc_shown(d))
             .collect();
-        docs.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+        docs.sort_by(|a, b| a.side_key().total_cmp(&b.side_key()).then(a.id.cmp(&b.id)));
         let mut filed: std::collections::HashMap<u64, Vec<SideDoc>> = Default::default();
         let mut loose = vec![];
         for d in docs {
@@ -438,7 +495,8 @@ impl App {
     }
 
     /// A doc's row, `indent` further in inside a folder; it can be dragged
-    /// onto a folder, and a doc let go over it joins its folder (`folder`).
+    /// onto a folder, and a doc let go over it joins its folder (`folder`)
+    /// just above or below it.
     fn side_doc_row(
         &mut self,
         ui: &mut Ui,
@@ -479,11 +537,31 @@ impl App {
         if resp.drag_started() {
             egui::DragAndDrop::set_payload(ui.ctx(), DocDrag(id));
         }
-        if let Some(doc) = self.doc_drop(ui, t, r) {
-            if doc != id {
-                self.drop_doc(doc, folder);
-            }
+        if let Some((doc, below)) = self.doc_drop_line(ui, t, r, id) {
+            self.place_doc(doc, folder, id, below);
         }
+    }
+
+    /// While a doc other than `id` is dragged over `id`'s row `rect`: a line
+    /// above or below it, by which half the mouse is in, where it would go;
+    /// when the mouse is let go there, hands back the doc and whether below.
+    fn doc_drop_line(&self, ui: &Ui, t: &Theme, rect: Rect, id: u64) -> Option<(u64, bool)> {
+        let dragged = egui::DragAndDrop::payload::<DocDrag>(ui.ctx())?;
+        if dragged.0 == id || !ui.rect_contains_pointer(rect) {
+            return None;
+        }
+        let at = ui.ctx().pointer_interact_pos()?;
+        let below = at.y > rect.center().y;
+        let y = if below { rect.bottom() } else { rect.top() };
+        let x0 = rect.left() + 8.0;
+        let stroke = Stroke::new(2.0_f32, t.accent_text);
+        ui.painter()
+            .line_segment([pos2(x0, y), pos2(rect.right() - 4.0, y)], stroke);
+        ui.painter().circle_stroke(pos2(x0, y), 3.0, stroke);
+        if !ui.input(|i| i.pointer.any_released()) {
+            return None;
+        }
+        egui::DragAndDrop::take_payload::<DocDrag>(ui.ctx()).map(|d| (d.0, below))
     }
 
     /// While a doc is dragged over `rect`: rings it and, when the mouse is

@@ -192,6 +192,7 @@ impl App {
             versions: vec![],
             ai: String::new(),
             folder: None,
+            rank: None,
             parent: Some(parent),
             title: trf!("Page {}", n),
             body: String::new(),
@@ -776,9 +777,11 @@ impl App {
         }
         let d = &mut self.data.docs[idx];
         let title_id = egui::Id::new(("doc_title", d.id));
-        // in View the title reads like the rest of the page
+        // in View the title reads like the rest of the page. A long title
+        // wraps onto more lines instead of being cut at the right; Enter
+        // still finishes it as it did when the title was one line
         let r1 = ui.add(
-            egui::TextEdit::singleline(&mut d.title)
+            egui::TextEdit::multiline(&mut d.title)
                 .id(title_id)
                 .interactive(can_edit && !self.doc_preview)
                 .font(FontId::proportional(
@@ -790,8 +793,17 @@ impl App {
                 ))
                 .frame(false)
                 .hint_text(tr("Untitled"))
+                .desired_rows(1)
+                .return_key(None)
                 .desired_width(f32::INFINITY),
         );
+        if r1.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            r1.surrender_focus();
+        }
+        // a title is one line: one pasted with line breaks gets spaces
+        if r1.changed() && d.title.contains(['\n', '\r']) {
+            d.title = d.title.replace("\r\n", " ").replace(['\n', '\r'], " ");
+        }
         name_field(&r1, "Doc title");
         // the name a new doc or page starts with is a stand-in: when the
         // title gets the cursor (made just now, or clicked), select it all

@@ -1015,6 +1015,7 @@ fn push_doc(h: &mut Ui1, id: u64, title: &str, ai: &str, owner: u64, private: bo
         versions: vec![],
         ai: ai.into(),
         folder: None,
+        rank: None,
         parent: None,
         title: title.into(),
         body: "Notes".into(),

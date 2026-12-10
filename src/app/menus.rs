@@ -1318,6 +1318,7 @@ impl App {
                 versions: vec![],
                 ai: String::new(),
                 folder: None,
+                rank: None,
                 parent: None,
                 title: tr("Untitled").into(),
                 body: String::new(),

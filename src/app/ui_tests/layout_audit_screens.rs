@@ -257,6 +257,7 @@ fn ai_artifacts(a: &mut App) {
             versions: vec![],
             ai: ai.into(),
             folder: None,
+            rank: None,
             parent: None,
             title: title.into(),
             body: "요약".into(),

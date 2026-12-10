@@ -173,13 +173,23 @@ impl App {
                     ui.vertical(|ui| {
                         let old = self.data.extra.forms[fi].name.clone();
                         let f = &mut self.data.extra.forms[fi];
+                        // a long name wraps instead of being cut at the
+                        // right; Enter still finishes it
                         let r = ui.add(
-                            egui::TextEdit::singleline(&mut f.name)
+                            egui::TextEdit::multiline(&mut f.name)
                                 .font(FontId::proportional(22.0))
                                 .frame(false)
                                 .hint_text(tr("Form name"))
+                                .desired_rows(1)
+                                .return_key(None)
                                 .desired_width(f32::INFINITY),
                         );
+                        if r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            r.surrender_focus();
+                        }
+                        if r.changed() && f.name.contains(['\n', '\r']) {
+                            f.name = f.name.replace("\r\n", " ").replace(['\n', '\r'], " ");
+                        }
                         name_field(&r, "Form name");
                         if r.changed() {
                             // answers older apps sent, found by name, stay with

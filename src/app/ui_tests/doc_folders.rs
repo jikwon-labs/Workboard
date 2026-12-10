@@ -177,6 +177,82 @@ fn docs_are_dragged_into_and_out_of_folders() {
     assert_eq!(h.app.doc_open, None);
 }
 
+/// The sidebar's docs top to bottom (their rows' accessible names).
+fn side_order(h: &Ui1, names: &[&str]) -> Vec<String> {
+    let mut rows: Vec<(f32, String)> = names
+        .iter()
+        .map(|n| (h.rect(&format!("Open doc {}", n)).top(), n.to_string()))
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|r| r.1).collect()
+}
+
+/// A doc dragged onto the top or bottom half of another doc's row goes just
+/// above or below it, in that doc's folder, and stays there when another doc
+/// changes later; a doc never dragged comes in on top as before.
+#[test]
+fn docs_are_dragged_into_their_place() {
+    let mut h = Ui1::new();
+    let ids = docs_named(&mut h, &["Roadmap", "Hiring plan", "Budget"]);
+    h.open_docs_list();
+    let all = ["Roadmap", "Hiring plan", "Budget"];
+    assert_eq!(side_order(&h, &all), ["Budget", "Hiring plan", "Roadmap"]);
+    // onto the top half of Budget: above it
+    let budget = h.rect("Open doc Budget");
+    h.drag_by(
+        h.rect("Open doc Roadmap").center(),
+        budget.center() - vec2(0.0, budget.height() / 4.0),
+    );
+    assert_eq!(side_order(&h, &all), ["Roadmap", "Budget", "Hiring plan"]);
+    // onto the bottom half of Hiring plan: below it, the last
+    let hiring = h.rect("Open doc Hiring plan");
+    h.drag_by(
+        h.rect("Open doc Budget").center(),
+        hiring.center() + vec2(0.0, hiring.height() / 4.0),
+    );
+    assert_eq!(side_order(&h, &all), ["Roadmap", "Hiring plan", "Budget"]);
+    // a change to a doc no longer moves it to the top
+    h.app
+        .data
+        .docs
+        .iter_mut()
+        .find(|d| d.id == ids[2])
+        .unwrap()
+        .updated = 9_999;
+    h.settle();
+    assert_eq!(side_order(&h, &all), ["Roadmap", "Hiring plan", "Budget"]);
+    // a new doc comes in on top
+    let new = docs_named(&mut h, &["Notes"]);
+    h.app
+        .data
+        .docs
+        .iter_mut()
+        .find(|d| d.id == new[0])
+        .unwrap()
+        .updated = now_ts() + 60;
+    h.app.doc_open = None;
+    h.settle();
+    let all4 = ["Notes", "Roadmap", "Hiring plan", "Budget"];
+    assert_eq!(side_order(&h, &all4), all4);
+    // dragged between two docs of a folder: in the folder, between them
+    let plans = h.app.new_doc_folder("Plans");
+    h.app.file_doc(ids[0], Some(plans));
+    h.app.file_doc(ids[1], Some(plans));
+    h.settle();
+    let hiring = h.rect("Open doc Hiring plan");
+    h.drag_by(
+        h.rect("Open doc Notes").center(),
+        hiring.center() - vec2(0.0, hiring.height() / 4.0),
+    );
+    assert_eq!(doc(&h, new[0]).folder_id(), Some(plans));
+    assert_eq!(
+        side_order(&h, &all4),
+        ["Roadmap", "Notes", "Hiring plan", "Budget"]
+    );
+    // a drag isn't a click: nothing opened on the way
+    assert_eq!(h.app.doc_open, None);
+}
+
 /// The folder's icon folds it; the rest of its row opens its page, which
 /// lists only its docs and whose New Doc makes one in it. A filter goes
 /// back to the filter's page.

@@ -525,6 +525,7 @@ fn docs_delete_keeps_sub_pages_and_restore_brings_them_back() {
         versions: vec![],
         ai: String::new(),
         folder: None,
+        rank: None,
         parent: Some(424242),
         title: "Old".into(),
         body: String::new(),
@@ -1465,4 +1466,34 @@ fn a_view_only_doc_doesnt_tick_move_or_take_new_pages() {
     h.click("Doc location");
     assert!(h.has("Workspace (no Space)"));
     assert_eq!(h.count_named("Side Projects"), sidebar, "not offered");
+}
+
+/// A long doc title wraps onto more lines instead of being cut at the
+/// right, and Enter still finishes it without a line break in it.
+#[test]
+fn a_long_doc_title_wraps() {
+    let mut h = Ui1::new();
+    h.click("Rail More");
+    h.click("Docs");
+    h.click("New Doc");
+    let id = h.app.doc_open.unwrap();
+    h.settle();
+    let one_line = h.rect("Doc title").height();
+    h.type_text(&"Login / Logout / Sign up / Find my ID / Reset password ".repeat(3));
+    let wrapped = h.rect("Doc title");
+    assert!(
+        wrapped.height() > one_line * 1.8,
+        "on more lines: {} vs {}",
+        wrapped.height(),
+        one_line
+    );
+    assert!(wrapped.right() <= h.ctx.screen_rect().right());
+    h.key(egui::Key::Enter);
+    let d = h.app.data.docs.iter().find(|d| d.id == id).unwrap();
+    assert!(!d.title.contains('\n'), "Enter puts no line break in it");
+    assert!(
+        !h.ctx
+            .memory(|m| m.has_focus(egui::Id::new(("doc_title", id)))),
+        "Enter finishes the title"
+    );
 }

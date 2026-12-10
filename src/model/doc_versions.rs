@@ -217,6 +217,7 @@ mod tests {
             versions: vec![],
             ai: String::new(),
             folder: None,
+            rank: None,
         });
         (d, id)
     }

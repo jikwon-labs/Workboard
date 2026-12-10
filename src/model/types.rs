@@ -420,6 +420,11 @@ pub struct Doc {
     /// the doc is back in it when the folder is restored from Trash.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<u64>,
+    /// Where a top level doc sits in the Docs sidebar when someone dragged
+    /// it there (read it with `side_key`). Left out until first dragged;
+    /// once set it stays, so it needs no wb-sync default rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<f64>,
     pub title: String,
     pub body: String,
     pub created: i64,
@@ -471,6 +476,13 @@ impl Doc {
     /// The folder it is filed in, if any (see `folder`).
     pub fn folder_id(&self) -> Option<u64> {
         self.folder.filter(|f| *f != 0)
+    }
+
+    /// Its place in the Docs sidebar, smallest first: where it was dragged
+    /// (`rank`), or else by when it last changed, newest first, so a doc
+    /// never dragged sits as it always did and a new one comes in on top.
+    pub fn side_key(&self) -> f64 {
+        self.rank.unwrap_or(-(self.updated as f64))
     }
 
     /// Opens by everyone since `since`.

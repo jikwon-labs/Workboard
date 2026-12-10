@@ -314,6 +314,10 @@ pub(super) struct Files {
     /// files a message on screen wants (asked while drawing)
     wants: RefCell<Vec<(String, String, MediaKind, u32)>>,
     asked: HashSet<String>,
+    /// files wanted that weren't in the cache when last looked for, and
+    /// their transfer state then: not looked for on disk again (`in_cache`)
+    /// until that changes or LOOK_AGAIN has passed
+    missing: HashMap<String, (Instant, Option<Transfer>)>,
     fetches: HashMap<String, Fetch>,
     /// files that must get to the server (or the shared folder) though no
     /// message box waits for them (sent messages, earlier ones when sharing
@@ -487,6 +491,7 @@ impl Files {
             states,
             wants: Default::default(),
             asked: Default::default(),
+            missing: Default::default(),
             fetches: Default::default(),
             background,
             backlog_dirty: false,
@@ -917,8 +922,36 @@ impl Files {
         self.textures.contains_key(&k) && !self.ok.contains(&k)
     }
 
+    /// Whether a wanted file is in the cache, for `tick`: a picture on
+    /// screen that isn't here yet was looked for on disk every frame. One
+    /// being fetched isn't (it's written under another name until it's all
+    /// here); one found missing is looked for again once its transfer
+    /// state changes, or after LOOK_AGAIN (it may come another way).
+    fn in_cache(&mut self, sha: &str, now: Instant) -> bool {
+        let state = self.state(sha);
+        if matches!(state, Some(Transfer::Down(_))) {
+            return false;
+        }
+        if let Some((at, was)) = self.missing.get(sha) {
+            if *was == state && now.duration_since(*at) < LOOK_AGAIN {
+                return false;
+            }
+        }
+        let here = self.local(sha).is_some();
+        if here {
+            self.missing.remove(sha);
+        } else {
+            if self.missing.len() > 4096 {
+                self.missing.clear();
+            }
+            self.missing.insert(sha.to_string(), (now, state));
+        }
+        here
+    }
+
     /// Try a failed transfer again (now, not when the next try is due).
     pub fn retry(&mut self, sha: &str) {
+        self.missing.remove(sha);
         self.states.lock().unwrap().remove(sha);
         self.asked.retain(|k| !k.starts_with(sha));
         self.fetches.remove(sha);
@@ -934,7 +967,11 @@ impl Files {
         }
         for d in self.done.try_iter().collect::<Vec<_>>() {
             match d {
-                Done::Prepared { local, result } => self.prepared.push((local, result)),
+                Done::Prepared { local, result } => {
+                    // its files (a video's still too) are in the cache now
+                    self.missing.clear();
+                    self.prepared.push((local, result));
+                }
                 Done::Decoded { key, img } => {
                     if img.is_some() {
                         self.ok.insert(key.clone());
@@ -986,11 +1023,12 @@ impl Files {
             if self.asked.contains(&k) {
                 continue;
             }
-            if max == FETCH_ONLY && self.local(&sha).is_some() {
+            let here = self.in_cache(&sha, Instant::now());
+            if max == FETCH_ONLY && here {
                 self.fetches.remove(&sha);
                 continue;
             }
-            if self.local(&sha).is_some() {
+            if here {
                 self.fetches.remove(&sha);
                 self.asked.insert(k.clone());
                 let _ = self.decode.send(Job::Decode {
@@ -1428,6 +1466,9 @@ const TEXTURE_BYTES: usize = 160 << 20;
 const FORGET_EVERY: Duration = Duration::from_secs(1);
 /// How long a picture not shown is kept before it may be let go.
 const UNSEEN_SECS: u64 = 10;
+/// How often a wanted file found missing from the cache is looked for
+/// again while its transfer state stays the same (`Files::in_cache`).
+const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 /// Pictures decoded at up to this size are also kept on disk, beside the
 /// file (`kept_path`): chat pictures, the Files grid and avatars come back

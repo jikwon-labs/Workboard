@@ -164,11 +164,15 @@ final class CallManager {
         self.title = client.view.channels.first { $0.id == ch && $0.kind != .direct } != nil ? "# \(title)" : title
         record = RecordState(canRecord: grant.record)
         guard current() else { return nil }
-        let viaCallKit = await callKit.start(title: title, channel: ch, video: video)
+        // the camera as it is now: it may have been turned off (or on)
+        // while the server answered
+        let viaCallKit = await callKit.start(title: title, channel: ch, video: cameraOn)
         guard current() else {
             if viaCallKit { callKit.reportEnded(failed: false) }
             return nil
         }
+        // and again in case it changed while CallKit took the call
+        if viaCallKit { callKit.reportVideo(cameraOn) }
         do {
             let r = Room(roomOptions: Self.roomOptions)
             room = r
@@ -215,7 +219,9 @@ final class CallManager {
             }
             try? await r.localParticipant.setMicrophone(enabled: micOn)
             guard attempt == mine, phase == .inCall else { return nil }
-            if video { try? await r.localParticipant.setCamera(enabled: true) }
+            // the Video button as it is now, not as the huddle was started:
+            // turned off while joining, the camera stays off
+            if cameraOn { try? await r.localParticipant.setCamera(enabled: true) }
             guard attempt == mine, phase == .inCall else { return nil }
             // someone may already be sharing, or recording
             refreshScreens()

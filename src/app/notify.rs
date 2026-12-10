@@ -116,8 +116,12 @@ impl NotifyRt {
         // one's first connect isn't "connected again"
         self.lost_since = None;
         self.told_lost = false;
-        // what was handed to macOS was the one left's notices
+        // what was handed to macOS was the one left's notices (they stay
+        // with macOS under that workspace's name, `os_clock_keys`)
         self.planned = None;
+        // what macOS showed of this one's notices while another was open
+        // isn't told again (`settle_planned`)
+        self.settled = false;
     }
 }
 
@@ -1619,7 +1623,8 @@ impl App {
             .iter()
             .map(|(k, _)| k.clone())
             .collect();
-        crate::notifier::schedule(&plan, &old, wait);
+        let (os_plan, os_old) = os_clock_keys(&self.ws_file, &plan, &old);
+        crate::notifier::schedule(&os_plan, &os_old, wait);
         // the ones whose time just came stay known as shown by macOS for a
         // while (`os_showed`)
         let mut kept: Vec<(String, i64)> = self
@@ -1641,13 +1646,11 @@ impl App {
         self.notify_rt.planned = Some(plan);
     }
 
-    /// The open workspace is being left: its notices on the clock handed to
-    /// macOS are taken back. Only the open workspace's are handed over (the
-    /// next one hands over its own, `plan_clock`), and their keys repeat
-    /// between workspaces ("reminder:3" in both), so left there they would
-    /// show while another is open, and its plan would replace or keep them
-    /// by those keys. What comes due meanwhile is told when this one is
-    /// open again, as the clock finds it then. The ones whose time came
+    /// The open workspace is gone (logged out of, deleted): its notices on
+    /// the clock handed to macOS are taken back. On a switch they stay:
+    /// they are handed over under the workspace's name (`os_clock_keys`),
+    /// so another workspace's plan neither replaces nor keeps them, and a
+    /// click opens them in their own workspace. The ones whose time came
     /// stay known as shown by macOS (`os_showed`).
     pub(super) fn unplan_clock(&mut self) {
         let now = now_ts();
@@ -1658,10 +1661,33 @@ impl App {
         self.data.extra.notify.scheduled = shown;
         let gone: Vec<String> = gone.into_iter().map(|(k, _)| k).collect();
         if self.persist && !gone.is_empty() {
-            crate::notifier::schedule(&[], &gone, false);
+            let (_, os_gone) = os_clock_keys(&self.ws_file, &[], &gone);
+            crate::notifier::schedule(&[], &os_gone, false);
         }
         self.notify_rt.planned = None;
     }
+}
+
+/// The clock notices `plan` and the keys handed over before (`old`) as
+/// macOS keeps them: under workspace `ws`'s name, since keys repeat between
+/// workspaces ("reminder:3" in both) and each workspace's notices stay with
+/// macOS while another is open. The old keys also go as they were handed
+/// over before they named their workspace, so those don't show twice.
+pub(super) fn os_clock_keys(
+    ws: &str,
+    plan: &[crate::notifier::Planned],
+    old: &[String],
+) -> (Vec<crate::notifier::Planned>, Vec<String>) {
+    let named = |k: &str| format!("{}/{}", ws, k);
+    let plan = plan
+        .iter()
+        .map(|p| crate::notifier::Planned {
+            key: named(&p.key),
+            ..p.clone()
+        })
+        .collect();
+    let old = old.iter().flat_map(|k| [named(k), k.clone()]).collect();
+    (plan, old)
 }
 
 #[cfg(test)]

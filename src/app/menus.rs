@@ -785,8 +785,8 @@ impl App {
             self.data.fix_activity_ids();
             self.sync_mark_change();
         }
-        // its notices on the clock handed to macOS go with it
-        self.unplan_clock();
+        // its notices on the clock stay with macOS under its name and show
+        // while another is open (`os_clock_keys`)
         // written on the background writer: opening a file waits for a
         // copy of it still on its way, so switching back finds it
         self.save_queued();

@@ -592,10 +592,8 @@ impl App {
         // on the joined workspace, where it would put its names on a space
         // of the same id
         self.finish_status_edit();
-        // a doc being edited there keeps its version, and its notices on
-        // the clock handed to macOS go with it (as on switching)
+        // a doc being edited there keeps its version (as on switching)
         self.finish_doc_editing();
-        self.unplan_clock();
         // the workspace left was chosen past the sign-in screen
         self.data.extra.welcome = false;
         if self.persist {

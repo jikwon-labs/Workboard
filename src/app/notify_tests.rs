@@ -1699,3 +1699,29 @@ fn handing_over_keeps_what_just_showed_and_skips_when_nothing_changed() {
     assert!(!a.dirty, "the same plan isn't handed over again");
     a.persist = false;
 }
+
+/// Clock notices go to macOS under their workspace's name (keys repeat
+/// between workspaces), and the keys handed over before also go as they
+/// were before they named it.
+#[test]
+fn clock_notices_are_handed_to_macos_under_their_workspace() {
+    let p = crate::notifier::Planned {
+        key: "reminder:3".into(),
+        title: "Reminder".into(),
+        body: "Call".into(),
+        target: "ws:data.json:reminders".into(),
+        at: 100,
+        sound: true,
+    };
+    let (plan, old) =
+        super::notify::os_clock_keys("data.json", &[p.clone()], &["task-due:5".into()]);
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0].key, "data.json/reminder:3");
+    assert_eq!(plan[0].target, p.target);
+    assert_eq!(
+        old,
+        vec!["data.json/task-due:5".to_string(), "task-due:5".into()]
+    );
+    let (other, _) = super::notify::os_clock_keys("workspace-b.json", &[p], &[]);
+    assert_ne!(other[0].key, plan[0].key, "another workspace's stays apart");
+}

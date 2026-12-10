@@ -1092,17 +1092,33 @@ fn a_banner_opens_its_own_workspaces_item() {
     assert_eq!(h.app.open_task, Some(tid));
 }
 
-/// Leaving a workspace takes back its notices on the clock handed to macOS:
-/// their keys repeat in the next one ("reminder:3" in both), and left there
-/// they showed while the other was open. The ones whose time came stay
-/// known as shown.
+/// A workspace left keeps its notices on the clock with macOS: they show
+/// while another is open (under its name, `os_clock_keys`, so the next
+/// one's plan neither replaces nor keeps them). What macOS showed of the
+/// next one's while it was closed isn't told again when it opens.
 #[test]
-fn leaving_a_workspace_takes_back_its_planned_notices() {
+fn leaving_a_workspace_keeps_its_planned_notices_with_macos() {
     let _home = own_home("ws-unplan");
     let mut h = Ui1::new();
     h.app.persist = true;
     let side = same_ids_workspace(&mut h);
     let now = now_ts();
+    // the next one's reminder came due while this one was open: macOS
+    // showed it then
+    let mut d = Data::load_file(&side).unwrap();
+    let me = d.me;
+    d.extra.reminders.push(crate::model::Reminder {
+        id: 9,
+        text: "Call the printer".into(),
+        due_ts: now - 30,
+        done: false,
+        owner: me,
+        task: None,
+        message: None,
+        alerted: false,
+    });
+    d.extra.notify.scheduled = vec![("reminder:9".into(), now - 30)];
+    d.save_file(&side);
     h.app.data.extra.notify.scheduled = vec![
         ("reminder:3".into(), now - 60),
         ("reminder:4".into(), now + 3600),
@@ -1114,11 +1130,18 @@ fn leaving_a_workspace_takes_back_its_planned_notices() {
         h.app.notify_rt.planned.is_none(),
         "the next one plans its own"
     );
+    h.settle();
+    let r = h.app.data.extra.reminders.iter().find(|r| r.id == 9);
+    assert!(r.is_some_and(|r| r.alerted), "shown by macOS already");
     Data::finish_saving();
-    let left = Data::load();
+    let left = Data::load_file("data.json").unwrap();
     assert_eq!(
         left.extra.notify.scheduled,
-        vec![("reminder:3".to_string(), now - 60)]
+        vec![
+            ("reminder:3".to_string(), now - 60),
+            ("reminder:4".to_string(), now + 3600),
+        ],
+        "still with macOS"
     );
 }
 

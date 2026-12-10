@@ -273,7 +273,7 @@ final class Notifier {
         updateBadge(data, view: client.view, me: me, inbox: inbox)
         WidgetBridge.update(client: client, inbox: inbox)
         AvatarBridge.update(client: client)
-        Task { await clearRead(data) }
+        Task { await clearRead(data, me: me) }
         scheduleClock(client: client)
     }
 
@@ -297,13 +297,13 @@ final class Notifier {
         let inbox = client.inboxItems(me: me)
         updateBadge(data, view: client.view, me: me, inbox: inbox)
         WidgetBridge.update(client: client, inbox: inbox)
-        await clearRead(data)
+        await clearRead(data, me: me)
     }
 
     /// Take away the notifications of what I have read, here or on my other
     /// devices (Notify.readOnes).
-    func clearRead(_ data: JSON) async {
-        let gone = Notify.readOnes(await shown(), data: data)
+    func clearRead(_ data: JSON, me: UInt64) async {
+        let gone = Notify.readOnes(await shown(), data: data, me: me)
         if !gone.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: gone) }
     }
 
@@ -318,7 +318,8 @@ final class Notifier {
                 thread: Notifier.number(info["parent"]),
                 ts: Notifier.number(info["ts"]).map { Int64(clamping: $0) },
                 shownAt: Int64(n.date.timeIntervalSince1970),
-                kind: info["kind"] as? String)
+                kind: info["kind"] as? String,
+                target: info["target"] as? String)
         }
     }
 

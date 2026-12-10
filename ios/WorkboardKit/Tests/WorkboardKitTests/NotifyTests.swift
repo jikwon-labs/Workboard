@@ -431,4 +431,21 @@ final class NotifyTests: XCTestCase {
         ]
         XCTAssertEqual(Notify.readOnes(shown, data: d), ["read", "old server", "reply read"])
     }
+
+    /// A whiteboard reply's push (or this app's own note of it) goes away
+    /// once the comment's replies are read, here or on the Mac.
+    func testAWhiteboardReplyNotificationGoesAwayOnceRead() {
+        var d = SampleWorkspace.make()
+        XCTAssertTrue(Edits.addWhiteboard(&d, me: 1, id: 700))
+        XCTAssertTrue(Edits.addBoardComment(&d, board: 700, id: 701, me: 1, at: [10, 10], text: "Move up?", ts: 100))
+        XCTAssertTrue(Edits.replyToBoardComment(&d, board: 700, comment: 701, id: 703, me: 2, text: "Done", ts: 102))
+        XCTAssertTrue(Edits.replyToBoardComment(&d, board: 700, comment: 701, id: 704, me: 1, text: "Thanks", ts: 103))
+        let shown = [
+            Notify.Shown(id: "push", channel: nil, message: nil, thread: nil, ts: nil, shownAt: 200, kind: "board_reply", target: "wb:700:701"),
+            Notify.Shown(id: "gone", channel: nil, message: nil, thread: nil, ts: nil, shownAt: 200, kind: "board_reply", target: "wb:700:799"),
+        ]
+        XCTAssertEqual(Notify.readOnes(shown, data: d, me: 1), ["gone"])
+        Edits.markBoardRepliesRead(&d, board: 700, comment: 701, me: 1)
+        XCTAssertEqual(Notify.readOnes(shown, data: d, me: 1), ["push", "gone"])
+    }
 }

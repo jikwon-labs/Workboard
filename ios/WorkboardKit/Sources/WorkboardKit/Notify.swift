@@ -606,7 +606,8 @@ public enum Notify {
     /// A notification shown on this iPhone, as `readOnes` and
     /// `callsNotPushed` look at it: its "channel", "id" (the message or
     /// reply), "parent" (a thread reply's), "ts" (the message's time) and
-    /// "kind" (the server's: "huddle", "reaction"...), and when it was shown.
+    /// "kind" (the server's: "huddle", "reaction"...), "target" (where a tap
+    /// goes: "wb:90:91" for a whiteboard comment), and when it was shown.
     public struct Shown: Sendable {
         public let id: String
         public let channel: UInt64?
@@ -615,8 +616,10 @@ public enum Notify {
         public let ts: Int64?
         public let shownAt: Int64
         public let kind: String?
-        public init(id: String, channel: UInt64?, message: UInt64?, thread: UInt64?, ts: Int64?, shownAt: Int64, kind: String? = nil) {
+        public let target: String?
+        public init(id: String, channel: UInt64?, message: UInt64?, thread: UInt64?, ts: Int64?, shownAt: Int64, kind: String? = nil, target: String? = nil) {
             self.id = id; self.channel = channel; self.message = message; self.thread = thread; self.ts = ts; self.shownAt = shownAt; self.kind = kind
+            self.target = target
         }
     }
 
@@ -644,13 +647,18 @@ public enum Notify {
     /// devices: a message up to its conversation's read position, a thread
     /// reply marked read (`extra.replies_read`). One without a time (from an
     /// older server, or a summary) goes by when it was shown.
-    public static func readOnes(_ shown: [Shown], data: JSON) -> [String] {
+    public static func readOnes(_ shown: [Shown], data: JSON, me: UInt64? = nil) -> [String] {
         var read: [UInt64: Int64] = [:]
         for c in data["channels"]?.array ?? [] {
             if let id = c["id"]?.uint { read[id] = c["last_read"]?.int ?? 0 }
         }
         let repliesRead = Set((data.at("extra.replies_read")?.array ?? []).compactMap(\.string))
         return shown.filter { n in
+            // a reply under a whiteboard comment: gone once that comment's
+            // replies are all read (its sheet was open), or it was deleted
+            if let me, case .board(let b, let c) = PushTarget(target: n.target, task: nil, channel: nil, parent: nil) {
+                return boardCommentRead(data, board: b, comment: c, me: me, read: repliesRead)
+            }
             guard let ch = n.channel else { return false }
             if n.thread != nil {
                 // reading the conversation isn't reading its threads
@@ -660,6 +668,16 @@ public enum Notify {
             guard let r = read[ch], r > 0 else { return false }
             return (n.ts ?? n.shownAt) <= r
         }.map(\.id)
+    }
+
+    /// Whether every reply someone else left under a whiteboard comment is
+    /// marked read (true too when the comment or its board is gone).
+    static func boardCommentRead(_ data: JSON, board: UInt64, comment: UInt64, me: UInt64, read: Set<String>) -> Bool {
+        guard let b = (data.at("extra.whiteboards")?.array ?? []).first(where: { $0["id"]?.uint == board }),
+              let c = (b["comments"]?.array ?? []).first(where: { $0["id"]?.uint == comment }) else { return true }
+        return (c["replies"]?.array ?? []).allSatisfy { r in
+            r["author"]?.uint == me || r["id"]?.uint.map { read.contains(Inbox.boardReplyKey(board: board, reply: $0)) } ?? true
+        }
     }
 
     /// The app icon's number, as the Mac's Dock counts it (dock_count and

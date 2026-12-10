@@ -4757,6 +4757,52 @@ fn away_apps_hear_of_tasks_and_reactions_in_their_language() {
     assert_eq!(fake.to(&ann).len(), 3, "each told once");
 }
 
+/// Bo replying under Ann's whiteboard comment from his computer reaches
+/// Ann's away iPhone in her language, opening the board's comment.
+#[test]
+fn a_reply_to_my_whiteboard_comment_reaches_my_away_iphone() {
+    let home = TempHome::new("push-board");
+    let fake = Arc::new(FakePush::default());
+    let opts = || workboard_server::Options {
+        push: Some(fake.clone()),
+        ..Default::default()
+    };
+    let server = Server::start_with(&home, 0, opts());
+    let port = server.port;
+    let (mut a, mut b) = two_apps(port);
+    let ann = "a9".repeat(32);
+    // what the iPhone app sends (NotifyPrefs.pushJSON)
+    let prefs = wb_net::PushPrefs {
+        assigned: Some(true),
+        lang: Some("ko".into()),
+        ..Default::default()
+    };
+    let t = now() / 1000;
+    a.change(|d| {
+        d["extra"]["whiteboards"] = json!([{"id": 90, "name": "Login", "strokes": [], "notes": [],
+            "comments": [{"id": 91, "author": 1, "pos": [0.0, 0.0], "text": "Move it up?", "ts": t}]}]);
+    });
+    b.wait("Ann's comment at Bo's computer", |d| {
+        d["extra"]["whiteboards"][0]["comments"][0]["id"] == 91
+    });
+    phone_with(&mut a, port, 1, &ann, &home, Some(prefs));
+    b.change(|d| {
+        d["extra"]["whiteboards"][0]["comments"][0]["replies"] =
+            json!([{"id": 92, "author": 2, "text": "Done", "ts": t + 1}]);
+    });
+    wait_for("the reply pushed to Ann", || fake.to(&ann).len() == 1);
+    let p = fake.to(&ann)[0].clone();
+    assert_eq!(
+        p["aps"]["alert"],
+        json!({"title": "Bo님이 Login의 내 댓글에 답글을 남겼습니다", "body": "Done"})
+    );
+    assert_eq!(p["target"], json!("wb:90:91"));
+    assert_eq!(p["kind"], json!("board_reply"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(fake.to(&ann).len(), 1, "told once");
+    server.stop();
+}
+
 /// A huddle started where I already am on another app (my Mac) doesn't
 /// ring my away iPhone; once I leave it, the next one does.
 #[test]

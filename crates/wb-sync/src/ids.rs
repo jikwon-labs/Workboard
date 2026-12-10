@@ -17,6 +17,38 @@ pub fn activity_id(task: u64, ts: i64, author: u64, comment: bool, text: &str, n
 
 /// Gives every task activity entry without an id one (see `activity_id`),
 /// and drops repeats of the same id. True when anything changed.
+/// Whether `fill_activity_ids`, `fill_board_ids` or `fill_goal_ids` could
+/// change anything in `data` (when false, none of them would): a task's
+/// activity with an entry without an id or an id twice, or a whiteboard's
+/// strokes or notes, or a goal's targets or history lines, without ids.
+pub(crate) fn needs_ids(data: &Value) -> bool {
+    let no_id = |it: &Value| it.is_object() && !id_of(it).is_some_and(|i| i != 0);
+    let tasks = data.get("tasks").and_then(|t| t.as_array());
+    for task in tasks.into_iter().flatten() {
+        let Some(acts) = task.get("activity").and_then(|a| a.as_array()) else {
+            continue;
+        };
+        let mut seen = std::collections::HashSet::new();
+        if !acts
+            .iter()
+            .all(|a| id_of(a).is_some_and(|i| i != 0) && seen.insert(id_of(a)))
+        {
+            return true;
+        }
+    }
+    let within = |path: &str, kinds: [&str; 2]| {
+        let items = get_path(data, path).and_then(|b| b.as_array());
+        items.into_iter().flatten().any(|b| {
+            kinds.iter().any(|k| {
+                b.get(*k)
+                    .and_then(|a| a.as_array())
+                    .is_some_and(|a| a.iter().any(no_id))
+            })
+        })
+    };
+    within("extra.whiteboards", ["strokes", "notes"]) || within("extra.goals", ["targets", "log"])
+}
+
 pub fn fill_activity_ids(data: &mut Value) -> bool {
     let mut changed = false;
     let Some(tasks) = data.get_mut("tasks").and_then(|t| t.as_array_mut()) else {

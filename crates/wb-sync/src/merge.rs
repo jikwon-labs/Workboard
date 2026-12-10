@@ -1204,18 +1204,28 @@ fn merge_with(
     let filled_here = fill_activity_ids(local) | fill_board_ids(local) | fill_goal_ids(local);
     // ids given here change the items they're in: fingerprinted again
     let current = current && !filled_here;
-    let filled: Vec<Value> = others
+    // (copied only when ids are given, which is rare: a copy can be the
+    // whole workspace)
+    let filled: Vec<Option<Value>> = others
         .iter()
         .map(|o| {
+            if !needs_ids(o) {
+                return None;
+            }
             let mut o = o.clone();
             fill_activity_ids(&mut o);
             fill_board_ids(&mut o);
             fill_goal_ids(&mut o);
-            o
+            Some(o)
         })
         .collect();
-    let others = &filled[..];
-    let metas: Vec<SyncMeta> = others.iter().map(stamps_of).collect();
+    let others: Vec<&Value> = others
+        .iter()
+        .zip(&filled)
+        .map(|(o, f)| f.as_ref().unwrap_or(o))
+        .collect();
+    let others = &others[..];
+    let metas: Vec<SyncMeta> = others.iter().map(|o| stamps_of(o)).collect();
     // every copy's deletes and restores, the newest of each
     let mut touched = Touched::default();
     let newest =
@@ -1253,7 +1263,7 @@ fn merge_with(
 /// The other copies of a merge, ready (ids filled in, bookkeeping read),
 /// and how this copy's fingerprints are kept (see `merge_with`).
 struct Prepared<'a> {
-    others: &'a [Value],
+    others: &'a [&'a Value],
     metas: &'a [SyncMeta],
     current: bool,
     hashes: bool,
@@ -1379,7 +1389,7 @@ fn clear_hashes(lmeta: &mut SyncMeta) {
 fn merge_settings(
     local: &mut Value,
     lmeta: &mut SyncMeta,
-    others: &[Value],
+    others: &[&Value],
     metas: &[SyncMeta],
 ) -> bool {
     let mut changed = false;
@@ -2063,7 +2073,7 @@ fn rehash_changed(local: &Value, meta: &mut SyncMeta, kept: &std::collections::H
 pub(crate) fn merge_maps(
     local: &mut Value,
     lmeta: &mut SyncMeta,
-    others: &[Value],
+    others: &[&Value],
     metas: &[SyncMeta],
 ) {
     for path in SHARED_MAPS {

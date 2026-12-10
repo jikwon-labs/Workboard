@@ -3491,3 +3491,44 @@ fn changing_back_what_a_merge_changed_is_still_stamped() {
     assert!(meta.stamps[&100] > before, "going back is an edit");
     assert_eq!(meta.fields[&100].get("name"), Some(&30));
 }
+
+/// A copy merged in is copied to give ids to lines without one only when
+/// some line could get one (`needs_ids`): when it says none could, giving
+/// ids changes nothing.
+#[test]
+fn a_copy_needing_no_ids_is_left_as_it_is() {
+    let fills_nothing = |v: &Value| {
+        let mut f = v.clone();
+        let changed = fill_activity_ids(&mut f) | fill_board_ids(&mut f) | fill_goal_ids(&mut f);
+        !changed && f == *v
+    };
+    let mut needing = 0;
+    for seed in 1..=30u64 {
+        let mut r = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+        let mut id = 40_000;
+        let mut v = rich_workspace(&mut r);
+        for _ in 0..20 {
+            rich_edit(&mut r, &mut v, &mut id);
+            if ids::needs_ids(&v) {
+                needing += 1;
+            } else {
+                assert!(fills_nothing(&v), "seed {seed}");
+            }
+        }
+    }
+    // and lines without ids are noticed
+    for v in [
+        json!({"tasks": [{"id": 1, "activity": [{"ts": 5, "author": 2, "text": "x"}]}]}),
+        json!({"tasks": [{"id": 1, "activity": [{"id": 9}, {"id": 9}]}]}),
+        json!({"extra": {"whiteboards": [{"id": 1, "notes": [{"text": "x"}]}]}}),
+        json!({"extra": {"goals": [{"id": 1, "log": [{"id": 0, "note": "x"}]}]}}),
+    ] {
+        assert!(ids::needs_ids(&v));
+        assert!(!fills_nothing(&v));
+        needing += 1;
+    }
+    assert!(needing > 0);
+    assert!(!ids::needs_ids(
+        &json!({"tasks": [{"id": 1, "activity": [{"id": 3}]}]})
+    ));
+}

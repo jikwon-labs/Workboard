@@ -269,7 +269,11 @@ impl Registry {
     /// The workspaces `email` and `password` sign in to: (id, name), "" for
     /// the first. Each workspace counts a wrong try as signing in does, but
     /// for one right in another workspace.
-    pub(crate) fn signs_in_to(&self, email: &str, password: &str) -> Result<Vec<(String, String)>, String> {
+    pub(crate) fn signs_in_to(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> Result<Vec<(String, String)>, String> {
         let hubs: Vec<Arc<Hub>> = self
             .all()
             .into_iter()

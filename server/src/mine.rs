@@ -64,7 +64,8 @@ impl Hub {
                         !json_fits(&trial, MAX_MINE_KEPT)
                     };
                     if pruned {
-                        inner.mine_due
+                        inner
+                            .mine_due
                             .get_or_insert_with(|| std::time::Instant::now() + MINE_WAIT);
                     }
                     if full {
@@ -127,11 +128,23 @@ pub(crate) fn prune_mine(state: &mut Value, now: i64) -> bool {
     let before = now - MINE_GONE_DAYS * 86_400_000;
     let mut gone = false;
     for (part, empty) in [
-        ("inbox", &(|e: &Value| e.get("tab").and_then(|t| t.as_str()) == Some("")) as &dyn Fn(&Value) -> bool),
-        ("replies_read", &|e: &Value| e.get("on").and_then(|o| o.as_bool()) == Some(false)),
-        ("favorites", &|e: &Value| e.get("on").and_then(|o| o.as_bool()) == Some(false)),
-        ("starred", &|e: &Value| e.get("on").and_then(|o| o.as_bool()) == Some(false)),
-        ("ai_chats", &|e: &Value| e.get("gone").and_then(|g| g.as_bool()) == Some(true)),
+        (
+            "inbox",
+            &(|e: &Value| e.get("tab").and_then(|t| t.as_str()) == Some(""))
+                as &dyn Fn(&Value) -> bool,
+        ),
+        ("replies_read", &|e: &Value| {
+            e.get("on").and_then(|o| o.as_bool()) == Some(false)
+        }),
+        ("favorites", &|e: &Value| {
+            e.get("on").and_then(|o| o.as_bool()) == Some(false)
+        }),
+        ("starred", &|e: &Value| {
+            e.get("on").and_then(|o| o.as_bool()) == Some(false)
+        }),
+        ("ai_chats", &|e: &Value| {
+            e.get("gone").and_then(|g| g.as_bool()) == Some(true)
+        }),
     ] {
         let Some(entries) = state.get_mut(part).and_then(|p| p.as_object_mut()) else {
             continue;

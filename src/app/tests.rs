@@ -476,6 +476,14 @@ fn csv_import_and_export() {
     assert_eq!(t.due, NaiveDate::from_ymd_opt(2026, 12, 1));
     assert_eq!(t.assignees, vec![3]);
     assert!(a.data.tasks.iter().any(|t| t.name == "Plan party"));
+    // saved from Excel as "CSV UTF-8": a byte order mark before the header
+    let n = a.data.tasks.len();
+    std::fs::write(&csv, "\u{feff}name,status\nWith a mark,to do\n").unwrap();
+    let msg = a.import_csv(csv.to_str().unwrap());
+    assert!(msg.contains("Imported 1"), "{}", msg);
+    a.apply_actions();
+    assert_eq!(a.data.tasks.len(), n + 1, "the header isn't a task");
+    assert!(!a.data.tasks.iter().any(|t| t.name.contains("name")));
 }
 
 #[test]

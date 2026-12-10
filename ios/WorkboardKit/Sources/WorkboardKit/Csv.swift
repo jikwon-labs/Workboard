@@ -28,6 +28,9 @@ public enum Csv {
         }
         // by Unicode scalars, so "\r\n" is two characters as in Rust
         var it = Array(text.unicodeScalars)[...]
+        // the byte order mark Excel and Numbers put before a UTF-8 file, or
+        // it sticks to the header's first field
+        if it.first == "\u{FEFF}" { it.removeFirst() }
         while let c = it.popFirst() {
             if quoted {
                 if c == "\"" {

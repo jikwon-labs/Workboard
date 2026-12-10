@@ -350,6 +350,7 @@ pub fn decode_text(bytes: &[u8], cut: bool) -> String {
 
 /// A CSV (or tab-separated) text as a table.
 pub fn table_from_text(text: &str, tabs: bool, cut: bool) -> Sheet {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut rows = if tabs {
         text.lines()
             .map(|l| l.split('\t').map(|s| s.to_string()).collect())
@@ -376,8 +377,11 @@ pub fn table_from_text(text: &str, tabs: bool, cut: bool) -> Sheet {
 }
 
 /// Splits CSV text into rows of fields. A quoted field may hold commas, line
-/// breaks and doubled quotes (""); unquoted fields are trimmed.
+/// breaks and doubled quotes (""); unquoted fields are trimmed. The byte
+/// order mark Excel and Numbers put before a UTF-8 file is dropped, or it
+/// would stick to the first field ("\u{feff}name" isn't the header "name").
 pub fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut rows: Vec<Vec<String>> = vec![];
     let mut row: Vec<String> = vec![];
     let mut field = String::new();

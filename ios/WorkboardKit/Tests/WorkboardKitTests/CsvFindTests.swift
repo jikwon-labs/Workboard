@@ -13,6 +13,7 @@ final class CsvFindTests: XCTestCase {
         XCTAssertEqual(Csv.parse("\"a\"junk,b"), [["a", "b"]], "after a closing quote, dropped")
         XCTAssertEqual(Csv.parse("a,,c"), [["a", "", "c"]])
         XCTAssertEqual(Csv.parse(""), [])
+        XCTAssertEqual(Csv.parse("\u{FEFF}name,status\nx,y\n"), [["name", "status"], ["x", "y"]], "a byte order mark is dropped")
     }
 
     func testExportQuotesEveryFieldWithTheMacsColumns() {

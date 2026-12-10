@@ -351,7 +351,7 @@ final class Round3ClientTests: FakeServerTestCase {
         XCTAssertEqual(c.trash.map(\.kind), ["Task", "Doc"])
         await until("gone for the teammate") { !other.view.tasks.contains { $0.id == 202 } && !other.view.docs.contains { $0.id == 401 } }
         XCTAssertFalse(server.current!.serialized().contains("\"payload\""), "Trash never goes to the server")
-        XCTAssertNil(server.current?.at("extra.trash"))
+        XCTAssertEqual(server.current?.at("extra.trash")?.array ?? [], [], "empty, as from the Mac (wb_sync::make_shareable)")
 
         // kept on this iPhone across launches
         let again = SyncClient(storage: s, tokens: MemoryTokenStore())

@@ -3,6 +3,7 @@
 // tests can read made-up ones (Foundation and ImageIO are on both).
 
 use super::*;
+use objc::rc::autoreleasepool;
 use objc::runtime::Object;
 use objc::{class, msg_send, sel, sel_impl};
 use std::ffi::{c_void, CString};
@@ -59,9 +60,12 @@ unsafe fn ns(s: &str) -> *mut Object {
 /// degrees clockwise (0, 90, 180, 270) so it stands as the iPad is held,
 /// and made at most `max` wide (after turning): all in one CoreGraphics
 /// drawing, without a full-size picture in between.
+/// Runs on the sending loop's thread, which has no autorelease pool of its
+/// own: the NSData made for each picture goes with this one, not when the
+/// thread ends (it would hold every frame of the share).
 fn jpeg_to_bgra(jpeg: &[u8], turn: i64, max: u32) -> Option<(Vec<u8>, u32, u32)> {
     // SAFETY: CoreGraphics objects made and released here
-    unsafe {
+    autoreleasepool(|| unsafe {
         let data: *mut Object = msg_send![class!(NSData), dataWithBytes: jpeg.as_ptr() as *const c_void length: jpeg.len()];
         let src = CGImageSourceCreateWithData(data as CFRef, std::ptr::null());
         if src.is_null() {
@@ -131,14 +135,16 @@ fn jpeg_to_bgra(jpeg: &[u8], turn: i64, max: u32) -> Option<(Vec<u8>, u32, u32)>
         CFRelease(ctx);
         CFRelease(img);
         Some((buf, ow as u32, oh as u32))
-    }
+    })
 }
 
 /// A picture message's rotation, from its property list header; None for
-/// any other message (sound).
+/// any other message (sound). In its own autorelease pool, as
+/// `jpeg_to_bgra`: the reading thread has none, and the NSData, property
+/// list and strings of every message would pile up until the share ends.
 fn picture_turn(header: &[u8]) -> Option<i64> {
     // SAFETY: Foundation's property list reader on bytes we own
-    unsafe {
+    autoreleasepool(|| unsafe {
         let data: *mut Object = msg_send![class!(NSData), dataWithBytes: header.as_ptr() as *const c_void length: header.len()];
         let mut err: *mut Object = null_mut();
         let plist: *mut Object = msg_send![class!(NSPropertyListSerialization), propertyListWithData: data options: 0usize format: null_mut::<usize>() error: &mut err];
@@ -159,7 +165,7 @@ fn picture_turn(header: &[u8]) -> Option<i64> {
         } else {
             msg_send![turn, longLongValue]
         })
-    }
+    })
 }
 
 /// Read the extension's messages until it goes away: each picture goes to

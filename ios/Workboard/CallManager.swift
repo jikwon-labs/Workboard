@@ -349,6 +349,19 @@ final class CallManager {
         await hangUp()
     }
 
+    /// The app is leaving this huddle's workspace for another one: out of
+    /// the huddle, and a join still on its way stops at once (it would tell
+    /// the next workspace's server this phone is in a conversation of this one).
+    func workspaceLeft() {
+        guard phase != .idle else { return }
+        attempt += 1
+        if case .failed = phase {
+            dismissFailure()
+            return
+        }
+        Task { await leave() }
+    }
+
     /// The room went away without Leave (server gone, network lost).
     private func dropped(_ error: LiveKitError?) {
         guard phase == .inCall else { return }

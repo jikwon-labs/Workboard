@@ -12,6 +12,55 @@ final class WorkspaceSwitchTests: FakeServerTestCase {
         return w
     }
 
+    /// Leaving a workspace forgets what its server said on the connection
+    /// and the huddle this phone is in there: none of it shows in the next
+    /// workspace, and the next server isn't told this phone is in a
+    /// conversation of the last one.
+    func testWhatTheLastServerSaidAndItsHuddleStayBehind() async throws {
+        let a = FakeServer(snapshot: SampleWorkspace.make())
+        let b = FakeServer(snapshot: other("Other Team"))
+        let ua = try await start(a), ub = try await start(b)
+        defer { a.stop(); b.stop() }
+        let c = client(ua, me: 1)
+        await until("first workspace") { c.canEdit && c.state.isConnected }
+        var left = 0
+        c.onLeavingWorkspace = { left += 1 }
+        c.callIn(301)
+        c.receiveForTests(.presence([1, 2]))
+        c.receiveForTests(.calls([LiveCall(channel: 301, members: [1, 2])]))
+        c.receiveForTests(.scheduled([["id": 7, "channel": 301, "text": "later", "at": 99]]))
+        c.receiveForTests(.integrationList(hooks: [["token": "h", "channel": 301, "kind": "in"]], commands: [["name": "deploy"]]))
+        c.receiveForTests(.mcpKeyList(keys: [["id": 3, "name": "laptop"]], token: "secret"))
+        c.receiveForTests(.typing(channel: 301, member: 2))
+        c.setPushPrefs(["mentions": true])
+        c.notice = "From the first server"
+        XCTAssertFalse(c.calls.isEmpty)
+        XCTAssertFalse(c.typists.isEmpty)
+
+        c.setServer(ub)
+        XCTAssertEqual(left, 1, "the app hears it, to end the huddle")
+        XCTAssertNil(c.callWant)
+        XCTAssertEqual(c.calls, [])
+        XCTAssertEqual(c.online, [])
+        XCTAssertNil(c.scheduled)
+        XCTAssertEqual(c.hooks, [])
+        XCTAssertEqual(c.commands, [])
+        XCTAssertNil(c.mcpKeys)
+        XCTAssertNil(c.mcpSecret)
+        XCTAssertEqual(c.typists, [])
+        XCTAssertNil(c.pushPrefs)
+        XCTAssertNil(c.notice)
+        c.setMe(1)
+        await until("second workspace") { c.view.name == "Other Team" && c.state.isConnected }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(b.arrivals.contains("call_in"), "no huddle of the first workspace: \(b.arrivals)")
+        // the same server typed another way is the same workspace: kept
+        c.callIn(302)
+        c.setServer(ub + "/ws")
+        XCTAssertEqual(left, 1)
+        XCTAssertEqual(c.callWant, 302)
+    }
+
     func testALeftWorkspaceIsKeptWithItsWaitingEditsAndComesBack() async throws {
         let a = FakeServer(snapshot: SampleWorkspace.make())
         let b = FakeServer(snapshot: other("Other Team"))

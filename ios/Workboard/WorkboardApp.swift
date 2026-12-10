@@ -142,6 +142,8 @@ struct WorkboardApp: App {
         n.huddleHere = { huddle.isActive ? huddle.channel : nil }
         AppBridge.shared.ready(client: c, nav: { w.key }, calls: huddle)
         c.onUpdate = { n.scanSoon(client: c, nav: w.key) }
+        // another workspace opens: the huddle in this one ends
+        c.onLeavingWorkspace = { huddle.workspaceLeft() }
         n.scan(client: c, nav: w.key) // the first look only remembers what is there
         appDelegate.currentChannel = { w.key.currentChannel }
         appDelegate.otherWorkspace = { ws in c.savedWorkspace(pushKey: ws) != nil }

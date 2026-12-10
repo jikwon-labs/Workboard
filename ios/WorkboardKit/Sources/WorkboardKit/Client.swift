@@ -320,6 +320,9 @@ public final class SyncClient {
     @ObservationIgnored public var onIncoming: ([IncomingMessage]) -> Void = { _ in }
     /// Called after the team's changes came in (each welcome and update).
     @ObservationIgnored public var onUpdate: () -> Void = {}
+    /// Called as this iPhone leaves the open workspace for another one
+    /// (setServer with a fresh copy): a huddle going on there ends.
+    @ObservationIgnored public var onLeavingWorkspace: () -> Void = {}
     /// Whether the changes `onUpdate` was just called for are a welcome's
     /// (what happened while this phone wasn't connected) and the server has
     /// this phone's push token: it pushed the messages among them already
@@ -549,6 +552,12 @@ public final class SyncClient {
         guard a != settings.server else { return }
         let different = isDifferentServer(a)
         let freshCopy = freshCopy ?? different
+        if freshCopy {
+            // what that workspace's server said on its connection, and its
+            // huddle, aren't the next one's
+            onLeavingWorkspace()
+            forgetServerState()
+        }
         // a workspace kept on this iPhone keeps sending it notifications;
         // one that isn't kept (or the same one typed another way) stops
         let kept = different && freshCopy && keepForLater()
@@ -591,6 +600,36 @@ public final class SyncClient {
         trashFollowsMe()
         disconnect()
         connect()
+    }
+
+    /// Forget what the open workspace's server told this iPhone on its
+    /// connection, before another workspace opens: who is online, the
+    /// huddles going on and the one this phone is in, my scheduled
+    /// messages, webhooks, slash commands and MCP keys, who is typing,
+    /// whom I follow on a page, the notification choices sent with the
+    /// push token, and notes about requests to it. The next
+    /// server sends its own after its welcome; until then nothing of the
+    /// last one shows, or goes to the new one (a huddle's call_in for a
+    /// conversation of the last workspace).
+    func forgetServerState() {
+        callWant = nil
+        calls = []
+        online = []
+        scheduled = nil
+        hooks = []
+        commands = []
+        mcpKeys = nil
+        mcpSecret = nil
+        typists = []
+        typedAt = nil
+        notice = nil
+        celebration = nil
+        lastError = nil
+        accountRequest = .idle
+        // per-conversation choices name that workspace's conversations; the
+        // app sends the next workspace's after its copy comes
+        pushPrefs = nil
+        here.stopFollowing()
     }
 
     /// Choose who I am by hand (only while the server does not say it).

@@ -3051,14 +3051,21 @@ impl App {
         }
     }
 
-    /// The message a viewer shows.
-    fn viewer_message(&self, v: &Viewer) -> Option<Message> {
+    /// The pictures and videos of the message a viewer shows, and where
+    /// each is among all its attachments. Only those are copied: the whole
+    /// message, thread replies and all, was copied every frame.
+    fn viewer_media(&self, v: &Viewer) -> Option<(Vec<usize>, Vec<Attachment>)> {
         let c = self.data.channels.iter().find(|c| c.id == v.ch)?;
-        c.messages
+        let m = c
+            .messages
             .iter()
             .flat_map(|m| std::iter::once(m).chain(m.replies.iter()))
-            .find(|m| m.id == v.msg)
-            .cloned()
+            .find(|m| m.id == v.msg)?;
+        let at: Vec<usize> = (0..m.attachments.len())
+            .filter(|&i| m.attachments[i].kind.is_visual())
+            .collect();
+        let media = at.iter().map(|&i| m.attachments[i].clone()).collect();
+        Some((at, media))
     }
 
     /// A picture or video opened large, over everything.
@@ -3066,25 +3073,21 @@ impl App {
         let Some(mut v) = self.viewer.take() else {
             return;
         };
-        let Some(mut m) = self.viewer_message(&v) else {
-            return;
-        };
         // only the pictures and videos: plain files are saved, not shown;
         // from here on the index counts those
-        let media: Vec<usize> = (0..m.attachments.len())
-            .filter(|&i| m.attachments[i].kind.is_visual())
-            .collect();
+        let Some((media, pics)) = self.viewer_media(&v) else {
+            return;
+        };
         if media.is_empty() {
             return;
         }
         v.index = media.iter().position(|&i| i == v.index).unwrap_or(0);
-        m.attachments = media.iter().map(|&i| m.attachments[i].clone()).collect();
-        let a = m.attachments[v.index].clone();
+        let a = pics[v.index].clone();
         let t = self.t();
         let screen = ctx.screen_rect();
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut step: i32 = 0;
-        if m.attachments.len() > 1 {
+        if pics.len() > 1 {
             if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
                 step = 1;
             }
@@ -3283,7 +3286,7 @@ impl App {
                 }
                 // not zoomed, a sideways scroll goes through the message's
                 // pictures and videos (zoomed, it moves the picture: above)
-                if v.zoom <= 1.0 && m.attachments.len() > 1 {
+                if v.zoom <= 1.0 && pics.len() > 1 {
                     let over = ui
                         .input(|i| i.pointer.hover_pos())
                         .is_some_and(|p| bg.contains(p));
@@ -3360,8 +3363,8 @@ impl App {
                         .max_rect(top)
                         .layout(Layout::left_to_right(Align::Center)),
                     |ui| {
-                        let count = if m.attachments.len() > 1 {
-                            trf!("  {} of {}", v.index + 1, m.attachments.len())
+                        let count = if pics.len() > 1 {
+                            trf!("  {} of {}", v.index + 1, pics.len())
                         } else {
                             String::new()
                         };
@@ -3447,7 +3450,7 @@ impl App {
                     },
                 );
                 // previous / next
-                if m.attachments.len() > 1 {
+                if pics.len() > 1 {
                     for (dir, x, glyph) in [
                         (-1, bg.left() + 30.0, "\u{2039}"),
                         (1, bg.right() - 30.0, "\u{203A}"),
@@ -3630,7 +3633,7 @@ impl App {
                 }
             });
         if step != 0 {
-            let n = m.attachments.len() as i32;
+            let n = pics.len() as i32;
             v.index = ((v.index as i32 + step).rem_euclid(n)) as usize;
             v.zoom = 1.0;
             v.pan = Vec2::ZERO;

@@ -66,6 +66,7 @@ impl App {
         });
         if resp.drag_started() && self.row.rename.is_none() {
             self.row.drag = Some(task.id);
+            self.row.drag_group = self.row.groups.last().map(|g| g.key.clone());
         }
         // the highlight also covers the selection box drawn just left of the row
         let band = rect.with_min_x(rect.left() - 10.0);

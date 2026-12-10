@@ -1216,6 +1216,9 @@ struct RowUi {
     groups: Vec<Group>,
     /// The List row being dragged to a new place.
     drag: Option<u64>,
+    /// The key of the group the dragged row was picked up in (a task can
+    /// show in several: one per person or tag).
+    drag_group: Option<String>,
     /// A List row being renamed in place: (task, new name).
     rename: Option<(u64, String)>,
     /// Rows scrolled out of view are named widgets this frame (the
@@ -2271,8 +2274,16 @@ impl App {
         g.key.strip_prefix("t:")
     }
 
-    /// Gives a task the field value of the group it is dropped into.
-    fn move_to_group(&self, task: &mut Task, g: &Group) {
+    /// Gives a task the field value of the group it is dropped into, from
+    /// the group it was picked up in (the List's rows and the Board's cards
+    /// both come here). Nothing changes when it goes back where it came
+    /// from. A task shown under each of its people or tags trades only the
+    /// one it was dragged out of, keeping the rest; the due date's DONE
+    /// group closes it and keeps its date.
+    fn move_to_group(&self, task: &mut Task, from: Option<&Group>, g: &Group) {
+        if from.is_some_and(|f| f.key == g.key) {
+            return;
+        }
         match self.prefs.group_by {
             GroupBy::Status => {
                 if let Some(st) = &g.status {
@@ -2287,12 +2298,41 @@ impl App {
                 }
             }
             GroupBy::Priority => task.priority = g.priority.unwrap_or(0),
-            GroupBy::Assignee => task.assignees = g.assignee.into_iter().collect(),
+            GroupBy::Assignee => match g.assignee {
+                None => task.assignees.clear(),
+                // with Multiple Assignees off a task has one
+                Some(to) if !self.data.extra.apps.multiple_assignees => task.assignees = vec![to],
+                Some(to) => {
+                    if let Some(old) = from.and_then(|f| f.assignee) {
+                        task.assignees.retain(|a| *a != old);
+                    }
+                    if !task.assignees.contains(&to) {
+                        task.assignees.push(to);
+                    }
+                }
+            },
+            GroupBy::DueDate if g.key == "d:done" => {
+                let own = self.data.statuses_for_list(task.list_id);
+                if let Some(s) = own
+                    .iter()
+                    .find(|s| s.kind == StatusKind::Done)
+                    .or_else(|| own.iter().find(|s| s.kind == StatusKind::Closed))
+                {
+                    task.status = s.name.clone();
+                }
+            }
             GroupBy::DueDate => task.due = g.due,
             GroupBy::Tags => match Self::group_tag(g) {
                 Some("") => task.tags.clear(),
-                Some(tag) if !task.tags.iter().any(|x| x == tag) => task.tags.push(tag.to_string()),
-                _ => {}
+                Some(tag) => {
+                    if let Some(old) = from.and_then(Self::group_tag).filter(|x| !x.is_empty()) {
+                        task.tags.retain(|x| x != old);
+                    }
+                    if !task.tags.iter().any(|x| x == tag) {
+                        task.tags.push(tag.to_string());
+                    }
+                }
+                None => {}
             },
             GroupBy::List => {
                 if let Some(l) = Self::group_list(g) {

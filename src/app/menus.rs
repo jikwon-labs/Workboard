@@ -904,6 +904,7 @@ impl App {
         self.view_prefs_at = None;
         self.row.focus = None;
         self.row.drag = None;
+        self.row.drag_group = None;
         self.row.rename = None;
         self.row.order.clear();
         self.comment = CommentUi::default();

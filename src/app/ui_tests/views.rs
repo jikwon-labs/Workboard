@@ -116,6 +116,137 @@ fn drag_board_card_to_another_column() {
     );
 }
 
+/// The card named `name` in the Board column whose "+ Add task" is
+/// `column` (a task shows in a column for each of its people or tags).
+fn card_in(h: &Ui1, name: &str, column: &str) -> egui::Pos2 {
+    let col = h.rect(&format!("Add Task in {}", column));
+    h.tree
+        .iter()
+        .find(|(n, r)| *n == format!("Card {}", name) && col.x_range().contains(r.center().x))
+        .map(|(_, r)| r.center())
+        .unwrap_or_else(|| panic!("no card {:?} in {:?}", name, column))
+}
+
+/// Grouped by person, a card dropped back on its own column keeps all its
+/// people; dropped on another, it trades only the person of the column it
+/// came from.
+#[test]
+fn a_board_card_trades_only_the_person_of_the_column_it_left() {
+    let mut h = Ui1::new();
+    let id = h.task_id("Write copy for landing page");
+    h.app
+        .data
+        .tasks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .assignees = vec![1, 2];
+    h.click("View Board");
+    h.app.prefs.group_by = GroupBy::Assignee;
+    h.settle();
+    let name = "Write copy for landing page";
+    let own = h.rect("Add Task in ALEX KIM").center();
+    h.drag_by(card_in(&h, name, "ALEX KIM"), own);
+    assert_eq!(
+        h.app.task(id).unwrap().assignees,
+        vec![1, 2],
+        "back on its own column, nobody is dropped"
+    );
+    let sam = h.rect("Add Task in SAM LEE").center();
+    h.drag_by(card_in(&h, name, "ME"), sam);
+    assert_eq!(
+        h.app.task(id).unwrap().assignees,
+        vec![2, 3],
+        "Me makes way for Sam, Alex stays"
+    );
+    // the last column is past the window's edge: scroll the board to it
+    h.frame(vec![egui::Event::PointerMoved(sam)]);
+    h.frame(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(-2000.0, 0.0),
+        modifiers: Default::default(),
+    }]);
+    h.settle();
+    let none = h.rect("Add Task in UNASSIGNED").center();
+    h.drag_by(card_in(&h, name, "SAM LEE"), none);
+    assert!(
+        h.app.task(id).unwrap().assignees.is_empty(),
+        "Unassigned takes everyone off"
+    );
+}
+
+/// Grouped by due date, an overdue card dropped back on OVERDUE keeps its
+/// date (it used to become yesterday).
+#[test]
+fn a_board_card_dropped_back_on_its_due_column_keeps_its_date() {
+    let mut h = Ui1::new();
+    let id = h.task_id("Write copy for landing page");
+    let was = today() - Duration::days(5);
+    h.app
+        .data
+        .tasks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .due = Some(was);
+    h.click("View Board");
+    h.app.prefs.group_by = GroupBy::DueDate;
+    h.settle();
+    let name = "Write copy for landing page";
+    let own = h.rect("Add Task in OVERDUE").center();
+    h.drag_by(card_in(&h, name, "OVERDUE"), own);
+    assert_eq!(h.app.task(id).unwrap().due, Some(was), "date kept");
+    let td = h.rect("Add Task in TODAY").center();
+    h.drag_by(card_in(&h, name, "OVERDUE"), td);
+    assert_eq!(h.app.task(id).unwrap().due, Some(today()), "moved to today");
+}
+
+/// Grouped by due date, a List row dragged into DONE closes the task and
+/// keeps its date, as the Board's DONE column does.
+#[test]
+fn a_list_row_dragged_into_done_closes_the_task() {
+    let mut h = Ui1::new();
+    let id = h.task_id("Write copy for landing page");
+    let due = today() + Duration::days(1);
+    h.app
+        .data
+        .tasks
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .due = Some(due);
+    let closed = h.task_id("Set up analytics dashboard");
+    {
+        let list = h.app.task(closed).unwrap().list_id;
+        let done = h
+            .app
+            .data
+            .statuses_for_list(list)
+            .iter()
+            .find(|s| s.kind == StatusKind::Done || s.kind == StatusKind::Closed)
+            .unwrap()
+            .name
+            .clone();
+        h.app
+            .data
+            .tasks
+            .iter_mut()
+            .find(|t| t.id == closed)
+            .unwrap()
+            .status = done;
+    }
+    h.app.prefs.group_by = GroupBy::DueDate;
+    h.app.prefs.show_closed = true;
+    h.settle();
+    h.drag(
+        "Task Write copy for landing page",
+        "Task Set up analytics dashboard",
+    );
+    let t = h.app.task(id).unwrap();
+    assert!(h.app.data.is_closed(t), "closed, not just undated");
+    assert_eq!(t.due, Some(due), "and its date kept");
+}
+
 /// A long List draws only the rows in view: a row far down is still there
 /// by name (and for the arrow keys), but its controls are drawn only once
 /// it's scrolled to, and then they work. The Board does the same with the

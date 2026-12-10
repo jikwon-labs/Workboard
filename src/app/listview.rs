@@ -223,12 +223,23 @@ impl App {
             self.reorder_task(dragged, target, after);
         }
         let group = self.row.groups.get(gi).cloned();
-        let other_group =
-            parent.is_none() && group.as_ref().is_some_and(|g| !g.tasks.contains(&dragged));
+        // the group it was picked up in (a task shows under each of its
+        // people or tags), else the first that holds it
+        let from = self
+            .row
+            .drag_group
+            .take()
+            .and_then(|k| self.row.groups.iter().find(|g| g.key == k))
+            .or_else(|| self.row.groups.iter().find(|g| g.tasks.contains(&dragged)))
+            .cloned();
+        let other_group = parent.is_none()
+            && group
+                .as_ref()
+                .is_some_and(|g| from.as_ref().is_none_or(|f| f.key != g.key));
         if let (true, Some(g)) = (other_group, group) {
             // cloned after the reorder so the new order goes along
             if let Some(mut e) = self.task(dragged).cloned() {
-                self.move_to_group(&mut e, &g);
+                self.move_to_group(&mut e, from.as_ref(), &g);
                 self.actions.push(Action::Replace(e));
             }
         } else if !manual {
@@ -286,6 +297,7 @@ impl App {
                     self.drop_row(d, i, after);
                 }
             }
+            self.row.drag_group = None;
         } else {
             ui.ctx().request_repaint();
         }

@@ -7,6 +7,20 @@ use egui::Response;
 
 // ---------------------------------------------------------------- board view
 
+/// A card being dragged: the task and the key of the column it was picked
+/// up in (a task shows in a column for each of its people or tags).
+#[derive(Clone)]
+struct BoardDrag {
+    task: u64,
+    from: String,
+}
+
+/// A card's widget id: its task in its column, so the copies of a task with
+/// several people or tags are told apart.
+fn card_id(col: &str, tid: u64) -> egui::Id {
+    egui::Id::new(("card", col, tid))
+}
+
 impl App {
     /// How many closed tasks each closed status has among the tasks shown
     /// with closed ones (`filtered` with `show_closed` on), kept with what
@@ -55,7 +69,7 @@ impl App {
         // cards scrolled out of view are widgets only for the accessibility
         // tree or a menu open on one; otherwise they only hold their place
         let named = accesskit_on(ui.ctx()) || any_menu_was_open(ui.ctx());
-        let mut dropped: Option<(u64, usize)> = None;
+        let mut dropped: Option<(BoardDrag, usize)> = None;
         // a board others can look at too (live.rs): a place's, not one of
         // my own lists of tasks
         let here = match self.loc {
@@ -108,7 +122,7 @@ impl App {
                                 .fill(tint)
                                 .corner_radius(10)
                                 .inner_margin(egui::Margin::same(8));
-                            let (_, payload) = ui.dnd_drop_zone::<u64, ()>(frame, |ui| {
+                            let (_, payload) = ui.dnd_drop_zone::<BoardDrag, ()>(frame, |ui| {
                                 ui.set_width(col_w - 16.0);
                                 if folded {
                                     let (r, resp) = ui.allocate_exact_size(
@@ -190,7 +204,7 @@ impl App {
                                         for &tid in &g.tasks {
                                             if !named
                                                 && self.task(tid).is_some()
-                                                && board_card_hold(ui, tid, col_w - 16.0)
+                                                && board_card_hold(ui, &g.key, tid, col_w - 16.0)
                                             {
                                                 continue;
                                             }
@@ -199,7 +213,12 @@ impl App {
                                             else {
                                                 continue;
                                             };
-                                            let resp = self.board_card_by_id(ui, tid, col_w - 16.0);
+                                            let resp = self.board_card_by_id(
+                                                ui,
+                                                &g.key,
+                                                tid,
+                                                col_w - 16.0,
+                                            );
                                             self.task_hit(&resp, tid, &name);
                                         }
                                         if hidden > 0 {
@@ -220,7 +239,7 @@ impl App {
                                     });
                             });
                             if let Some(p) = payload {
-                                dropped = Some((*p, gi));
+                                dropped = Some(((*p).clone(), gi));
                             }
                         });
                     }
@@ -248,36 +267,14 @@ impl App {
                     }
                 });
             });
-        if let Some((tid, gi)) = dropped {
-            if let Some(mut task) = self.task(tid).cloned() {
-                let g = &groups[gi];
-                match self.prefs.group_by {
-                    GroupBy::Status => {
-                        if let Some(st) = &g.status {
-                            let own = self.data.statuses_for_list(task.list_id);
-                            if let Some(s) = own.iter().find(|s| s.name == st.name) {
-                                task.status = s.name.clone();
-                            }
-                        }
-                    }
-                    GroupBy::Priority => task.priority = g.priority.unwrap_or(0),
-                    GroupBy::Assignee => task.assignees = g.assignee.into_iter().collect(),
-                    // the DONE column closes the task and keeps its date
-                    GroupBy::DueDate if g.key == "d:done" => {
-                        let own = self.data.statuses_for_list(task.list_id);
-                        if let Some(s) = own
-                            .iter()
-                            .find(|s| s.kind == StatusKind::Done)
-                            .or_else(|| own.iter().find(|s| s.kind == StatusKind::Closed))
-                        {
-                            task.status = s.name.clone();
-                        }
-                    }
-                    GroupBy::DueDate => task.due = g.due,
-                    GroupBy::None => {}
-                    GroupBy::Tags | GroupBy::List => self.move_to_group(&mut task, g),
+        if let Some((drag, gi)) = dropped {
+            if let Some(mut task) = self.task(drag.task).cloned() {
+                let from = groups.iter().find(|g| g.key == drag.from);
+                let to = &groups[gi];
+                if from.is_none_or(|f| f.key != to.key) {
+                    self.move_to_group(&mut task, from, to);
+                    self.actions.push(Action::Replace(task));
                 }
-                self.actions.push(Action::Replace(task));
             }
         }
     }
@@ -362,8 +359,8 @@ impl App {
     /// A Board card by task id. A card scrolled out of its column's view
     /// (its height known from when it was drawn) keeps its place and name
     /// but isn't drawn and its task isn't copied.
-    fn board_card_by_id(&mut self, ui: &mut Ui, tid: u64, w: f32) -> Response {
-        let id = egui::Id::new(("card", tid));
+    fn board_card_by_id(&mut self, ui: &mut Ui, col: &str, tid: u64, w: f32) -> Response {
+        let id = card_id(col, tid);
         let known: Option<f32> = ui.data(|d| d.get_temp(id.with("h")));
         if let Some(h) = known {
             let rect = Rect::from_min_size(ui.cursor().min, vec2(w, h));
@@ -375,16 +372,22 @@ impl App {
             }
         }
         match self.task(tid).cloned() {
-            Some(task) => self.board_card(ui, &task, w),
+            Some(task) => self.board_card(ui, col, &task, w),
             None => ui.allocate_response(egui::Vec2::ZERO, Sense::hover()),
         }
     }
 
-    fn board_card(&mut self, ui: &mut Ui, task: &Task, w: f32) -> Response {
-        let id = egui::Id::new(("card", task.id));
+    fn board_card(&mut self, ui: &mut Ui, col: &str, task: &Task, w: f32) -> Response {
+        let id = card_id(col, task.id);
         let h_id = id.with("h");
         if ui.ctx().is_being_dragged(id) {
-            egui::DragAndDrop::set_payload(ui.ctx(), task.id);
+            egui::DragAndDrop::set_payload(
+                ui.ctx(),
+                BoardDrag {
+                    task: task.id,
+                    from: col.to_string(),
+                },
+            );
             let layer = egui::LayerId::new(egui::Order::Tooltip, id);
             let r = ui
                 .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
@@ -630,8 +633,8 @@ impl App {
 /// Holds the place of card `tid` when it is out of its column's view (its
 /// height known from when it was drawn) and isn't being dragged: the room
 /// it takes, and no widget. False when it has to be drawn.
-fn board_card_hold(ui: &mut Ui, tid: u64, w: f32) -> bool {
-    let id = egui::Id::new(("card", tid));
+fn board_card_hold(ui: &mut Ui, col: &str, tid: u64, w: f32) -> bool {
+    let id = card_id(col, tid);
     let Some(h) = ui.data(|d| d.get_temp::<f32>(id.with("h"))) else {
         return false;
     };

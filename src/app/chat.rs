@@ -3453,8 +3453,8 @@ impl App {
             // where the rows to draw are; each is copied only when drawn (rows
             // scrolled out of sight aren't, see below)
             let shown: Vec<((usize, usize), u64, i64, u64, bool)> = if gallery.is_some() { vec![] } else { matching[earlier..].iter().filter_map(|at| Some((*at, msg_at(&self.data, at)?))).map(|(at, m)| (at, m.id, m.ts, run_key(m), m.post_title.is_none() && m.call.is_none())).collect() };
-            // what a row's remembered height depends on besides its message
-            let row_key = (self.data_gen.get(), self.files.loaded(), ui.ctx().pixels_per_point().to_bits());
+            // rows out of sight aren't laid out (see LazyRows)
+            let mut rows = crate::widgets::LazyRows::new(ui.ctx());
             let list = egui::ScrollArea::vertical().id_salt(("chat_scroll", cid, gallery.is_some())).max_height(ui.available_height() - composer_h).auto_shrink([false, false]).stick_to_bottom(!going && gallery.is_none()).show(ui, |ui| {
                 egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 10)).show(ui, |ui| {
                     if earlier > 0 {
@@ -3563,30 +3563,24 @@ impl App {
                         let compact = prev.map_or(false, |(a, ts)| a == author && mts - ts < 300) && plain;
                         prev = Some((author, mts));
                         // a row out of sight whose height is known keeps its
-                        // place without being drawn (or copied)
+                        // place without being drawn (or copied), even when
+                        // it changed meanwhile (an edit, a reaction, a
+                        // picture that came in, a new width): it is
+                        // measured again once it comes into sight
                         let h_id = egui::Id::new(("msg_h", cid, mid));
-                        let w = ui.available_width();
-                        let key = (row_key, w.to_bits(), compact);
                         let busy = self.chat.jump_to == Some(mid)
                             || self.chat.flash.is_some_and(|(c, f, _)| c == cid && f == mid)
                             || self.chat.delete == Some(mid)
                             || matches!(&self.chat.edit, Some((c, id, _)) if *c == cid && *id == mid);
-                        if !busy {
-                            let known: Option<(f32, ((u64, usize, u32), u32, bool))> = ui.data(|d| d.get_temp(h_id));
-                            if let Some((h, _)) = known.filter(|(_, k)| *k == key) {
-                                let rect = Rect::from_min_size(ui.cursor().min, vec2(w, h));
-                                if !ui.is_rect_visible(rect) {
-                                    // still read out (and found) by its text
-                                    // (worked out only for the accessibility tree:
-                                    // there can be thousands of these rows)
-                                    if let Some(m) = self.data.channels.get(c).and_then(|ch| ch.messages.get(i)) {
-                                        let resp = ui.interact(rect, h_id, Sense::hover());
-                                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, self.shown_text(&m.text).r.text.as_str()));
-                                    }
-                                    ui.add_space(h);
-                                    continue;
-                                }
-                            }
+                        // still read out (and found) by its text (worked out
+                        // only for the accessibility tree: there can be
+                        // thousands of these rows)
+                        if !busy
+                            && rows.skip(ui, h_id, || {
+                                self.data.channels.get(c).and_then(|ch| ch.messages.get(i)).map(|m| self.shown_text(&m.text).r.text.clone()).unwrap_or_default()
+                            })
+                        {
+                            continue;
                         }
                         // (checked: a row drawn before may have changed the list)
                         let Some(m) = self.data.channels.get(c).and_then(|ch| ch.messages.get(i)).filter(|m| m.id == mid).cloned() else {
@@ -3606,8 +3600,7 @@ impl App {
                             let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
                             ui.painter().set(light, egui::Shape::rect_filled(row.expand2(vec2(6.0, 2.0)), 6.0, THREAD_OPEN_BG));
                         }
-                        let h = ui.cursor().top() - top;
-                        ui.data_mut(|d| d.insert_temp(h_id, (h, key)));
+                        rows.measured(ui, h_id, top);
                     }
                     // just sent: down to it, even from higher up the list
                     if std::mem::take(&mut self.chat.channel.to_bottom) {
@@ -3615,6 +3608,7 @@ impl App {
                     }
                 });
             });
+            rows.keep_in_place(ui.ctx(), &list);
             crate::widgets::redo_when_stuck_list_changes(ui.ctx(), &list);
             self.chat.find_lit = None;
             // scrolled up while messages came in: a quiet note over the

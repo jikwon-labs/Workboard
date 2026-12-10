@@ -697,6 +697,82 @@ pub fn hover_ring(ui: &Ui, resp: &Response, rect: Rect, radius: f32) {
     }
 }
 
+/// The rows of a long list in a scroll area laid out only while in sight.
+/// A row drawn before keeps its last height while it is out of sight and
+/// only holds its place (`skip`); in sight it is drawn and measured again
+/// (`measured`), so a change to it shows as soon as it can be seen and a
+/// change out of sight (a new width, an edit, a picture that came in)
+/// costs nothing until then. A row that runs out of the top of the list
+/// and comes out taller or shorter than kept moves the list by as much
+/// (`keep_in_place`), so what is in sight below it stays where it was.
+pub struct LazyRows {
+    shift: f32,
+    /// The accessibility tree is built: rows out of sight are named.
+    named: bool,
+}
+
+impl LazyRows {
+    pub fn new(ctx: &egui::Context) -> Self {
+        LazyRows {
+            shift: 0.0,
+            named: accesskit_on(ctx),
+        }
+    }
+
+    /// Holds the place of row `id` without drawing it when its height is
+    /// known and it is out of sight; true then. `label` is what it says
+    /// (asked for only by the accessibility tree), so the row can still
+    /// be found and read out.
+    pub fn skip(&mut self, ui: &mut Ui, id: egui::Id, label: impl Fn() -> String) -> bool {
+        let Some(h) = ui.data(|d| d.get_temp::<f32>(id)) else {
+            return false;
+        };
+        let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), h));
+        if ui.is_rect_visible(rect) {
+            return false;
+        }
+        if self.named {
+            let resp = ui.interact(rect, id, egui::Sense::hover());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label()));
+        }
+        ui.add_space(h);
+        true
+    }
+
+    /// Row `id` was just drawn from `top` down to the cursor: its height is
+    /// kept for `skip`.
+    pub fn measured(&mut self, ui: &Ui, id: egui::Id, top: f32) {
+        let h = ui.cursor().top() - top;
+        let before = ui.data_mut(|d| {
+            let b = d.get_temp::<f32>(id);
+            d.insert_temp(id, h);
+            b
+        });
+        // started above what's in sight: what's below it would move
+        if let Some(b) = before.filter(|b| (h - b).abs() > 0.5) {
+            if top < ui.clip_rect().top() {
+                self.shift += h - b;
+            }
+        }
+    }
+
+    /// After the list is shown: moves it by what rows above the top
+    /// changed, and lays the frame out again so the move doesn't show.
+    pub fn keep_in_place<R>(
+        self,
+        ctx: &egui::Context,
+        out: &egui::scroll_area::ScrollAreaOutput<R>,
+    ) {
+        if self.shift == 0.0 {
+            return;
+        }
+        let mut state = out.state.clone();
+        state.offset.y = (state.offset.y + self.shift).max(0.0);
+        state.store(ctx, out.id);
+        ctx.request_discard("rows above the top of a list changed height");
+    }
+}
+
 /// A list kept at its bottom (`stick_to_bottom`) catches up with new content
 /// only on the frame after it changes size: a message that comes in first
 /// shows lower down (cut off) and the list then jumps to it. While such a

@@ -3608,6 +3608,112 @@ fn messages_scrolled_far_out_of_sight_are_not_drawn_but_still_found() {
     assert!(h.find("older note 29").unwrap().y < h.find("one more").unwrap().y);
 }
 
+/// Changes the text of the message saying `was` in channel `cid`.
+fn change_message(h: &mut Ui1, cid: u64, was: &str, text: &str) {
+    let ch = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    let m = ch.messages.iter_mut().find(|m| m.text == was).unwrap();
+    m.text = text.into();
+    h.app.dirty = true;
+}
+
+/// Each "older note N" painted, with where it is and the list's clip.
+fn notes_painted(h: &Ui1) -> Vec<(usize, Rect, Rect)> {
+    let mut out = vec![];
+    each_text(&h.shapes, |ts, clip| {
+        let text = ts.galley.text();
+        if let Some(n) = text
+            .strip_prefix("older note ")
+            .and_then(|n| n.parse().ok())
+        {
+            out.push((n, ts.visual_bounding_rect(), clip));
+        }
+    });
+    out.sort_by_key(|x| x.0);
+    out
+}
+
+#[test]
+fn a_message_changed_out_of_sight_is_measured_again_when_scrolled_to() {
+    let (mut h, cid) = long_general_open();
+    // far above the window, it grows by a few lines meanwhile
+    assert!(h.painted_text("older note 0").is_empty());
+    change_message(
+        &mut h,
+        cid,
+        "older note 0",
+        "older note 0\nline two\nline three\nline four",
+    );
+    h.settle();
+    assert!(h.app.chat.at_bottom, "the list stays down at the newest");
+    for _ in 0..30 {
+        let at = pos2(h.size.x / 2.0, h.size.y / 2.0);
+        h.frame(vec![egui::Event::PointerMoved(at)]);
+        h.frame(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, 400.0),
+            modifiers: Default::default(),
+        }]);
+        h.settle();
+    }
+    // up there it shows as it is now, the next message under all of it
+    let mut four = None;
+    each_text(&h.shapes, |ts, _| {
+        if ts.galley.text().ends_with("line four") {
+            four = Some(ts.visual_bounding_rect());
+        }
+    });
+    let four = four.expect("the changed message is drawn");
+    let (one, _) = h.painted_text("older note 1")[0];
+    assert!(four.bottom() <= one.top(), "{:?} above {:?}", four, one);
+}
+
+#[test]
+fn a_message_running_out_of_the_top_that_grows_leaves_the_rest_in_place() {
+    let (mut h, cid) = long_general_open();
+    h.scroll_into_view("older note 2");
+    h.settle();
+    assert!(!h.app.chat.at_bottom);
+    // a few points at a time until a message is cut by the top of the list
+    let mut cut = None;
+    for _ in 0..60 {
+        cut = notes_painted(&h)
+            .into_iter()
+            .find(|(_, r, clip)| r.top() < clip.top() && r.bottom() > clip.top());
+        if cut.is_some() {
+            break;
+        }
+        let at = pos2(h.size.x / 2.0, h.size.y / 2.0);
+        h.frame(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, 3.0),
+            modifiers: Default::default(),
+        }]);
+        h.hover(at);
+        h.settle();
+    }
+    let (n, _, _) = cut.expect("a message cut by the top of the list");
+    let below = format!("older note {}", n + 3);
+    let (was, _) = h.painted_text(&below)[0];
+    // a teammate makes it longer: what's under it stays where I'm reading
+    let text = format!("older note {}", n);
+    change_message(&mut h, cid, &text, &format!("{}\nand more\nand more", text));
+    h.settle();
+    let (now, _) = h.painted_text(&below)[0];
+    assert!(
+        (now.top() - was.top()).abs() < 1.0,
+        "{} stayed at {} (now {})",
+        below,
+        was.top(),
+        now.top()
+    );
+}
+
 #[test]
 fn messages_that_come_in_while_scrolled_up_show_a_grey_note_that_goes_down() {
     let (mut h, cid) = long_general_open();

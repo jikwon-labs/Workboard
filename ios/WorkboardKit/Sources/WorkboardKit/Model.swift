@@ -911,11 +911,38 @@ public struct WorkspaceView: Sendable {
     /// The view of `data` without its conversations and docs (left empty):
     /// for an edit that looks up only tasks, lists, statuses and people,
     /// so it doesn't read every message of every conversation first.
+    /// Made from the last one asked for (edits ask for it again and again
+    /// on copies that differ in an item or two), so what didn't change keeps
+    /// its views, as `init(_:reusing:)` keeps them.
     static func withoutConversations(_ data: JSON) -> WorkspaceView {
         guard case .object(var o) = data else { return WorkspaceView(data) }
         o["channels"] = nil
         o["docs"] = nil
-        return WorkspaceView(.object(o))
+        let d = JSON.object(o)
+        let prev = LastView.shared.get()
+        if let prev, prev.data == d { return prev.view }
+        let v = WorkspaceView(d, reusing: prev)
+        LastView.shared.set((d, v))
+        return v
+    }
+
+    /// The last view `withoutConversations` made and its copy.
+    final class LastView: @unchecked Sendable {
+        static let shared = LastView()
+        private let lock = NSLock()
+        private var last: (data: JSON, view: WorkspaceView)?
+
+        func get() -> (data: JSON, view: WorkspaceView)? {
+            lock.lock()
+            defer { lock.unlock() }
+            return last
+        }
+
+        func set(_ v: (data: JSON, view: WorkspaceView)) {
+            lock.lock()
+            defer { lock.unlock() }
+            last = v
+        }
     }
 
     /// status_ref and is_closed in src/model.rs over every space and list,

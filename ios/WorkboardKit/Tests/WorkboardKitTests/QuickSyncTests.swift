@@ -239,6 +239,27 @@ final class QuickSyncTests: XCTestCase {
         for c in b.channels { XCTAssertEqual(c.afterRead, ChannelView.Later.list(c), file: file, line: line) }
     }
 
+    /// The view edits look tasks up in, made from the last one asked for,
+    /// is the same as one made afresh, whatever copy comes next.
+    func testTheViewWithoutConversationsIsTheSameAsAFreshOne() {
+        func fresh(_ d: JSON) -> WorkspaceView {
+            guard case .object(var o) = d else { return WorkspaceView(d) }
+            o["channels"] = nil
+            o["docs"] = nil
+            return WorkspaceView(.object(o))
+        }
+        var d = bigWorkspace(tasks: 40, channels: 2, messages: 10)
+        assertSameView(WorkspaceView.withoutConversations(d), fresh(d))
+        let other = bigWorkspace(tasks: 30, channels: 1, messages: 5, seed: 9)
+        for seed in UInt64(1)...4 {
+            d = changed(d, seed: seed, now: 1_800_000_000_000 + Int64(seed))
+            _ = Edits.setDone(&d, task: d["tasks"]![Int(seed)]!["id"]!.uint!, done: true, me: 1, ts: Int64(seed))
+            assertSameView(WorkspaceView.withoutConversations(d), fresh(d))
+            assertSameView(WorkspaceView.withoutConversations(d), fresh(d))
+            assertSameView(WorkspaceView.withoutConversations(other), fresh(other))
+        }
+    }
+
     func testAViewMadeFromTheLastOneIsTheSame() {
         var d = bigWorkspace(tasks: 40, channels: 3, messages: 30)
         var v = WorkspaceView(d)

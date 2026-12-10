@@ -403,6 +403,9 @@ public final class SyncClient {
     /// changes (Sync+Cache.swift).
     @ObservationIgnored var prints = FingerprintCache()
     @ObservationIgnored var outPrints = FingerprintCache()
+    /// The tasks as the last edit left them, every activity line with its
+    /// id: the next edit gives ids only to tasks that differ from these.
+    @ObservationIgnored var filledTasks: [JSON]?
     /// The copy `view` was made from (nil: `view` wasn't made from a copy).
     @ObservationIgnored var viewSource: JSON?
     /// The message being handled, merged off the main thread already.
@@ -1528,7 +1531,8 @@ public final class SyncClient {
         let carried = change(&d, me)
         // activity lines are written without ids; give them theirs before
         // stamping, as the Mac app does before it saves
-        Sync.fillActivityIds(&d)
+        Sync.fillActivityIds(&d, filled: filledTasks)
+        filledTasks = d["tasks"]?.array
         Sync.fillBoardIds(&d)
         Sync.fillGoalIds(&d)
         if let why = refusal(before, d, me: me, restoring: restoring) {
@@ -1538,13 +1542,26 @@ public final class SyncClient {
         let old = syncMeta
         var meta = old
         for c in carried { Sync.carryMapEntry(&meta, c.path, c.key, c.value) }
-        Sync.stamp(d, &meta, now: nowMs(), cache: prints)
+        let touched = Sync.stamp(d, &meta, now: nowMs(), cache: prints)
         // items only I see never come back from the server: nothing to wait for
         let personal = Sync.personalIds(d)
-        for (id, t) in meta.stamps where old.stamps[id] != t && !personal.contains(id) { settings.waitingStamps[id] = t }
-        for (id, t) in meta.tombs where old.tombs[id] != t {
-            settings.waitingTombs[id] = t
-            settings.waitingStamps[id] = nil
+        if let touched {
+            // only these can have new stamps or tombstones
+            for id in touched {
+                if let t = meta.stamps[id], old.stamps[id] != t, !personal.contains(id) { settings.waitingStamps[id] = t }
+            }
+            for id in touched {
+                if let t = meta.tombs[id], old.tombs[id] != t {
+                    settings.waitingTombs[id] = t
+                    settings.waitingStamps[id] = nil
+                }
+            }
+        } else {
+            for (id, t) in meta.stamps where old.stamps[id] != t && !personal.contains(id) { settings.waitingStamps[id] = t }
+            for (id, t) in meta.tombs where old.tombs[id] != t {
+                settings.waitingTombs[id] = t
+                settings.waitingStamps[id] = nil
+            }
         }
         storage.save(settings)
         // offline, the copy on disk is all there is of this edit: write it soon
@@ -1552,7 +1569,7 @@ public final class SyncClient {
             let by = Date().addingTimeInterval(offlineSaveDelay)
             saveBy = min(saveBy ?? by, by)
         }
-        Sync.patchShared(&d, old: old, new: meta)
+        Sync.patchShared(&d, old: old, new: meta, touched: touched)
         syncMeta = meta
         if Lab.isOn(d, .confetti), let done = Lab.completed(before: before, after: d).first {
             celebration = Celebration(task: done)

@@ -56,16 +56,24 @@ final class QuickPathTests: XCTestCase {
     /// change of nothing, and fingerprints from before fields were split.
     func testStampingOnlyTheChangedItemsIsTheSame() {
         let cache = FingerprintCache()
-        var d = bigWorkspace(tasks: 60, channels: 3, messages: 25)
-        var quick = SyncMeta(of: d), whole = quick
+        // the copy as the app keeps it: only the shared bookkeeping in the tree
+        var (d, quick) = Sync.split(bigWorkspace(tasks: 60, channels: 3, messages: 25))
+        var whole = quick
         var now: Int64 = 1_800_000_000_000
         func step(_ why: String, _ change: (inout JSON) -> Void) {
             change(&d)
             Sync.fillActivityIds(&d)
             now += 1000
-            Sync.stamp(d, &quick, now: now, cache: cache)
+            let old = quick
+            let touched = Sync.stamp(d, &quick, now: now, cache: cache)
             Sync.stamp(d, &whole, now: now)
             XCTAssertEqual(quick, whole, why)
+            // written back to the tree from the stamped items alone: the same
+            var all = d
+            Sync.patchShared(&d, old: old, new: quick, touched: touched)
+            Sync.patchShared(&all, old: old, new: quick)
+            XCTAssertEqual(d, all, why)
+            XCTAssertEqual(d.at("extra.sync"), .object(quick.sharedJSON), why)
         }
         let tasks = d["tasks"]!.array!.compactMap { $0["id"]?.uint }
         let ch = d["channels"]![0]!["id"]!.uint!
@@ -115,6 +123,31 @@ final class QuickPathTests: XCTestCase {
         whole.fieldHashes[t9]?["time_entries"] = 1
         step("an edit to a task with an old whole fingerprint") { _ = Edits.rename(&$0, task: t9, to: "again", ts: 9) }
         step("after it") { _ = Edits.rename(&$0, task: tasks[10], to: "next", ts: 10) }
+    }
+
+    /// Giving ids only to tasks that differ from ones that have them
+    /// already gives what giving them everywhere gives.
+    func testFillingOnlyChangedTasksIsTheSame() {
+        var d = bigWorkspace(tasks: 30, channels: 1, messages: 2)
+        Sync.fillActivityIds(&d)
+        let filled = d["tasks"]!.array!
+        var tasks = filled
+        // lines without ids: on a changed task, and a repeat of an id
+        tasks[3]["activity"] = [["ts": 1, "author": 2, "text": "new", "comment": true]]
+        tasks[4]["activity"] = [["id": 5, "ts": 1, "author": 2, "text": "a", "comment": true], ["id": 5, "ts": 2, "author": 2, "text": "b", "comment": true]]
+        tasks.append(["id": 99_000_001, "name": "new", "activity": [["ts": 3, "author": 1, "text": "created this task"]]])
+        d["tasks"] = .array(tasks)
+        var quick = d, all = d
+        XCTAssertTrue(Sync.fillActivityIds(&quick, filled: filled))
+        XCTAssertTrue(Sync.fillActivityIds(&all))
+        XCTAssertEqual(quick, all)
+        XCTAssertFalse(Sync.fillActivityIds(&quick, filled: quick["tasks"]!.array!))
+        // fewer tasks than before: each still compared at its place
+        var fewer = all
+        fewer["tasks"] = .array(Array(all["tasks"]!.array!.dropFirst()))
+        var f2 = fewer
+        XCTAssertEqual(Sync.fillActivityIds(&fewer, filled: filled), Sync.fillActivityIds(&f2))
+        XCTAssertEqual(fewer, f2)
     }
 }
 

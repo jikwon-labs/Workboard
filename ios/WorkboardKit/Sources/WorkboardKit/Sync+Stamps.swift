@@ -269,13 +269,18 @@ extension Sync {
     /// `now` is in milliseconds. A new stamp is always later than the item's
     /// last one, so an edit made after seeing a version beats that version
     /// even when this device's clock runs behind.
-    public static func stamp(_ data: JSON, _ meta: inout SyncMeta, now: Int64, cache: FingerprintCache? = nil) {
+    ///
+    /// Returns the items whose stamps, tombstones, revivals and field stamps
+    /// may have changed, every other item's being as before; nil when that
+    /// isn't known (any of them may have).
+    @discardableResult
+    public static func stamp(_ data: JSON, _ meta: inout SyncMeta, now: Int64, cache: FingerprintCache? = nil) -> Set<UInt64>? {
         // the cache holds the fingerprints this bookkeeping was last stamped
         // with (they share storage, so this check is quick): only the items
         // it works out again can have changed
         if let cache, meta.v >= 1, cache.hashes == meta.hashes, cache.parts == meta.fieldHashes, cache.parents == meta.parents {
             let (changed, dropped) = cache.changes(data)
-            if stampChanged(data, &meta, now: now, cache: cache, changed: changed, dropped: dropped) { return }
+            if let touched = stampChanged(data, &meta, now: now, cache: cache, changed: changed, dropped: dropped) { return touched }
         }
         let pr = prints(data, cache)
         let cur = pr.hashes
@@ -329,19 +334,21 @@ extension Sync {
         meta.hashes = cur
         meta.fieldHashes = parts
         stampValues(data, &meta, now: now)
+        return nil
     }
 
     /// `stamp` for the items in `changed` and `dropped` only, every other
-    /// item being as `meta` last saw it. False (nothing changed in `meta`)
-    /// when it can't tell this way: then the whole of `stamp` runs.
-    static func stampChanged(_ data: JSON, _ meta: inout SyncMeta, now: Int64, cache: FingerprintCache, changed changedList: [UInt64], dropped droppedList: [UInt64]) -> Bool {
+    /// item being as `meta` last saw it; returns the items it stamped. Nil
+    /// (nothing changed in `meta`) when it can't tell this way: then the
+    /// whole of `stamp` runs.
+    static func stampChanged(_ data: JSON, _ meta: inout SyncMeta, now: Int64, cache: FingerprintCache, changed changedList: [UInt64], dropped droppedList: [UInt64]) -> Set<UInt64>? {
         var changed: [UInt64] = []
         var seen = Set<UInt64>()
         for id in changedList where seen.insert(id).inserted { changed.append(id) }
         // fingerprints from before time entries and custom values were
         // split (upgradeSplitHashes): left to the whole way
         for id in changed {
-            if let e = meta.fieldHashes[id], splitLater.contains(where: { e[$0] != nil }) { return false }
+            if let e = meta.fieldHashes[id], splitLater.contains(where: { e[$0] != nil }) { return nil }
         }
         let cur = cache.hashes, places = cache.parents, parts = cache.parts
         for id in changed {
@@ -381,7 +388,7 @@ extension Sync {
         meta.hashes = cur
         meta.fieldHashes = parts
         stampValues(data, &meta, now: now)
-        return true
+        return seen.union(gone)
     }
 
     /// The shared settings and shared map entries part of `stamp`.

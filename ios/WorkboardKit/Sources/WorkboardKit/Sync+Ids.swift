@@ -26,6 +26,22 @@ extension Sync {
         return changed
     }
 
+    /// The same, passing over each task equal to the one at its place in
+    /// `filled` (tasks that have their ids already, as the last edit left
+    /// them): an edit changes a task or two of thousands.
+    @discardableResult
+    public static func fillActivityIds(_ data: inout JSON, filled: [JSON]?) -> Bool {
+        guard let filled else { return fillActivityIds(&data) }
+        guard var tasks = data["tasks"]?.array else { return false }
+        var changed = false
+        for ti in tasks.indices {
+            if ti < filled.count, filled[ti] == tasks[ti] { continue }
+            if fillActivityIds(task: &tasks[ti]) { changed = true }
+        }
+        if changed { data["tasks"] = .array(tasks) }
+        return changed
+    }
+
     /// The same for one task. True when anything changed.
     @discardableResult
     static func fillActivityIds(task: inout JSON) -> Bool {

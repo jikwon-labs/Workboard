@@ -879,7 +879,7 @@ struct MessageRow: View {
                 AttachmentsView(attachments: message.attachments)
                     .padding(.top, 4)
             }
-            if let tid = message.task, let t = client.view.tasks.first(where: { $0.id == tid }) {
+            if let tid = message.task, let t = client.view.task(tid) {
                 NavigationLink(value: Nav.Route.task(tid)) {
                     Label(t.name, systemImage: "checklist").font(.caption).lineLimit(1)
                         .padding(.horizontal, 8).padding(.vertical, 4)

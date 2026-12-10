@@ -228,6 +228,8 @@ final class QuickSyncTests: XCTestCase {
         XCTAssertEqual(a.docs, b.docs, "docs", file: file, line: line)
         XCTAssertEqual(a.allDocs, b.allDocs, "all docs", file: file, line: line)
         XCTAssertEqual(a.memberAt, b.memberAt, file: file, line: line)
+        XCTAssertEqual(a.taskAt, b.taskAt, "tasks by id", file: file, line: line)
+        for t in b.allTasks { XCTAssertEqual(a.task(t.id), b.tasks.first { $0.id == t.id }, file: file, line: line) }
         XCTAssertEqual(a.spaceAt, b.spaceAt, file: file, line: line)
         XCTAssertEqual(a.rules.listSpace, b.rules.listSpace, file: file, line: line)
         XCTAssertEqual(a.rules.spaces.mapValues(\.space), b.rules.spaces.mapValues(\.space), file: file, line: line)

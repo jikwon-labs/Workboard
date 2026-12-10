@@ -63,7 +63,7 @@ struct RemindersView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(r.text).strikethrough(r.done)
                 Text(Fmt.time(r.dueTs)).font(.caption).foregroundStyle(overdue ? .red : .secondary)
-                if let t = r.task, let task = client.view.tasks.first(where: { $0.id == t }) {
+                if let t = r.task, let task = client.view.task(t) {
                     NavigationLink(value: Nav.Route.task(t)) { Label(task.name, systemImage: "checklist").font(.caption) }
                 }
             }

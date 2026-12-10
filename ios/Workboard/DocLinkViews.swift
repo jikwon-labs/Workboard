@@ -15,10 +15,10 @@ extension SyncClient {
         let name: String
         switch link {
         case .doc(let id):
-            guard let d = linkableDocs.first(where: { $0.id == id }) else { return nil }
+            guard let d = linkableDoc(id) else { return nil }
             name = d.title.isBlank ? String(localized: "Untitled") : d.title
         case .task(let id):
-            guard let t = v.tasks.first(where: { $0.id == id }) else { return nil }
+            guard let t = v.task(id) else { return nil }
             name = t.name
         case .whiteboard(let id):
             guard let d = data, let w = v.whiteboards(d).first(where: { $0.id == id }) else { return nil }
@@ -37,9 +37,23 @@ extension SyncClient {
         return v.visibleDocs(me: me).filter { d in d.space.map { !hidden.contains($0) } ?? true }
     }
 
+    /// `linkableDocs.first { $0.id == id }` without filtering and sorting
+    /// every doc for each link: of the docs with this id I can see, the
+    /// newest (the first of them in that list).
+    func linkableDoc(_ id: UInt64) -> DocView? {
+        let me = me ?? 0
+        let v = view
+        var best: DocView?
+        for d in v.docs where d.id == id && (!d.isPrivate || d.owner == me) {
+            if let s = d.space, v.spaces.contains(where: { $0.id == s && $0.privateOwner != nil && $0.privateOwner != me }) { continue }
+            if best.map({ d.updated > $0.updated }) ?? true { best = d }
+        }
+        return best
+    }
+
     /// A doc's "[task:ID]" mark as it reads (the Mac's render_markdown).
     func taskMarkTitle(_ id: UInt64) -> String {
-        "\u{2611} " + (view.tasks.first { $0.id == id }?.name ?? String(localized: "missing task"))
+        "\u{2611} " + (view.task(id)?.name ?? String(localized: "missing task"))
     }
 }
 

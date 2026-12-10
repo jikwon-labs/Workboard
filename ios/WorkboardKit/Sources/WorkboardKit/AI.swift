@@ -627,7 +627,7 @@ extension SyncClient {
             // kept as a version, as the Mac keeps the text an edit started from
             return saveDoc(doc, title: d["title"]?.string ?? "", body: new) || new == body ? nil : AI.pageGone
         case let .description(task, was):
-            guard let t = view.tasks.first(where: { $0.id == task }) else { return AI.taskGone }
+            guard let t = view.task(task) else { return AI.taskGone }
             guard let at = AI.findAgain(t.description, range: nil, was: was) else { return AI.changed }
             let new = AI.splice(t.description, at: at, new: answer, replace: replace).text
             return edit { d, me in Edits.setDescription(&d, task: task, to: new, me: me, ts: nowTs()) } ? nil : AI.taskGone
@@ -638,7 +638,7 @@ extension SyncClient {
     /// False when the task is gone.
     @discardableResult
     public func aiAddSubtasks(_ names: [String], to task: UInt64) -> Bool {
-        guard let t = view.tasks.first(where: { $0.id == task }) else { return false }
+        guard let t = view.task(task) else { return false }
         return edit { d, me in
             for n in names {
                 Edits.addTask(&d, list: t.listId, name: n, assignees: [], parent: task, me: me, id: self.newId(), ts: nowTs())

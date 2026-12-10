@@ -734,6 +734,8 @@ public struct WorkspaceView: Sendable {
     let memberAt: [UInt64: Int]
     /// list id -> the space it is in (its index in `spaces`)
     let spaceAt: [UInt64: Int]
+    /// task id -> the first task with it in `tasks` (its index)
+    let taskAt: [UInt64: Int]
     /// list id -> its top-level tasks, in order
     let topTasks: [UInt64: [TaskView]]
     /// task id -> its subtasks, in order
@@ -841,6 +843,14 @@ public struct WorkspaceView: Sendable {
                 for l in s.allListIds where spaceAt[l] == nil { spaceAt[l] = i }
             }
             self.spaceAt = spaceAt
+        }
+        // tasks changed in place keep their ids, places and being archived
+        if (tasksSame || inPlace != nil), let pv {
+            taskAt = pv.taskAt
+        } else {
+            var taskAt: [UInt64: Int] = [:]
+            for (i, t) in tasks.enumerated() where taskAt[t.id] == nil { taskAt[t.id] = i }
+            self.taskAt = taskAt
         }
         if tasksSame, let pv {
             topTasks = pv.topTasks
@@ -977,6 +987,10 @@ public struct WorkspaceView: Sendable {
     }
 
     public func member(_ id: UInt64) -> MemberView? { memberAt[id].map { members[$0] } }
+
+    /// The task with this id (not archived): `tasks.first { $0.id == id }`,
+    /// looked up instead of searched for.
+    public func task(_ id: UInt64) -> TaskView? { taskAt[id].map { tasks[$0] } }
 
     /// The workflows that start from messages in `channel`.
     public func workflows(in channel: UInt64) -> [AutomationView] {

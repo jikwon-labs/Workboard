@@ -283,7 +283,7 @@ struct WideScreen: View {
         .navigationSplitViewStyle(.balanced)
         // a task opened alone (a reminder, a link) shows its list beside it
         .onChange(of: nav.path, initial: true) { _, path in
-            if case .task(let id)? = path.first, let t = client.view.tasks.first(where: { $0.id == id }) {
+            if case .task(let id)? = path.first, let t = client.view.task(id) {
                 let space = client.view.space(ofList: t.listId).map { [Nav.Route.space($0.id)] } ?? []
                 nav.path = space + [.list(t.listId)] + path
             }
@@ -631,7 +631,7 @@ private struct TaskDrop: ViewModifier {
                 _ = p.loadObject(ofClass: NSString.self) { s, _ in
                     guard let s = s as? String, case .task(let id)? = ItemLink.parse(s) else { return }
                     Task { @MainActor in
-                        guard let t = client.view.tasks.first(where: { $0.id == id }), client.canEdit(task: t) else { return }
+                        guard let t = client.view.task(id), client.canEdit(task: t) else { return }
                         client.edit { d, me in Edits.setDue(&d, task: id, to: day, me: me, ts: nowTs()) }
                     }
                 }

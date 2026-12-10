@@ -475,7 +475,7 @@ public enum Recent {
             guard p.count == 2, let id = UInt64(p[1]) else { continue }
             switch p[0] {
             case "task":
-                if let t = v.tasks.first(where: { $0.id == id }), !t.archived, lists.map({ $0.contains(t.listId) }) ?? true {
+                if let t = v.task(id), !t.archived, lists.map({ $0.contains(t.listId) }) ?? true {
                     out.append(Item(kind: "task", id: id, name: t.name, place: v.list(t.listId)?.name ?? ""))
                 }
             case "list":

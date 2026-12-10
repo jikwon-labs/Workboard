@@ -297,7 +297,7 @@ struct TaskDetailView: View {
 
     var body: some View {
         let v = client.view
-        if let t = v.tasks.first(where: { $0.id == taskId }) {
+        if let t = v.task(taskId) {
             let level = client.level(ofList: t.listId)
             let can = client.canEdit && level >= .edit
             ScrollViewReader { proxy in
@@ -550,7 +550,7 @@ struct TaskDetailView: View {
                 Button("Cancel", role: .cancel) { renaming = nil }
                 Button("Save") {
                     // the item where it is now (gone meanwhile: nothing to rename)
-                    if let i = renaming?.find(in: client.view.tasks.first { $0.id == t.id }?.checklist ?? []) {
+                    if let i = renaming?.find(in: client.view.task(t.id)?.checklist ?? []) {
                         client.edit { d, _ in Edits.renameCheckItem(&d, task: t.id, index: i, to: renameText, ts: nowTs()) }
                     }
                     renaming = nil

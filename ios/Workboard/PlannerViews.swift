@@ -196,7 +196,7 @@ struct PlannerView: View {
     /// due date; its time of day stays, and goes with the date.
     @discardableResult
     func set(_ payload: String, to day: String?) -> Bool {
-        guard let id = UInt64(payload), let t = client.view.tasks.first(where: { $0.id == id }), client.canEdit(task: t), t.due != day else { return false }
+        guard let id = UInt64(payload), let t = client.view.task(id), client.canEdit(task: t), t.due != day else { return false }
         return client.edit { d, me in Edits.setDue(&d, task: id, to: day, me: me, ts: nowTs()) }
     }
 

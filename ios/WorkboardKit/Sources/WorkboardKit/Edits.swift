@@ -132,7 +132,7 @@ public enum Edits {
     @discardableResult
     public static func setStatus(_ data: inout JSON, task: UInt64, to status: String, me: UInt64, ts: Int64, today: Date = Date()) -> Bool {
         let view = WorkspaceView.withoutConversations(data)
-        guard let t = view.tasks.first(where: { $0.id == task }), t.status != status else { return false }
+        guard let t = view.task(task), t.status != status else { return false }
         let sts = view.statuses(forList: t.listId)
         let was = view.status(of: t).kind
         let now = sts.first { $0.name == status }?.kind ?? sts[0].kind
@@ -326,7 +326,7 @@ public enum Edits {
     @discardableResult
     public static func setDone(_ data: inout JSON, task: UInt64, done: Bool, me: UInt64, ts: Int64, today: Date = Date()) -> Bool {
         let view = WorkspaceView.withoutConversations(data)
-        guard let t = view.tasks.first(where: { $0.id == task }) else { return false }
+        guard let t = view.task(task) else { return false }
         let sts = view.statuses(forList: t.listId)
         let target = done ? (sts.first { $0.kind == .closed } ?? sts.first { $0.isClosed } ?? sts[sts.count - 1]) : sts[0]
         return setStatus(&data, task: task, to: target.name, me: me, ts: ts, today: today)

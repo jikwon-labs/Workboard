@@ -124,7 +124,11 @@ pub(crate) fn read_json(path: &Path) -> std::io::Result<Option<Value>> {
 }
 
 /// Load server.json; one from stage 1 (devices without tokens) keeps only its
-/// revision, so those computers have to be invited again.
+/// revision, so those computers have to be invited again. Any other one
+/// that can't be read (written by a newer server, or damaged) is an error:
+/// its accounts, roles and keys must not be dropped and then saved over,
+/// so the workspace isn't opened, and a copy of it is kept beside it
+/// (`keep_unreadable`) to look at or put back.
 ///
 /// Reading state comes from mine.json; one older servers kept in
 /// server.json is merged in (`wb_sync::mine::merge`, newest wins per
@@ -132,14 +136,30 @@ pub(crate) fn read_json(path: &Path) -> std::io::Result<Option<Value>> {
 /// and forward again. (An older server doesn't read mine.json: there apps
 /// send their own state again when they connect.)
 pub fn load_saved(home: &Path) -> std::io::Result<Saved> {
-    let mut saved = match read_json(&home.join(STATE_FILE))? {
+    let path = home.join(STATE_FILE);
+    let mut saved = match read_json(&path).map_err(|e| keep_unreadable(&path, e))? {
         None => Saved::default(),
-        Some(v) => serde_json::from_value(v.clone()).unwrap_or_else(|_| Saved {
-            rev: v.get("rev").and_then(|r| r.as_u64()).unwrap_or(0),
-            ..Default::default()
-        }),
+        Some(v) => match serde_json::from_value(v.clone()) {
+            Ok(s) => s,
+            Err(_) if stage_one(&v) => Saved {
+                rev: v.get("rev").and_then(|r| r.as_u64()).unwrap_or(0),
+                ..Default::default()
+            },
+            Err(e) => {
+                return Err(keep_unreadable(
+                    &path,
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("{}: {}", path.display(), e),
+                    ),
+                ))
+            }
+        },
     };
-    if let Some(Value::Object(m)) = read_json(&home.join(MINE_FILE))? {
+    let mine_path = home.join(MINE_FILE);
+    if let Some(Value::Object(m)) =
+        read_json(&mine_path).map_err(|e| keep_unreadable(&mine_path, e))?
+    {
         for (k, v) in m {
             let Ok(member) = k.parse::<u64>() else {
                 continue;
@@ -155,6 +175,47 @@ pub fn load_saved(home: &Path) -> std::io::Result<Saved> {
         }
     }
     Ok(saved)
+}
+
+/// Whether server.json `v` is one from stage 1: the revision and each
+/// device's tag, with no token (`{"rev": 9, "devices": {"aaaa": 3}}`).
+fn stage_one(v: &Value) -> bool {
+    let Some(o) = v.as_object() else {
+        return false;
+    };
+    o.keys().all(|k| k == "rev" || k == "devices")
+        && o.get("rev").is_none_or(|r| r.is_u64())
+        && o.get("devices").is_none_or(|d| {
+            d.as_object()
+                .is_some_and(|d| d.values().all(|t| t.is_u64()))
+        })
+}
+
+/// `path` couldn't be read (`why`): a copy of it is kept beside it, as
+/// `<name>-unreadable-<fingerprint>.json` (the same file again, as each
+/// start tries it, makes no second copy), and the error says where. The
+/// file itself stays as it is: whoever can't read it doesn't write it.
+pub(crate) fn keep_unreadable(path: &Path, why: std::io::Error) -> std::io::Error {
+    let copy = std::fs::read(path).ok().and_then(|bytes| {
+        let stem = path.file_stem()?.to_string_lossy().to_string();
+        let copy = path.with_file_name(format!(
+            "{}-unreadable-{:016x}.json",
+            stem,
+            wb_sync::fnv(&bytes)
+        ));
+        (copy.exists() || write_private(&copy, &bytes).is_ok()).then_some(copy)
+    });
+    let kept = match &copy {
+        Some(c) => format!("a copy is kept at {}", c.display()),
+        None => "no copy of it could be made".to_string(),
+    };
+    eprintln!(
+        "couldn't read {} ({}); {}. It is left as it is and nothing is saved over it: fix it (or put a backup in its place) and start again.",
+        path.display(),
+        why,
+        kept
+    );
+    std::io::Error::new(why.kind(), format!("{} ({})", why, kept))
 }
 
 /// mine.json for `mine` (see `Saved::mine`).

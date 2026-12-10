@@ -407,6 +407,72 @@ fn a_stage_one_state_file_keeps_its_revision() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A server.json that can't be read (a newer server's, a damaged one) isn't
+/// taken as an empty one, which would drop everyone's accounts, roles and
+/// keys and then be saved over it: the workspace doesn't open, the file
+/// stays as it is and a copy is kept beside it, once.
+#[test]
+fn an_unreadable_state_file_is_kept_and_never_saved_over() {
+    let home = std::env::temp_dir().join(format!("wb-state-{:x}", wb_sync::random_u64()));
+    std::fs::create_dir_all(&home).unwrap();
+    let text = r#"{"rev": 9, "devices": {"aaaa": {"tag": 1, "member": 1, "token": "x", "created": 1}}, "accounts": {"1": "a newer shape"}}"#;
+    std::fs::write(home.join(STATE_FILE), text).unwrap();
+    let copies = || -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(&home)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains("server-unreadable-"))
+            .collect()
+    };
+    let e = load_saved(&home).unwrap_err();
+    assert!(e.to_string().contains("a copy is kept at"), "{e}");
+    let (stop_tx, stop) = watch::channel(false);
+    let opened = Hub::open(
+        home.clone(),
+        home.clone(),
+        None,
+        &Options::default(),
+        None,
+        stop,
+        Default::default(),
+    );
+    assert!(opened.is_err());
+    drop(stop_tx);
+    assert_eq!(
+        std::fs::read_to_string(home.join(STATE_FILE)).unwrap(),
+        text
+    );
+    let kept = copies();
+    assert_eq!(kept.len(), 1, "one copy for the same file: {kept:?}");
+    assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), text);
+    // the same for a workspace file that isn't JSON
+    std::fs::remove_file(home.join(STATE_FILE)).unwrap();
+    std::fs::write(home.join(WORKSPACE_FILE), "{not json").unwrap();
+    let (_stop_tx, stop) = watch::channel(false);
+    assert!(Hub::open(
+        home.clone(),
+        home.clone(),
+        None,
+        &Options::default(),
+        None,
+        stop,
+        Default::default(),
+    )
+    .is_err());
+    assert_eq!(
+        std::fs::read_to_string(home.join(WORKSPACE_FILE)).unwrap(),
+        "{not json"
+    );
+    assert!(home
+        .join(format!(
+            "workspace-unreadable-{:016x}.json",
+            wb_sync::fnv(b"{not json")
+        ))
+        .is_file());
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 #[test]
 fn expired_invite_codes_are_not_shown() {
     let mut s = Saved::default();

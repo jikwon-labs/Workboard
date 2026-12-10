@@ -840,7 +840,9 @@ impl Hub {
     ) -> std::io::Result<Hub> {
         std::fs::create_dir_all(&home)?;
         notes::clear_leftovers(&home);
-        let canon = read_json(&home.join(WORKSPACE_FILE))?;
+        // (one that can't be read keeps the workspace shut, with a copy kept)
+        let canon_path = home.join(WORKSPACE_FILE);
+        let canon = read_json(&canon_path).map_err(|e| keep_unreadable(&canon_path, e))?;
         let mut saved = load_saved(&home)?;
         // reading state read from an older server's server.json (or merged
         // from both files) goes to mine.json, and out of server.json, now

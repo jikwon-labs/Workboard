@@ -30,6 +30,8 @@ pub struct Scope {
     pub tasks: HashSet<u64>,
     pub members: bool,
     pub goals: bool,
+    /// whiteboards the change has (their comments' replies can be news)
+    pub boards: HashSet<u64>,
 }
 
 /// What `copy` (a change an app pushed) can bring news to.
@@ -48,6 +50,7 @@ pub fn scope_of(copy: &Value) -> Scope {
         tasks: ids("tasks"),
         members: copy.get("members").is_some_and(Value::is_array),
         goals: wb_sync::json::get_path(copy, "extra.goals").is_some_and(Value::is_array),
+        boards: ids("extra.whiteboards"),
     }
 }
 
@@ -78,6 +81,12 @@ enum Atom<'a> {
         goal: &'a Value,
         m: u64,
         e: &'a Value,
+    },
+    /// A reply under a whiteboard comment (WbComment in src/model/extra.rs).
+    BoardReply {
+        board: &'a Value,
+        comment: &'a Value,
+        reply: &'a Value,
     },
 }
 
@@ -110,6 +119,11 @@ impl Atom<'_> {
                 u64_field(goal, "id").unwrap_or(0),
                 m,
                 e.get("ts").and_then(Value::as_i64).unwrap_or(0)
+            ),
+            Atom::BoardReply { board, reply, .. } => format!(
+                "wbreply:{}:{}",
+                u64_field(board, "id").unwrap_or(0),
+                u64_field(reply, "id").unwrap_or(0)
             ),
         }
     }
@@ -158,6 +172,24 @@ fn walk<'a>(canon: &'a Value, scope: &Scope, f: &mut dyn FnMut(Atom<'a>)) {
         for m in array_at(canon, "members") {
             if m.get("invited").and_then(Value::as_bool) != Some(true) {
                 f(Atom::Member(m));
+            }
+        }
+    }
+    for b in wb_sync::json::get_path(canon, "extra.whiteboards")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if !u64_field(b, "id").is_some_and(|i| scope.boards.contains(&i)) {
+            continue;
+        }
+        for c in array_at(b, "comments") {
+            for r in array_at(c, "replies") {
+                f(Atom::BoardReply {
+                    board: b,
+                    comment: c,
+                    reply: r,
+                });
             }
         }
     }
@@ -562,6 +594,53 @@ pub fn notes(
                 };
                 let gid = u64_field(goal, "id").unwrap_or(0);
                 push(owner, Kind::Goal, 0, format!("goal:{}", gid), w);
+            }
+            Atom::BoardReply {
+                board,
+                comment,
+                reply,
+            } => {
+                let author = u64_field(reply, "author").unwrap_or(0);
+                let ts = reply.get("ts").and_then(Value::as_i64).unwrap_or(0);
+                if !fresh(ts) {
+                    continue;
+                }
+                let rid = u64_field(reply, "id");
+                // the comment's writer and whoever replied under it before
+                let mut to: Vec<u64> = u64_field(comment, "author").into_iter().collect();
+                for r in array_at(comment, "replies") {
+                    if u64_field(r, "id") == rid {
+                        break;
+                    }
+                    to.extend(u64_field(r, "author"));
+                }
+                to.sort_unstable();
+                to.dedup();
+                let bid = u64_field(board, "id").unwrap_or(0);
+                let cid = u64_field(comment, "id").unwrap_or(0);
+                let name = text_field(board, "name").trim().to_string();
+                let who = people.who(author);
+                let text = cut(&text_field(reply, "text"), 140);
+                for m in to {
+                    if m == author || !can_see(m, bid) {
+                        continue;
+                    }
+                    let shown = |l: Lang| {
+                        if name.is_empty() {
+                            notice::tr(l, "Untitled whiteboard").to_string()
+                        } else {
+                            name.clone()
+                        }
+                    };
+                    let (en, ko) = (shown(Lang::En), shown(Lang::Ko));
+                    let w = words(
+                        "{} replied to your comment on {}",
+                        [&[&who[0], &en], &[&who[1], &ko]],
+                        "{}",
+                        [&[&text], &[&text]],
+                    );
+                    push(m, Kind::BoardReply, 0, format!("wb:{}:{}", bid, cid), w);
+                }
             }
         }
     }
@@ -1039,6 +1118,53 @@ mod tests {
             .map(|n| n.id)
             .collect();
         assert_eq!(old, vec![15, 13, 21]);
+    }
+
+    #[test]
+    fn a_reply_under_a_whiteboard_comment_tells_its_writer_and_earlier_repliers() {
+        let scope = Scope {
+            boards: [90].into(),
+            ..Default::default()
+        };
+        let board = |replies: Value| {
+            json!([{"id": 90, "name": "Login", "strokes": [], "notes": [], "comments": [
+                {"id": 91, "author": 1, "pos": [0.0, 0.0], "text": "Move it up?", "ts": NOW - 100,
+                 "replies": replies}
+            ]}])
+        };
+        let mut c = team();
+        c["extra"]["whiteboards"] =
+            board(json!([{"id": 92, "author": 3, "text": "Sure", "ts": NOW - 50}]));
+        let before = keys(&c, &scope);
+        c["extra"]["whiteboards"] = board(json!([
+            {"id": 92, "author": 3, "text": "Sure", "ts": NOW - 50},
+            {"id": 93, "author": 2, "text": "Done, have a look", "ts": NOW - 5}
+        ]));
+        let notes = notes(&c, &before, &scope, &[2], &owner_manages, NOW);
+        // Alex wrote the comment, Cy replied before; Bo wrote the reply
+        assert_eq!(
+            told(&notes, 1, "ko"),
+            vec![(
+                "Bo Lee님이 Login의 내 댓글에 답글을 남겼습니다".into(),
+                "Done, have a look".into(),
+                "wb:90:91".into()
+            )]
+        );
+        assert_eq!(
+            told(&notes, 3, "en")[0].0,
+            "Bo Lee replied to your comment on Login"
+        );
+        assert!(told(&notes, 2, "en").is_empty());
+        let n = notes.iter().find(|n| n.member == 1).unwrap();
+        assert_eq!(n.kind, Kind::BoardReply);
+        // the thread replies choice turns it off; an app from before gets none
+        let mut p = everything("en");
+        p.replies = false;
+        assert!(device_payload(n, &p, NOW).is_none());
+        assert!(device_payload(n, &wb_net::PushPrefs::default(), NOW).is_none());
+        // the one already there is not news again
+        assert!(notes.iter().all(|n| n.target == "wb:90:91"));
+        assert_eq!(notes.len(), 2);
     }
 
     #[test]

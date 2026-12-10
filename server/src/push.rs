@@ -790,6 +790,8 @@ pub enum Kind {
     Member,
     Form,
     Goal,
+    /// a reply under my whiteboard comment, or one I replied to
+    BoardReply,
 }
 
 impl Kind {
@@ -806,6 +808,7 @@ impl Kind {
             Kind::Member => "member",
             Kind::Form => "form",
             Kind::Goal => "goal",
+            Kind::BoardReply => "board_reply",
         }
     }
 }
@@ -1417,6 +1420,9 @@ fn kind_wanted(kind: Kind, p: &wb_net::PushPrefs) -> bool {
         Kind::Member => on(p.team),
         Kind::Form => on(p.forms),
         Kind::Goal => on(p.goal_milestones),
+        // told with thread replies, by the same choice; an app from before
+        // the other kinds were pushed doesn't know what to open
+        Kind::BoardReply => p.replies && p.assigned.is_some(),
     }
 }
 

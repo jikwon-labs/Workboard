@@ -46,6 +46,11 @@ pub const KO: &[(&str, &str)] = &[
     ("{} mentioned you in {}", "{}님이 {}에서 나를 멘션했습니다"),
     ("{} replied in {}", "{}님이 {}에서 답글을 남겼습니다"),
     (
+        "{} replied to your comment on {}",
+        "{}님이 {}의 내 댓글에 답글을 남겼습니다",
+    ),
+    ("Untitled whiteboard", "제목 없는 화이트보드"),
+    (
         "{} said \"{}\" in {}",
         "{}님의 메시지에 \"{}\" 가 있습니다 ({})",
     ),

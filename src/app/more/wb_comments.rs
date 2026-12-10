@@ -236,6 +236,10 @@ impl App {
                 card = Some(self.wb_comment_card(ui, t, rect, pr, wid, &c, &mut acts));
             }
         }
+        // replies under the comment open are read
+        if let Some(cid) = open.filter(|_| card.is_some()) {
+            self.wb_read_replies(wid, cid);
+        }
         self.sweep.wb.talk.card = card;
         self.sweep.wb.talk.pins = pins;
         self.wb_talk_apply(wi, acts);
@@ -489,6 +493,56 @@ impl App {
             });
         });
         shown.response.rect
+    }
+
+    /// Marks the replies under a comment read (the Inbox's dot and badge).
+    fn wb_read_replies(&mut self, wid: u64, cid: u64) {
+        let me = self.data.me;
+        let Some(c) = self
+            .data
+            .extra
+            .whiteboards
+            .iter()
+            .find(|w| w.id == wid)
+            .and_then(|w| w.comments.iter().find(|c| c.id == cid))
+        else {
+            return;
+        };
+        let keys: Vec<String> = c
+            .replies
+            .iter()
+            .filter(|r| r.author != me)
+            .map(|r| crate::app::nav::board_reply_key(wid, r.id))
+            .filter(|k| !self.data.extra.replies_read.contains(k))
+            .collect();
+        if !keys.is_empty() {
+            self.data.extra.replies_read.extend(keys);
+            self.dirty = true;
+        }
+    }
+
+    /// Moves the board's view so a comment's spot is in its middle.
+    pub(crate) fn wb_show_comment(&mut self, wid: u64, cid: u64) {
+        let Some(pos) = self
+            .data
+            .extra
+            .whiteboards
+            .iter()
+            .find(|w| w.id == wid)
+            .and_then(|w| w.comments.iter().find(|c| c.id == cid))
+            .map(|c| c.pos)
+        else {
+            return;
+        };
+        let mut view = self.sweep.wb.view.get(&wid).copied().unwrap_or_default();
+        // the board point in the middle of the view when it was last shown;
+        // before it ever was, about the middle of a window
+        let mid = self.sweep.wb.center.get(&wid).copied().unwrap_or_else(|| {
+            let v = (vec2(420.0, 300.0) - view.pan) / view.zoom;
+            [v.x, v.y]
+        });
+        view.pan += vec2(mid[0] - pos[0], mid[1] - pos[1]) * view.zoom;
+        self.set_wb_view(wid, view);
     }
 
     fn wb_talk_apply(&mut self, wi: usize, acts: Vec<TalkAct>) {

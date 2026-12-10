@@ -6,6 +6,7 @@ pub const T: &[(&str, &str)] = &[
     ("This link can't be opened in this Workspace", "이 워크스페이스에서 열 수 없는 링크입니다"),
     ("This link points to something archived or private", "보관되었거나 비공개인 항목을 가리키는 링크입니다"),
     ("{} replied: {}", "{}님의 답장: {}"),
+    ("{} replied to your comment: {}", "{}님이 내 댓글에 답글: {}"),
     ("{} mentioned you: {}", "{}님이 나를 멘션함: {}"),
     ("Reminder", "리마인더"),
     ("{} reminders are due", "리마인더 {}개의 시간이 되었습니다"),

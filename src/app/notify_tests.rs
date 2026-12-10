@@ -166,6 +166,96 @@ fn a_reply_in_my_thread_is_announced_with_the_thread() {
     assert_eq!(a.notify_rt.sent[0].target, format!("chat:{}:{}", g, mine));
 }
 
+/// A teammate's reply under my whiteboard comment is announced, opens the
+/// board with the comment, and lands in the Inbox; a reply under someone
+/// else's comment I never wrote in is not for me.
+#[test]
+fn a_reply_to_my_whiteboard_comment_is_announced_and_opens_it() {
+    let mut a = app();
+    let me = a.data.me;
+    a.new_whiteboard();
+    let wid = a.sweep.wb.open.unwrap();
+    let (mine, theirs) = (a.data.new_id(), a.data.new_id());
+    let wb = a
+        .data
+        .extra
+        .whiteboards
+        .iter_mut()
+        .find(|w| w.id == wid)
+        .unwrap();
+    for (id, author) in [(mine, me), (theirs, 3)] {
+        wb.comments.push(crate::model::WbComment {
+            id,
+            author,
+            pos: [10.0, 10.0],
+            text: "Look".into(),
+            ts: now_ts(),
+            ..Default::default()
+        });
+    }
+    a.notify_scan();
+    a.notify_rt.sent.clear();
+    let reply = |a: &mut App, c: u64, author: u64, text: &str| {
+        let id = a.data.new_id();
+        a.data
+            .extra
+            .whiteboards
+            .iter_mut()
+            .find(|w| w.id == wid)
+            .unwrap()
+            .comments
+            .iter_mut()
+            .find(|x| x.id == c)
+            .unwrap()
+            .replies
+            .push(crate::model::WbReply {
+                id,
+                author,
+                text: text.into(),
+                ts: now_ts(),
+            });
+        a.data_changed();
+        id
+    };
+    let badge = a.inbox_badge();
+    reply(&mut a, theirs, 2, "Not for me");
+    let rid = reply(&mut a, mine, 2, "Done");
+    a.section = Section::People;
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Reply]);
+    let n = &a.notify_rt.sent[0];
+    assert_eq!(n.target, format!("wb:{}:{}", wid, mine));
+    assert!(n.title.contains("replied to your comment"), "{}", n.title);
+    let key = crate::app::nav::board_reply_key(wid, rid);
+    let row = a
+        .inbox_items()
+        .iter()
+        .find(|i| i.key == key)
+        .cloned()
+        .expect("an Inbox row");
+    assert_eq!(row.tab, InboxTab::Primary);
+    assert_eq!(
+        a.inbox_items()
+            .iter()
+            .filter(|i| i.key.starts_with("wb:"))
+            .count(),
+        1
+    );
+    assert_eq!(a.inbox_badge(), badge + 1);
+    // the notice opens the board with the comment, and that reads it
+    a.open_target(&n.target.clone());
+    assert_eq!(a.section, Section::Whiteboards);
+    assert_eq!(a.sweep.wb.talk.open, Some((wid, mine)));
+    assert!(a.data.extra.replies_read.contains(&key));
+    assert_eq!(a.inbox_badge(), badge);
+    // once I replied under theirs, the next reply there is for me too
+    reply(&mut a, theirs, me, "Me too");
+    reply(&mut a, theirs, 2, "Thanks");
+    a.section = Section::People;
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Reply, Kind::Reply]);
+}
+
 /// A huddle started where I already am on my phone (the server's list of
 /// huddles says so) doesn't ring the Mac; one elsewhere still does.
 #[test]

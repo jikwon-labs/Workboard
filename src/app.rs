@@ -7070,6 +7070,7 @@ fn reply_key(src: nav::InboxSrc, ts: i64, author: u64) -> String {
     match src {
         nav::InboxSrc::Task(id) => format!("{}:{}:{}", id, ts, author),
         nav::InboxSrc::Chat { ch, msg, .. } => format!("chat:{}:{}", ch, msg),
+        nav::InboxSrc::Board { board, reply, .. } => nav::board_reply_key(board, reply),
     }
 }
 

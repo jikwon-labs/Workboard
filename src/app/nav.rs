@@ -161,6 +161,12 @@ pub(super) enum InboxSrc {
         msg: u64,
         thread: Option<u64>,
     },
+    /// A reply under a whiteboard comment (wb_comments.rs).
+    Board {
+        board: u64,
+        comment: u64,
+        reply: u64,
+    },
 }
 
 /// A tab of the Inbox page, and the tab an Inbox row is on.
@@ -225,6 +231,8 @@ pub(super) struct InboxKey {
     replies_read: usize,
     replies_seen: i64,
     settings: [bool; 4],
+    /// Replies under whiteboard comments.
+    board_replies: usize,
 }
 
 /// The Inbox rows and the Replies count, with what they were built from.
@@ -295,6 +303,13 @@ impl App {
             replies_read: d.extra.replies_read.len(),
             replies_seen: d.extra.replies_seen,
             settings: [n.comments, n.mentions, n.assigned, n.replies],
+            board_replies: d
+                .extra
+                .whiteboards
+                .iter()
+                .flat_map(|w| &w.comments)
+                .map(|c| c.replies.len())
+                .sum(),
         };
         // the deep counts, kept for the rest of the key (only inside a pass:
         // outside one everything is counted, as before)
@@ -517,6 +532,43 @@ impl App {
                 }
             }
         }
+        // replies under a whiteboard comment I wrote or replied to before
+        for w in &self.data.extra.whiteboards {
+            let title = if w.name.trim().is_empty() {
+                tr("Untitled whiteboard").to_string()
+            } else {
+                w.name.clone()
+            };
+            for c in &w.comments {
+                for (i, r) in c.replies.iter().enumerate() {
+                    if r.author == me
+                        || !(c.author == me || c.replies[..i].iter().any(|x| x.author == me))
+                    {
+                        continue;
+                    }
+                    let key = board_reply_key(w.id, r.id);
+                    let tab = tab_of(&key, true);
+                    out.push(InboxItem {
+                        key,
+                        ts: r.ts,
+                        author: r.author,
+                        title: title.clone(),
+                        text: r.text.clone(),
+                        src: InboxSrc::Board {
+                            board: w.id,
+                            comment: c.id,
+                            reply: r.id,
+                        },
+                        comment: true,
+                        mention: false,
+                        assigned: false,
+                        reply: true,
+                        tab,
+                        imported: false,
+                    });
+                }
+            }
+        }
         out
     }
 
@@ -574,7 +626,7 @@ impl App {
         // comments show no formatting, so they keep theirs)
         let text = match src {
             InboxSrc::Chat { .. } => super::chatfmt::plain(text),
-            InboxSrc::Task(_) => text.to_string(),
+            InboxSrc::Task(_) | InboxSrc::Board { .. } => text.to_string(),
         };
         // one line under the title: a text written on several lines runs on
         let text = text
@@ -589,6 +641,7 @@ impl App {
                 thread: Some(_), ..
             } if !mention => trf!("{} replied: {}", who, text),
             InboxSrc::Chat { .. } => trf!("{} mentioned you: {}", who, text),
+            InboxSrc::Board { .. } => trf!("{} replied to your comment: {}", who, text),
             InboxSrc::Task(_) if comment => trf!("{} commented: {}", who, text),
             InboxSrc::Task(_) => crate::i18n::history_line(&who, text),
         }
@@ -599,6 +652,41 @@ impl App {
         match src {
             InboxSrc::Task(id) => self.actions.push(Action::Open(id)),
             InboxSrc::Chat { ch, thread, .. } => self.open_chat_at(ch, thread),
+            InboxSrc::Board { board, comment, .. } => self.open_board_comment(board, comment),
+        }
+    }
+
+    /// Shows a whiteboard with one of its comments open, and marks the
+    /// replies under it read.
+    pub(super) fn open_board_comment(&mut self, board: u64, comment: u64) {
+        let Some(w) = self.data.extra.whiteboards.iter().find(|w| w.id == board) else {
+            return;
+        };
+        let keys: Vec<String> = w
+            .comments
+            .iter()
+            .filter(|c| c.id == comment)
+            .flat_map(|c| &c.replies)
+            .map(|r| board_reply_key(board, r.id))
+            .collect();
+        let exists = w.comments.iter().any(|c| c.id == comment);
+        self.section = Section::Whiteboards;
+        self.sweep.wb.open = Some(board);
+        if exists {
+            self.sweep.wb.talk.open = Some((board, comment));
+            self.sweep.wb.talk.draft = None;
+            // the comment's spot comes into view
+            self.wb_show_comment(board, comment);
+        }
+        let read = &mut self.data.extra.replies_read;
+        let before = read.len();
+        for k in keys {
+            if !read.contains(&k) {
+                read.push(k);
+            }
+        }
+        if read.len() != before {
+            self.dirty = true;
         }
     }
 
@@ -1005,4 +1093,9 @@ impl App {
             self.open_chat_at(ch, thread);
         }
     }
+}
+
+/// The Inbox key (and read mark) of a reply under a whiteboard comment.
+pub(super) fn board_reply_key(board: u64, reply: u64) -> String {
+    format!("wb:{}:{}", board, reply)
 }

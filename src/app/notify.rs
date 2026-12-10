@@ -478,7 +478,7 @@ impl App {
                     let _ = write!(kb, "task:{}:{}", it.key, it.text);
                     &kb
                 }
-                InboxSrc::Chat { .. } => &it.key,
+                InboxSrc::Chat { .. } | InboxSrc::Board { .. } => &it.key,
             };
             if !wants(&keys, skip, key) {
                 continue;
@@ -486,6 +486,7 @@ impl App {
             let key = key.to_string();
             let target = match it.src {
                 InboxSrc::Task(id) => format!("task:{}", id),
+                InboxSrc::Board { board, comment, .. } => format!("wb:{}:{}", board, comment),
                 InboxSrc::Chat { ch, thread, .. } => {
                     if self.data.channels.iter().any(|c| {
                         c.id == ch
@@ -524,7 +525,11 @@ impl App {
                 }
                 (
                     Kind::Reply,
-                    trf!("{} replied in {}", who, it.title),
+                    if matches!(it.src, InboxSrc::Board { .. }) {
+                        trf!("{} replied to your comment on {}", who, it.title)
+                    } else {
+                        trf!("{} replied in {}", who, it.title)
+                    },
                     cut(&it.text, 140),
                 )
             } else if it.assigned {
@@ -802,6 +807,16 @@ impl App {
                 }
             }
             (Some("task"), Some(id)) => self.open_task == Some(id),
+            (Some("wb"), Some(board)) => {
+                let comment = p.next().and_then(|x| x.parse::<u64>().ok());
+                self.section == Section::Whiteboards
+                    && self
+                        .sweep
+                        .wb
+                        .talk
+                        .open
+                        .is_some_and(|o| Some(o) == comment.map(|c| (board, c)))
+            }
             _ => false,
         }
     }
@@ -978,6 +993,7 @@ impl App {
         match (what, a) {
             ("task", Some(id)) if self.task(id).is_some() => self.actions.push(Action::Open(id)),
             ("chat", Some(ch)) => self.open_chat_at(ch, b),
+            ("wb", Some(board)) => self.open_board_comment(board, b.unwrap_or(0)),
             ("meeting", Some(id)) => {
                 self.section = Section::Meetings;
                 self.meeting_open = Some(id);

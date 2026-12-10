@@ -16,6 +16,7 @@ pub const T: &[(&str, &str)] = &[
     ("{} overdue tasks", "마감 지난 작업 {}개"),
     ("{} reacted {} to your message", "{}님이 내 메시지에 {} 반응을 남겼습니다"),
     ("{} replied in {}", "{}님이 {}에서 답글을 남겼습니다"),
+    ("{} replied to your comment on {}", "{}님이 {}의 내 댓글에 답글을 남겼습니다"),
     ("{} starts in {} minutes", "{} 시작까지 {}분"),
     ("{} starts in 1 minute", "{} 시작까지 1분"),
     ("{} tasks are due today", "오늘 마감인 작업 {}개"),

@@ -264,6 +264,78 @@ fn named_files(text: &str, into: &mut std::collections::HashSet<String>) {
     }
 }
 
+/// Next to each backup, `<backup>.files` lists the file names it mentions
+/// (`BackupNames`), so the daily clean up needn't read every backup again.
+pub(crate) const NAMES_EXT: &str = "files";
+
+/// What `<backup>.files` holds: the names a backup mentions, and the size
+/// and time of change of the backup they were read from. The list counts
+/// only while the backup is still that size from that time; else the
+/// backup is read again.
+#[derive(Serialize, Deserialize)]
+struct BackupNames {
+    bytes: u64,
+    modified_ns: u128,
+    names: Vec<String>,
+}
+
+fn modified_ns(meta: &std::fs::Metadata) -> Option<u128> {
+    let t = meta.modified().ok()?;
+    Some(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
+}
+
+/// Write the list of files backup `path` (just written, holding `text`)
+/// mentions next to it. Best effort: without it, the clean up reads the
+/// backup itself.
+pub(crate) fn note_backup_names(path: &Path, text: &str) {
+    let Some(modified_ns) = std::fs::metadata(path).ok().as_ref().and_then(modified_ns) else {
+        return;
+    };
+    let mut set = std::collections::HashSet::new();
+    named_files(text, &mut set);
+    let mut names: Vec<String> = set.into_iter().collect();
+    names.sort();
+    let list = BackupNames {
+        bytes: text.len() as u64,
+        modified_ns,
+        names,
+    };
+    if let Ok(j) = serde_json::to_string(&list) {
+        let _ = write_atomic(&path.with_extension(NAMES_EXT), j);
+    }
+}
+
+/// Take a backup away with its list of files.
+pub(crate) fn remove_backup(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(path.with_extension(NAMES_EXT));
+}
+
+/// Add the file names backup `path` mentions to `into`: from its list when
+/// that is still the backup's, else from the backup itself (and the list
+/// written for the next time).
+fn names_in_backup(
+    path: &Path,
+    into: &mut std::collections::HashSet<String>,
+) -> std::io::Result<()> {
+    let meta = std::fs::metadata(path)?;
+    let listed = std::fs::read(path.with_extension(NAMES_EXT))
+        .ok()
+        .and_then(|t| serde_json::from_slice::<BackupNames>(&t).ok())
+        .filter(|l| {
+            meta.is_file() && l.bytes == meta.len() && Some(l.modified_ns) == modified_ns(&meta)
+        });
+    match listed {
+        Some(l) => into.extend(l.names.into_iter().filter(|n| file_name_ok(n))),
+        None => {
+            let t = std::fs::read_to_string(path)?;
+            named_files(&t, into);
+            note_backup_names(path, &t);
+        }
+    }
+    Ok(())
+}
+
 /// Delete the files in files/ that nothing needs anymore: unchanged for
 /// FILE_KEEP_DAYS, and named neither in `canon_json` (the team's copy) nor
 /// in any file in backups/ (a restore may bring their messages back), nor
@@ -283,20 +355,21 @@ pub fn collect_garbage(
     let mut named = std::collections::HashSet::new();
     named_files(canon, &mut named);
     if let Ok(rd) = std::fs::read_dir(home.join(BACKUP_DIR)) {
-        for e in rd.flatten() {
-            let p = e.path();
+        let paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        for p in &paths {
             if p.extension().is_some_and(|x| x == "json") {
-                match std::fs::read_to_string(&p) {
-                    Ok(t) => named_files(&t, &mut named),
-                    Err(err) => {
-                        eprintln!(
-                            "not cleaning up files: couldn't read {}: {}",
-                            p.display(),
-                            err
-                        );
-                        return vec![];
-                    }
+                if let Err(err) = names_in_backup(p, &mut named) {
+                    eprintln!(
+                        "not cleaning up files: couldn't read {}: {}",
+                        p.display(),
+                        err
+                    );
+                    return vec![];
                 }
+            }
+            // the list of a backup that is gone
+            if p.extension().is_some_and(|x| x == NAMES_EXT) && !p.with_extension("json").exists() {
+                let _ = std::fs::remove_file(p);
             }
         }
     }

@@ -3888,3 +3888,91 @@ fn a_push_leaves_the_copy_a_connection_holds_alone() {
     assert_eq!(hub.state().canon.as_deref(), Some(&after));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Each backup has the list of files it mentions next to it, and the
+/// daily clean up reads that rather than the backup while the backup is
+/// still the one listed (same size, same time of change); a list goes
+/// with its backup.
+#[test]
+fn the_clean_up_reads_each_backups_list_of_files() {
+    let home = crate::testing::temp_home("gc-lists");
+    let dir = home.join(FILES_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    let name = |c: char| std::iter::repeat(c).take(64).collect::<String>();
+    let now = std::time::SystemTime::now();
+    let day = Duration::from_secs(86_400);
+    let old = now - day * (FILE_KEEP_DAYS as u32 + 100);
+    let (a, b) = (name('a'), name('b'));
+    for n in [&a, &b] {
+        std::fs::write(dir.join(n), b"x").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join(n))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    }
+    std::fs::write(dir.join(files::NAMED_FILE), "{}").unwrap();
+    let with =
+        |n: &str| json!({"channels": [{"messages": [{"attachments": [{"file": n}]}]}]}).to_string();
+    let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
+        .unwrap()
+        .and_hms_opt(10, 0, 0)
+        .unwrap();
+    let written = store::backup(&home, &with(&a), at).unwrap();
+    assert_eq!(written.len(), 2);
+    for p in &written {
+        let list = std::fs::read_to_string(p.with_extension("files")).unwrap();
+        assert!(list.contains(&a), "{list}");
+    }
+    // the backups are changed behind the list's back, keeping their size
+    // and time: the lists still count (a stays, b goes)
+    for p in &written {
+        let t = std::fs::metadata(p).unwrap().modified().unwrap();
+        std::fs::write(p, with(&b)).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    let canon = json!({"channels": []}).to_string();
+    assert_eq!(collect_garbage(&home, Some(&canon), now), vec![b.clone()]);
+    // a changed time: read again, and the list made anew (a goes now)
+    for p in &written {
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(now - day)
+            .unwrap();
+    }
+    std::fs::write(dir.join(&b), b"x").unwrap();
+    let later = now + day * FILE_KEEP_DAYS as u32;
+    assert_eq!(collect_garbage(&home, Some(&canon), later), vec![a.clone()]);
+    for p in &written {
+        let list = std::fs::read_to_string(p.with_extension("files")).unwrap();
+        assert!(list.contains(&b) && !list.contains(&a), "{list}");
+    }
+    // a list whose backup is gone goes too
+    std::fs::remove_file(&written[0]).unwrap();
+    collect_garbage(&home, Some(&canon), later);
+    assert!(!written[0].with_extension("files").exists());
+    assert!(written[1].with_extension("files").exists());
+    // old backups pruned take their lists with them
+    for h in 1..=(KEEP_HOURLY as u32 + 2) {
+        let at = at + chrono::Duration::hours(h as i64);
+        store::backup(&home, &with(&format!("{h:064}")), at).unwrap();
+    }
+    let hourly = store::backup_files(&home.join(BACKUP_DIR), "hourly");
+    let lists = std::fs::read_dir(home.join(BACKUP_DIR))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("hourly-"))
+        .filter(|e| e.path().extension().is_some_and(|x| x == "files"))
+        .count();
+    assert_eq!(hourly.len(), KEEP_HOURLY);
+    assert_eq!(lists, KEEP_HOURLY);
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -303,12 +303,13 @@ pub fn backup(
         };
         if !path.exists() && !same_as_newest() {
             write_atomic(&path, canon_json)?;
+            crate::files::note_backup_names(&path, canon_json);
             written.push(path.clone());
             files.push(path);
             files.sort();
         }
         while files.len() > keep {
-            let _ = std::fs::remove_file(files.remove(0));
+            crate::files::remove_backup(&files.remove(0));
         }
     }
     Ok(written)
@@ -416,10 +417,13 @@ impl Hub {
                     chrono::Local::now().format("%Y%m%d-%H%M%S")
                 ));
                 let _ = std::fs::create_dir_all(self.home.join(BACKUP_DIR));
-                let _ = write_atomic(&keep, &serde_json::to_string(&**cur).unwrap_or_default());
+                let text = serde_json::to_string(&**cur).unwrap_or_default();
+                if write_atomic(&keep, &text).is_ok() {
+                    crate::files::note_backup_names(&keep, &text);
+                }
                 let mut kept = backup_files(&self.home.join(BACKUP_DIR), "before-restore");
                 while kept.len() > KEEP_BEFORE_RESTORE {
-                    let _ = std::fs::remove_file(kept.remove(0));
+                    crate::files::remove_backup(&kept.remove(0));
                 }
             }
             match g.canon.as_mut().map(Arc::make_mut) {

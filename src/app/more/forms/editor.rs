@@ -759,9 +759,19 @@ impl App {
     fn form_settings(&mut self, ui: &mut Ui, fi: usize) {
         let t = self.t();
         let f = self.data.extra.forms[fi].clone();
-        // Lists answers can go to (not archived); an archived one already
-        // picked stays, marked, so the form says where answers go now
-        let mut lists: Vec<(u64, String)> = self.all_list_paths();
+        // Lists answers can go to (not archived, and as a move: not into a
+        // space I may only view, nor a plain member's Personal space,
+        // refused_move); an archived one already picked stays, marked, so
+        // the form says where answers go now
+        let from = self.data.space_of_list(f.list_id).map(|s| s.id);
+        let mut lists: Vec<(u64, String)> = self
+            .all_list_paths()
+            .into_iter()
+            .filter(|(l, _)| {
+                let to = self.data.space_of_list(*l).map(|s| s.id);
+                *l == f.list_id || self.refused_move(from, to).is_none()
+            })
+            .collect();
         if self.data.list_archived(f.list_id) && self.data.space_of_list(f.list_id).is_some() {
             lists.push((
                 f.list_id,

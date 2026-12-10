@@ -266,6 +266,33 @@ fn a_form_without_a_list_gets_one() {
     assert_eq!(form(&h, fid).list_id, list);
 }
 
+/// On a team server a plain member's form doesn't send answers to their
+/// Personal List: the server would put the form back on the team's List
+/// (admins would no longer see it, `keep_visible`). An admin may.
+#[test]
+fn a_plain_members_form_picks_no_personal_list() {
+    let mut h = Ui1::new();
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    h.app.create_personal_list();
+    open_forms(&mut h);
+    h.app.new_form();
+    h.settle();
+    h.click("Pick the List for new tasks");
+    assert!(h.has("Team Space / Projects / Marketing"));
+    assert!(!h.has("Personal / Personal List"), "not offered");
+    h.key(egui::Key::Escape);
+    h.app.sync_rt.role = Some(wb_net::Role::Admin);
+    h.settle();
+    h.click("Pick the List for new tasks");
+    assert!(h.has("Personal / Personal List"));
+}
+
 /// The hubs share one filter value (Docs' Archived is 6, a team's page 9).
 /// Coming back to Forms from another hub other than by its own button (a
 /// search result, Back) starts on All forms, not on whatever the other

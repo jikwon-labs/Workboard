@@ -65,7 +65,8 @@
 // starts, so restart it after changing either.
 //
 // Sending: token-based auth (a JWT signed with the key, ES256, made again
-// every 50 minutes) and one HTTPS POST per notification to
+// every 50 minutes) and one HTTPS POST per notification (several at once
+// in one curl over one connection: Sender::send_all) to
 // api.push.apple.com, or api.sandbox.push.apple.com for tokens whose env is
 // "development". APNs speaks only HTTP/2, which the HTTP crates already in
 // this build don't, so it goes through macOS's /usr/bin/curl --http2. The JWT
@@ -258,6 +259,24 @@ pub enum Outcome {
 pub trait Sender: Send + Sync + std::fmt::Debug {
     /// `platform` is "ios" or "macos" (`norm_platform`).
     fn send(&self, platform: &str, env: &str, token: &str, payload: &Value) -> Outcome;
+
+    /// Several notifications at once, in no particular order among them:
+    /// what became of each, in the same order.
+    fn send_all(&self, items: &[Item<'_>]) -> Vec<Outcome> {
+        items
+            .iter()
+            .map(|i| self.send(i.platform, i.env, i.token, i.payload))
+            .collect()
+    }
+}
+
+/// One notification of `Sender::send_all`.
+#[derive(Clone, Copy, Debug)]
+pub struct Item<'a> {
+    pub platform: &'a str,
+    pub env: &'a str,
+    pub token: &'a str,
+    pub payload: &'a Value,
 }
 
 /// The real sender: APNs over HTTP/2 with token-based auth.
@@ -267,6 +286,8 @@ pub struct Apns {
     /// (JWT, made at, in seconds)
     jwt: Mutex<Option<(String, i64)>>,
     curl: String,
+    /// tests: where requests go in place of APNs ("http://127.0.0.1:port")
+    base: Option<String>,
 }
 
 impl std::fmt::Debug for Apns {
@@ -311,6 +332,7 @@ impl Apns {
             key,
             jwt: Mutex::new(None),
             curl: "/usr/bin/curl".into(),
+            base: None,
         })
     }
 
@@ -353,6 +375,30 @@ impl Apns {
 
     fn forget_jwt(&self) {
         *self.jwt.locked() = None;
+    }
+
+    /// The URL and headers of one notification.
+    fn request(&self, jwt: &str, i: &Item<'_>) -> (String, [(&'static str, String); 4]) {
+        let url = match &self.base {
+            Some(b) => format!("{}/3/device/{}", b, i.token),
+            None => format!("https://{}/3/device/{}", apns_host(i.env), i.token),
+        };
+        let (kind, priority) = push_kind(i.payload);
+        let headers = [
+            ("authorization", format!("bearer {}", jwt)),
+            ("apns-topic", self.topic(i.platform).to_string()),
+            ("apns-push-type", kind.to_string()),
+            ("apns-priority", priority.to_string()),
+        ];
+        (url, headers)
+    }
+
+    fn now_jwt(&self) -> Result<String, String> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.jwt(now)
     }
 }
 
@@ -467,22 +513,17 @@ pub fn outcome(status: u16, body: &str) -> Outcome {
 
 impl Sender for Apns {
     fn send(&self, platform: &str, env: &str, token: &str, payload: &Value) -> Outcome {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        let jwt = match self.jwt(now) {
+        let jwt = match self.now_jwt() {
             Ok(j) => j,
             Err(e) => return Outcome::Failed(e),
         };
-        let url = format!("https://{}/3/device/{}", apns_host(env), token);
-        let (kind, priority) = push_kind(payload);
-        let headers = [
-            ("authorization", format!("bearer {}", jwt)),
-            ("apns-topic", self.topic(platform).to_string()),
-            ("apns-push-type", kind.to_string()),
-            ("apns-priority", priority.to_string()),
-        ];
+        let item = Item {
+            platform,
+            env,
+            token,
+            payload,
+        };
+        let (url, headers) = self.request(&jwt, &item);
         let config = curl_config(&url, &headers, &payload.to_string());
         let args = [
             "--http2",
@@ -516,6 +557,78 @@ impl Sender for Apns {
             self.forget_jwt();
         }
         res
+    }
+
+    /// All in one curl, at once (`--parallel`): over HTTP/2 they share
+    /// one connection to APNs (two when both of Apple's hosts are in it)
+    /// rather than each starting a curl and a TLS connection of its own.
+    /// Each answer's body goes to a file of its own in a folder made for
+    /// the batch, and each transfer's line on stdout says its number and
+    /// status.
+    fn send_all(&self, items: &[Item<'_>]) -> Vec<Outcome> {
+        if items.len() <= 1 {
+            return items
+                .iter()
+                .map(|i| self.send(i.platform, i.env, i.token, i.payload))
+                .collect();
+        }
+        let jwt = match self.now_jwt() {
+            Ok(j) => j,
+            Err(e) => return items.iter().map(|_| Outcome::Failed(e.clone())).collect(),
+        };
+        let dir = std::env::temp_dir().join(format!("wb-apns-{:x}", wb_sync::random_u64()));
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            let why = format!("couldn't make {}: {}", dir.display(), e);
+            return items.iter().map(|_| Outcome::Failed(why.clone())).collect();
+        }
+        let mut config = String::new();
+        for (n, i) in items.iter().enumerate() {
+            if n > 0 {
+                config.push_str("next\n");
+            }
+            let (url, headers) = self.request(&jwt, i);
+            config.push_str("http2\nmax-time = 20\n");
+            config.push_str(&format!(
+                "output = {}\n",
+                curl_quote(&dir.join(n.to_string()).to_string_lossy())
+            ));
+            config.push_str(&format!("write-out = \"{} %{{http_code}}\\n\"\n", n));
+            config.push_str(&curl_config(&url, &headers, &i.payload.to_string()));
+        }
+        let args = ["--parallel", "--silent", "--show-error", "--config", "-"];
+        let ran = crate::curl::run(&self.curl, &args, config.as_bytes());
+        let mut status: Vec<u16> = vec![0; items.len()];
+        let stderr = match &ran {
+            Ok(out) => {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let mut w = line.split_whitespace();
+                    let n = w.next().and_then(|x| x.parse::<usize>().ok());
+                    let code = w.next().and_then(|x| x.parse::<u16>().ok());
+                    if let (Some(s), Some(code)) = (n.and_then(|n| status.get_mut(n)), code) {
+                        *s = code;
+                    }
+                }
+                String::from_utf8_lossy(&out.stderr).trim().to_string()
+            }
+            Err(e) => e.clone(),
+        };
+        let outcomes = status
+            .iter()
+            .enumerate()
+            .map(|(n, &code)| {
+                if code == 0 {
+                    return Outcome::Failed(format!("couldn't reach APNs: {}", stderr));
+                }
+                let body = std::fs::read_to_string(dir.join(n.to_string())).unwrap_or_default();
+                outcome(code, &body)
+            })
+            .collect();
+        if status.contains(&403) {
+            // ExpiredProviderToken / InvalidProviderToken: make a new JWT next time
+            self.forget_jwt();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        outcomes
     }
 }
 
@@ -1878,6 +1991,160 @@ mod tests {
             r#"{"t":"say \"hi\"\\"}"#,
         );
         assert_eq!(c, "url = \"https://h/3/device/ab\"\nheader = \"authorization: bearer a.b.c\"\ndata-binary = \"{\\\"t\\\":\\\"say \\\\\\\"hi\\\\\\\"\\\\\\\\\\\"}\"\n");
+    }
+
+    /// Notifications sent together go in one curl, each with its own
+    /// headers and payload, and each comes back with its own outcome.
+    #[cfg(unix)]
+    #[test]
+    fn notifications_sent_together_each_get_their_answer() {
+        use base64::Engine as _;
+        use std::io::{BufRead, BufReader, Read, Write};
+        let rng = ring::rand::SystemRandom::new();
+        let pkcs8 = ring::signature::EcdsaKeyPair::generate_pkcs8(
+            &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            &rng,
+        )
+        .unwrap();
+        let home = std::env::temp_dir().join(format!("wb-apns-all-{:x}", wb_sync::random_u64()));
+        std::fs::create_dir_all(&home).unwrap();
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            base64::engine::general_purpose::STANDARD.encode(pkcs8.as_ref())
+        );
+        std::fs::write(home.join("AuthKey_TEST.p8"), pem).unwrap();
+        std::fs::write(home.join(APNS_FILE), r#"{"key": "AuthKey_TEST.p8", "key_id": "KEY123", "team_id": "TEAM45", "topic": "com.example.wb"}"#).unwrap();
+        let mut apns = Apns::new(load_apns(&home).unwrap()).unwrap();
+        // stands in for APNs: answers by the token, notes what came
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        apns.base = Some(format!("http://{}", listener.local_addr().unwrap()));
+        apns.curl = "curl".into();
+        let seen = std::sync::Arc::new(Mutex::new(Vec::<(String, String, String, String)>::new()));
+        {
+            let seen = seen.clone();
+            std::thread::spawn(move || {
+                for conn in listener.incoming().flatten() {
+                    let seen = seen.clone();
+                    std::thread::spawn(move || {
+                        let mut r = BufReader::new(conn.try_clone().unwrap());
+                        let mut first = String::new();
+                        r.read_line(&mut first).unwrap();
+                        let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                        let (mut len, mut topic, mut kind) = (0, String::new(), String::new());
+                        loop {
+                            let mut h = String::new();
+                            r.read_line(&mut h).unwrap();
+                            let h = h.trim_end();
+                            if h.is_empty() {
+                                break;
+                            }
+                            let (k, v) = h.split_once(':').unwrap();
+                            match k.to_ascii_lowercase().as_str() {
+                                "content-length" => len = v.trim().parse().unwrap(),
+                                "apns-topic" => topic = v.trim().into(),
+                                "apns-push-type" => kind = v.trim().into(),
+                                _ => {}
+                            }
+                        }
+                        let mut body = vec![0; len];
+                        r.read_exact(&mut body).unwrap();
+                        let token = path.rsplit('/').next().unwrap_or("").to_string();
+                        seen.lock().unwrap().push((
+                            token.clone(),
+                            topic,
+                            kind,
+                            String::from_utf8(body).unwrap(),
+                        ));
+                        let (status, answer) = match token.as_str() {
+                            "gone" => ("410 Gone", r#"{"reason":"Unregistered"}"#),
+                            "bad" => ("400 Bad Request", r#"{"reason":"BadDeviceToken"}"#),
+                            "big" => ("413 Payload Too Large", r#"{"reason":"PayloadTooLarge"}"#),
+                            _ => ("200 OK", ""),
+                        };
+                        let mut w = conn;
+                        let _ = write!(
+                            w,
+                            "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                            answer.len()
+                        );
+                    });
+                }
+            });
+        }
+        let alert = json!({"aps": {"alert": {"title": "Hi", "body": "there"}}});
+        let quiet = json!({"aps": {"content-available": 1}, "mine": {}});
+        let items = [
+            Item {
+                platform: "ios",
+                env: "production",
+                token: "ok1",
+                payload: &alert,
+            },
+            Item {
+                platform: "macos",
+                env: "production",
+                token: "gone",
+                payload: &alert,
+            },
+            Item {
+                platform: "ios",
+                env: "development",
+                token: "ok2",
+                payload: &quiet,
+            },
+            Item {
+                platform: "ios",
+                env: "production",
+                token: "bad",
+                payload: &alert,
+            },
+            Item {
+                platform: "ios",
+                env: "production",
+                token: "big",
+                payload: &alert,
+            },
+        ];
+        let out = apns.send_all(&items);
+        assert_eq!(
+            out,
+            vec![
+                Outcome::Sent,
+                Outcome::Gone,
+                Outcome::Sent,
+                Outcome::Gone,
+                Outcome::Failed("APNs answered 413 PayloadTooLarge".into()),
+            ]
+        );
+        let mut seen = seen.lock().unwrap().clone();
+        seen.sort();
+        let want = |t: &str, topic: &str, kind: &str, p: &Value| {
+            (
+                t.to_string(),
+                topic.to_string(),
+                kind.to_string(),
+                p.to_string(),
+            )
+        };
+        assert_eq!(
+            seen,
+            vec![
+                want("bad", "com.example.wb", "alert", &alert),
+                want("big", "com.example.wb", "alert", &alert),
+                want("gone", MAC_TOPIC, "alert", &alert),
+                want("ok1", "com.example.wb", "alert", &alert),
+                want("ok2", "com.example.wb", "background", &quiet),
+            ]
+        );
+        // nothing listening: each says why
+        apns.base = Some("http://127.0.0.1:1".into());
+        let out = apns.send_all(&items[..2]);
+        assert!(
+            out.iter()
+                .all(|o| matches!(o, Outcome::Failed(w) if w.starts_with("couldn't reach APNs"))),
+            "{out:?}"
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

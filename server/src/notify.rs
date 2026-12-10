@@ -302,25 +302,78 @@ impl Hub {
 
     /// Send each device its notifications in order, on the job threads;
     /// forget a device's token when APNs says the app is gone.
+    /// They wait in `pushes_waiting` for the one job sending them: what
+    /// comes in while it sends goes in its next batch, so a busy moment
+    /// makes bigger batches rather than more of them. Each batch goes in
+    /// rounds, every device's first, then every device's second..., each
+    /// round together (`Sender::send_all`: one curl, one connection).
     fn send_pushes(self: &Arc<Self>, per_device: BTreeMap<String, Vec<(push::PushToken, Value)>>) {
+        if self.pusher.is_none() || per_device.is_empty() {
+            return;
+        }
+        let mut w = self.pushes_waiting.locked();
+        for (device, list) in per_device {
+            w.lists.entry(device).or_default().extend(list);
+        }
+        if w.sending {
+            return;
+        }
+        w.sending = true;
+        drop(w);
+        let hub = self.clone();
+        jobs::run(&format!("push:{}", self.home.display()), move || {
+            hub.send_waiting_pushes()
+        });
+    }
+
+    /// The job of `send_pushes`: sends what waits until nothing does.
+    fn send_waiting_pushes(&self) {
         let Some(sender) = self.pusher.clone() else {
             return;
         };
-        for (device, list) in per_device {
-            let (hub, sender) = (self.clone(), sender.clone());
-            jobs::run(&format!("push:{}", device), move || {
-                for (tok, payload) in list {
-                    match sender.send(&tok.platform, &tok.env, &tok.token, &payload) {
+        loop {
+            let lists = {
+                let mut w = self.pushes_waiting.locked();
+                if w.lists.is_empty() {
+                    w.sending = false;
+                    return;
+                }
+                std::mem::take(&mut w.lists)
+            };
+            let mut lists: Vec<(String, std::collections::VecDeque<_>)> = lists
+                .into_iter()
+                .map(|(d, l)| (d, l.into_iter().collect()))
+                .collect();
+            loop {
+                let round: Vec<(String, push::PushToken, Value)> = lists
+                    .iter_mut()
+                    .filter_map(|(d, l)| l.pop_front().map(|(t, p)| (d.clone(), t, p)))
+                    .collect();
+                if round.is_empty() {
+                    break;
+                }
+                let items: Vec<push::Item> = round
+                    .iter()
+                    .map(|(_, t, p)| push::Item {
+                        platform: &t.platform,
+                        env: &t.env,
+                        token: &t.token,
+                        payload: p,
+                    })
+                    .collect();
+                let outcomes = sender.send_all(&items);
+                for ((device, tok, _), outcome) in round.iter().zip(outcomes) {
+                    match outcome {
                         push::Outcome::Sent => {}
                         push::Outcome::Gone => {
                             // the app was removed (or the token was never good): forget it
-                            let mut g = hub.state();
+                            let mut g = self.state();
                             if g.saved
                                 .push
-                                .get(&device)
+                                .get(device)
                                 .is_some_and(|t| t.token == tok.token)
                             {
-                                g.saved.push.remove(&device);
+                                g.saved.push.remove(device);
                                 g.dirty = true;
                             }
                         }
@@ -329,7 +382,7 @@ impl Hub {
                         }
                     }
                 }
-            });
+            }
         }
     }
 
@@ -444,6 +497,15 @@ impl Hub {
             g.dirty = true;
         }
     }
+}
+
+/// Notifications waiting for `Hub::send_pushes`'s job.
+#[derive(Default)]
+pub(crate) struct PushesWaiting {
+    /// device -> its notifications, in order
+    lists: BTreeMap<String, Vec<(push::PushToken, Value)>>,
+    /// a job is sending (and takes what comes in meanwhile)
+    sending: bool,
 }
 
 /// How often a change lets go of deletes older than GRAVE_DAYS (ms).

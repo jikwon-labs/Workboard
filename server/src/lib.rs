@@ -841,6 +841,9 @@ struct Hub {
     /// member id -> reading state changed and not yet pushed to their
     /// iPhones (notify.rs, read_push_tick)
     read_pending: Mutex<BTreeMap<u64, notify::ReadPending>>,
+    /// notifications waiting to go to APNs, each device's in order, and
+    /// whether a job is sending them (notify.rs, send_pushes)
+    pushes_waiting: Mutex<notify::PushesWaiting>,
     /// how long that waits for a quiet moment (Options::read_push_quiet)
     read_quiet: Duration,
     /// MCP key id -> (the minute, calls in it) (mcp.rs)
@@ -1026,6 +1029,7 @@ impl Hub {
             mines: broadcast::channel(64).0,
             closed: watch::channel(false).0,
             read_pending: Mutex::new(Default::default()),
+            pushes_waiting: Mutex::new(Default::default()),
             read_quiet: options.read_push_quiet,
             mcp_calls: Mutex::new(Default::default()),
             recordings: Mutex::new(Default::default()),

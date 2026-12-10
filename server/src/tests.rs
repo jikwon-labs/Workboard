@@ -1192,6 +1192,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         snapshots: Mutex::new(Default::default()),
         views: Mutex::new(Default::default()),
         read_pending: Mutex::new(Default::default()),
+        pushes_waiting: Mutex::new(Default::default()),
         read_quiet: Duration::from_secs(10),
         mcp_calls: Mutex::new(Default::default()),
         recordings: Mutex::new(Default::default()),

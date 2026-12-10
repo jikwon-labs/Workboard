@@ -317,7 +317,7 @@ impl Data {
     /// copying them: views ask for them for every task on every frame.
     pub fn statuses_ref(&self, list_id: u64) -> &[Status] {
         match self.space_of_list(list_id) {
-            Some(s) => &s.statuses,
+            Some(s) => s.statuses_or_default(),
             None => default_statuses_ref(),
         }
     }

@@ -583,7 +583,7 @@ fn list_infos(d: &Data) -> HashMap<u64, ListInfo<'_>> {
         let info = |l: &ListItem, folder_archived: bool| ListInfo {
             private_owner: s.private_owner,
             archived: l.archived || folder_archived || s.archived,
-            statuses: &s.statuses,
+            statuses: s.statuses_or_default(),
         };
         for l in &s.lists {
             out.entry(l.id).or_insert_with(|| info(l, false));
@@ -1907,7 +1907,7 @@ impl App {
         };
         let mut out: Vec<Status> = vec![];
         for s in spaces {
-            for st in &s.statuses {
+            for st in s.statuses_or_default() {
                 if !out.iter().any(|o| o.name == st.name) {
                     out.push(st.clone());
                 }

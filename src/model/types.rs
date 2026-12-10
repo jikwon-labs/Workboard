@@ -186,6 +186,19 @@ pub struct Space {
     pub sharing: Option<SpaceSharing>,
 }
 
+impl Space {
+    /// Its statuses, or the default ones when it has none (a space synced in
+    /// with an empty list; the editor never leaves one), so a task always
+    /// has a first status to go to.
+    pub fn statuses_or_default(&self) -> &[Status] {
+        if self.statuses.is_empty() {
+            default_statuses_ref()
+        } else {
+            &self.statuses
+        }
+    }
+}
+
 /// Who a space is shared with (see `Space::sharing`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct SpaceSharing {

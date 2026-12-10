@@ -1055,6 +1055,46 @@ fn a_monthly_repeat_keeps_its_day_after_a_short_month() {
     assert!(serde_json::to_value(&t).unwrap().get("recur_day").is_none());
 }
 
+/// A space synced in with no statuses (the editor never leaves one) gives
+/// its tasks the default ones instead of crashing on its "first" status
+/// when a task is made, reopened, rolled on or moved in.
+#[test]
+fn a_space_without_statuses_uses_the_default_ones() {
+    let mut a = app();
+    let list = list_ids(&a)[0];
+    let sid = a.data.space_of_list(list).unwrap().id;
+    let other = list_ids(&a)
+        .into_iter()
+        .find(|l| a.data.space_of_list(*l).map(|s| s.id) != Some(sid))
+        .unwrap();
+    a.data
+        .spaces
+        .iter_mut()
+        .find(|s| s.id == sid)
+        .unwrap()
+        .statuses
+        .clear();
+    let id = add_task(&mut a, list, "Odd one");
+    assert_eq!(a.task(id).unwrap().status, "to do");
+    a.toggle_done(id);
+    a.apply_actions();
+    assert!(a.data.is_closed(a.task(id).unwrap()));
+    a.toggle_done(id);
+    a.apply_actions();
+    assert_eq!(a.task(id).unwrap().status, "to do", "opened again");
+    let mut t = a.task(id).unwrap().clone();
+    t.recur = Some("weekly".into());
+    t.status = "complete".into();
+    a.apply(Action::Replace(t));
+    assert_eq!(a.task(id).unwrap().status, "to do", "rolled on");
+    let moved = add_task(&mut a, other, "From elsewhere");
+    let mut t = a.task(moved).unwrap().clone();
+    t.status = "in review somewhere".into();
+    a.apply(Action::Replace(t));
+    a.move_list(other, sid, None);
+    assert_eq!(a.task(moved).unwrap().status, "to do", "moved in");
+}
+
 #[test]
 fn lists_move_and_duplicate_with_their_tasks() {
     let mut a = app();

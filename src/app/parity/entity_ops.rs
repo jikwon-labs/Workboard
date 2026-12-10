@@ -240,7 +240,7 @@ impl App {
             .spaces
             .iter()
             .find(|s| s.id == space)
-            .map(|s| s.statuses.clone())
+            .map(|s| s.statuses_or_default().to_vec())
             .unwrap_or_else(default_statuses);
         if let Some(s) = self.data.spaces.iter_mut().find(|s| s.id == space) {
             s.expanded = true;
@@ -567,7 +567,7 @@ impl App {
             .spaces
             .iter()
             .find(|s| s.id == space)
-            .map(|s| s.statuses.clone())
+            .map(|s| s.statuses_or_default().to_vec())
             .unwrap_or_else(default_statuses);
         if let Some(s) = self.data.spaces.iter_mut().find(|s| s.id == space) {
             s.expanded = true;
@@ -664,7 +664,7 @@ impl App {
         }
         let statuses = space
             .and_then(|sid| self.data.spaces.iter().find(|s| s.id == sid))
-            .map(|s| s.statuses.clone())
+            .map(|s| s.statuses_or_default().to_vec())
             .unwrap_or_else(default_statuses);
         for t in self.data.tasks.iter_mut().filter(|t| t.list_id == list) {
             if !statuses.iter().any(|s| s.name == t.status) {

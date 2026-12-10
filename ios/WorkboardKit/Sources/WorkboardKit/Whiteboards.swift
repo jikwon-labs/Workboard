@@ -49,6 +49,8 @@ public struct WhiteboardView: Identifiable, Hashable, Sendable {
     /// them (WhiteboardShapes.swift).
     public let shapes: [BoardShape]
     public let lines: [BoardLine]
+    /// Comments pinned to spots on it (WhiteboardComments.swift).
+    public let comments: [BoardComment]
     public var shapeCount: Int { shapes.count }
 
     /// WB_COLORS in src/app/more.rs.
@@ -63,6 +65,7 @@ public struct WhiteboardView: Identifiable, Hashable, Sendable {
         notes = (j["notes"]?.array ?? []).map(StickyView.init)
         owner = j["owner"]?.uint ?? 0
         (shapes, lines) = Self.shapesAndLines(j)
+        comments = (j["comments"]?.array ?? []).map(BoardComment.init)
     }
 }
 

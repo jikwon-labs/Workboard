@@ -172,6 +172,50 @@ final class MoreAppsUITests: WorkboardUITestCase {
         XCTAssertTrue(board.label.contains("1 strokes") && board.label.contains("1 notes"), board.label)
     }
 
+    /// The Comment tool pins a comment (held to 30 characters) where the
+    /// board is tapped; a tap on its pin opens it, to react and reply.
+    func testACommentIsPinnedAndTakesAReactionAndAReply() {
+        let a = launch("whiteboards")
+        let new = a.buttons["newBoardButton"]
+        waitEnabled(new)
+        let rows = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'board-'"))
+        let before = rows.count
+        new.tap()
+        let more = expectation(for: NSPredicate(format: "count == %d", before + 1), evaluatedWith: rows)
+        wait(for: [more], timeout: 5)
+        rows.element(boundBy: before).tap()
+        let canvas = a.windows.firstMatch
+        a.segmentedControls["boardTool"].buttons["Comment"].tap()
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+        let field = a.textFields["newBoardComment"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Move the login box up a little, please")
+        XCTAssertEqual(field.value as? String, "Move the login box up a little", "held to 30 characters")
+        a.buttons["postBoardComment"].tap()
+        // posting opens it
+        let text = a.staticTexts["boardCommentText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        XCTAssertEqual(text.label, "Move the login box up a little")
+        let thumbs = a.buttons["React 👍"]
+        XCTAssertTrue(thumbs.waitForExistence(timeout: 5))
+        thumbs.tap()
+        XCTAssertTrue(a.buttons["👍 1, yours"].waitForExistence(timeout: 5))
+        let reply = a.textFields["boardCommentReply"]
+        reply.tap()
+        reply.typeText("On it")
+        a.buttons["sendBoardCommentReply"].tap()
+        XCTAssertTrue(a.staticTexts["On it"].waitForExistence(timeout: 5))
+        a.buttons["Done"].tap()
+        // its pin opens it again, whatever the tool
+        a.segmentedControls["boardTool"].buttons["Pen"].tap()
+        let pin = a.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'comment-'")).firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        pin.tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        a.buttons["deleteBoardComment"].tap()
+        XCTAssertFalse(pin.waitForExistence(timeout: 2), "its author deleted it")
+    }
+
     /// One swipe of the eraser over two strokes takes both off the board
     /// (they stay off after leaving it), and one Undo brings both back.
     func testOneEraserSwipeErasesStrokesInOneUndoStep() {

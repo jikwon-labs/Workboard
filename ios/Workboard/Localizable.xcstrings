@@ -1079,6 +1079,16 @@
         }
       }
     },
+    "Add a comment": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "댓글 남기기"
+          }
+        }
+      }
+    },
     "Add a picture or PDF": {
       "extractionState": "manual",
       "localizations": {
@@ -1182,6 +1192,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "사람 추가"
+          }
+        }
+      }
+    },
+    "Add reaction": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "반응 추가"
           }
         }
       }
@@ -3949,6 +3969,16 @@
         }
       }
     },
+    "Delete comment": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "댓글 삭제"
+          }
+        }
+      }
+    },
     "Delete doc": {
       "localizations": {
         "ko": {
@@ -5867,6 +5897,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "폴더 순서 바꾸기"
+          }
+        }
+      }
+    },
+    "Reply": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답글"
           }
         }
       }
@@ -8313,6 +8353,16 @@
         }
       }
     },
+    "Tap the board to leave a comment": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보드를 누르면 댓글을 남길 수 있습니다"
+          }
+        }
+      }
+    },
     "Task Name": {
       "extractionState": "manual",
       "localizations": {
@@ -8426,6 +8476,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "작업을 추가할 수 있는 목록이 없습니다."
+          }
+        }
+      }
+    },
+    "This comment was deleted": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "삭제된 댓글입니다"
           }
         }
       }

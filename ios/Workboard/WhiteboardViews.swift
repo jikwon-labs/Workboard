@@ -174,7 +174,7 @@ struct WhiteboardCanvas: View {
     @Environment(\.scenePhase) private var scenePhase
     let boardId: UInt64
 
-    enum Tool: String, CaseIterable { case select = "Select", pen = "Pen", eraser = "Eraser", note = "Sticky note", shape = "Shape", line = "Line" }
+    enum Tool: String, CaseIterable { case select = "Select", pen = "Pen", eraser = "Eraser", note = "Sticky note", shape = "Shape", line = "Line", comment = "Comment" }
     @State private var tool: Tool = .pen
     /// What the Shape tool puts down, and how the Line tool draws.
     @State private var kind: BoardShape.Kind = .rect
@@ -187,6 +187,11 @@ struct WhiteboardCanvas: View {
     @State private var zoom: CGFloat = 1
     @State private var size = CGSize.zero
     @State private var pick = BoardPick()
+    /// The spot (board points) a new comment is being written for, and the
+    /// comment whose sheet is open (WhiteboardCommentViews.swift).
+    @State private var commentSpot: CGPoint?
+    @State private var openComment: UInt64?
+    @State private var postedComment: UInt64?
 
     /// What a finger took hold of.
     enum Grab: Equatable {
@@ -266,6 +271,7 @@ struct WhiteboardCanvas: View {
                     Color(.systemBackground)
                     canvas(board)
                     notes(board)
+                    comments(board)
                     Canvas { ctx, _ in picks(ctx, board) }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -383,6 +389,26 @@ struct WhiteboardCanvas: View {
         .sheet(isPresented: $showTemplates) {
             TemplatePicker { t in fill(t, board) }
         }
+        .sheet(isPresented: Binding(isPresent: $commentSpot)) {
+            NewBoardCommentSheet { text in
+                guard let at = commentSpot else { return }
+                let (id, ts) = (client.newId(), Int64(Date().timeIntervalSince1970))
+                if client.edit({ d, me in Edits.addBoardComment(&d, board: boardId, id: id, me: me, at: [at.x, at.y], text: text, ts: ts) }) {
+                    // it opens once this sheet is down, so the reactions
+                    // and replies are there
+                    postedComment = id
+                }
+            }
+        }
+        .onChange(of: commentSpot) {
+            if commentSpot == nil, let id = postedComment {
+                postedComment = nil
+                openComment = id
+            }
+        }
+        .sheet(item: Binding(get: { openComment.map(CommentRef.init) }, set: { openComment = $0?.id })) { c in
+            BoardCommentSheet(boardId: boardId, commentId: c.id)
+        }
     }
 
     // MARK: drawing
@@ -425,6 +451,30 @@ struct WhiteboardCanvas: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { edit(n) }
                 .accessibilityIdentifier("note-\(n.id)")
+        }
+    }
+
+    /// The comments' pins, each with its bottom left corner at its spot.
+    /// They take no touches themselves: a tap on one reaches the board's
+    /// gesture, which opens it (`commentAt`), whatever the tool.
+    func comments(_ board: WhiteboardView?) -> some View {
+        ForEach(board?.comments ?? []) { c in
+            let p = screen(CGPoint(x: c.pos[0], y: c.pos[1]))
+            CommentPin(member: client.view.member(c.author), lit: openComment == c.id, replies: c.replies.count)
+                .position(x: p.x + CommentPin.side / 2, y: p.y - CommentPin.side / 2)
+                .accessibilityElement()
+                .accessibilityLabel(Text(verbatim: "\(client.view.member(c.author)?.name ?? "") \(c.text)"))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { openComment = c.id }
+                .accessibilityIdentifier("comment-\(c.id)")
+        }
+    }
+
+    /// The topmost comment pin at screen point `p`.
+    func commentAt(_ b: WhiteboardView?, _ p: CGPoint) -> BoardComment? {
+        b?.comments.last { c in
+            let s = screen(CGPoint(x: c.pos[0], y: c.pos[1]))
+            return CGRect(x: s.x, y: s.y - CommentPin.side, width: CommentPin.side, height: CommentPin.side).insetBy(dx: -4, dy: -4).contains(p)
         }
     }
 
@@ -535,6 +585,7 @@ struct WhiteboardCanvas: View {
                 Image(systemName: "note.text").tag(Tool.note).accessibilityLabel("Sticky note")
                 Image(systemName: "square.on.circle").tag(Tool.shape).accessibilityLabel("Shape")
                 Image(systemName: "arrow.up.right").tag(Tool.line).accessibilityLabel("Line")
+                Image(systemName: "bubble.left").tag(Tool.comment).accessibilityLabel("Comment")
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("boardTool")
@@ -600,6 +651,14 @@ struct WhiteboardCanvas: View {
                 .accessibilityIdentifier("boardShapeKind")
             } else if tool == .line {
                 LineStyleBar(style: $lineStyle)
+            } else if tool == .comment {
+                Text("Tap the board to leave a comment")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.regularMaterial, in: Capsule())
+                    .allowsHitTesting(false)
             }
         }
         .padding(.horizontal)
@@ -991,6 +1050,13 @@ struct WhiteboardCanvas: View {
                 if grab == .ignored { return }
                 let at = toBoard(g.location)
                 let tapped = hypot(g.translation.width, g.translation.height) < 6
+                // a tap on a comment's pin opens it, whatever the tool
+                if tapped, let c = commentAt(b, g.location) {
+                    drawing = []
+                    linking = nil
+                    openComment = c.id
+                    return
+                }
                 let note = tapped ? noteAt(b, g.location) : nil
                 switch tool {
                 case .select:
@@ -1026,6 +1092,9 @@ struct WhiteboardCanvas: View {
                     linking = nil
                     if let note { edit(note); return }
                     addLine(b, from: toBoard(g.startLocation), to: at)
+                case .comment:
+                    guard client.canEdit, tapped else { return }
+                    commentSpot = at
                 }
             }
     }
@@ -1322,4 +1391,9 @@ struct BoardLayer: View, Equatable {
         }
         ctx.fill(path, with: .color(Color(.separator).opacity(0.6)))
     }
+}
+
+/// An open comment's id, for `.sheet(item:)`.
+struct CommentRef: Identifiable {
+    let id: UInt64
 }

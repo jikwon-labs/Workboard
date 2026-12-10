@@ -149,6 +149,10 @@ public final class FakeServer: @unchecked Sendable {
     var resyncCount = 0
     /// Tests: the next delta goes to nobody, as if it were lost.
     public func dropNextDelta() { queue.sync { loseNextDelta = true } }
+    var unansweredResyncs = false
+    /// Tests: resync requests are counted but not answered (the connection
+    /// breaks before the whole copy comes).
+    public func leaveResyncsUnanswered(_ on: Bool) { queue.sync { unansweredResyncs = on } }
     /// This run of the server (Welcome.epoch; deltas mode). nil: a server
     /// from before runs were told, which never catches a reconnect up.
     public var epoch: Int64? = 4_503_599_627_370_497
@@ -492,7 +496,7 @@ public final class FakeServer: @unchecked Sendable {
             broadcast(.update(data: s, rev: rev))
         case .resync:
             resyncCount += 1
-            if let snap = snapshot { send(.update(data: snap, rev: rev), to: p) }
+            if !unansweredResyncs, let snap = snapshot { send(.update(data: snap, rev: rev), to: p) }
         case let .setPassword(email, password, old):
             setPassword(email: email, password: password, old: old, from: p)
         case let .pushToken(token, platform, env, workspace, prefs):

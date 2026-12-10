@@ -992,7 +992,14 @@ public final class SyncClient {
         case let .delta(part, rev, base, hidden):
             // a revision went missing (or there's no copy to merge into yet):
             // ask for the whole copy; this part still merges meanwhile
-            if base > self.rev || data == nil { send(.resync, on: ws) }
+            if base > self.rev || data == nil {
+                send(.resync, on: ws)
+                // what went missing isn't in what the server sent: until the
+                // whole copy comes, a reconnect mustn't say it has this
+                // revision (the missing one would never come), so it asks
+                // for the whole copy too (wb-net's session does the same)
+                serverSummary = nil
+            }
             summary?.absorb(part)
             serverSummary?.absorb(part)
             self.rev = max(self.rev, rev)

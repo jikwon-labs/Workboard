@@ -124,6 +124,37 @@ final class DeltaTests: FakeServerTestCase {
         await until("live at B") { b.view.tasks.first { $0.id == 204 }?.name == "live again" }
     }
 
+    /// A change that went missing, and the connection breaks before the
+    /// whole copy asked for comes: the reconnect asks for the whole copy
+    /// again rather than for what changed since the revision after the
+    /// gap, which would leave the missing change out for good
+    /// (a_reconnect_after_a_missing_change_asks_for_the_whole_copy in wb-net).
+    func testAReconnectAfterAMissingChangeGetsTheWholeCopy() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make())
+        server.deltas = true
+        let url = try await start(server)
+        defer { server.stop() }
+        let a = client(url, me: 1), b = client(url, me: 2)
+        await until("both connected") { a.canEdit && b.canEdit && a.state.isConnected && b.state.isConnected }
+        // settled: each phone's first push has gone round
+        a.edit { d, _ in Edits.rename(&d, task: 201, to: "before", ts: nowTs()) }
+        await until("the rename at B") { b.view.tasks.first { $0.id == 201 }?.name == "before" }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        server.leaveResyncsUnanswered(true)
+        server.dropNextDelta()
+        a.edit { d, _ in Edits.rename(&d, task: 203, to: "lost on the way", ts: nowTs()) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        a.edit { d, _ in Edits.rename(&d, task: 204, to: "after the loss", ts: nowTs()) }
+        await until("the change after the gap at B") { b.view.tasks.first { $0.id == 204 }?.name == "after the loss" }
+        await until("B asked for the whole copy") { server.resyncs >= 1 }
+        XCTAssertNotEqual(b.view.tasks.first { $0.id == 203 }?.name, "lost on the way", "the change went missing")
+        server.leaveResyncsUnanswered(false)
+        server.dropDevice(b.settings.device, for: 0.5)
+        await until("B lost the server") { !b.state.isConnected }
+        await until("the lost change reaches B after all") { b.view.tasks.first { $0.id == 203 }?.name == "lost on the way" }
+        XCTAssertEqual(server.catchUps, 0, "the whole copy, not only what changed")
+    }
+
     /// A server that doesn't say which run it is (from before catching up)
     /// is never asked; the whole copy comes as before.
     func testAServerFromBeforeSendsTheWholeCopyOnAReconnect() async throws {

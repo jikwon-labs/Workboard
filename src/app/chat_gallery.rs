@@ -107,7 +107,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 for f in &media {
-                    let resp = self.media_tile(ui, &f.att, vec2(side, side));
+                    let resp = self.media_tile(ui, &f.att, vec2(side, side), super::files::GALLERY);
                     if resp.clicked() {
                         acts.push(ChatAction::OpenMedia {
                             ch: f.ch,

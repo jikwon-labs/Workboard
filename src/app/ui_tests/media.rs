@@ -1226,3 +1226,35 @@ fn several_pictures_in_one_message_show_as_one_album() {
     let v = h.app.viewer.as_ref().expect("opened large");
     assert_eq!((v.msg, v.index), (mid, 3));
 }
+
+/// A conversation's Files grid shows its pictures from a smaller copy than
+/// the chat's: its tiles are small, and three times as many stay loaded.
+#[test]
+fn the_files_grid_shows_pictures_from_a_smaller_copy() {
+    use crate::app::files::{GALLERY, THUMB};
+    let mut h = Ui1::new();
+    h.click("general");
+    h.dropped = vec![egui::DroppedFile {
+        path: Some(test_picture("grid.png", 1200, 900)),
+        ..Default::default()
+    }];
+    h.frame(vec![]);
+    h.until("the picture ready in the message box", |h| {
+        h.app.pending_ready(false).0 && !h.app.pending_ready(false).1.is_empty()
+    });
+    h.click("Message composer");
+    h.key(egui::Key::Enter);
+    let cid = h.app.chat.open.unwrap();
+    let sha = last_message(&h, cid).attachments[0].file.clone();
+    if !h.has("Files") {
+        h.click("Channel tools");
+    }
+    h.click("Files");
+    assert!(h.has("Picture grid.png"), "in the grid");
+    h.until("the grid's picture decoded", |h| {
+        h.app.files.texture(&sha, GALLERY).is_some()
+    });
+    let size = h.app.files.texture(&sha, GALLERY).unwrap().size();
+    assert_eq!(size, [GALLERY as usize, GALLERY as usize * 3 / 4]);
+    assert!(GALLERY < THUMB);
+}

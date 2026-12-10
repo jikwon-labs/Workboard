@@ -42,6 +42,11 @@ use std::time::{Duration, Instant, SystemTime};
 pub(super) const THUMB: u32 = 720;
 /// Longer side of a picture opened large.
 pub(super) const FULL: u32 = 2560;
+/// Longer side of a picture in a conversation's Files grid. Its tiles are
+/// 132 points square and the picture covers the tile, so its shorter side
+/// wants some 264 pixels on a Retina screen; a third of THUMB's bytes, so
+/// three times as many stay loaded while the grid is scrolled.
+pub(super) const GALLERY: u32 = 400;
 /// The size `Files::fetch` asks for: the file only, nothing decoded.
 const FETCH_ONLY: u32 = 0;
 /// The server takes files up to this size.
@@ -2742,7 +2747,7 @@ impl App {
                 };
                 let w = (320.0 * aspect).min(360.0).min(avail).max(80.0);
                 if self
-                    .media_tile(ui, a, vec2(w, (w / aspect).min(320.0)))
+                    .media_tile(ui, a, vec2(w, (w / aspect).min(320.0)), THUMB)
                     .clicked()
                 {
                     clicked = Some(*i);
@@ -2768,7 +2773,7 @@ impl App {
                             for tile in tiles.by_ref().take(n) {
                                 match tile {
                                     Tile::Sent(i, a) => {
-                                        if self.media_tile(ui, a, size).clicked() {
+                                        if self.media_tile(ui, a, size, THUMB).clicked() {
                                             clicked = Some(*i);
                                         }
                                     }
@@ -2839,6 +2844,7 @@ impl App {
         ui: &mut Ui,
         a: &Attachment,
         size: egui::Vec2,
+        max: u32,
     ) -> egui::Response {
         let t = self.t();
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -2860,9 +2866,15 @@ impl App {
         // a video with a still shows the still; the video itself is
         // fetched when it's played
         let s = shown(a);
-        self.files.want(&s, THUMB);
+        self.files.want(&s, max);
         let painter = ui.painter_at(rect);
-        match self.files.texture(&s.file, THUMB) {
+        // the chat's larger picture, while this size is decoded
+        let tex = self.files.texture(&s.file, max).or_else(|| {
+            (max != THUMB)
+                .then(|| self.files.texture(&s.file, THUMB))
+                .flatten()
+        });
+        match tex {
             Some(tex) => {
                 let uv = cover_uv(tex.size_vec2(), size);
                 painter.add(
@@ -2878,7 +2890,7 @@ impl App {
                     Some(Transfer::Failed(e)) => {
                         format!("{}\n{}", App::error_text(&e), tr("Click to try again"))
                     }
-                    _ if self.files.broken(&s.file, THUMB) => tr("Can't show this file").into(),
+                    _ if self.files.broken(&s.file, max) => tr("Can't show this file").into(),
                     _ => a.name.clone(),
                 };
                 painter.text(

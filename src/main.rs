@@ -8,6 +8,7 @@ mod filters;
 mod find_flash;
 mod fonts_stamp;
 mod hangul;
+mod hotkey;
 mod i18n;
 mod linkpreview;
 mod links;

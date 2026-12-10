@@ -48,6 +48,7 @@ mod polls;
 mod popout;
 mod posts;
 mod profile;
+mod quick_add_key;
 mod quit;
 mod share_in;
 mod sign_in;

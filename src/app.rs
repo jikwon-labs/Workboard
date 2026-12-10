@@ -62,6 +62,7 @@ mod polls;
 mod popout;
 mod profile;
 mod push;
+mod quick_add_key;
 mod schedule;
 mod settings;
 mod share_in;
@@ -668,6 +669,8 @@ pub struct App {
     status_edit: Option<StatusEdit>,
     palette: Option<String>,
     quick_add: Option<QuickAdd>,
+    /// The shortcut that opens quick add from any app (quick_add_key.rs).
+    quick_add_key: quick_add_key::QuickAddKey,
     /// The open channel and thread: what is being written, edited or deleted.
     chat: ChatUi,
     /// The Posts page: the post being written and the filters.
@@ -1459,6 +1462,7 @@ impl App {
             status_edit: None,
             palette: None,
             quick_add: None,
+            quick_add_key: Default::default(),
             chat: Default::default(),
             post: PostsUi {
                 kind: "Announcement".into(),
@@ -6303,6 +6307,8 @@ impl App {
         if self.persist {
             self.keep_window_state(ctx);
         }
+        // keys being recorded for it come before the app's own shortcuts
+        self.quick_add_key_tick(ctx);
         // shortcuts (none on the sign-in screen)
         let signing_in = self.login.is_some();
         self.ask_before_quit(ctx, signing_in);

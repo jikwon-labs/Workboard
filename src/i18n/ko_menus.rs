@@ -334,4 +334,16 @@ pub const T: &[(&str, &str)] = &[
     ("Your team signs in to it on the same server, with their own invite.", "팀원은 같은 서버에서 각자 초대를 받아 로그인합니다."),
     ("You can share it from Work together later.", "나중에 함께 작업하기에서 공유할 수 있습니다."),
     ("The server emails each of them an invite code once the workspace is up.", "워크스페이스가 서버에 올라가면 서버가 각자에게 초대 코드를 메일로 보냅니다."),
+    // quick add from anywhere (src/app/quick_add_key.rs)
+    ("Quick add from anywhere", "어디서나 빠르게 작업 추가"),
+    ("Press the shortcut in any app to add a task without switching to Workboard. Once the task is added, you are back where you were.", "어느 앱에서든 단축키를 누르면 Workboard 로 옮겨 가지 않고 작업을 추가할 수 있습니다. 작업을 추가하면 하던 곳으로 돌아갑니다."),
+    ("Open Create Task with a shortcut from any app", "어느 앱에서든 단축키로 작업 만들기 열기"),
+    ("Shortcut", "단축키"),
+    ("Press the new shortcut\u{2026}", "새 단축키를 누르세요\u{2026}"),
+    ("Esc to keep the current one", "Esc 를 누르면 지금 것을 그대로 씁니다"),
+    ("Use the default", "기본값으로"),
+    ("{} is already used by macOS or another app. Pick another shortcut.", "{} 는 macOS 나 다른 앱이 이미 쓰고 있습니다. 다른 단축키를 고르세요."),
+    ("Hold Control, Option or Command with the key.", "Control, Option, Command 중 하나를 같이 누르세요."),
+    ("Most apps use Command with one key. Add Control or Option.", "Command 와 키 하나는 대부분의 앱이 씁니다. Control 이나 Option 을 더하세요."),
+    ("That key can't be used for a shortcut. Pick another.", "그 키는 단축키로 쓸 수 없습니다. 다른 키를 고르세요."),
 ];

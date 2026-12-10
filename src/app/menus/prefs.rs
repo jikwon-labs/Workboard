@@ -129,7 +129,8 @@ impl App {
     }
 
     /// The Shortcuts dialog. Returns true when it should close.
-    pub(super) fn shortcuts_body(&mut self, ui: &mut Ui, _t: &Theme) -> bool {
+    pub(super) fn shortcuts_body(&mut self, ui: &mut Ui, t: &Theme) -> bool {
+        self.quick_add_key_settings(ui, t);
         egui::Grid::new("shortcuts")
             .num_columns(2)
             .spacing(vec2(30.0, 8.0))

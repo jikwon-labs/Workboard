@@ -62,8 +62,10 @@ pub struct WatchRt {
     /// big workspace files being read on a worker thread: done when this
     /// hears (or the thread ends), and the list is looked at again
     reading: Option<std::sync::mpsc::Receiver<()>>,
-    /// a click for another workspace: what to open once it's open there
-    then_open: Option<(String, std::time::Instant)>,
+    /// a click for another workspace: (that workspace's file, what to open
+    /// once it's open there); dropped once another one is open (ids
+    /// repeat between workspaces)
+    then_open: Option<(String, String, std::time::Instant)>,
     /// how many notes came in (makes keys unique)
     count: u64,
     /// workspace file -> notes heard from it since it was last open
@@ -418,15 +420,24 @@ impl App {
                 return;
             }
         }
-        self.watch_rt.then_open = Some((target.to_string(), std::time::Instant::now()));
+        self.watch_rt.then_open = Some((
+            file.to_string(),
+            target.to_string(),
+            std::time::Instant::now(),
+        ));
         self.watch_open_pending();
     }
 
     /// The conversation a click asked for, once it's here.
     fn watch_open_pending(&mut self) {
-        let Some((target, since)) = self.watch_rt.then_open.clone() else {
+        let Some((file, target, since)) = self.watch_rt.then_open.clone() else {
             return;
         };
+        if file != self.ws_file {
+            // another workspace was opened meanwhile: not its conversation
+            self.watch_rt.then_open = None;
+            return;
+        }
         let ch = target
             .strip_prefix("chat:")
             .and_then(|r| r.split(':').next())

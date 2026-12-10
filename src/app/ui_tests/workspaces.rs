@@ -1034,6 +1034,34 @@ fn leaving_a_workspace_takes_back_its_planned_notices() {
     );
 }
 
+/// A click on another workspace's note waits for its conversation to come
+/// in there; another workspace opened meanwhile doesn't get it (its
+/// conversation with that id opened instead).
+#[test]
+fn a_click_waiting_for_its_conversation_stays_with_its_workspace() {
+    let _home = own_home("ws-then-open");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    let cid = h.channel_id("general");
+    let side = same_ids_workspace(&mut h);
+    // its copy hasn't got the conversation yet
+    let mut d = Data::load_file(&side).unwrap();
+    d.channels.retain(|c| c.id != cid);
+    d.save_file(&side);
+    // this workspace left on Home, not in its general
+    h.app.section = Section::Home;
+    h.app.chat.open = None;
+    h.settle();
+    h.app.open_target(&format!("ws:{}:chat:{}", side, cid));
+    assert_eq!(h.app.ws_file, side);
+    h.settle();
+    h.app.switch_workspace("data.json");
+    h.settle();
+    h.settle();
+    assert_eq!(h.app.ws_file, "data.json");
+    assert_ne!(h.app.chat.open, Some(cid), "not this workspace's general");
+}
+
 /// The doc being edited when another workspace opens keeps its version
 /// there, as when quitting: the editing session belonged to the workspace
 /// left and was dropped without one.

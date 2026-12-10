@@ -397,6 +397,21 @@ final class TaskListTests: XCTestCase {
         XCTAssertEqual(SavedFilters.all(d).count, 0)
     }
 
+    /// What goes to the server leaves out my notepad, reminders, Inbox and
+    /// trash, as the Mac's copy does (wb_sync::make_shareable): the team's
+    /// copy has them empty.
+    func testMyNotepadRemindersAndInboxStayOffTheServer() {
+        var d: JSON = ["extra": ["notepad": "my secret", "reminders": [["id": 1, "text": "dentist"]],
+                                 "inbox_cleared": ["a"], "inbox_later": ["b"], "trash": [["id": 2]], "bookmarks": [["id": 6]]]]
+        let out = Sync.outgoing(d)
+        XCTAssertEqual(out.at("extra.notepad"), "")
+        for k in ["reminders", "inbox_cleared", "inbox_later", "trash"] { XCTAssertEqual(out.at("extra." + k), .array([]), k) }
+        XCTAssertEqual(out.at("extra.bookmarks"), [["id": 6]], "the team's part stays")
+        XCTAssertFalse(out.serialized().contains("dentist"))
+        Sync.forgetPersonal(&d)
+        XCTAssertEqual(d.at("extra.trash"), .array([]))
+    }
+
     func testColumnsShowWhatTheMacsDo() {
         var d = sample()
         Edits.addComment(&d, task: 208, text: "Looks\ngreat", me: 2, ts: 100)

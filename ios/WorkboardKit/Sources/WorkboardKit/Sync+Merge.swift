@@ -614,7 +614,7 @@ extension Sync {
             // (as wb_sync::make_shareable leaves them for others)
             for k in personalExtra where k != "shared" { extra[k] = nil }
             extra["saved_filters"] = nil
-            for k in ["reminders", "inbox_cleared", "inbox_later"] where extra[k] != nil { extra[k] = .array([]) }
+            for k in ["reminders", "inbox_cleared", "inbox_later", "trash"] where extra[k] != nil { extra[k] = .array([]) }
             if extra["notepad"] != nil { extra["notepad"] = "" }
             data["extra"] = .object(extra)
         }
@@ -651,9 +651,13 @@ extension Sync {
         // my sidebar favorites go only to my own devices (`mine`); empty,
         // as the apps need the list (wb_sync::shareable)
         if v["favorites"] != nil { v["favorites"] = .array([]) }
-        // each person's own reading state and choices (wb_sync::PERSONAL_EXTRA)
+        // each person's own reading state and choices (wb_sync::PERSONAL_EXTRA),
+        // and notepad, reminders, Inbox and trash, left empty as the apps
+        // need them (wb_sync::make_shareable)
         if case .object(var extra)? = v["extra"] {
             for k in personalExtra { extra[k] = nil }
+            extra["notepad"] = ""
+            for k in ["reminders", "inbox_cleared", "inbox_later", "trash"] { extra[k] = .array([]) }
             // filters saved under a name are each person's own and never merged
             extra["saved_filters"] = nil
             v["extra"] = .object(extra)

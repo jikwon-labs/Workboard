@@ -54,6 +54,37 @@ final class Round3ClientTests: FakeServerTestCase {
         XCTAssertEqual(late.state, .signIn, "no retrying a deleted workspace")
     }
 
+    /// The answer to a delete comes after the owner opened another
+    /// workspace: the one open now stays as it is, and the deleted one,
+    /// kept on this iPhone meanwhile, goes with its sign-in.
+    func testALateDeleteAnswerLeavesTheWorkspaceOpenedMeanwhile() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make(), requireSignIn: true)
+        let port = try await server.start(port: 0)
+        let b = FakeServer(snapshot: SampleWorkspace.make())
+        let ub = try await start(b)
+        defer { server.stop(); b.stop() }
+        server.setRole(member: 3, role: .owner)
+        let url = "ws://127.0.0.1:\(port)/w/abc"
+        let tokens = MemoryTokenStore()
+        let owner = await signedIn(server, url, member: 3, tokens: tokens)
+        XCTAssertTrue(owner.canDeleteWorkspace)
+        server.answerDeleteLate(after: 0.5)
+        let deleting = Task { await owner.deleteWorkspace() }
+        await until("asked") { !server.isDeleted && owner.canDeleteWorkspace == true && tokens.token(for: url) != nil }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        owner.setServer(ub)
+        owner.setMe(1)
+        XCTAssertEqual(owner.savedWorkspaces.map(\.server), [url])
+        let failed = await deleting.value
+        XCTAssertNil(failed)
+        XCTAssertTrue(server.isDeleted)
+        XCTAssertEqual(owner.settings.server, ub, "still the workspace opened meanwhile")
+        XCTAssertNotEqual(owner.signInReason, .gone)
+        XCTAssertEqual(owner.savedWorkspaces, [], "the deleted one isn't kept to switch back to")
+        XCTAssertNil(tokens.token(for: url))
+        await until("the open one connects") { owner.state.isConnected && owner.data != nil }
+    }
+
     func testSignOutStopsPushesFromThatServer() async throws {
         let server = FakeServer(snapshot: SampleWorkspace.make(), requireSignIn: true)
         let url = try await start(server)

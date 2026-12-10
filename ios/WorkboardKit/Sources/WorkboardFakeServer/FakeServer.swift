@@ -190,6 +190,10 @@ public final class FakeServer: @unchecked Sendable {
     var callAnswerDelay: TimeInterval?
     /// Tests: answer each call_join `secs` later (nil answers at once).
     public func answerCallsLate(after secs: TimeInterval?) { queue.sync { callAnswerDelay = secs } }
+    /// DELETE /w/<id> answers this many seconds late (tests: the app
+    /// switching workspaces while it waits).
+    var deleteAnswerDelay: TimeInterval?
+    public func answerDeleteLate(after secs: TimeInterval?) { queue.sync { deleteAnswerDelay = secs } }
     /// Tests: how many resync requests came in.
     public var resyncs: Int { queue.sync { resyncCount } }
     /// What /auth/forgot answers for "mail" (false: this server can't send email).

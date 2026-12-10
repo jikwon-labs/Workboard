@@ -111,6 +111,19 @@ extension SyncClient {
         storage.save(saved: savedWorkspaces)
     }
 
+    /// The workspace at `server`, deleted from its server while another one
+    /// was open: its copy kept on this iPhone and its sign-in go (there is
+    /// nothing left on its server to tell to stop notifications).
+    func forgetDeleted(_ server: String) {
+        for w in savedWorkspaces where ServerAddress.same(w.server, server) {
+            try? FileManager.default.removeItem(at: storage.kept(w.folder).folder)
+            tokens.setToken(nil, for: w.server)
+        }
+        savedWorkspaces.removeAll { ServerAddress.same($0.server, server) }
+        storage.save(saved: savedWorkspaces)
+        tokens.setToken(nil, for: server)
+    }
+
     /// Put the open workspace aside before leaving it for another server
     /// (see setServer). Nothing to keep when its copy never came and it
     /// wasn't signed in. False when nothing was kept.

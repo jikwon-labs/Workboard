@@ -1329,14 +1329,21 @@ public final class SyncClient {
             return "Sign in again, then delete the workspace."
         }
         let name = view.name
+        let server = settings.server
         do {
-            try await WorkspaceAPI.delete(server: settings.server, device: settings.device, token: token, session: session)
+            try await WorkspaceAPI.delete(server: server, device: settings.device, token: token, session: session)
         } catch AuthError.failed(let why) {
             return why
         } catch {
             return error.localizedDescription
         }
-        workspaceDeleted(name.isEmpty ? "The workspace was deleted from the server." : "\(name) was deleted from the server.")
+        if ServerAddress.same(settings.server, server) {
+            workspaceDeleted(name.isEmpty ? "The workspace was deleted from the server." : "\(name) was deleted from the server.")
+        } else {
+            // another workspace was opened while the server answered: that
+            // one stays; the deleted one, kept on this iPhone meanwhile, goes
+            forgetDeleted(server)
+        }
         return nil
     }
 

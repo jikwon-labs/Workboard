@@ -49,7 +49,11 @@ extension FakeServer {
         case ("POST", "/auth/workspaces"):
             listWorkspaces(p, body: body)
         case ("DELETE", _) where path.hasPrefix("/w/"):
-            deleteWorkspace(p, headers: headers)
+            if let secs = deleteAnswerDelay {
+                queue.asyncAfter(deadline: .now() + secs) { [self] in deleteWorkspace(p, headers: headers) }
+            } else {
+                deleteWorkspace(p, headers: headers)
+            }
         case (_, _) where path.hasPrefix("/files/"):
             file(p, method: method, name: String(path.dropFirst(7)), headers: headers, body: body)
         case ("POST", _) where adminHTTP && path.hasPrefix("/admin/"):

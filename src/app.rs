@@ -967,8 +967,8 @@ struct GoalPage {
     /// A milestone just reached on a goal's page: (goal, 25/50/75, when);
     /// it floats over the page for a few seconds.
     banner: Option<(u64, u8, i64)>,
-    /// The tasks target showing its closed tasks too: (goal, target).
-    show_done: Option<(u64, usize)>,
+    /// The tasks target showing its closed tasks too: (goal, target id).
+    show_done: Option<(u64, u64)>,
 }
 
 /// The open form.

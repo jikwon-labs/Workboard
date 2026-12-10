@@ -9,6 +9,9 @@ use egui::Pos2;
 
 /// What a target shows on the page, worked out before drawing.
 struct TargetView {
+    /// the target's id: boxes, menus and what is done in them follow it,
+    /// not its place, which a teammate's change can move
+    id: u64,
     name: String,
     kind: TargetType,
     st: TargetState,
@@ -69,6 +72,7 @@ impl App {
                     }
                 };
                 TargetView {
+                    id: tg.id,
                     name: tg.name.clone(),
                     kind,
                     st: st.clone(),
@@ -630,6 +634,10 @@ impl App {
         color: Color32,
     ) -> Option<PageAct> {
         let mut act = None;
+        // `i` is the target's place this frame, to read and write it now;
+        // what lasts from frame to frame (boxes being typed in, open menus)
+        // and what is done goes by `tid`
+        let tid = v.id;
         let accent = pace_colors(Pace::Done, t);
         // what goes at the right is measured first (the value as big as it
         // fits, from 22 pt down to 14), and the name takes what is left, so
@@ -672,8 +680,10 @@ impl App {
                 TargetType::Done => {
                     let b = done_toggle(ui, t, v.st.done, color);
                     name_it(&b, &format!("Done {}", v.name));
-                    b.clicked()
-                        .then_some(PageAct::Goal(GoalAct::ToggleDone { g: gid, i }))
+                    b.clicked().then_some(PageAct::Goal(GoalAct::ToggleDone {
+                        g: gid,
+                        target: tid,
+                    }))
                 }
                 _ => {
                     let unit = |ui: &mut Ui| {
@@ -701,7 +711,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.set_width(name_w);
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let name_id = egui::Id::new(("target name", gid, i));
+                let name_id = egui::Id::new(("target name", gid, tid));
                 let mut name = typed_name(ui, name_id, &self.data.extra.goals[gi].targets[i].name);
                 // a long name wraps instead of being cut mid-letter; it
                 // stays one line of text (Return ends the editing)
@@ -741,7 +751,7 @@ impl App {
                 let x = close_x(ui, 28.0, t.text3);
                 name_it(&x, &format!("Remove target {}", v.name));
                 if x.clicked() {
-                    act = Some(PageAct::RemoveTarget(i));
+                    act = Some(PageAct::RemoveTarget(tid));
                 }
                 if !two_lines {
                     if let Some(a) = value_part(ui, true) {
@@ -793,7 +803,7 @@ impl App {
                     if b.clicked() {
                         act = Some(PageAct::Goal(GoalAct::SetNumber {
                             g: gid,
-                            i,
+                            target: tid,
                             to: v.current + d,
                         }));
                     }
@@ -806,83 +816,95 @@ impl App {
                         .min_size(vec2(0.0, 32.0)),
                 );
                 name_it(&e, &format!("Edit {}", v.name));
-                let warn_id = egui::Id::new(("goal number same", gid, i));
+                let warn_id = egui::Id::new(("goal number same", gid, tid));
                 if e.clicked() {
                     ui.data_mut(|d| d.remove_temp::<bool>(warn_id));
                 }
-                popup(ui, &e, ui.id().with(("edit number", gid, i)), 260.0, |ui| {
-                    let mut ch = false;
-                    let mut same = false;
-                    if let Some(TargetKind::Number {
-                        start,
-                        target,
-                        current,
-                        unit,
-                    }) = self.data.extra.goals[gi]
-                        .targets
-                        .get_mut(i)
-                        .map(|x| &mut x.kind)
-                    {
-                        // the numbers are taken once let go (typed and left,
-                        // or dragged and dropped) and go through the goal's
-                        // own edit, as + Record does: the number now as a
-                        // line in the history, and for all three the
-                        // milestone banner and Goal achieved, in my name
-                        egui::Grid::new("number target")
-                            .num_columns(2)
-                            .spacing([10.0, 8.0])
-                            .show(ui, |ui| {
-                                ui.label(tr("Now"));
-                                let id = egui::Id::new(("goal number now", gid, i));
-                                if let Some(to) = number_let_go(ui, id, *current, "Number now") {
-                                    act = Some(PageAct::Goal(GoalAct::SetNumber { g: gid, i, to }));
-                                }
-                                ui.end_row();
-                                // a start equal to the target (or the other
-                                // way round) isn't taken: nothing would be
-                                // left to measure
-                                ui.label(tr("Start value"));
-                                let id = egui::Id::new(("goal number start", gid, i));
-                                if let Some(v) = number_let_go(ui, id, *start, "Number start") {
-                                    if (v - *target).abs() < f64::EPSILON {
-                                        same = true;
-                                    } else {
-                                        act = Some(PageAct::SetRange(i, Some(v), None));
+                popup(
+                    ui,
+                    &e,
+                    ui.id().with(("edit number", gid, tid)),
+                    260.0,
+                    |ui| {
+                        let mut ch = false;
+                        let mut same = false;
+                        if let Some(TargetKind::Number {
+                            start,
+                            target,
+                            current,
+                            unit,
+                        }) = self.data.extra.goals[gi]
+                            .targets
+                            .get_mut(i)
+                            .map(|x| &mut x.kind)
+                        {
+                            // the numbers are taken once let go (typed and left,
+                            // or dragged and dropped) and go through the goal's
+                            // own edit, as + Record does: the number now as a
+                            // line in the history, and for all three the
+                            // milestone banner and Goal achieved, in my name
+                            egui::Grid::new("number target")
+                                .num_columns(2)
+                                .spacing([10.0, 8.0])
+                                .show(ui, |ui| {
+                                    ui.label(tr("Now"));
+                                    let id = egui::Id::new(("goal number now", gid, tid));
+                                    if let Some(to) = number_let_go(ui, id, *current, "Number now")
+                                    {
+                                        act = Some(PageAct::Goal(GoalAct::SetNumber {
+                                            g: gid,
+                                            target: tid,
+                                            to,
+                                        }));
                                     }
-                                }
-                                ui.end_row();
-                                ui.label(tr("Target value"));
-                                let id = egui::Id::new(("goal number target", gid, i));
-                                if let Some(v) = number_let_go(ui, id, *target, "Number target") {
-                                    if (v - *start).abs() < f64::EPSILON {
-                                        same = true;
-                                    } else {
-                                        act = Some(PageAct::SetRange(i, None, Some(v)));
+                                    ui.end_row();
+                                    // a start equal to the target (or the other
+                                    // way round) isn't taken: nothing would be
+                                    // left to measure
+                                    ui.label(tr("Start value"));
+                                    let id = egui::Id::new(("goal number start", gid, tid));
+                                    if let Some(v) = number_let_go(ui, id, *start, "Number start") {
+                                        if (v - *target).abs() < f64::EPSILON {
+                                            same = true;
+                                        } else {
+                                            act = Some(PageAct::SetRange(tid, Some(v), None));
+                                        }
                                     }
-                                }
-                                ui.end_row();
-                                ui.label(tr("Unit"));
-                                ch |= ui.add(field(unit).desired_width(80.0)).changed();
-                                ui.end_row();
-                            });
-                    }
-                    if same {
-                        ui.data_mut(|d| d.insert_temp(warn_id, true));
-                    } else if act.is_some() {
-                        ui.data_mut(|d| d.remove_temp::<bool>(warn_id));
-                    }
-                    if ui.data(|d| d.get_temp::<bool>(warn_id)).unwrap_or(false) {
-                        ui.label(
-                            RichText::new(tr("The start and target values are the same"))
-                                .size(12.5)
-                                .color(t.danger),
-                        );
-                    }
-                    if ch {
-                        self.dirty = true;
-                    }
-                    None::<bool>
-                });
+                                    ui.end_row();
+                                    ui.label(tr("Target value"));
+                                    let id = egui::Id::new(("goal number target", gid, tid));
+                                    if let Some(v) = number_let_go(ui, id, *target, "Number target")
+                                    {
+                                        if (v - *start).abs() < f64::EPSILON {
+                                            same = true;
+                                        } else {
+                                            act = Some(PageAct::SetRange(tid, None, Some(v)));
+                                        }
+                                    }
+                                    ui.end_row();
+                                    ui.label(tr("Unit"));
+                                    ch |= ui.add(field(unit).desired_width(80.0)).changed();
+                                    ui.end_row();
+                                });
+                        }
+                        if same {
+                            ui.data_mut(|d| d.insert_temp(warn_id, true));
+                        } else if act.is_some() {
+                            ui.data_mut(|d| d.remove_temp::<bool>(warn_id));
+                        }
+                        if ui.data(|d| d.get_temp::<bool>(warn_id)).unwrap_or(false) {
+                            ui.label(
+                                RichText::new(tr("The start and target values are the same"))
+                                    .size(12.5)
+                                    .color(t.danger),
+                            );
+                        }
+                        if ch {
+                            self.dirty = true;
+                        }
+                        None::<bool>
+                    },
+                );
                 let note_w = ui
                     .painter()
                     .layout_no_wrap(note.clone(), FontId::proportional(12.5), t.text)
@@ -905,7 +927,7 @@ impl App {
             return act;
         }
         // tasks: the open ones to tick off, the closed ones on request
-        let show_done = self.goal.show_done == Some((gid, i));
+        let show_done = self.goal.show_done == Some((gid, tid));
         let open: Vec<_> = v.tasks.iter().filter(|x| !x.2).collect();
         let closed: Vec<_> = v.tasks.iter().filter(|x| x.2).collect();
         if !open.is_empty() {
@@ -921,7 +943,7 @@ impl App {
         } else {
             open.clone()
         };
-        for (tid, name, is_closed, who) in rows {
+        for (task, name, is_closed, who) in rows {
             let (r, resp) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
             name_it(&resp, &format!("Tick {}", name));
@@ -952,8 +974,8 @@ impl App {
             if resp.clicked() {
                 act = Some(PageAct::Goal(GoalAct::ToggleTask {
                     g: gid,
-                    i,
-                    task: *tid,
+                    target: v.id,
+                    task: *task,
                 }));
             }
         }
@@ -981,7 +1003,7 @@ impl App {
                     act = Some(PageAct::ShowDone(if show_done {
                         None
                     } else {
-                        Some((gid, i))
+                        Some((gid, tid))
                     }));
                 }
             }
@@ -993,33 +1015,39 @@ impl App {
                         .corner_radius(9),
                 );
                 name_it(&r, &format!("Pick tasks for {}", v.name));
-                popup(ui, &r, ui.id().with(("pick tasks", gid, i)), 300.0, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(320.0)
-                        .show(ui, |ui| {
-                            // (only while the list is open: it lists every task)
-                            let Some(TargetKind::Tasks { ids }) =
-                                self.data.extra.goals[gi].targets.get(i).map(|x| &x.kind)
-                            else {
-                                return;
-                            };
-                            let picked: HashSet<u64> = ids.iter().copied().collect();
-                            // through the goal's own edit, so picking tasks
-                            // already closed moves it like any change here
-                            for x in self
-                                .data
-                                .tasks
-                                .iter()
-                                .filter(|x| x.parent.is_none() && !x.archived)
-                            {
-                                let mut on = picked.contains(&x.id);
-                                if check(ui, &mut on, x.name.as_str()).changed() {
-                                    act = Some(PageAct::PickTask(i, x.id, on));
+                popup(
+                    ui,
+                    &r,
+                    ui.id().with(("pick tasks", gid, tid)),
+                    300.0,
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                // (only while the list is open: it lists every task)
+                                let Some(TargetKind::Tasks { ids }) =
+                                    self.data.extra.goals[gi].targets.get(i).map(|x| &x.kind)
+                                else {
+                                    return;
+                                };
+                                let picked: HashSet<u64> = ids.iter().copied().collect();
+                                // through the goal's own edit, so picking tasks
+                                // already closed moves it like any change here
+                                for x in self
+                                    .data
+                                    .tasks
+                                    .iter()
+                                    .filter(|x| x.parent.is_none() && !x.archived)
+                                {
+                                    let mut on = picked.contains(&x.id);
+                                    if check(ui, &mut on, x.name.as_str()).changed() {
+                                        act = Some(PageAct::PickTask(tid, x.id, on));
+                                    }
                                 }
-                            }
-                        });
-                    None::<bool>
-                });
+                            });
+                        None::<bool>
+                    },
+                );
             });
         });
         act
@@ -1201,14 +1229,12 @@ impl App {
                 let tg = new_target(k);
                 self.goal_edit(gid, None, |g| g.targets.push(tg));
             }
-            PageAct::RemoveTarget(i) => self.goal_edit(gid, None, |g| {
-                if i < g.targets.len() {
-                    g.targets.remove(i);
-                }
+            PageAct::RemoveTarget(id) => self.goal_edit(gid, None, |g| {
+                g.targets.retain(|t| t.id != id);
             }),
-            PageAct::SetRange(i, from, to) => self.goal_edit(gid, None, |g| {
+            PageAct::SetRange(id, from, to) => self.goal_edit(gid, None, |g| {
                 if let Some(TargetKind::Number { start, target, .. }) =
-                    g.targets.get_mut(i).map(|t| &mut t.kind)
+                    g.target_mut(id).map(|t| &mut t.kind)
                 {
                     if let Some(v) = from {
                         *start = v;
@@ -1218,8 +1244,8 @@ impl App {
                     }
                 }
             }),
-            PageAct::PickTask(i, task, on) => self.goal_edit(gid, None, |g| {
-                if let Some(TargetKind::Tasks { ids }) = g.targets.get_mut(i).map(|t| &mut t.kind) {
+            PageAct::PickTask(id, task, on) => self.goal_edit(gid, None, |g| {
+                if let Some(TargetKind::Tasks { ids }) = g.target_mut(id).map(|t| &mut t.kind) {
                     if on && !ids.contains(&task) {
                         ids.push(task);
                     } else if !on {
@@ -1236,16 +1262,17 @@ impl App {
     }
 }
 
+/// Targets are named by their id (see `GoalAct`).
 enum PageAct {
     Goal(GoalAct),
     AddTarget(TargetType),
-    RemoveTarget(usize),
+    RemoveTarget(u64),
     /// a number target's start and target values, each when it changed
-    SetRange(usize, Option<f64>, Option<f64>),
+    SetRange(u64, Option<f64>, Option<f64>),
     /// a task picked for (true) or taken off a tasks target
-    PickTask(usize, u64, bool),
+    PickTask(u64, u64, bool),
     DismissBanner,
-    ShowDone(Option<(u64, usize)>),
+    ShowDone(Option<(u64, u64)>),
     NextGoal,
     Share,
     Settings,

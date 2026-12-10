@@ -1710,11 +1710,13 @@ fn a_goal_is_worked_on_from_two_computers() {
     push(&mut a);
     let g_of = |x: &App| x.data.extra.goals.iter().find(|g| g.id == gid).cloned();
     net_until(&mut b, "the goal at B", |b| g_of(b).is_some());
+    // the id of the goal's target in place `i`
+    let tid = |x: &App, i: usize| g_of(x).unwrap().targets[i].id;
 
     // Ann records 6 of 10 (30%): Sam sees it, her line and the 25% milestone
     a.goal_apply(GoalAct::SetNumber {
         g: gid,
-        i: 0,
+        target: tid(&a, 0),
         to: 6.0,
     });
     push(&mut a);
@@ -1739,7 +1741,10 @@ fn a_goal_is_worked_on_from_two_computers() {
     for g in a.data.extra.goals.iter_mut().filter(|g| g.id == gid) {
         g.name = "Renamed by Ann".into();
     }
-    b.goal_apply(GoalAct::ToggleDone { g: gid, i: 1 });
+    b.goal_apply(GoalAct::ToggleDone {
+        g: gid,
+        target: tid(&b, 1),
+    });
     push(&mut a);
     push(&mut b);
     settle(&mut a, &mut b);
@@ -1766,10 +1771,13 @@ fn a_goal_is_worked_on_from_two_computers() {
     // at once, each on another target: both changes and both lines stay
     a.goal_apply(GoalAct::SetNumber {
         g: gid,
-        i: 0,
+        target: tid(&a, 0),
         to: 8.0,
     });
-    b.goal_apply(GoalAct::ToggleDone { g: gid, i: 1 });
+    b.goal_apply(GoalAct::ToggleDone {
+        g: gid,
+        target: tid(&b, 1),
+    });
     push(&mut a);
     push(&mut b);
     settle(&mut a, &mut b);
@@ -1805,7 +1813,7 @@ fn a_goal_is_worked_on_from_two_computers() {
     a.remove_item("goal", gid);
     b.goal_apply(GoalAct::SetNumber {
         g: gid,
-        i: 0,
+        target: tid(&b, 0),
         to: 2.0,
     });
     push(&mut a);

@@ -156,6 +156,15 @@ pub enum Pace {
 }
 
 impl Goal {
+    /// The target with id `id`, wherever it is now in the list.
+    pub fn target(&self, id: u64) -> Option<&GoalTarget> {
+        self.targets.iter().find(|t| t.id == id)
+    }
+
+    pub fn target_mut(&mut self, id: u64) -> Option<&mut GoalTarget> {
+        self.targets.iter_mut().find(|t| t.id == id)
+    }
+
     /// The share of start..due gone by on `day`, 0-1; None without both days.
     pub fn time_used(&self, day: NaiveDate) -> Option<f32> {
         let (s, d) = (self.start?, self.due?);

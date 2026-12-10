@@ -1296,7 +1296,7 @@ fn goal_history_and_daily_progress_keep_their_limits() {
     for n in 0..150 {
         h.app.goal_apply(crate::app::more::GoalAct::SetNumber {
             g: a,
-            i: 0,
+            target: goal(&h, a).targets[0].id,
             to: (n % 2) as f64 + 1.0,
         });
     }
@@ -1327,7 +1327,7 @@ fn passing_several_milestones_at_once_notes_the_highest() {
     h.click("Goal Signups");
     h.app.goal_apply(crate::app::more::GoalAct::SetNumber {
         g: id,
-        i: 0,
+        target: goal(&h, id).targets[0].id,
         to: 80.0,
     });
     h.settle();
@@ -1348,7 +1348,7 @@ fn passing_several_milestones_at_once_notes_the_highest() {
     // back to 30%: 75 leaves, 25 stays; a later 100% opens Goal achieved
     h.app.goal_apply(crate::app::more::GoalAct::SetNumber {
         g: id,
-        i: 0,
+        target: goal(&h, id).targets[0].id,
         to: 30.0,
     });
     assert_eq!(goal(&h, id).reached, 25);
@@ -1358,7 +1358,7 @@ fn passing_several_milestones_at_once_notes_the_highest() {
         .all(|e| !matches!(e.what, GoalChange::Milestone(_))));
     h.app.goal_apply(crate::app::more::GoalAct::SetNumber {
         g: id,
-        i: 0,
+        target: goal(&h, id).targets[0].id,
         to: 100.0,
     });
     assert!(matches!(h.app.modal, Some(Modal::GoalAchieved { id: x }) if x == id));
@@ -1886,4 +1886,99 @@ fn the_empty_goals_page_fits_every_window_size() {
         assert!(!h.painted_text(tr("Record progress")).is_empty(), "{at}");
         assert_fits(&h, page(&h), &format!("{at} bottom"));
     });
+}
+
+/// A goal "Three numbers" with number targets Alpha, Beta and Gamma (each
+/// 0 to 100, now 1, 2 and 3); its id.
+fn three_numbers(h: &mut Ui1) -> u64 {
+    add_goal_with(
+        h,
+        "Three numbers",
+        vec![
+            number("Alpha", 0.0, 100.0, 1.0),
+            number("Beta", 0.0, 100.0, 2.0),
+            number("Gamma", 0.0, 100.0, 3.0),
+        ],
+    )
+}
+
+/// A teammate's change takes the goal's first target away.
+fn teammate_removes_first_target(h: &mut Ui1, id: u64) {
+    let g = h
+        .app
+        .data
+        .extra
+        .goals
+        .iter_mut()
+        .find(|g| g.id == id)
+        .unwrap();
+    g.targets.remove(0);
+    h.app.dirty = true;
+    h.settle();
+}
+
+/// (name, number now) of each of the goal's targets.
+fn targets_now(h: &Ui1, id: u64) -> Vec<(String, f64)> {
+    goal(h, id)
+        .targets
+        .iter()
+        .map(|t| match t.kind {
+            TargetKind::Number { current, .. } => (t.name.clone(), current),
+            _ => (t.name.clone(), f64::NAN),
+        })
+        .collect()
+}
+
+#[test]
+fn a_target_name_being_typed_stays_on_its_target_when_a_teammate_removes_an_earlier_one() {
+    let (mut h, _, _) = two_goals();
+    let id = three_numbers(&mut h);
+    h.click("Goal Three numbers");
+    h.click("Target name Beta");
+    h.key(egui::Key::End);
+    h.type_text(" one");
+    teammate_removes_first_target(&mut h, id);
+    h.type_text(" two");
+    h.key(egui::Key::Enter);
+    h.settle();
+    assert_eq!(
+        targets_now(&h, id),
+        [
+            ("Beta one two".to_string(), 2.0),
+            ("Gamma".to_string(), 3.0)
+        ]
+    );
+}
+
+#[test]
+fn a_number_being_edited_stays_on_its_target_when_a_teammate_removes_an_earlier_one() {
+    let (mut h, _, _) = two_goals();
+    let id = three_numbers(&mut h);
+    h.click("Goal Three numbers");
+    h.click("Edit Beta");
+    h.click("Number now");
+    h.type_text("9");
+    teammate_removes_first_target(&mut h, id);
+    h.key(egui::Key::Enter);
+    h.settle();
+    assert_eq!(
+        targets_now(&h, id),
+        [("Beta".to_string(), 9.0), ("Gamma".to_string(), 3.0)]
+    );
+}
+
+#[test]
+fn a_recorded_number_goes_to_its_target_when_a_teammate_removes_an_earlier_one() {
+    let (mut h, _, _) = two_goals();
+    let id = three_numbers(&mut h);
+    h.click("Record Beta");
+    h.click("Value now");
+    h.type_text("8");
+    teammate_removes_first_target(&mut h, id);
+    h.click("Save value");
+    h.settle();
+    assert_eq!(
+        targets_now(&h, id),
+        [("Beta".to_string(), 8.0), ("Gamma".to_string(), 3.0)]
+    );
 }

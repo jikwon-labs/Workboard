@@ -664,6 +664,10 @@ impl App {
 
     /// The Goals page: goals in progress as cards or rows, achieved ones below.
     pub(crate) fn goals_page(&mut self, ui: &mut Ui) {
+        // targets are told apart by id here and on a goal's page; one
+        // without (from a file or a template) gets the one every computer
+        // works out
+        self.data.fix_goal_ids();
         if let Some(id) = self.goal.open {
             if self.data.extra.goals.iter().any(|g| g.id == id) {
                 self.goal_page(ui, id);
@@ -1200,7 +1204,7 @@ impl App {
             );
             y += TARGET_BOOL_H + TARGET_GAP;
         }
-        for (i, (tg, st)) in g.targets.iter().zip(&r.targets).enumerate() {
+        for (tg, st) in g.targets.iter().zip(&r.targets) {
             let row = Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width(), 22.0));
             let font = FontId::proportional(13.5);
             match &tg.kind {
@@ -1211,13 +1215,16 @@ impl App {
                     );
                     let resp = ui.interact(
                         bx.expand(3.0),
-                        ui.id().with(("goal check", g.id, i)),
+                        ui.id().with(("goal check", g.id, tg.id)),
                         Sense::click(),
                     );
                     name_it(&resp, &format!("Done {}", tg.name));
                     paint_check(ui.painter(), bx, *done, color, t, resp.hovered());
                     if resp.clicked() {
-                        act = Some(GoalAct::ToggleDone { g: g.id, i });
+                        act = Some(GoalAct::ToggleDone {
+                            g: g.id,
+                            target: tg.id,
+                        });
                     }
                     let p = ui.painter();
                     let (label, c) = if *done {
@@ -1265,8 +1272,11 @@ impl App {
                             pos2(right - 58.0, row.top() - 1.0),
                             vec2(58.0, 24.0),
                         );
-                        let resp =
-                            ui.interact(b, ui.id().with(("goal record", g.id, i)), Sense::click());
+                        let resp = ui.interact(
+                            b,
+                            ui.id().with(("goal record", g.id, tg.id)),
+                            Sense::click(),
+                        );
                         name_it(&resp, &format!("Record {}", tg.name));
                         let p = ui.painter();
                         p.rect_filled(b, 7.0, if resp.hovered() { t.hover } else { t.card });
@@ -1278,7 +1288,7 @@ impl App {
                             FontId::proportional(12.0),
                             t.text,
                         );
-                        record_popup(ui, t, &resp, g.id, i, *current, &tg.name, &mut act);
+                        record_popup(ui, t, &resp, g.id, tg.id, *current, &tg.name, &mut act);
                         right -= 66.0;
                     }
                     let p = ui.painter();
@@ -1706,11 +1716,11 @@ impl App {
             }
             GoalAct::Filter(f) => self.goal.filter = f,
             GoalAct::ExpandRow(id) => self.goal.list_open = id,
-            GoalAct::ToggleDone { g, i } => {
+            GoalAct::ToggleDone { g, target } => {
                 let Some(goal) = self.data.extra.goals.iter().find(|x| x.id == g) else {
                     return;
                 };
-                let Some(tg) = goal.targets.get(i) else {
+                let Some(tg) = goal.target(target) else {
                     return;
                 };
                 let TargetKind::TrueFalse { done } = tg.kind else {
@@ -1725,18 +1735,18 @@ impl App {
                     }),
                     |goal| {
                         if let Some(TargetKind::TrueFalse { done }) =
-                            goal.targets.get_mut(i).map(|t| &mut t.kind)
+                            goal.target_mut(target).map(|t| &mut t.kind)
                         {
                             *done = !*done;
                         }
                     },
                 );
             }
-            GoalAct::SetNumber { g, i, to } => {
+            GoalAct::SetNumber { g, target, to } => {
                 let Some(goal) = self.data.extra.goals.iter().find(|x| x.id == g) else {
                     return;
                 };
-                let Some(tg) = goal.targets.get(i) else {
+                let Some(tg) = goal.target(target) else {
                     return;
                 };
                 let TargetKind::Number { current, unit, .. } = &tg.kind else {
@@ -1753,17 +1763,17 @@ impl App {
                 };
                 self.goal_edit(g, Some(what), |goal| {
                     if let Some(TargetKind::Number { current, .. }) =
-                        goal.targets.get_mut(i).map(|t| &mut t.kind)
+                        goal.target_mut(target).map(|t| &mut t.kind)
                     {
                         *current = to;
                     }
                 });
             }
-            GoalAct::ToggleTask { g, i, task } => {
+            GoalAct::ToggleTask { g, target, task } => {
                 let Some(goal) = self.data.extra.goals.iter().find(|x| x.id == g) else {
                     return;
                 };
-                let Some(tg) = goal.targets.get(i) else {
+                let Some(tg) = goal.target(target) else {
                     return;
                 };
                 let Some(tk) = self.task(task).cloned() else {
@@ -1807,9 +1817,11 @@ pub(crate) enum GoalAct {
     View(GoalsView),
     Filter(GoalFilter),
     ExpandRow(Option<u64>),
-    ToggleDone { g: u64, i: usize },
-    SetNumber { g: u64, i: usize, to: f64 },
-    ToggleTask { g: u64, i: usize, task: u64 },
+    // targets are named by their id, not their place: a teammate can take
+    // an earlier one away while a box or menu is open on this one
+    ToggleDone { g: u64, target: u64 },
+    SetNumber { g: u64, target: u64, to: f64 },
+    ToggleTask { g: u64, target: u64, task: u64 },
 }
 
 /// The height of the three boxes on top of the Goals page.
@@ -1933,12 +1945,12 @@ fn record_popup(
     t: &Theme,
     resp: &Response,
     gid: u64,
-    i: usize,
+    target: u64,
     current: f64,
     name: &str,
     act: &mut Option<GoalAct>,
 ) {
-    let id = ui.id().with(("goal record popup", gid, i));
+    let id = ui.id().with(("goal record popup", gid, target));
     let value_id = id.with("value");
     if resp.clicked() {
         ui.data_mut(|d| d.insert_temp(value_id, current));
@@ -1961,7 +1973,11 @@ fn record_popup(
         let save = primary_button(ui, t, tr("Save"));
         name_it(&save, "Save value");
         if save.clicked() || enter {
-            *act = Some(GoalAct::SetNumber { g: gid, i, to: v });
+            *act = Some(GoalAct::SetNumber {
+                g: gid,
+                target,
+                to: v,
+            });
             close_popup(ui);
         }
         None::<bool>

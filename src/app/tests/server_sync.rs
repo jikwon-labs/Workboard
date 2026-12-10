@@ -2775,3 +2775,66 @@ fn sync_perf() {
     report("fill_sync_baseline", baseline);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// A teammate's message merged into a big copy reads in only the channel
+/// it went to, with the same workspace and bookkeeping as reading all of
+/// it (checked inside `merge_in` in tests); and my next edit is stamped
+/// from what the last stamp read, with the same bookkeeping as stamping
+/// all of the workspace.
+#[test]
+fn a_merge_reads_in_and_the_next_stamp_fingerprints_only_what_changed() {
+    let mut a = app();
+    a.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "d".into(),
+        tag: 1,
+        server: Some("127.0.0.1:1".into()),
+    });
+    a.sync_note_change();
+    assert!(a.sync_rt.stamp_cache.is_some());
+    let stamp_all = |a: &App, at: i64| {
+        let mut d = a.data.clone();
+        let mut meta = std::mem::take(&mut d.extra.sync);
+        let v = serde_json::to_value(&d).unwrap();
+        crate::model::stamp_value(&mut meta, &v, at);
+        meta
+    };
+    for round in 0..3i64 {
+        // a teammate writes in the first channel
+        let mut team = serde_json::to_value(&a.data).unwrap();
+        let ch = team["channels"][0]["id"].as_u64().unwrap();
+        let mut meta = crate::sync::json::meta_of(&team);
+        let id = 880_000 + round as u64;
+        team["channels"][0]["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"id": id, "author": 2, "text": "From a teammate", "ts": 1_900_000_000 + round}));
+        crate::sync::stamp(&team, &mut meta, 4_000_000_000_000 + round);
+        crate::sync::json::set_meta(&mut team, &meta);
+        let before = super::together::PART_MERGES.with(|c| c.get());
+        // what the server sends: only what my copy doesn't have
+        let mine = serde_json::to_value(&a.data).unwrap();
+        let part = crate::sync::delta(
+            &crate::sync::Summary::of(&mine),
+            &crate::sync::shareable(&team),
+        )
+        .unwrap();
+        assert!(a.merge_in(&[part], &[]));
+        assert_eq!(super::together::PART_MERGES.with(|c| c.get()), before + 1);
+        let c = a.data.channels.iter().find(|c| c.id == ch).unwrap();
+        assert!(c.messages.iter().any(|m| m.id == id));
+        assert!(
+            a.sync_rt.stamp_cache.is_some(),
+            "the merge said what it changed"
+        );
+        // and I edit a task and a message of mine
+        a.data.tasks[0].name = format!("Renamed {round}");
+        a.data.channels[0].messages[0].text = format!("Edited {round}");
+        let at = 4_100_000_000_000 + round;
+        let want = stamp_all(&a, at);
+        a.sync_rt.unstamped = Some(at);
+        a.write_shared();
+        assert_eq!(a.data.extra.sync, want);
+        assert!(a.sync_rt.stamp_cache.is_some());
+    }
+}

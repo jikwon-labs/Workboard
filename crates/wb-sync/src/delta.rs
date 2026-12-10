@@ -105,6 +105,12 @@ pub struct Touched {
 }
 
 impl Touched {
+    /// For each shared collection (`SHARED`), the ids of the top-level
+    /// items merged: outside of them every item is as it was.
+    pub fn roots(&self) -> &[std::collections::BTreeSet<u64>] {
+        &self.roots
+    }
+
     /// What `other`, a later merge, changed too.
     pub fn add(&mut self, other: &Touched) {
         if self.roots.len() < other.roots.len() {

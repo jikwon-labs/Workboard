@@ -562,6 +562,26 @@ fn own_eq(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
 /// as `fingerprints` and `part_hashes` of `now`, without fingerprinting the
 /// items that didn't change. `parents` stays as it is.
 pub fn rehash_from(meta: &mut SyncMeta, before: &Value, now: &Value) {
+    let seen = rehash_seen(meta, before, now);
+    meta.hashes.retain(|id, _| seen.contains(id));
+    meta.field_hashes.retain(|id, _| seen.contains(id));
+}
+
+/// `rehash_from` for part of a copy: `before` and `now` hold only some of
+/// its items (the rest are as they were), and the fingerprints of the
+/// items in `before` that are not in `now` are dropped.
+pub fn rehash_part(meta: &mut SyncMeta, before: &Value, now: &Value) {
+    let seen = rehash_seen(meta, before, now);
+    visit(before, &mut |id, _, _| {
+        if !seen.contains(&id) {
+            meta.hashes.remove(&id);
+            meta.field_hashes.remove(&id);
+        }
+    });
+}
+
+/// `rehash_from` without dropping anything: the ids in `now`.
+fn rehash_seen(meta: &mut SyncMeta, before: &Value, now: &Value) -> std::collections::HashSet<u64> {
     let mut was: HashMap<u64, (Option<u64>, &Map<String, Value>)> = HashMap::new();
     visit(before, &mut |id, parent, obj| {
         was.insert(id, (parent, obj));
@@ -591,6 +611,5 @@ pub fn rehash_from(meta: &mut SyncMeta, before: &Value, now: &Value) {
                 .collect(),
         );
     });
-    meta.hashes.retain(|id, _| seen.contains(id));
-    meta.field_hashes.retain(|id, _| seen.contains(id));
+    seen
 }

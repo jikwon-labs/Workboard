@@ -33,11 +33,12 @@ struct Root {
 
 impl StampCache {
     /// A merge changed the copy (`merge_apart_noting`) and its
-    /// bookkeeping: the top-level items it merged (`touched`) are
-    /// fingerprinted again at the next stamp; the others kept their JSON
-    /// and their fingerprints. `meta` is the bookkeeping after the merge.
-    pub fn merged(&mut self, touched: &Touched, meta: &SyncMeta) {
-        for (n, roots) in touched.roots.iter().enumerate() {
+    /// bookkeeping: the top-level items it merged (`Touched::roots`, one
+    /// set for each of `SHARED`) are fingerprinted again at the next
+    /// stamp; the others kept their content and their fingerprints. `meta`
+    /// is the bookkeeping after the merge.
+    pub fn merged(&mut self, roots: &[std::collections::BTreeSet<u64>], meta: &SyncMeta) {
+        for (n, roots) in roots.iter().enumerate() {
             if let Some(cached) = self.roots.get_mut(n) {
                 for id in roots {
                     cached.remove(id);

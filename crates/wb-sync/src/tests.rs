@@ -3420,7 +3420,7 @@ fn stamping_part_of_a_copy_is_the_same_as_stamping_all_of_it() {
             let was = bare.clone();
             let (_, touched) = merge_apart_noting(&mut bare, &mut meta, &[other], true);
             match (cache.as_mut(), touched) {
-                (Some(c), Some(t)) => c.merged(&t, &meta),
+                (Some(c), Some(t)) => c.merged(t.roots(), &meta),
                 _ => cache = None,
             }
             // sometimes the bookkeeping is changed by something else
@@ -3480,7 +3480,10 @@ fn changing_back_what_a_merge_changed_is_still_stamped() {
     json::set_meta(&mut theirs, &tmeta);
     let (_, touched) = merge_apart_noting(&mut mine, &mut meta, &[shareable(&theirs)], true);
     assert_eq!(mine["tasks"][0]["name"], "Plan B");
-    cache.as_mut().unwrap().merged(&touched.unwrap(), &meta);
+    cache
+        .as_mut()
+        .unwrap()
+        .merged(touched.unwrap().roots(), &meta);
     // and it is renamed back here
     mine["tasks"][0] = t("Plan");
     let before = meta.stamps[&100];

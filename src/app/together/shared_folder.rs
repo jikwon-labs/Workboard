@@ -323,7 +323,6 @@ impl App {
         // the top-level items the merge changed are fingerprinted again at
         // the next stamp; without knowing which, all of them are
         let mut stamp_cache = self.sync_rt.stamp_cache.take().filter(|_| !filled);
-        let touched = touched.filter(|_| stamp_cache.is_some());
         let on_server = self.on_server();
         let gone = if on_server {
             // the server says what our role keeps from us (spaces shared
@@ -341,16 +340,39 @@ impl App {
         if !changed && !filled {
             // nothing new to show: the copy stays, with the merged bookkeeping
             if let (Some(c), Some(t)) = (stamp_cache.as_mut(), &touched) {
-                c.merged(t, &meta);
+                c.merged(t.roots(), &meta);
                 self.sync_rt.stamp_cache = stamp_cache;
             }
             self.data.extra.sync = meta;
             self.data.note_carried_slack(&slack_before);
             return false;
         }
-        match <Data as serde::Deserialize>::deserialize(&v) {
-            Ok(d) => {
-                self.data = d;
+        // only the items the merge changed are read in, when it can tell
+        // which (and fingerprinted them as stamping left the rest)
+        let part = touched
+            .as_ref()
+            .filter(|t| {
+                stamped
+                    && gone.is_empty()
+                    && merged_part::take_merged(&mut self.data, &v, t.roots())
+            })
+            .map(|t| t.roots());
+        #[cfg(test)]
+        if part.is_some() {
+            super::PART_MERGES.with(|c| c.set(c.get() + 1));
+        }
+        let read = match part {
+            Some(_) => Ok(()),
+            None => <Data as serde::Deserialize>::deserialize(&v).map(|d| self.data = d),
+        };
+        match read {
+            Ok(()) => {
+                #[cfg(test)]
+                let check = part.is_some() && super::CHECK_PARTS.with(|c| c.get());
+                #[cfg(test)]
+                if check {
+                    merged_part::check(&self.data, &v);
+                }
                 self.data.extra.sync = meta;
                 self.data_changed();
                 // goals the team's changes moved are settled now, credited
@@ -359,18 +381,50 @@ impl App {
                 self.data.note_carried_slack(&slack_before);
                 // fingerprints of what the app writes, which can differ a
                 // little from what came in (fields an older app left out)
-                let mine = self.data_value_bare();
-                // hidden items were taken out after the merge fingerprinted them
-                if !gone.is_empty() {
+                if let Some(roots) = part {
+                    #[cfg(test)]
+                    let whole = check.then(|| {
+                        let mut m = self.data.extra.sync.clone();
+                        let mine = self.data_value_bare();
+                        if !same_but_sync(&mine, &v) {
+                            sync::rehash_from(&mut m, &v, &mine);
+                        }
+                        m
+                    });
+                    // the merged items, and the goals settling may have changed
+                    let mut roots = roots.to_vec();
+                    if let Some(n) = sync::SHARED.iter().position(|p| *p == "extra.goals") {
+                        roots[n].extend(self.data.extra.goals.iter().map(|g| g.id));
+                    }
+                    let was = merged_part::only_roots(&v, &roots);
+                    let mine = merged_part::data_roots(&self.data, &roots);
+                    if mine != was {
+                        sync::rehash_part(&mut self.data.extra.sync, &was, &mine);
+                    }
+                    #[cfg(test)]
+                    if let Some(whole) = whole {
+                        assert_eq!(
+                            self.data.extra.sync, whole,
+                            "fingerprinting only the merged items gives what fingerprinting all does"
+                        );
+                    }
+                    if let Some(c) = stamp_cache.as_mut() {
+                        c.merged(&roots, &self.data.extra.sync);
+                        self.sync_rt.stamp_cache = stamp_cache;
+                    }
+                } else if !gone.is_empty() {
+                    let mine = self.data_value_bare();
+                    // hidden items were taken out after the merge fingerprinted them
                     self.data.extra.sync.hashes = sync::fingerprints(&mine);
                     self.data.extra.sync.field_hashes = sync::part_hashes(&mine);
                 } else {
+                    let mine = self.data_value_bare();
                     if !same_but_sync(&mine, &v) {
                         // only the items that came out differently
                         sync::rehash_from(&mut self.data.extra.sync, &v, &mine);
                     }
                     if let (Some(c), Some(t)) = (stamp_cache.as_mut(), &touched) {
-                        c.merged(t, &self.data.extra.sync);
+                        c.merged(t.roots(), &self.data.extra.sync);
                         self.sync_rt.stamp_cache = stamp_cache;
                     }
                 }

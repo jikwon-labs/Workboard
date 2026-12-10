@@ -84,6 +84,8 @@ pub(super) fn big_data(tasks: usize, msgs: usize) -> Data {
 
 /// `big_data` as a workspace on a (made-up) team server, stamped once.
 pub(super) fn big_app() -> App {
+    // timed as the app runs: without the tests' checks
+    super::super::together::CHECK_PARTS.with(|c| c.set(false));
     let d = big_data(env_n("WB_PERF_TASKS", 5000), env_n("WB_PERF_MSGS", 12000));
     let mut a = App::build(None, Some(d));
     a.data.extra.shared = Some(crate::sync::SharedCfg {

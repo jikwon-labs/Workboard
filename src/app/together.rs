@@ -19,7 +19,16 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 mod dialogs;
 mod forms;
+mod merged_part;
 mod mine;
+#[cfg(test)]
+thread_local! {
+    /// Tests: merges whose items were read in part by part (`merged_part`).
+    pub(crate) static PART_MERGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Tests: compare each such merge with reading all of the workspace
+    /// (off in benchmarks).
+    pub(crate) static CHECK_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
 mod net;
 mod phone;
 mod shared_folder;

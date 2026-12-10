@@ -974,6 +974,39 @@ fn same_ids_workspace(h: &mut Ui1) -> String {
     side
 }
 
+/// A picture open large, the Docs folder shown, a profile open, a thread
+/// reply's "Also send to channel", an announcement's title and a Settings
+/// section's unsaved edits are the workspace's left: with ids repeating,
+/// the viewer showed (and saved) the next workspace's message with that
+/// id, and the rest acted on its folder, member or channel.
+#[test]
+fn another_workspace_closes_the_picture_open_large_and_the_docs_folder() {
+    let _home = own_home("ws-reset-more");
+    let mut h = Ui1::new();
+    let side = same_ids_workspace(&mut h);
+    h.settle();
+    let cid = h.channel_id("general");
+    let mid = h.app.data.channels.iter().find(|c| c.id == cid).unwrap().messages[0].id;
+    h.app.viewer = Some(crate::app::files::Viewer::new(cid, mid, 0));
+    let folder = h.app.new_doc_folder("Plans");
+    h.app.hub.doc_folder = Some(folder);
+    h.app.chat.also_channel = true;
+    h.app.chat.post_title = "Launch".into();
+    h.app.chat.profile = Some(2);
+    h.app.people_profile = Some(2);
+    h.app.settings_state = Some(Modal::Trash);
+    // (no frame between: a viewer of a message without pictures closes by
+    // itself)
+    h.app.switch_workspace(&side);
+    assert_eq!(h.app.ws_file, side);
+    assert!(h.app.viewer.is_none(), "the picture closed");
+    assert_eq!(h.app.hub.doc_folder, None, "the Docs folder is the one left's");
+    assert!(!h.app.chat.also_channel);
+    assert!(h.app.chat.post_title.is_empty());
+    assert_eq!((h.app.chat.profile, h.app.people_profile), (None, None));
+    assert!(h.app.settings_state.is_none());
+}
+
 /// A click on a banner opens what it is about in the workspace it came
 /// from, also once another one is open (ids repeat: it opened the task with
 /// the same id there). Banners from before keep opening in the open one.

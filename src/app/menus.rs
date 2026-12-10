@@ -928,6 +928,13 @@ impl App {
         self.chat.window = None;
         self.chat.hidden_notice.clear();
         self.chat.gallery = None;
+        // a thread reply's "Also send to channel", an announcement's title
+        // and a poll on its way were for the box left; a profile open
+        // beside the chat is of a member there
+        self.chat.also_channel = false;
+        self.chat.post_title.clear();
+        self.chat.poll_to_send = None;
+        self.chat.profile = None;
         self.channel_find = None;
         self.side.new_group = None;
         self.side.renaming_group = None;
@@ -942,6 +949,10 @@ impl App {
         self.dash_open = None;
         self.meeting_open = None;
         self.team_open = None;
+        // the Docs folder shown (and the other hubs' filters) is the one
+        // left's
+        self.hub = Default::default();
+        self.docs.tag = None;
         self.goal = GoalPage {
             filter: self.goal.filter,
             ..Default::default()
@@ -975,7 +986,18 @@ impl App {
         self.pop.out = None;
         // a file being picked on the iPad was for a task or box left
         self.picking = None;
+        // a picture or video open large is a message's there (the next
+        // workspace's message with that id would show, and save), and a
+        // file open over the window is one of its
+        self.viewer = None;
+        self.file_view = None;
         self.drop_slack_load();
+        // Settings: a section's unsaved edits, a photo or bot icon picked,
+        // and a teammate's profile open in People
+        self.settings_state = None;
+        self.profile_photo = None;
+        self.bot_icon_pick = None;
+        self.people_profile = None;
         self.recent.clear();
         self.clear_history();
         self.modal = None;

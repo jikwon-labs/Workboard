@@ -79,7 +79,7 @@ impl Hub {
         };
         let fix = match (early, &g.canon) {
             (Some((held, by, checked, fix, fresh)), Some(c))
-                if Arc::ptr_eq(c, &held) && by == GuardBy::of(&g.saved, member, server) =>
+                if Arc::ptr_eq(c, &held) && by.still(&g.saved, member) =>
             {
                 data = checked;
                 // still held by someone else: merged into the copy made above

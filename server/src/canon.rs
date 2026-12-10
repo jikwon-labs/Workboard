@@ -432,23 +432,37 @@ pub(crate) struct GuardBy {
 impl GuardBy {
     pub(crate) fn of(saved: &Saved, member: u64, server: bool) -> GuardBy {
         let role = saved.role_of(member);
-        // an admin manages people, but the owner's entry stays the owner's
-        let owners: Vec<u64> = match role {
-            Role::Admin => saved
-                .roles
-                .iter()
-                .filter(|(m, r)| **r == Role::Owner && **m != member)
-                .map(|(m, _)| *m)
-                .collect(),
-            _ => vec![],
-        };
         GuardBy {
             role,
-            owners,
+            owners: owners_besides(saved, member, role),
             graves: saved.graves.clone(),
             trashed: saved.trashed.clone(),
             server,
         }
+    }
+
+    /// The server's state still says the same for `member` (compared in
+    /// place: nothing is copied under the lock).
+    pub(crate) fn still(&self, saved: &Saved, member: u64) -> bool {
+        let role = saved.role_of(member);
+        self.role == role
+            && self.owners == owners_besides(saved, member, role)
+            && self.graves == saved.graves
+            && self.trashed == saved.trashed
+    }
+}
+
+/// For an admin: the owners besides them, whose entries stay the owner's
+/// (an admin manages people, but not the owner).
+fn owners_besides(saved: &Saved, member: u64, role: Role) -> Vec<u64> {
+    match role {
+        Role::Admin => saved
+            .roles
+            .iter()
+            .filter(|(m, r)| **r == Role::Owner && **m != member)
+            .map(|(m, _)| *m)
+            .collect(),
+        _ => vec![],
     }
 }
 

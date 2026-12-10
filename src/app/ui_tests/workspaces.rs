@@ -949,3 +949,87 @@ fn another_workspace_starts_with_nothing_ticked_or_open_from_the_last() {
     assert_eq!(h.app.ws_file, "data.json");
     assert!(h.app.modal.is_none());
 }
+
+/// A second workspace that is a copy of the open one (so every id is there
+/// too), in the list after it.
+fn same_ids_workspace(h: &mut Ui1) -> String {
+    // (opened again, data.json keeps the sample's channels and tasks)
+    h.app.data.extra.demo_removed = true;
+    h.app.data.save();
+    let side = format!("workspace-same-ids-{:x}.json", crate::sync::random_u64());
+    let mut copy = h.app.data.clone();
+    copy.workspace = "Same Ids".into();
+    copy.extra.chat_drafts.clear();
+    copy.save_file(&side);
+    Data::save_workspaces(&[
+        WsEntry {
+            name: "My Workspace".into(),
+            file: "data.json".into(),
+        },
+        WsEntry {
+            name: "Same Ids".into(),
+            file: side.clone(),
+        },
+    ]);
+    side
+}
+
+/// A click on a banner opens what it is about in the workspace it came
+/// from, also once another one is open (ids repeat: it opened the task with
+/// the same id there). Banners from before keep opening in the open one.
+#[test]
+fn a_banner_opens_its_own_workspaces_item() {
+    let _home = own_home("ws-banner");
+    let mut h = Ui1::new();
+    let side = same_ids_workspace(&mut h);
+    h.settle();
+    let tid = h.app.data.tasks[0].id;
+    let target = h.app.banner_target(&format!("task:{}", tid));
+    assert_eq!(target, format!("ws:data.json:task:{}", tid));
+    // one from another workspace's watcher stays as it is
+    assert_eq!(h.app.banner_target(&target), target);
+    h.app.switch_workspace(&side);
+    h.settle();
+    assert_eq!(h.app.ws_file, side);
+    h.app.open_target(&target);
+    h.settle();
+    assert_eq!(h.app.ws_file, "data.json", "back where it came from");
+    assert_eq!(h.app.open_task, Some(tid));
+    // in the open workspace it simply opens
+    h.app.open_task = None;
+    h.app.open_target(&target);
+    h.settle();
+    assert_eq!((h.app.ws_file.as_str(), h.app.open_task), ("data.json", Some(tid)));
+    // an old banner (no workspace) opens in the open one
+    h.app.open_task = None;
+    h.app.open_target(&format!("task:{}", tid));
+    h.settle();
+    assert_eq!(h.app.open_task, Some(tid));
+}
+
+/// Leaving a workspace takes back its notices on the clock handed to macOS:
+/// their keys repeat in the next one ("reminder:3" in both), and left there
+/// they showed while the other was open. The ones whose time came stay
+/// known as shown.
+#[test]
+fn leaving_a_workspace_takes_back_its_planned_notices() {
+    let _home = own_home("ws-unplan");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    let side = same_ids_workspace(&mut h);
+    let now = now_ts();
+    h.app.data.extra.notify.scheduled = vec![
+        ("reminder:3".into(), now - 60),
+        ("reminder:4".into(), now + 3600),
+    ];
+    h.app.notify_rt.planned = Some(vec![]);
+    h.app.switch_workspace(&side);
+    assert_eq!(h.app.ws_file, side);
+    assert!(h.app.notify_rt.planned.is_none(), "the next one plans its own");
+    Data::finish_saving();
+    let left = Data::load();
+    assert_eq!(
+        left.extra.notify.scheduled,
+        vec![("reminder:3".to_string(), now - 60)]
+    );
+}

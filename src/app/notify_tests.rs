@@ -1470,28 +1470,29 @@ fn clock_notices_to_come_are_handed_to_macos_in_the_words_they_will_have() {
                 at(day, 9, 0),
                 "1 task is due today".to_string(),
                 "File taxes".to_string(),
-                "today".to_string()
+                "ws:data.json:today".to_string()
             ),
             (
                 format!("meeting:{}:{}T11:00", mid, day),
                 at(day, 10, 50),
                 "Standup starts in 10 minutes".to_string(),
                 "11:00".to_string(),
-                format!("meeting:{}", mid)
+                format!("ws:data.json:meeting:{}", mid)
             ),
             (
                 format!("due-at:{}:{}T14:30", id, day),
                 at(day, 14, 30),
                 "File taxes is due now".to_string(),
                 "Due Today 2:30 PM".to_string(),
-                format!("task:{}", id)
+                format!("ws:data.json:task:{}", id)
             ),
             (
                 format!("reminder:{}", rid),
                 at(day, 16, 0),
                 "Reminder".to_string(),
                 "Call the bank".to_string(),
-                format!("reminder:{}", rid)
+                // a click opens it in this workspace, whichever is open
+                format!("ws:data.json:reminder:{}", rid)
             ),
         ]
     );

@@ -742,6 +742,8 @@ impl App {
         // what isn't sent yet goes now if it can (the connection sends it
         // before it closes)
         self.finish_before_quit();
+        // its notices on the clock handed to macOS don't show once logged out
+        self.unplan_clock();
         self.stop_sharing();
         // the team's pictures waiting to go up belong to the copy deleted
         self.task_files.clear();

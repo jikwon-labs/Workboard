@@ -567,6 +567,10 @@ impl App {
         d.extra.recent.clear();
         d.extra.notepad.clear();
         d.extra.reminders.clear();
+        // and so do the notices on the clock told or handed to macOS there
+        // (their keys name its tasks, goals and meetings)
+        d.extra.notify.fired.clear();
+        d.extra.notify.scheduled.clear();
         d.extra.trash.clear();
         d.extra.inbox_cleared.clear();
         d.extra.inbox_later.clear();
@@ -588,6 +592,9 @@ impl App {
         // on the joined workspace, where it would put its names on a space
         // of the same id
         self.finish_status_edit();
+        // its notices on the clock handed to macOS go with it (as on
+        // switching)
+        self.unplan_clock();
         // the workspace left was chosen past the sign-in screen
         self.data.extra.welcome = false;
         if self.persist {

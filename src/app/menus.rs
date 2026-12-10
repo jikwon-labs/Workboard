@@ -776,6 +776,8 @@ impl App {
         // this workspace) like on closing it, and it doesn't stay open on
         // the next workspace
         self.finish_status_edit();
+        // its notices on the clock handed to macOS go with it
+        self.unplan_clock();
         // written on the background writer: opening a file waits for a
         // copy of it still on its way, so switching back finds it
         self.save_queued();

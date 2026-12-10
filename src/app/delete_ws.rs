@@ -286,6 +286,8 @@ impl App {
     pub(super) fn leave_deleted_workspace(&mut self) {
         let file = self.ws_file.clone();
         self.finish_status_edit();
+        // its notices on the clock handed to macOS don't show any more
+        self.unplan_clock();
         self.stop_sharing();
         // pictures waiting to go up belong to the copy deleted
         self.task_files.clear();

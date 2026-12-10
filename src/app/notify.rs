@@ -112,6 +112,8 @@ impl NotifyRt {
         self.catch_up = true;
         self.pending = true;
         self.toast_target = None;
+        // what was handed to macOS was the one left's notices
+        self.planned = None;
     }
 }
 
@@ -872,7 +874,7 @@ impl App {
             crate::notifier::post(
                 &note.title,
                 &note.body,
-                &note.target,
+                &self.banner_target(&note.target),
                 n.sound && note.kind != Kind::Connection,
                 from.as_ref(),
             );
@@ -883,6 +885,17 @@ impl App {
             Kind::Direct | Kind::Mention | Kind::Huddle => crate::notifier::bounce(false),
             _ => {}
         }
+    }
+
+    /// What a click on a banner opens: `target` in this workspace
+    /// (`watch::target_in`), so a click after another workspace was opened
+    /// still opens it here, not what has the same id there (ids repeat
+    /// between workspaces). A target naming its workspace already stays.
+    pub(super) fn banner_target(&self, target: &str) -> String {
+        if target.starts_with("push:") || super::watch::split_target(target).is_some() {
+            return target.to_string();
+        }
+        super::watch::target_in(&self.ws_file, target)
     }
 
     /// Who a message's notice is from, for a banner with their photo and
@@ -1442,7 +1455,9 @@ impl App {
                 key,
                 title,
                 body,
-                target,
+                // shown while the app is quit or another workspace is
+                // open too: a click opens it in this one
+                target: self.banner_target(&target),
                 at,
                 sound: n.sound,
             });
@@ -1620,6 +1635,28 @@ impl App {
             self.dirty = true;
         }
         self.notify_rt.planned = Some(plan);
+    }
+
+    /// The open workspace is being left: its notices on the clock handed to
+    /// macOS are taken back. Only the open workspace's are handed over (the
+    /// next one hands over its own, `plan_clock`), and their keys repeat
+    /// between workspaces ("reminder:3" in both), so left there they would
+    /// show while another is open, and its plan would replace or keep them
+    /// by those keys. What comes due meanwhile is told when this one is
+    /// open again, as the clock finds it then. The ones whose time came
+    /// stay known as shown by macOS (`os_showed`).
+    pub(super) fn unplan_clock(&mut self) {
+        let now = now_ts();
+        let (gone, shown): (Vec<(String, i64)>, Vec<(String, i64)>) =
+            std::mem::take(&mut self.data.extra.notify.scheduled)
+                .into_iter()
+                .partition(|(_, at)| *at > now);
+        self.data.extra.notify.scheduled = shown;
+        let gone: Vec<String> = gone.into_iter().map(|(k, _)| k).collect();
+        if self.persist && !gone.is_empty() {
+            crate::notifier::schedule(&[], &gone, false);
+        }
+        self.notify_rt.planned = None;
     }
 }
 

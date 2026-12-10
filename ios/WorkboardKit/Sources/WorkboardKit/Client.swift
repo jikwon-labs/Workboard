@@ -633,6 +633,8 @@ public final class SyncClient {
         // per-conversation choices name that workspace's conversations; the
         // app sends the next workspace's after its copy comes
         pushPrefs = nil
+        // the last server's clock, not the next one's
+        serverClockAhead = nil
         here.stopFollowing()
     }
 
@@ -976,9 +978,10 @@ public final class SyncClient {
         case let .welcome(w):
             aiWelcomed()
             // (a dummy connection in tests has no answer)
-            if let date = (ws.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date").flatMap(Self.httpDate) {
-                serverClockAhead = Int64((date.timeIntervalSinceNow * 1000).rounded())
-            }
+            // none said: no guess left from an earlier connection
+            serverClockAhead = (ws.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date")
+                .flatMap(Self.httpDate)
+                .map { Int64(($0.timeIntervalSinceNow * 1000).rounded()) }
             attempt = 0
             lastError = nil
             needsSignIn = false

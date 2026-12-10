@@ -34,6 +34,7 @@ final class WorkspaceSwitchTests: FakeServerTestCase {
         c.receiveForTests(.typing(channel: 301, member: 2))
         c.setPushPrefs(["mentions": true])
         c.notice = "From the first server"
+        c.serverClockAhead = 600_000
         XCTAssertFalse(c.calls.isEmpty)
         XCTAssertFalse(c.typists.isEmpty)
 
@@ -47,6 +48,7 @@ final class WorkspaceSwitchTests: FakeServerTestCase {
         XCTAssertEqual(c.commands, [])
         XCTAssertNil(c.mcpKeys)
         XCTAssertNil(c.mcpSecret)
+        XCTAssertNil(c.serverClockAhead, "the last server's clock")
         XCTAssertEqual(c.typists, [])
         XCTAssertNil(c.pushPrefs)
         XCTAssertNil(c.notice)

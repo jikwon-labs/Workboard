@@ -629,7 +629,7 @@ impl Data {
     }
 
     pub fn fresh() -> Self {
-        let user = std::env::var("USER").unwrap_or_default();
+        let user = crate::os::login_name();
         let name = Self::display_user(&user);
         let owner = Member {
             id: 1,

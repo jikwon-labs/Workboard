@@ -14,6 +14,23 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// The person's login name: $USER on macOS and Linux, %USERNAME% on
+/// Windows (which has no $USER). Empty when neither is set.
+pub fn login_name() -> String {
+    login_name_from(|k| std::env::var(k).ok())
+}
+
+fn login_name_from(var: impl Fn(&str) -> Option<String>) -> String {
+    ["USER", "USERNAME"]
+        .iter()
+        .find_map(|k| {
+            var(k)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        })
+        .unwrap_or_default()
+}
+
 /// Where a saved file goes: ~/Downloads, or on iPad the app's Documents
 /// folder, which the Files app shows as On My iPad > Workboard Desk
 /// (Info.plist `UIFileSharingEnabled`); an iPad app can't write anywhere else.
@@ -3429,6 +3446,22 @@ mod ios {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first start's owner name: $USER, else %USERNAME% (all Windows
+    /// has), else nothing (the workspace then says "Me").
+    #[test]
+    fn the_login_name_comes_from_user_or_username() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.to_string())
+        };
+        assert_eq!(login_name_from(env(&[("USER", "kim")])), "kim");
+        assert_eq!(login_name_from(env(&[("USERNAME", "Park")])), "Park");
+        assert_eq!(
+            login_name_from(env(&[("USER", " "), ("USERNAME", "lee")])),
+            "lee"
+        );
+        assert_eq!(login_name_from(env(&[])), "");
+    }
 
     #[test]
     fn shortcuts_use_words_outside_the_mac() {

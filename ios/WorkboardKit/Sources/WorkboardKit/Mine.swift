@@ -126,28 +126,46 @@ public enum Mine {
         v.inboxCleared.contains(key) ? "cleared" : v.inboxLater.contains(key) ? "later" : ""
     }
 
+    /// The stamp of a change to an entry stamped as `before` (nil: new):
+    /// `now`, or right after `before` when this device's clock is behind it
+    /// (set back, or another device's ran ahead), so the change still wins
+    /// over the value it replaces. 0 stays 0 (mine.rs stamp_after).
+    static func stamp(_ now: Int64, after before: JSON?) -> Int64 {
+        guard now != 0, let before else { return now }
+        return max(now, at(before) &+ 1)
+    }
+
     /// The state to send: `known` with what differs in `view` stamped `now`
-    /// (milliseconds). Nothing this device lacks counts as a change.
+    /// (milliseconds; always after the change it replaces, `stamp(_:after:)`).
+    /// Nothing this device lacks counts as a change.
     public static func collect(_ view: MineView, known: JSON, now nowIn: Int64) -> JSON {
         let now = (known.object ?? [:]).isEmpty ? 0 : nowIn
         var read = known["read"]?.object ?? [:]
-        for (id, t) in view.read where read[String(id)].map(ts) != t { read[String(id)] = ["ts": .int(t), "at": .int(now)] }
+        for (id, t) in view.read where read[String(id)].map(ts) != t {
+            read[String(id)] = ["ts": .int(t), "at": .int(stamp(now, after: read[String(id)]))]
+        }
         let seen = max(known["replies_seen"]?.int ?? 0, view.repliesSeen)
 
         let knownInbox = known["inbox"]?.object ?? [:]
         var inbox = knownInbox
         for k in Set(knownInbox.keys).union(view.inboxCleared).union(view.inboxLater) {
             let here = tab(view, k)
-            if here != (knownInbox[k]?["tab"]?.string ?? "") { inbox[k] = ["tab": .string(here), "at": .int(now)] }
+            if here != (knownInbox[k]?["tab"]?.string ?? "") {
+                inbox[k] = ["tab": .string(here), "at": .int(stamp(now, after: knownInbox[k]))]
+            }
         }
         let knownRR = known["replies_read"]?.object ?? [:]
         var rr = knownRR
         for k in Set(knownRR.keys).union(view.repliesRead) {
             let here = view.repliesRead.contains(k)
-            if here != (knownRR[k]?["on"]?.bool ?? false) { rr[k] = ["on": .bool(here), "at": .int(now)] }
+            if here != (knownRR[k]?["on"]?.bool ?? false) {
+                rr[k] = ["on": .bool(here), "at": .int(stamp(now, after: knownRR[k]))]
+            }
         }
         var set = known["set"]?.object ?? [:]
-        for (k, v) in view.settings where set[k]?["value"] != v { set[k] = ["value": v, "at": .int(now)] }
+        for (k, v) in view.settings where set[k]?["value"] != v {
+            set[k] = ["value": v, "at": .int(stamp(now, after: set[k]))]
+        }
         // AI chats: every chat either side knows; one this device no longer
         // has as its own went (deleted or shared)
         let knownAi = known["ai_chats"]?.object ?? [:]
@@ -158,7 +176,8 @@ public enum Mine {
                 let here = UInt64(k).flatMap { mine[$0] }
                 let there = knownAi[k]?["chat"]
                 guard here != there else { continue }
-                aiChats[k] = here.map { ["chat": $0, "at": .int(now)] } ?? ["gone": true, "at": .int(now)]
+                let t = stamp(now, after: knownAi[k])
+                aiChats[k] = here.map { ["chat": $0, "at": .int(t)] } ?? ["gone": true, "at": .int(t)]
             }
         }
         // favorites, item by item; until this device has collected a part
@@ -167,13 +186,15 @@ public enum Mine {
         var out = known.object ?? [:]
         for (part, have) in [("favorites", view.favorites), ("starred", view.starred)] {
             let ours = collected.contains(part)
-            let stamp = ours ? now : 0
+            let partNow = ours ? now : 0
             let knownL = known[part]?.object ?? [:]
             let here = Set(have)
             var l = knownL
             for k in (ours ? Set(knownL.keys) : []).union(here) {
                 let isOn = here.contains(k)
-                if isOn != (knownL[k]?["on"]?.bool ?? false) { l[k] = ["on": .bool(isOn), "at": .int(stamp)] }
+                if isOn != (knownL[k]?["on"]?.bool ?? false) {
+                    l[k] = ["on": .bool(isOn), "at": .int(stamp(partNow, after: knownL[k]))]
+                }
             }
             out[part] = .object(l)
             collected.insert(part)

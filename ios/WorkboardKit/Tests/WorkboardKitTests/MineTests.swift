@@ -221,6 +221,50 @@ final class MineTests: FakeServerTestCase {
         for p in Mine.split(back) { XCTAssertFalse(Mine.merge(&s2, p)) }
     }
 
+    /// a_change_on_a_clock_that_is_behind_still_wins in crates/wb-sync/src/mine.rs.
+    func testAChangeOnAClockThatIsBehindStillWins() {
+        let fav = Mine.favKey(["List": 7])
+        var phone = MineView()
+        phone.read[10] = 900
+        phone.inboxCleared = ["k"]
+        phone.repliesRead = ["r"]
+        phone.settings["muted_until"] = 5
+        phone.aiChats = [3: ["id": 3, "title": "a"]]
+        phone.favorites = [fav]
+        phone.starred = ["task:5"]
+        var server = Mine.collect(MineView(), known: ["replies_seen": 0], now: 1)
+        let first = Mine.collect(phone, known: server, now: 5000)
+        Mine.merge(&server, first)
+        // this iPhone, its clock an hour behind, changes all of it
+        let known = server
+        var mac = Mine.resolve(known)
+        mac.read[10] = 700
+        mac.inboxCleared = []
+        mac.inboxLater = ["k"]
+        mac.repliesRead = []
+        mac.settings["muted_until"] = 0
+        mac.aiChats = [:]
+        mac.favorites = []
+        mac.starred = []
+        let sent = Mine.collect(mac, known: known, now: 1000)
+        XCTAssertEqual(sent.at("read.10.at"), 5001)
+        Mine.merge(&server, Mine.changes(sent, known))
+        let got = Mine.resolve(server)
+        XCTAssertEqual(got.read[10], 700, "mark unread holds")
+        XCTAssertEqual(got.inboxLater, ["k"])
+        XCTAssertEqual(got.inboxCleared, [])
+        XCTAssertEqual(got.repliesRead, [])
+        XCTAssertEqual(got.settings["muted_until"], 0)
+        XCTAssertEqual(got.aiChats ?? [:], [:])
+        XCTAssertEqual(got.favorites, [])
+        XCTAssertEqual(got.starred, [])
+        // a clock that is ahead keeps its own time
+        mac.read[10] = 800
+        XCTAssertEqual(Mine.collect(mac, known: server, now: 9000).at("read.10.at"), 9000)
+        // nothing agreed yet still stamps 0
+        XCTAssertEqual(Mine.collect(mac, known: [:], now: 9000).at("read.10.at"), 0)
+    }
+
     // MARK: favorites (the same cases as crates/wb-sync/src/mine.rs)
 
     func testFavoritesStarredOnTwoDevicesBothStayAndUnStarringHolds() {

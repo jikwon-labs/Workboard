@@ -976,19 +976,30 @@ impl App {
                             icon_button_width(ui, "") + sp
                         };
                     let loc = fit_text(ui.painter(), &loc, &font, name_room.max(24.0));
-                    // the location moves the doc to another Space
-                    let lr = ui
-                        .add(ghost(egui::Button::new(
+                    // the location moves the doc to another Space; shared
+                    // with me to view or comment it only says where it is
+                    // (the server would put a move back), as in the ⋯ menu
+                    let can_move = self.doc_level(id) >= crate::sync::Level::Edit;
+                    let lr = ui.add_enabled(
+                        can_move,
+                        ghost(egui::Button::new(
                             RichText::new(format!("/  {}  \u{25BE}", loc)).color(t.text3),
-                        )))
-                        .on_hover_text(tr("Move to another Space"));
+                        )),
+                    );
+                    let lr = if can_move {
+                        lr.on_hover_text(tr("Move to another Space"))
+                    } else {
+                        lr
+                    };
                     name_it(&lr, "Doc location");
                     let cur_space = self.data.docs[idx].space;
+                    // only Spaces I may put things in, as the ⋯ menu offers
                     let mut spaces: Vec<(Option<u64>, String)> =
                         vec![(None, tr("Workspace (no Space)").into())];
                     spaces.extend(
                         self.open_spaces()
                             .iter()
+                            .filter(|s| self.space_level(s.id) >= crate::sync::Level::Edit)
                             .map(|s| (Some(s.id), s.name.clone())),
                     );
                     popup(ui, &lr, ui.id().with(("doc_move", id)), 200.0, |ui| {

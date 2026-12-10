@@ -678,7 +678,7 @@ impl App {
                             if markdown {
                                 // a checklist can be ticked here: the
                                 // preview's copy changes, not the file
-                                let clicks = docs::draw_markdown(ui, &t, text, None, None);
+                                let clicks = docs::draw_markdown(ui, &t, text, None, None, true);
                                 docs::apply_checks(text, &clicks);
                             } else {
                                 let key = (

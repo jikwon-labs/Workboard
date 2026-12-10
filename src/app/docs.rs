@@ -207,7 +207,9 @@ impl App {
         id
     }
 
-    fn page_rows(&mut self, ui: &mut Ui, parent: u64, depth: usize) {
+    /// The pages under `parent`, each with its sub pages; `can_edit`: with
+    /// the + that adds a sub page.
+    fn page_rows(&mut self, ui: &mut Ui, parent: u64, depth: usize, can_edit: bool) {
         let t = self.t();
         let kids: Vec<(u64, String)> = self
             .data
@@ -242,11 +244,14 @@ impl App {
             ui.painter()
                 .galley(pos2(x, r.center().y - g.size().y / 2.0), g, t.text);
             let plus = Rect::from_center_size(r.right_center() - vec2(12.0, 0.0), vec2(18.0, 18.0));
-            let pr = ui.interact(plus, ui.id().with(("subpage", id)), Sense::click());
-            if resp.hovered() || pr.hovered() {
-                crate::app::icons::paint_plus(ui.painter(), plus.center(), 14.0, t.text2);
-            }
-            if pr.on_hover_text(tr("Add sub page")).clicked() {
+            let add = can_edit.then(|| {
+                let pr = ui.interact(plus, ui.id().with(("subpage", id)), Sense::click());
+                if resp.hovered() || pr.hovered() {
+                    crate::app::icons::paint_plus(ui.painter(), plus.center(), 14.0, t.text2);
+                }
+                pr.on_hover_text(tr("Add sub page")).clicked()
+            });
+            if add == Some(true) {
                 self.add_page(id);
             } else if resp.clicked() {
                 self.doc_open = Some(id);
@@ -256,7 +261,7 @@ impl App {
                 // deleted from its menu just now
                 return;
             }
-            self.page_rows(ui, id, depth + 1);
+            self.page_rows(ui, id, depth + 1, can_edit);
         }
     }
 
@@ -379,14 +384,19 @@ impl App {
                 .max_rect(pages.shrink(8.0))
                 .layout(Layout::top_down(Align::Min)),
         );
+        // shared with me to view or comment: no new pages (the server
+        // would take them back), as the pages' menus offer none
+        let can_edit = self.doc_level(root) >= crate::sync::Level::Edit;
         pui.horizontal(|ui| {
             ui.label(RichText::new(tr("Pages")).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let add = crate::app::icons::sign_button(ui, false, "Add page");
-                if add.clicked() {
-                    self.add_page(root);
-                }
-            });
+            if can_edit {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let add = crate::app::icons::sign_button(ui, false, "Add page");
+                    if add.clicked() {
+                        self.add_page(root);
+                    }
+                });
+            }
         });
         pui.add_space(4.0);
         egui::ScrollArea::vertical()
@@ -435,13 +445,14 @@ impl App {
                 if !self.data.docs.iter().any(|d| d.id == root) {
                     return;
                 }
-                self.page_rows(ui, root, 1);
+                self.page_rows(ui, root, 1, can_edit);
                 ui.add_space(6.0);
-                if ui
-                    .add(ghost(egui::Button::new(
-                        RichText::new(tr("+  Add page")).color(t.text2),
-                    )))
-                    .clicked()
+                if can_edit
+                    && ui
+                        .add(ghost(egui::Button::new(
+                            RichText::new(tr("+  Add page")).color(t.text2),
+                        )))
+                        .clicked()
                 {
                     self.add_page(root);
                 }
@@ -504,7 +515,12 @@ impl App {
                 // wraps in a narrow window: on one row the buttons ran past
                 // the right edge
                 ui.horizontal_wrapped(|ui| {
-                    let er = ui.selectable_label(!self.doc_preview, tr("Edit"));
+                    // shared with me to view or comment: View only (Edit
+                    // let the page be typed in for a frame)
+                    let er = ui.add_enabled(
+                        level >= crate::sync::Level::Edit,
+                        egui::SelectableLabel::new(!self.doc_preview, tr("Edit")),
+                    );
                     name_it(&er, "Edit");
                     if er.clicked() {
                         self.doc_preview = false;
@@ -1122,9 +1138,12 @@ impl App {
                 .map(|t| t.name.clone())
                 .unwrap_or_else(|| tr("missing task").into())
         };
-        let clicks = draw_markdown(ui, &t, &body, jump, Some(&task_name));
+        // shared with me to view or comment: the boxes don't tick (one
+        // ticked here only came back unticked from the server)
+        let can_edit = self.doc_level(self.data.docs[idx].id) >= crate::sync::Level::Edit;
+        let clicks = draw_markdown(ui, &t, &body, jump, Some(&task_name), can_edit);
         let d = &mut self.data.docs[idx];
-        if apply_checks(&mut d.body, &clicks) {
+        if can_edit && apply_checks(&mut d.body, &clicks) {
             d.updated = now_ts();
             self.dirty = true;
         }
@@ -1185,13 +1204,15 @@ pub(super) fn apply_checks(body: &mut String, clicks: &MdClicks) -> bool {
 /// Draws Markdown: headings, lists (indented too), checklists, quotes, code,
 /// dividers, tables, inline styles, links and, with `task_name`, task links
 /// (without it "[task:ID]" stays text). `jump` is a line to scroll to (from
-/// "On this page").
+/// "On this page"). Without `ticks` the checkboxes show but can't be
+/// clicked (a doc shared with me to view or comment).
 pub(super) fn draw_markdown(
     ui: &mut Ui,
     t: &Theme,
     body: &str,
     jump: Option<usize>,
     task_name: Option<&dyn Fn(u64) -> String>,
+    ticks: bool,
 ) -> MdClicks {
     let mut toggle: Option<usize> = None;
     let mut old_toggle: Option<usize> = None;
@@ -1294,7 +1315,11 @@ pub(super) fn draw_markdown(
                         LineKind::Check(done) => {
                             ui.add_space(indent_of(line) as f32 * 8.0);
                             let mut on = done;
-                            if check(ui, &mut on, "").clicked() {
+                            if ui
+                                .add_enabled_ui(ticks, |ui| check(ui, &mut on, ""))
+                                .inner
+                                .clicked()
+                            {
                                 toggle = Some(start);
                             }
                             ui.add_space(4.0);
@@ -1323,7 +1348,11 @@ pub(super) fn draw_markdown(
                             for (mark, on) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
                                 if let Some(r) = rest.strip_prefix(mark) {
                                     let mut on = on;
-                                    if check(ui, &mut on, "").clicked() {
+                                    if ui
+                                        .add_enabled_ui(ticks, |ui| check(ui, &mut on, ""))
+                                        .inner
+                                        .clicked()
+                                    {
                                         old_toggle = Some(ln);
                                     }
                                     ui.add_space(4.0);
@@ -2128,6 +2157,13 @@ impl App {
 
     /// Puts a whole doc (all its pages) in another Space, or the Workspace.
     pub(super) fn move_doc_to_space(&mut self, id: u64, space: Option<u64>) {
+        // a doc shared with me to view or comment, or a Space I may only
+        // view: the server would put it back (the menus offer neither)
+        if self.doc_level(id) < crate::sync::Level::Edit
+            || space.is_some_and(|s| self.space_level(s) < crate::sync::Level::Edit)
+        {
+            return;
+        }
         let ids = self.doc_subtree(self.doc_root(id));
         for d in self.data.docs.iter_mut().filter(|d| ids.contains(&d.id)) {
             d.space = space;

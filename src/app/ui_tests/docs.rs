@@ -1339,3 +1339,82 @@ fn a_narrow_doc_header_keeps_its_buttons_off_the_path() {
     }
     set_lang(Lang::En);
 }
+
+/// A doc in a Space shared with me to view or comment only reads: its
+/// checkboxes don't tick, Edit is off, no pages are added and the location
+/// doesn't move it (the server put each of these back). Where I may edit,
+/// the location offers only Spaces I may put it in.
+#[test]
+fn a_view_only_doc_doesnt_tick_move_or_take_new_pages() {
+    let mut h = Ui1::new();
+    let sid = h.app.data.spaces[0].id;
+    let side = h
+        .app
+        .data
+        .spaces
+        .iter()
+        .find(|s| s.name == "Side Projects")
+        .unwrap()
+        .id;
+    h.app.new_doc(Some(sid));
+    let id = h.app.doc_open.unwrap();
+    let body = "Plan\n- [ ] Write the plan";
+    h.app
+        .data
+        .docs
+        .iter_mut()
+        .find(|d| d.id == id)
+        .unwrap()
+        .body = body.into();
+    // on a team server as a plain member
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    let me = h.app.data.me;
+    let share = |h: &mut Ui1, space: u64, level: &str| {
+        let s = h.app.data.spaces.iter_mut().find(|s| s.id == space).unwrap();
+        s.sharing = Some(SpaceSharing {
+            everyone: false,
+            people: vec![SpaceGrant {
+                member: me,
+                level: level.into(),
+            }],
+        });
+        h.settle();
+    };
+    share(&mut h, sid, "view");
+    let n = h.app.data.docs.len();
+    // the box doesn't tick
+    let tick = |h: &mut Ui1| {
+        let words = h.painted_text("Write the plan")[0].0;
+        h.click_at(pos2(words.left() - 14.0, words.center().y));
+        h.settle();
+    };
+    tick(&mut h);
+    assert_eq!(h.doc_body(id), body, "not ticked");
+    // Edit is off
+    h.click("Edit");
+    assert!(h.app.doc_preview && !h.has("Doc body"));
+    // no new pages
+    assert!(!h.has("Add page") && !h.has("+  Add page"));
+    assert_eq!(h.app.data.docs.len(), n);
+    // the location says where it is and moves nothing
+    h.click("Doc location");
+    assert!(!h.has("Workspace (no Space)"), "no list of places");
+    assert_eq!(h.app.data.docs.iter().find(|d| d.id == id).unwrap().space, Some(sid));
+    h.key(egui::Key::Escape);
+    // shared with me to edit: it ticks, and the location offers only
+    // Spaces I may put things in
+    share(&mut h, sid, "edit");
+    share(&mut h, side, "view");
+    tick(&mut h);
+    assert_eq!(h.doc_body(id), "Plan\n- [x] Write the plan", "ticked");
+    let sidebar = h.count_named("Side Projects");
+    h.click("Doc location");
+    assert!(h.has("Workspace (no Space)"));
+    assert_eq!(h.count_named("Side Projects"), sidebar, "not offered");
+}

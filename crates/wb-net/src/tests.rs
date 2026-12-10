@@ -1006,6 +1006,14 @@ fn a_watcher_that_doesnt_follow_keeps_no_copy() {
 fn hanging_up_server(
     answer: impl Fn(usize, &Msg) -> Msg + Send + 'static,
 ) -> (u16, std::sync::mpsc::Receiver<Msg>) {
+    hanging_up_server_saying(move |n, hello| vec![answer(n, hello)])
+}
+
+/// `hanging_up_server`, sending each connection all of `answer(n, hello)`
+/// (a welcome and what follows it) before hanging up.
+fn hanging_up_server_saying(
+    answer: impl Fn(usize, &Msg) -> Vec<Msg> + Send + 'static,
+) -> (u16, std::sync::mpsc::Receiver<Msg>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1026,11 +1034,13 @@ fn hanging_up_server(
                     Err(_) => return,
                 }
             };
-            let w = answer(n, &hello);
+            let said = answer(n, &hello);
             if tx.send(hello).is_err() {
                 return;
             }
-            let _ = ws.send(tungstenite::Message::text(w.to_json()));
+            for m in said {
+                let _ = ws.send(tungstenite::Message::text(m.to_json()));
+            }
             std::thread::sleep(std::time::Duration::from_millis(100));
             let _ = ws.close(None);
             let _ = ws.flush();
@@ -1150,6 +1160,50 @@ fn a_reconnect_says_which_copy_it_has_and_takes_either_answer() {
     welcomes(&client, 2);
     assert_eq!(have(hellos.recv_timeout(t).unwrap()), None);
     assert_eq!(have(hellos.recv_timeout(t).unwrap()), None);
+}
+
+/// A change that comes after one that went missing makes the app ask for
+/// the whole copy; when the connection breaks before that comes, the next
+/// one must not say it has the copy up to that change (the missing one
+/// would never come): it asks for the whole copy again.
+#[test]
+fn a_reconnect_after_a_missing_change_asks_for_the_whole_copy() {
+    let copy = json!({"tasks": [{"id": 1, "name": "a"}]});
+    let c = copy.clone();
+    let (port, hellos) = hanging_up_server_saying(move |n, _| match n {
+        // revision 8 never comes: 9 says it follows 8
+        0 => vec![
+            welcome(Some(c.clone()), 7, Some(42)),
+            Msg::Delta {
+                data: json!({"tasks": [{"id": 1, "name": "c"}]}),
+                rev: 9,
+                base: 8,
+                hidden: vec![],
+            },
+        ],
+        _ => vec![welcome(Some(c.clone()), 9, Some(42))],
+    });
+    let client = Client::start(
+        &format!("ws://127.0.0.1:{}", port),
+        SignIn {
+            device: "d".into(),
+            token: Some("t".into()),
+            ..Default::default()
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    welcomes(&client, 2);
+    let have = |m: Msg| match m {
+        Msg::Hello { have, .. } => have,
+        m => panic!("{:?}", m),
+    };
+    let t = std::time::Duration::from_secs(5);
+    assert_eq!(have(hellos.recv_timeout(t).unwrap()), None);
+    assert_eq!(
+        have(hellos.recv_timeout(t).unwrap()),
+        None,
+        "not the copy with a change missing"
+    );
 }
 
 /// A server that stops taking what the app sends (the network changed

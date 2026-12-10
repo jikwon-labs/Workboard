@@ -951,11 +951,19 @@ fn on_server_msg(
         }) => {
             // a revision went missing: ask for the whole copy
             // (this part still merges fine meanwhile)
-            let asked = if base > st.rev {
+            let missing = base > st.rev;
+            let asked = if missing {
                 send(ws, &Msg::Resync).map_err(End::Lost)
             } else {
                 Ok(())
             };
+            if missing {
+                // what went missing isn't in what the server sent: until
+                // the whole copy comes, the next connection mustn't say it
+                // has this revision (the missing one would never come), so
+                // it asks for the whole copy too (as watch.rs does)
+                st.server = None;
+            }
             if let Some(s) = st.summary.as_mut() {
                 s.absorb(&data);
             }

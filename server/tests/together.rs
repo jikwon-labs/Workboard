@@ -6548,6 +6548,63 @@ fn a_folder_moved_into_a_space_someone_sees_comes_with_its_lists() {
     server.stop();
 }
 
+/// A folder and a list moved out of a space Cy sees into one closed to
+/// him leave his copy (with the task on the list), without being deleted:
+/// the change only says the team space no longer has them, which alone
+/// takes nothing away, so they would stay on his computer for good.
+#[test]
+fn a_folder_moved_into_a_space_someone_cant_see_leaves_their_copy() {
+    let home = TempHome::new("sharemoveout");
+    let server = Server::start_at(&home, 0);
+    let (mut a, _b, mut c) = ann_bo_cy(server.port, plans_workspace("view"));
+    a.change(|d| {
+        find_mut(d, "spaces", 60)["folders"] = json!([
+            {"id": 63, "name": "Team folder", "lists": [{"id": 64, "name": "Team folder list"}]}
+        ]);
+    });
+    c.wait("the team folder reaches Cy", |d| {
+        find(d, "spaces", 60).is_some_and(|s| s["folders"][0]["id"] == 63)
+    });
+    a.change(|d| {
+        let team = find_mut(d, "spaces", 60);
+        let folder = team["folders"].as_array_mut().unwrap().remove(0);
+        let list = team["lists"].as_array_mut().unwrap().remove(0);
+        let plans = find_mut(d, "spaces", 70);
+        plans["folders"].as_array_mut().unwrap().push(folder);
+        plans["lists"].as_array_mut().unwrap().push(list);
+    });
+    c.wait("the folder and list leave Cy's copy", |d| {
+        let text = d.to_string();
+        !text.contains("Team folder") && !text.contains("Team list") && !text.contains("Team task")
+    });
+    let team = find(&c.data, "spaces", 60).unwrap();
+    assert_eq!(team["folders"], json!([]), "{}", team);
+    assert_eq!(team["lists"], json!([]), "{}", team);
+    let m = c.meta();
+    for id in [61, 62, 63, 64] {
+        assert!(!m.tombs.contains_key(&id), "{} isn't deleted", id);
+    }
+    // Cy's next change takes nothing from the team
+    round_trip(&mut c, &mut a, "after the move out", 3041);
+    let plans = find(&a.data, "spaces", 70).unwrap();
+    assert!(plans.to_string().contains("Team folder list"), "{}", plans);
+    assert!(plans["lists"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l["id"] == 61));
+    assert!(find(&a.data, "tasks", 62).is_some());
+    // shared with Cy: they come back
+    a.change(|d| {
+        find_mut(d, "spaces", 70)["sharing"]["people"] = json!([{"member": 3, "level": "view"}])
+    });
+    c.wait("the folder is back at Cy", |d| {
+        find(d, "spaces", 70).is_some_and(|s| s.to_string().contains("Team folder list"))
+            && find(d, "tasks", 62).is_some()
+    });
+    server.stop();
+}
+
 /// Made an admin, Cy hears the new role before the copy it opens up: an
 /// app goes by its role for what it may see, and the copy with Plans must
 /// not arrive while it still thinks it's a member.

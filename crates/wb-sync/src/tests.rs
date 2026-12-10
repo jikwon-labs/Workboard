@@ -487,7 +487,7 @@ fn hidden_items_leave_a_copy_without_a_tombstone() {
         "extra": {"sync": {}}});
     let mut hidden = hidden_from(&d, 2, false);
     hidden.sort();
-    assert_eq!(hidden, vec![20, 30, 50, 52, 80, 81, 85]);
+    assert_eq!(hidden, vec![20, 30, 50, 51, 52, 80, 81, 85]);
     stamp(&d.clone(), &mut m, 10);
     d["extra"]["sync"] = serde_json::to_value(&m).unwrap();
     let gone = hide(&mut d, &hidden);
@@ -1178,11 +1178,11 @@ fn private_dashboards_and_personal_forms_are_hidden() {
                       {"id": 103, "name": "w", "list_id": 71}]}});
     let mut hidden = hidden_from(&d, 2, false);
     hidden.sort();
-    assert_eq!(hidden, vec![50, 90, 94, 100, 101]);
+    assert_eq!(hidden, vec![50, 51, 53, 54, 90, 94, 100, 101]);
     // the owner of the Personal space and maker of the dashboard sees them
     let mut theirs = hidden_from(&d, 1, false);
     theirs.sort();
-    assert_eq!(theirs, vec![60, 91, 102]);
+    assert_eq!(theirs, vec![60, 61, 91, 102]);
     let mut out = d.clone();
     hide(&mut out, &hidden);
     let names: Vec<&str> = out["extra"]["dashboards"]
@@ -1272,7 +1272,46 @@ fn spaces_shared_with_chosen_people_are_hidden_from_everyone_else() {
         "extra": {"sync": {}, "dashboards": [{"id": 93, "name": "d", "space": 70}], "forms": [{"id": 94, "name": "f", "list_id": 74}]}});
     let mut hidden = hidden_from(&d, 3, false);
     hidden.sort();
-    assert_eq!(hidden, vec![70, 72, 75, 90, 91, 93, 94]);
+    // with the folder and lists in Plans, which a copy may have elsewhere
+    assert_eq!(hidden, vec![70, 71, 72, 73, 74, 75, 90, 91, 93, 94]);
+    // a copy from before they were moved into Plans: they leave the open
+    // space, with their stamps
+    let mut m = SyncMeta::default();
+    let mut before = d.clone();
+    before["spaces"] = json!([
+        space(
+            80,
+            json!([folder(73, json!([list(74)]))]),
+            json!([list(81), list(83)])
+        ),
+        space(
+            85,
+            json!([folder(86, json!([list(87), list(71)]))]),
+            json!([])
+        )
+    ]);
+    stamp(&before.clone(), &mut m, 10);
+    before["extra"]["sync"] = serde_json::to_value(&m).unwrap();
+    let gone = hide(&mut before, &hidden);
+    let gone_ids: Vec<u64> = gone.iter().filter_map(|g| g["id"].as_u64()).collect();
+    assert!(
+        gone_ids.contains(&73) && gone_ids.contains(&71),
+        "{:?}",
+        gone_ids
+    );
+    assert_eq!(
+        before["spaces"],
+        json!([
+            space(80, json!([]), json!([list(81), list(83)])),
+            space(85, json!([folder(86, json!([list(87)]))]), json!([]))
+        ])
+    );
+    let m = meta_of(&before);
+    for id in [71, 73, 74] {
+        assert!(!m.stamps.contains_key(&id), "{} forgotten", id);
+    }
+    assert!(m.stamps.contains_key(&81) && m.stamps.contains_key(&87));
+    assert!(m.tombs.is_empty());
     assert!(
         hidden_from(&d, 2, false).is_empty(),
         "a chosen person sees it"

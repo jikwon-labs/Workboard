@@ -200,7 +200,11 @@ pub fn own_fields(item: &Value) -> Map<String, Value> {
 /// them (other people's Personal spaces, spaces shared with chosen people
 /// that leave them out; see `space_level`, `manages` for owners and admins)
 /// with the tasks, docs, dashboards and forms in them, and other people's
-/// private docs (with their sub pages) and dashboards.
+/// private docs (with their sub pages) and dashboards. Also the folders
+/// and lists in those spaces: one just moved there from a space they see
+/// is still in that space in their copy, and only its id takes it out
+/// (`hide`); the change itself just leaves it out of the open space,
+/// which takes nothing away.
 pub fn hidden_from(data: &Value, member: u64, manages: bool) -> Vec<u64> {
     let arr = |path: &str| {
         get_path(data, path)
@@ -227,6 +231,7 @@ pub fn hidden_from(data: &Value, member: u64, manages: bool) -> Vec<u64> {
     );
     let mut spaces = vec![];
     let mut lists = std::collections::HashSet::new();
+    let mut within = vec![];
     for s in arr("spaces") {
         if space_level(s, member, manages).is_some() {
             continue;
@@ -235,9 +240,11 @@ pub fn hidden_from(data: &Value, member: u64, manages: bool) -> Vec<u64> {
         spaces.push(id);
         let mut inner = BTreeMap::new();
         walk(&Value::Array(vec![s.clone()]), None, false, &mut inner);
+        within.extend(inner.keys().copied().filter(|i| *i != id));
         lists.extend(inner.into_keys());
     }
     out.extend(&spaces);
+    out.extend(within);
     out.extend(
         arr("tasks")
             .iter()
@@ -314,21 +321,44 @@ pub fn hidden_from(data: &Value, member: u64, manages: bool) -> Vec<u64> {
 /// tombstone, and their change stamps and this computer's fingerprints for
 /// them (and everything inside them) go too, so the next save doesn't count
 /// them as deleted. What someone may no longer see leaves their copy this
-/// way and comes back if they may see it again. Returns what was taken out.
+/// way and comes back if they may see it again. Folders and lists among
+/// `ids` leave the spaces they are in here too (one moved into a space
+/// closed to this person, see `hidden_from`). Returns what was taken out.
 pub fn hide(data: &mut Value, ids: &[u64]) -> Vec<Value> {
     if ids.is_empty() {
         return vec![];
     }
     let mut gone = vec![];
-    for path in SHARED {
-        let Some(a) = get_path_mut(data, path).and_then(|v| v.as_array_mut()) else {
-            continue;
-        };
+    let take_out = |a: &mut Vec<Value>, gone: &mut Vec<Value>| {
         let (out, keep): (Vec<Value>, Vec<Value>) = std::mem::take(a)
             .into_iter()
             .partition(|x| id_of(x).is_some_and(|i| ids.contains(&i)));
         *a = keep;
         gone.extend(out);
+    };
+    for path in SHARED {
+        let Some(a) = get_path_mut(data, path).and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        take_out(a, &mut gone);
+    }
+    for space in get_path_mut(data, "spaces")
+        .and_then(|v| v.as_array_mut())
+        .into_iter()
+        .flatten()
+    {
+        if let Some(a) = space.get_mut("lists").and_then(|v| v.as_array_mut()) {
+            take_out(a, &mut gone);
+        }
+        let Some(folders) = space.get_mut("folders").and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        take_out(folders, &mut gone);
+        for f in folders {
+            if let Some(a) = f.get_mut("lists").and_then(|v| v.as_array_mut()) {
+                take_out(a, &mut gone);
+            }
+        }
     }
     if gone.is_empty() {
         return gone;

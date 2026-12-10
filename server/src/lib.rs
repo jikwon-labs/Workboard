@@ -9,6 +9,9 @@
 //                         hash), iPhone push tokens, revision number
 //   mine.json             each person's reading state and notification
 //                         choices (older servers kept it in server.json)
+//   resume.json           which run of the server and revision
+//                         workspace.json is the copy of, so apps catch up
+//                         across a restart (see store.rs `Resume`)
 //   mail.json             how to send email (see mail.rs); optional
 //   apns.json             how to reach Apple's push service, for
 //                         notifications on iPhones (see push.rs); optional
@@ -90,6 +93,8 @@ pub const WORKSPACE_FILE: &str = "workspace.json";
 pub const STATE_FILE: &str = "server.json";
 /// Each member's reading state (`Saved::mine`); older servers kept it in server.json.
 pub const MINE_FILE: &str = "mine.json";
+/// Which run and revision workspace.json is the copy of (`store::Resume`).
+pub const RESUME_FILE: &str = "resume.json";
 pub const BACKUP_DIR: &str = "backups";
 pub const UPDATES_DIR: &str = "updates";
 pub const REQUEST_FILE: &str = "admin-request.json";
@@ -801,6 +806,10 @@ struct Hub {
     /// device id -> the copies its connection sent last (newest connection
     /// of each device), for catching it up when it reconnects
     seen: Mutex<std::collections::HashMap<String, Arc<Mutex<Seen>>>>,
+    /// when this run goes on from an earlier one's copy (`store::Resume`):
+    /// what that copy left out for each person, for their apps that had it
+    /// (no connection of this run sent it to them)
+    resumed: Option<Resumed>,
     /// the team's copy written out for welcomes and whole updates
     /// (`Hub::snapshot`)
     snapshots: Mutex<Snapshots>,
@@ -815,6 +824,35 @@ struct Hub {
     recordings: Mutex<std::collections::HashMap<u64, Arc<notes::Recording>>>,
     /// how long a recording goes on with nobody else in the call
     record_alone: Duration,
+}
+
+/// The copy this run of the server started from, as an earlier run of the
+/// same number sent it (`Hub::resumed`).
+struct Resumed {
+    rev: u64,
+    /// member -> what their copies of it left out (`left_out`)
+    left_out: std::collections::HashMap<u64, Arc<Vec<u64>>>,
+}
+
+impl Resumed {
+    /// What `canon`, the copy of `rev`, left out for each of `members`,
+    /// with `managers` the owners and admins then.
+    fn of(canon: &Value, rev: u64, members: &[u64], managers: &[u64]) -> Resumed {
+        // (worked out once for everyone who sees the same)
+        let mut made: std::collections::HashMap<Vec<u64>, Arc<Vec<u64>>> = Default::default();
+        let left_out = members
+            .iter()
+            .map(|m| {
+                let hidden = wb_sync::hidden_from(canon, *m, managers.contains(m));
+                let gone = made
+                    .entry(hidden)
+                    .or_insert_with_key(|h| Arc::new(left_out(canon, h)))
+                    .clone();
+                (*m, gone)
+            })
+            .collect();
+        Resumed { rev, left_out }
+    }
 }
 
 /// A number for a run of the server (`Hub::epoch`): random, and under
@@ -846,7 +884,7 @@ impl Hub {
         notes::clear_leftovers(&home);
         // (one that can't be read keeps the workspace shut, with a copy kept)
         let canon_path = home.join(WORKSPACE_FILE);
-        let canon = read_json(&canon_path).map_err(|e| keep_unreadable(&canon_path, e))?;
+        let (text, canon) = read_workspace(&home).map_err(|e| keep_unreadable(&canon_path, e))?;
         let mut saved = load_saved(&home)?;
         // reading state read from an older server's server.json (or merged
         // from both files) goes to mine.json, and out of server.json, now
@@ -856,6 +894,37 @@ impl Hub {
         // what people who no longer manage it set up as admins goes
         let upgraded = saved.drop_unmanaged_setups() || upgraded;
         let rev = saved.rev;
+        // the copy on disk is the one an earlier run sent as `rev`: this run
+        // goes on with its number, so apps that had it catch up from there
+        let resume = read_resume(&home, text.as_deref(), rev);
+        let epoch = resume.as_ref().map_or_else(new_epoch, |r| r.epoch);
+        let canon = canon.map(Arc::new);
+        let resumed = match (&resume, &canon) {
+            (Some(r), Some(c)) => {
+                let members: std::collections::BTreeSet<u64> =
+                    saved.devices.values().map(|d| d.member).collect();
+                let members: Vec<u64> = members.into_iter().collect();
+                Some(Resumed::of(c, rev, &members, &r.managers))
+            }
+            _ => None,
+        };
+        // and from now on the copy on disk is this run's `rev`
+        if let Some(t) = &text {
+            let managers = match resume {
+                Some(r) => r.managers,
+                None => managers_of(&saved),
+            };
+            write_resume(
+                &home,
+                &Resume {
+                    epoch,
+                    rev,
+                    sha256: hash_token(t),
+                    managers,
+                },
+            );
+        }
+        drop(text);
         let ai = ai::read_key(&home).map(|key| match &options.ai {
             Some(s) => s.clone(),
             None => ai::AiSetup::anthropic(key),
@@ -866,7 +935,14 @@ impl Hub {
             id,
             persistence: Mutex::new(()),
             inner: Mutex::new(Inner {
-                canon: canon.map(Arc::new),
+                // (the first revision's update can then come from what
+                // merges touch, see next_revision)
+                merged: canon.as_ref().map(|c| MergedSince {
+                    sent: Arc::downgrade(c),
+                    now: Arc::downgrade(c),
+                    touched: Default::default(),
+                }),
+                canon: canon.clone(),
                 saved,
                 dirty: moved || upgraded,
                 mine_due: moved.then(std::time::Instant::now),
@@ -877,17 +953,19 @@ impl Hub {
                 links: Default::default(),
                 link_fails: (0, 0),
                 backed_up: None,
-                merged: None,
             }),
+            // what the apps have of the copy now, so the first change after
+            // starting goes out as a change too, not as the whole copy
             order: Mutex::new(Order {
-                summary: None,
-                last: Default::default(),
+                summary: canon.as_deref().map(wb_sync::Summary::of),
+                last: canon.as_ref().map(Arc::downgrade).unwrap_or_default(),
                 catchup: Catchup {
                     from: Some(rev),
                     ..Default::default()
                 },
             }),
-            epoch: new_epoch(),
+            epoch,
+            resumed,
             seen: Mutex::new(Default::default()),
             snapshots: Mutex::new(Default::default()),
             updates: broadcast::channel(64).0,
@@ -1031,7 +1109,9 @@ impl Hub {
                 g.mine_due = None;
             }
             let canon = if canon_too {
-                g.canon_due.take().map(|due| (g.canon.clone(), due))
+                g.canon_due
+                    .take()
+                    .map(|due| (g.canon.clone(), due, g.saved.rev, managers_of(&g.saved)))
             } else {
                 None
             };
@@ -1042,11 +1122,21 @@ impl Hub {
                 .map_err(|e| eprintln!("couldn't save {}: {}", file, e))
                 .is_ok()
         };
-        if let Some((Some(c), due)) = canon {
-            if !write(
-                WORKSPACE_FILE,
-                &serde_json::to_string(&*c).unwrap_or_default(),
-            ) {
+        // which run and revision the copy on disk is, written once both
+        // files are (and taken away before the copy is replaced)
+        let mut resume = None;
+        if let Some((Some(c), due, rev, managers)) = canon {
+            let _ = std::fs::remove_file(self.home.join(RESUME_FILE));
+            let text = serde_json::to_string(&*c).unwrap_or_default();
+            drop(c);
+            if write(WORKSPACE_FILE, &text) {
+                resume = Some(Resume {
+                    epoch: self.epoch,
+                    rev,
+                    sha256: hash_token(&text),
+                    managers,
+                });
+            } else {
                 // tried again on the next tick
                 let mut g = self.state();
                 let first = g.canon_due.map_or(due.0, |(f, _)| f.min(due.0));
@@ -1059,7 +1149,11 @@ impl Hub {
                 &serde_json::to_string(&saved).unwrap_or_default(),
             ) {
                 self.state().dirty = true;
+                resume = None;
             }
+        }
+        if let Some(r) = resume {
+            write_resume(&self.home, &r);
         }
         if let Some(mine) = mine {
             if !write(MINE_FILE, &mine_file_json(&mine)) {
@@ -1117,7 +1211,12 @@ impl Hub {
     /// What the copy of revision `rev` the last connection of `device` sent
     /// (as `member`) left out, when it sent one of late (`Seen`).
     fn seen_at(&self, device: &str, member: u64, rev: u64) -> Option<Arc<Vec<u64>>> {
-        let s = self.seen.locked().get(device)?.clone();
+        let Some(s) = self.seen.locked().get(device).cloned() else {
+            // not connected in this run: the copy this run started from, as
+            // the earlier run sent it, when it had that
+            let r = self.resumed.as_ref().filter(|r| r.rev == rev)?;
+            return r.left_out.get(&member).cloned();
+        };
         let s = s.locked();
         if s.member != member {
             return None;
@@ -1215,13 +1314,7 @@ impl Hub {
             rev: g.saved.rev,
             data: g.canon.clone(),
             whole,
-            managers: g
-                .saved
-                .roles
-                .iter()
-                .filter(|(_, r)| r.manages())
-                .map(|(m, _)| *m)
-                .collect(),
+            managers: managers_of(&g.saved),
         }
     }
 
@@ -1237,6 +1330,16 @@ impl Hub {
             Err(std::sync::TryLockError::WouldBlock) => self.order.locked(),
         }
     }
+}
+
+/// The owners and admins.
+fn managers_of(saved: &Saved) -> Vec<u64> {
+    saved
+        .roles
+        .iter()
+        .filter(|(_, r)| r.manages())
+        .map(|(m, _)| *m)
+        .collect()
 }
 
 /// Settings that tests change; `Options::default()` is what the real server uses.

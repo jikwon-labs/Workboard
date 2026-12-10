@@ -1185,6 +1185,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         mines: broadcast::channel(64).0,
         closed: watch::channel(false).0,
         epoch: 1,
+        resumed: None,
         seen: Mutex::new(Default::default()),
         snapshots: Mutex::new(Default::default()),
         read_pending: Mutex::new(Default::default()),
@@ -3572,11 +3573,11 @@ fn perf_push_steps() {
     });
     step("check an owner's copy", &mut || {
         let mut d = rename(1);
-        std::hint::black_box(guard_push(&c, &mut d, 1, &saved));
+        std::hint::black_box(guard_push(&c, &mut d, 1, &saved, false));
     });
     step("check a member's copy", &mut || {
         let mut d = rename(1);
-        std::hint::black_box(guard_push(&c, &mut d, 5, &saved));
+        std::hint::black_box(guard_push(&c, &mut d, 5, &saved, false));
     });
     step("merge", &mut || {
         i += 1;
@@ -3640,4 +3641,128 @@ fn a_hidden_conversation_in_a_members_copy_goes_back_to_the_teams() {
     );
     // the rest of their copy is theirs
     assert_eq!(data["channels"][0]["messages"][0]["id"], json!(12));
+}
+
+/// A hub for `home` as the real server opens one when it starts.
+fn open_hub(home: &Path) -> Arc<Hub> {
+    let (_stop, stop) = watch::channel(false);
+    Arc::new(
+        Hub::open(
+            home.to_path_buf(),
+            home.to_path_buf(),
+            None,
+            &Options::default(),
+            None,
+            stop,
+            Arc::new(crate::ws::Everyone::default()),
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn a_restarted_server_goes_on_from_the_copy_it_wrote() {
+    let home = crate::testing::temp_home("resume");
+    let canon = json!({
+        "workspace": "Team",
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+        "channels": [
+            {"id": 10, "name": "general", "kind": "Channel", "members": [],
+             "messages": [{"id": 11, "author": 1, "text": "hi", "ts": 1}]},
+            {"id": 30, "name": "plans", "kind": "Channel", "private": true, "members": [1], "creator": 1,
+             "messages": [{"id": 31, "author": 1, "text": "private plans", "ts": 1}]}
+        ],
+        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1, "11": 1, "30": 1, "31": 1}}}
+    });
+    let mut saved = Saved::default();
+    saved.rev = 5;
+    saved.roles.insert(1, Role::Owner);
+    for (dev, member) in [("ann-mac", 1), ("bo-mac", 2)] {
+        saved.devices.insert(
+            dev.into(),
+            Device {
+                tag: member as u16,
+                member,
+                token: hash_token(dev),
+                created: 0,
+            },
+        );
+    }
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(WORKSPACE_FILE), canon.to_string()).unwrap();
+    std::fs::write(
+        home.join(STATE_FILE),
+        serde_json::to_string(&saved).unwrap(),
+    )
+    .unwrap();
+
+    // the first run starts a run of its own, and says the copy on disk is
+    // its revision 5
+    let first = open_hub(&home);
+    let epoch = first.epoch;
+    drop(first);
+    // started again on that copy: the same run goes on, and Bo's app that
+    // had revision 5 (without the private channel) can catch up from it
+    let hub = open_hub(&home);
+    assert_eq!(hub.epoch, epoch);
+    let was = hub
+        .seen_at("bo-mac", 2, 5)
+        .expect("Bo's copy of revision 5");
+    assert_eq!(*was, vec![30, 31]);
+    assert!(hub.seen_at("bo-mac", 2, 4).is_none());
+    assert_eq!(*hub.seen_at("ann-mac", 1, 5).unwrap(), Vec::<u64>::new());
+    // Ann opens the private channel to Bo
+    let mut meta = wb_sync::SyncMeta {
+        v: wb_sync::META_V,
+        ..Default::default()
+    };
+    meta.stamps.insert(30, 2_000_000_000_000);
+    hub.push(
+        1,
+        "ann-mac",
+        json!({"channels": [{"id": 30, "name": "plans", "kind": "Channel", "private": true, "members": [1, 2], "creator": 1}],
+               "extra": {"sync": meta}}),
+    );
+    assert_eq!(hub.state().saved.rev, 6);
+    // Bo's app comes back with revision 5: only what changed, and the
+    // channel opened to Bo whole, with what was said in it before
+    let (text, gone, rev) = hub
+        .catch_up(2, 2, Role::Member, None, 5, &was)
+        .expect("caught up from revision 5");
+    assert_eq!((rev, gone), (6, vec![]));
+    let w: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(w["epoch"], json!(epoch));
+    assert_eq!(w["since"], json!(5));
+    assert!(w.get("snapshot").is_none_or(|s| s.is_null()), "{w}");
+    let chans = w["part"]["channels"].as_array().unwrap();
+    assert_eq!(chans.len(), 1, "{w}");
+    assert_eq!(chans[0]["messages"][0]["text"], json!("private plans"));
+    drop(hub);
+
+    // a copy that isn't the one written (put back from a backup while the
+    // server was off): a new run, which no app can catch up from
+    let bytes = std::fs::read_to_string(home.join(WORKSPACE_FILE)).unwrap();
+    let hub = open_hub(&home);
+    let epoch = hub.epoch;
+    drop(hub);
+    let v: Value = serde_json::from_str(&bytes).unwrap();
+    std::fs::write(
+        home.join(WORKSPACE_FILE),
+        serde_json::to_string_pretty(&v).unwrap(),
+    )
+    .unwrap();
+    let hub = open_hub(&home);
+    assert_ne!(hub.epoch, epoch);
+    assert!(hub.seen_at("bo-mac", 2, hub.state().saved.rev).is_none());
+    let epoch = hub.epoch;
+    drop(hub);
+    // nor when server.json says another revision than the copy is of
+    let mut s: Saved =
+        serde_json::from_str(&std::fs::read_to_string(home.join(STATE_FILE)).unwrap()).unwrap();
+    s.rev += 1;
+    std::fs::write(home.join(STATE_FILE), serde_json::to_string(&s).unwrap()).unwrap();
+    let hub = open_hub(&home);
+    assert_ne!(hub.epoch, epoch);
+    drop(hub);
+    let _ = std::fs::remove_dir_all(&home);
 }

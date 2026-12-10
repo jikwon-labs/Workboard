@@ -8870,15 +8870,39 @@ fn a_reconnect_brings_only_what_changed_while_away() {
         .unwrap();
     assert!(size < 400, "{size}: {:?}", b.heard);
 
-    // a restarted server can't say what changed: the whole copy
+    // a restarted server goes on from the copy it wrote when it stopped:
+    // B catches up from there instead of getting the whole copy again
     let port = server.port;
     server.stop();
     let server = Server::start_at(&home, port);
+    b.until("B caught up across the restart", |b| caught_up(b) == 3);
     a.change(say("after the restart", 3004));
     b.wait("after the restart at B", |d| {
         texts(d).contains(&"after the restart".to_string())
     });
-    assert_eq!(caught_up(&b), 2, "{:?}", b.heard);
+    assert_eq!(caught_up(&b), 3, "{:?}", b.heard);
+    // and the first change after starting comes as a change, not as the
+    // whole copy
+    let last: usize = b
+        .heard
+        .iter()
+        .rev()
+        .find_map(|h| h.strip_prefix("copy ")?.parse().ok())
+        .unwrap();
+    assert!(last * 2 < a.data.to_string().len(), "{last}: {:?}", b.heard);
+
+    // a copy put in place of the server's while it was off (a backup put
+    // back by hand) isn't the one B has: the whole copy
+    server.stop();
+    let file = home.join(workboard_server::WORKSPACE_FILE);
+    let copy: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    std::fs::write(&file, serde_json::to_string_pretty(&copy).unwrap()).unwrap();
+    let server = Server::start_at(&home, port);
+    a.change(say("after the copy was put back", 3005));
+    b.wait("after the copy was put back at B", |d| {
+        texts(d).contains(&"after the copy was put back".to_string())
+    });
+    assert_eq!(caught_up(&b), 3, "{:?}", b.heard);
     server.stop();
 }
 

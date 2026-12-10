@@ -110,6 +110,60 @@ pub(crate) fn sync_folder(path: &Path) {
     }
 }
 
+/// What the team's copy on disk is, as far as reconnecting apps go
+/// (resume.json, written right after workspace.json and server.json): the
+/// run of the server (`Hub::epoch`) and revision it was the copy of, the
+/// sha256 of workspace.json as written, and the owners and admins then.
+/// A server that starts on exactly that copy goes on with that run's
+/// number, so apps that had that revision catch up from it instead of
+/// downloading the whole workspace again (`Hub::open`). Anything else
+/// (a crash before the copy was written, a backup put in its place, a
+/// copy edited by hand) starts a new run.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub(crate) struct Resume {
+    pub epoch: u64,
+    pub rev: u64,
+    pub sha256: String,
+    #[serde(default)]
+    pub managers: Vec<u64>,
+}
+
+/// The run and revision to go on with when the copy on disk is exactly
+/// the one resume.json describes, with server.json at the same revision
+/// (`text`: workspace.json as read). None otherwise.
+pub(crate) fn read_resume(home: &Path, text: Option<&str>, rev: u64) -> Option<Resume> {
+    let r: Resume = std::fs::read(home.join(RESUME_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())?;
+    (r.epoch != 0 && r.rev == rev && text.is_some_and(|t| hash_token(t) == r.sha256)).then_some(r)
+}
+
+/// Write resume.json (see `Resume`).
+pub(crate) fn write_resume(home: &Path, r: &Resume) {
+    let text = serde_json::to_string(r).unwrap_or_default();
+    if let Err(e) = write_atomic(&home.join(RESUME_FILE), text) {
+        eprintln!("couldn't save {}: {}", RESUME_FILE, e);
+    }
+}
+
+/// workspace.json as written, and the copy in it (None: there is none).
+pub(crate) fn read_workspace(home: &Path) -> std::io::Result<(Option<String>, Option<Value>)> {
+    let path = home.join(WORKSPACE_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(s) => {
+            let v = serde_json::from_str(&s).map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{}: {}", path.display(), e),
+                )
+            })?;
+            Ok((Some(s), Some(v)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((None, None)),
+        Err(e) => Err(e),
+    }
+}
+
 pub(crate) fn read_json(path: &Path) -> std::io::Result<Option<Value>> {
     match std::fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s).map(Some).map_err(|e| {

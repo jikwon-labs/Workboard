@@ -49,4 +49,72 @@ final class QuickPathTests: XCTestCase {
             XCTAssertEqual(Mentions.ids(in: text, members: members, picked: picked), want, text)
         }
     }
+
+    /// Stamping each edit from the items the kept fingerprints worked out
+    /// again gives the bookkeeping stamping the whole copy gives: edits,
+    /// new items, deletes (with what was inside them), moves, a restore, a
+    /// change of nothing, and fingerprints from before fields were split.
+    func testStampingOnlyTheChangedItemsIsTheSame() {
+        let cache = FingerprintCache()
+        var d = bigWorkspace(tasks: 60, channels: 3, messages: 25)
+        var quick = SyncMeta(of: d), whole = quick
+        var now: Int64 = 1_800_000_000_000
+        func step(_ why: String, _ change: (inout JSON) -> Void) {
+            change(&d)
+            Sync.fillActivityIds(&d)
+            now += 1000
+            Sync.stamp(d, &quick, now: now, cache: cache)
+            Sync.stamp(d, &whole, now: now)
+            XCTAssertEqual(quick, whole, why)
+        }
+        let tasks = d["tasks"]!.array!.compactMap { $0["id"]?.uint }
+        let ch = d["channels"]![0]!["id"]!.uint!
+        let msg = d["channels"]![0]!["messages"]![3]!["id"]!.uint!
+        let list = d["spaces"]![0]!["lists"]![0]!["id"]!.uint!
+        step("first, with an empty cache") { _ in }
+        step("nothing") { _ in }
+        step("done") { _ = Edits.setDone(&$0, task: tasks[5], done: true, me: 1, ts: 1) }
+        step("comment") { _ = Edits.addComment(&$0, task: tasks[6], text: "hi @Ann", me: 2, ts: 2) }
+        step("new task") { Edits.addTask(&$0, list: list, name: "new", assignees: [2], me: 1, id: 77_000_001, ts: 3) }
+        step("subtask") { Edits.addTask(&$0, list: list, name: "sub", assignees: [], parent: 77_000_001, me: 1, id: 77_000_002, ts: 4) }
+        step("message") { _ = Edits.sendMessage(&$0, channel: ch, text: "m", me: 1, id: 77_000_003, ts: 5) }
+        step("reply") { _ = Edits.sendReply(&$0, channel: ch, to: msg, text: "r", me: 1, id: 77_000_004, ts: 6) }
+        step("time entry") { _ = Edits.addTimeEntry(&$0, task: tasks[7], minutes: 30, yesterday: false, me: 1, ts: 7) }
+        step("moved to another list") { _ = Edits.moveTasks(&$0, ids: [tasks[8]], to: list, me: 1, ts: 8) }
+        let kept = d["tasks"]!.array!.first { $0["id"]?.uint == 77_000_001 }!
+        step("deleted with its subtask") { _ = Edits.deleteTask(&$0, task: 77_000_001) }
+        step("restored") { d in
+            var all = d["tasks"]!.array!
+            all.append(kept)
+            d["tasks"] = .array(all)
+        }
+        step("a list into the next space") { d in
+            var spaces = d["spaces"]!.array!
+            var from = spaces[0]["lists"]!.array!
+            let l = from.removeLast()
+            spaces[0]["lists"] = .array(from)
+            var to = spaces[1]["lists"]!.array!
+            to.append(l)
+            spaces[1]["lists"] = .array(to)
+            d["spaces"] = .array(spaces)
+        }
+        step("a message into a thread") { d in
+            var chs = d["channels"]!.array!
+            var msgs = chs[1]["messages"]!.array!
+            let m = msgs.removeLast()
+            var replies = msgs[0]["replies"]?.array ?? []
+            replies.append(m)
+            msgs[0]["replies"] = .array(replies)
+            chs[1]["messages"] = .array(msgs)
+            d["channels"] = .array(chs)
+        }
+        step("workspace color") { $0.set("extra.workspace_color", "#112233") }
+        // a task's time entries fingerprinted whole, as before they were split
+        let t9 = tasks[9]
+        quick.fieldHashes[t9]?["time_entries"] = 1
+        whole.fieldHashes[t9]?["time_entries"] = 1
+        step("an edit to a task with an old whole fingerprint") { _ = Edits.rename(&$0, task: t9, to: "again", ts: 9) }
+        step("after it") { _ = Edits.rename(&$0, task: tasks[10], to: "next", ts: 10) }
+    }
 }
+

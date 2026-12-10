@@ -270,6 +270,13 @@ extension Sync {
     /// last one, so an edit made after seeing a version beats that version
     /// even when this device's clock runs behind.
     public static func stamp(_ data: JSON, _ meta: inout SyncMeta, now: Int64, cache: FingerprintCache? = nil) {
+        // the cache holds the fingerprints this bookkeeping was last stamped
+        // with (they share storage, so this check is quick): only the items
+        // it works out again can have changed
+        if let cache, meta.v >= 1, cache.hashes == meta.hashes, cache.parts == meta.fieldHashes, cache.parents == meta.parents {
+            let (changed, dropped) = cache.changes(data)
+            if stampChanged(data, &meta, now: now, cache: cache, changed: changed, dropped: dropped) { return }
+        }
         let pr = prints(data, cache)
         let cur = pr.hashes
         if meta.v < 1 {
@@ -321,6 +328,64 @@ extension Sync {
         }
         meta.hashes = cur
         meta.fieldHashes = parts
+        stampValues(data, &meta, now: now)
+    }
+
+    /// `stamp` for the items in `changed` and `dropped` only, every other
+    /// item being as `meta` last saw it. False (nothing changed in `meta`)
+    /// when it can't tell this way: then the whole of `stamp` runs.
+    static func stampChanged(_ data: JSON, _ meta: inout SyncMeta, now: Int64, cache: FingerprintCache, changed changedList: [UInt64], dropped droppedList: [UInt64]) -> Bool {
+        var changed: [UInt64] = []
+        var seen = Set<UInt64>()
+        for id in changedList where seen.insert(id).inserted { changed.append(id) }
+        // fingerprints from before time entries and custom values were
+        // split (upgradeSplitHashes): left to the whole way
+        for id in changed {
+            if let e = meta.fieldHashes[id], splitLater.contains(where: { e[$0] != nil }) { return false }
+        }
+        let cur = cache.hashes, places = cache.parents, parts = cache.parts
+        for id in changed {
+            if let p = places[id], let old = meta.parents[id], old != p {
+                meta.moved[id] = meta.moved[id].map { max(now, $0 + 1) } ?? now
+            }
+        }
+        meta.parents = places
+        shrinkMoved(&meta.moved, data)
+        meta.v = metaV
+        for id in changed {
+            guard let h = cur[id] else { continue }
+            let next = meta.stamps[id].map { max(now, $0 + 1) } ?? now
+            if let old = meta.hashes[id] {
+                if old != h {
+                    noteFields(&meta, id, before: meta.stamps[id] ?? 0, parts[id], next: next)
+                    meta.stamps[id] = next
+                }
+            } else {
+                meta.stamps[id] = next
+                meta.fields[id] = [:]
+                if let t = meta.tombs[id], meta.revived[id].map({ $0 < t }) ?? true {
+                    meta.revived[id] = max(now, t + 1)
+                }
+            }
+        }
+        var gone = Set<UInt64>()
+        for id in droppedList where cur[id] == nil && meta.hashes[id] != nil && gone.insert(id).inserted {
+            var t = now
+            if let s = meta.stamps[id] { t = max(t, s + 1) }
+            if let r = meta.revived[id] { t = max(t, r + 1) }
+            meta.tombs[id] = t
+            meta.stamps[id] = nil
+            meta.fields[id] = nil
+            meta.moved[id] = nil
+        }
+        meta.hashes = cur
+        meta.fieldHashes = parts
+        stampValues(data, &meta, now: now)
+        return true
+    }
+
+    /// The shared settings and shared map entries part of `stamp`.
+    static func stampValues(_ data: JSON, _ meta: inout SyncMeta, now: Int64) {
         // shared settings: a changed one gets a new stamp; one seen for the
         // first time keeps none, so it wins only once someone changes it. A
         // shared map entry new since the last save was just set (on a copy

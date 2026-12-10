@@ -30,6 +30,8 @@ public final class FingerprintCache: @unchecked Sendable {
     public private(set) var parts: [UInt64: [String: UInt32]] = [:]
     /// Sync.parentsOf of it.
     public private(set) var parents: [UInt64: UInt64] = [:]
+    /// While `changes` runs: the items worked out again, and those dropped.
+    private var noted: (changed: [UInt64], dropped: [UInt64])?
 
     public init() {}
 
@@ -59,6 +61,22 @@ public final class FingerprintCache: @unchecked Sendable {
     /// exactly Sync.fingerprints(data), Sync.partHashes(data) and
     /// Sync.parentsOf(data).
     public func update(_ data: JSON) {
+        noted = nil
+        apply(data)
+    }
+
+    /// `update`, telling which items it worked out again (new ones, changed
+    /// ones, ones in another item now) and which it dropped. Any other item
+    /// has the fingerprints, field fingerprints and place it had before.
+    func changes(_ data: JSON) -> (changed: [UInt64], dropped: [UInt64]) {
+        noted = ([], [])
+        apply(data)
+        let out = noted ?? ([], [])
+        noted = nil
+        return out
+    }
+
+    private func apply(_ data: JSON) {
         var seen = Set<UInt64>()
         var gone: [UInt64] = []
         for path in Sync.shared {
@@ -88,6 +106,7 @@ public final class FingerprintCache: @unchecked Sendable {
             var h = Sync.ownHash(obj)
             if let p = parent { h = Sync.fnv("\(h)/\(p)".utf8) }
             hashes[id] = h
+            noted?.changed.append(id)
             var m: [String: UInt32] = [:]
             for (p, v) in Sync.partsOf(obj) { m[p] = Sync.partHash(v) }
             parts[id] = m
@@ -109,6 +128,7 @@ public final class FingerprintCache: @unchecked Sendable {
 
     private func drop(_ id: UInt64, _ seen: Set<UInt64>) {
         guard let n = nodes.removeValue(forKey: id) else { return }
+        noted?.dropped.append(id)
         hashes[id] = nil
         parts[id] = nil
         parents[id] = nil

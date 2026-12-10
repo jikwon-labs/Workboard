@@ -209,6 +209,32 @@ final class TaskFieldTests: XCTestCase {
         XCTAssertEqual(sub["assignees"], [2])
     }
 
+    /// A checklist item held while its menu or swipe shows is found again
+    /// by its text when a teammate removed one before it: the change goes
+    /// to that item, not to the one now in its place, and to none when it
+    /// is gone or can't be told apart.
+    func testChecklistItemIsFoundAgainAfterOneBeforeItGoes() {
+        var d = SampleWorkspace.make()
+        for text in ["Draft", "Review", "Ship"] { Edits.addCheckItem(&d, task: 201, text: text, ts: 10) }
+        let held = CheckRef(index: 1, text: "Review")
+        XCTAssertEqual(Edits.checkItem(d, task: 201, held)?.index, 1)
+        // a teammate removes "Draft"
+        Edits.removeCheckItem(&d, task: 201, index: 0, ts: 11)
+        guard let (at, now) = Edits.checkItem(d, task: 201, held) else { return XCTFail("Review is still there") }
+        XCTAssertEqual(at, 0)
+        XCTAssertEqual(now.text, "Review")
+        Edits.setCheckItem(&d, task: 201, index: at, done: !now.done, ts: 12)
+        XCTAssertEqual(task(d, 201)["checklist"], [["text": "Review", "done": true], ["text": "Ship", "done": false]], "Ship isn't ticked")
+        // gone: nothing to change
+        Edits.removeCheckItem(&d, task: 201, index: 0, ts: 13)
+        XCTAssertNil(Edits.checkItem(d, task: 201, held))
+        // two items alike, neither where it was: can't tell which
+        Edits.addCheckItem(&d, task: 201, text: "Call", ts: 14)
+        Edits.addCheckItem(&d, task: 201, text: "Call", ts: 14)
+        XCTAssertNil(Edits.checkItem(d, task: 201, CheckRef(index: 5, text: "Call")))
+        XCTAssertEqual(Edits.checkItem(d, task: 201, CheckRef(index: 2, text: "Call"))?.index, 2, "where it was")
+    }
+
     func testDuplicateCopiesSubtasksWithoutTime() {
         var d = SampleWorkspace.make()
         Edits.addTask(&d, list: 111, name: "Sub", assignees: [], parent: 201, me: 1, id: 900, ts: 5)

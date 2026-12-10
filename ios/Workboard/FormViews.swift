@@ -40,7 +40,9 @@ struct FormDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let formId: UInt64
     @State private var editing = false
-    @State private var answers: [Int: String] = [:]
+    /// By question, not by place: a teammate may remove or add a question
+    /// while this is filled in, and an answer stays with its question.
+    @State private var answers: [FormFieldKey: String] = [:]
     @State private var message: String?
     @State private var failed = false
 
@@ -66,9 +68,10 @@ struct FormDetailView: View {
     func fill(_ f: FormView) -> some View {
         Form {
             if !f.description.isEmpty { Section { Text(f.description).foregroundStyle(.secondary) } }
+            let keys = FormFieldKey.keys(f.fields)
             ForEach(Array(f.fields.enumerated()), id: \.offset) { i, fld in
                 Section {
-                    answer(i, fld)
+                    answer(i, keys[i], fld)
                 } header: {
                     Text(fld.label + (fld.required ? " *" : ""))
                 }
@@ -77,7 +80,11 @@ struct FormDetailView: View {
                 Button("Submit") {
                     let id = client.newId()
                     var result: Result<UInt64, Edits.FormError> = .failure(.noList)
-                    client.edit { d, me in result = Edits.submitForm(&d, form: f.id, answers: answers, me: me, id: id, ts: nowTs()) }
+                    client.edit { d, me in
+                        // the questions as they are now
+                        let fields = client.view.forms(d).first { $0.id == f.id }?.fields ?? []
+                        result = Edits.submitForm(&d, form: f.id, answers: Edits.formAnswers(answers, fields: fields), me: me, id: id, ts: nowTs())
+                    }
                     switch result {
                     case .success:
                         answers = [:]
@@ -100,8 +107,10 @@ struct FormDetailView: View {
         }
     }
 
-    @ViewBuilder func answer(_ i: Int, _ fld: FormFieldView) -> some View {
-        let text = Binding(get: { answers[i] ?? "" }, set: { answers[i] = $0 })
+    /// The answer box of question `i` (its place, for the screen reader
+    /// name), held by `key`.
+    @ViewBuilder func answer(_ i: Int, _ key: FormFieldKey, _ fld: FormFieldView) -> some View {
+        let text = Binding(get: { answers[key] ?? "" }, set: { answers[key] = $0 })
         switch fld.map {
         case "priority":
             Picker("Priority", selection: text) {
@@ -119,9 +128,9 @@ struct FormDetailView: View {
                 ForEach(fld.options, id: \.self) { Text($0).tag($0) }
             }
         case "checkbox":
-            Toggle(fld.label, isOn: Binding(get: { answers[i] == "Yes" }, set: { answers[i] = $0 ? "Yes" : "" }))
+            Toggle(fld.label, isOn: Binding(get: { answers[key] == "Yes" }, set: { answers[key] = $0 ? "Yes" : "" }))
         case "due":
-            DatePicker("Date", selection: Binding(get: { DayFormat.date(fromDay: answers[i] ?? "") ?? Date() }, set: { answers[i] = dayString($0) }), displayedComponents: .date)
+            DatePicker("Date", selection: Binding(get: { DayFormat.date(fromDay: answers[key] ?? "") ?? Date() }, set: { answers[key] = dayString($0) }), displayedComponents: .date)
         case "description":
             TextField("Answer", text: text, axis: .vertical).lineLimit(3...).accessibilityIdentifier("formAnswer-\(i)")
         default:
@@ -143,6 +152,15 @@ private struct FormEditor: View {
     @State private var newLabel = ""
     @State private var newKind = "text"
 
+    /// Change question `key` wherever it is now: a teammate may have removed
+    /// one before it while its swipe showed. Nothing when it is gone.
+    func changeField(_ key: FormFieldKey, _ edit: @escaping (inout JSON, _ at: Int, _ now: FormFieldView) -> Void) {
+        client.edit { d, _ in
+            guard let (at, now) = Edits.formField(d, form: form.id, key) else { return }
+            edit(&d, at, now)
+        }
+    }
+
     var body: some View {
         Form {
             Section("Form") {
@@ -155,6 +173,7 @@ private struct FormEditor: View {
                 .foregroundStyle(.primary)
             }
             Section("Questions") {
+                let keys = FormFieldKey.keys(form.fields)
                 ForEach(Array(form.fields.enumerated()), id: \.offset) { i, f in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(f.label)
@@ -162,7 +181,9 @@ private struct FormEditor: View {
                             Text(L(FormFieldView.kinds.first { $0.map == f.map }?.label ?? f.map)).font(.caption).foregroundStyle(.secondary)
                             Spacer()
                             Toggle("Required", isOn: Binding(get: { f.required }, set: { on in
-                                client.edit { d, _ in Edits.setFormField(&d, form: form.id, index: i, to: FormFieldView(label: f.label, map: f.map, required: on, options: f.options)) }
+                                changeField(keys[i]) { d, at, now in
+                                    Edits.setFormField(&d, form: form.id, index: at, to: FormFieldView(label: now.label, map: now.map, required: on, options: now.options))
+                                }
                             }))
                             .labelsHidden()
                             Text("Required").font(.caption).foregroundStyle(.secondary)
@@ -172,7 +193,7 @@ private struct FormEditor: View {
                         }
                     }
                     .swipeActions {
-                        Button("Delete", role: .destructive) { client.edit { d, _ in Edits.removeFormField(&d, form: form.id, index: i) } }
+                        Button("Delete", role: .destructive) { changeField(keys[i]) { d, at, _ in Edits.removeFormField(&d, form: form.id, index: at) } }
                     }
                 }
                 TextField("New question", text: $newLabel).accessibilityIdentifier("newQuestion")

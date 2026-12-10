@@ -726,20 +726,6 @@ struct TaskPropertiesSection: View {
     }
 }
 
-/// A checklist item held while its Rename shows. Items have no ids, and a
-/// teammate may remove one before it meanwhile, so it is found again by
-/// its text: where it was if still there, or the one item with that text.
-struct CheckRef: Equatable {
-    let index: Int
-    let text: String
-
-    func find(in items: [CheckItemView]) -> Int? {
-        if items[safe: index]?.text == text { return index }
-        let same = items.indices.filter { items[$0].text == text }
-        return same.count == 1 ? same[0] : nil
-    }
-}
-
 /// A task's checklist items: tap to tick, long-press to rename, assign or
 /// turn into a subtask, swipe to delete.
 struct ChecklistRows: View {
@@ -749,12 +735,23 @@ struct ChecklistRows: View {
     /// Rename item `i` (its text now).
     let rename: (Int, String) -> Void
 
+    /// Change item `i` as drawn (`text`), found again first: a teammate may
+    /// have removed an item before it while its menu or swipe showed, and
+    /// its place is another item's by now. Nothing when it is gone.
+    func change(_ i: Int, _ text: String, _ edit: @escaping (inout JSON, _ at: Int, _ now: CheckItemView, _ me: UInt64) -> Void) {
+        let ref = CheckRef(index: i, text: text)
+        client.edit { d, me in
+            guard let (at, now) = Edits.checkItem(d, task: task.id, ref) else { return }
+            edit(&d, at, now, me)
+        }
+    }
+
     var body: some View {
         let v = client.view
         let t = task
         ForEach(Array(t.checklist.enumerated()), id: \.offset) { i, item in
             Button {
-                client.edit { d, _ in Edits.setCheckItem(&d, task: t.id, index: i, done: !item.done, ts: nowTs()) }
+                change(i, item.text) { d, at, now, _ in Edits.setCheckItem(&d, task: t.id, index: at, done: !now.done, ts: nowTs()) }
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
@@ -776,10 +773,10 @@ struct ChecklistRows: View {
                 if can {
                     Button { rename(i, item.text) } label: { Label("Rename", systemImage: "pencil") }
                     Menu {
-                        Button("Nobody") { client.edit { d, _ in Edits.setCheckAssignee(&d, task: t.id, index: i, to: nil, ts: nowTs()) } }
+                        Button("Nobody") { change(i, item.text) { d, at, _, _ in Edits.setCheckAssignee(&d, task: t.id, index: at, to: nil, ts: nowTs()) } }
                         ForEach(v.activeMembers) { m in
                             Button {
-                                client.edit { d, _ in Edits.setCheckAssignee(&d, task: t.id, index: i, to: m.id, ts: nowTs()) }
+                                change(i, item.text) { d, at, _, _ in Edits.setCheckAssignee(&d, task: t.id, index: at, to: m.id, ts: nowTs()) }
                             } label: {
                                 CheckedLabel(m.name, checked: item.assignee == m.id)
                             }
@@ -787,12 +784,12 @@ struct ChecklistRows: View {
                     } label: { Label("Assign", systemImage: "person") }
                     Button {
                         let id = client.newId()
-                        client.edit { d, me in Edits.checkItemToSubtask(&d, task: t.id, index: i, me: me, id: id, ts: nowTs()) }
+                        change(i, item.text) { d, at, _, me in Edits.checkItemToSubtask(&d, task: t.id, index: at, me: me, id: id, ts: nowTs()) }
                     } label: { Label("Convert to subtask", systemImage: "arrow.turn.down.right") }
                 }
             }
             .deleteSwipe(can) {
-                client.edit { d, _ in Edits.removeCheckItem(&d, task: t.id, index: i, ts: nowTs()) }
+                change(i, item.text) { d, at, _, _ in Edits.removeCheckItem(&d, task: t.id, index: at, ts: nowTs()) }
             }
         }
     }

@@ -40,6 +40,33 @@ public struct FormFieldView: Hashable, Sendable {
     ]
 }
 
+/// A form's question held by what it is rather than its place: an answer
+/// being typed, or a menu or swipe for it, stays with its question when a
+/// teammate removes or adds one before it. Questions have no ids; their
+/// label and kind tell them apart, and `nth` questions alike.
+public struct FormFieldKey: Hashable, Sendable {
+    public let label: String
+    public let map: String
+    /// How many questions with the same label and kind come before it.
+    public let nth: Int
+
+    /// The key of each question, in order.
+    public static func keys(_ fields: [FormFieldView]) -> [FormFieldKey] {
+        var seen: [String: Int] = [:]
+        return fields.map { f in
+            let k = f.map + "\u{0}" + f.label
+            let n = seen[k, default: 0]
+            seen[k] = n + 1
+            return FormFieldKey(label: f.label, map: f.map, nth: n)
+        }
+    }
+
+    /// Where the question is now; nil when it is gone (or was renamed).
+    public func find(in fields: [FormFieldView]) -> Int? {
+        Self.keys(fields).firstIndex(of: self)
+    }
+}
+
 public struct FormView: Identifiable, Hashable, Sendable {
     public let id: UInt64
     public let name: String
@@ -128,6 +155,25 @@ extension Edits {
     }
 
     public enum FormError: Error, Equatable { case answer(String), noList }
+
+    /// Answers kept by question (FormFieldKey) as submitForm takes them:
+    /// by where the questions are now. An answer to a question that is gone
+    /// goes nowhere.
+    public static func formAnswers(_ answers: [FormFieldKey: String], fields: [FormFieldView]) -> [Int: String] {
+        var out: [Int: String] = [:]
+        for (i, k) in FormFieldKey.keys(fields).enumerated() {
+            if let a = answers[k] { out[i] = a }
+        }
+        return out
+    }
+
+    /// Question `key` of form `form` where it is now in `data`, and what
+    /// it is; nil when it is gone.
+    public static func formField(_ data: JSON, form: UInt64, _ key: FormFieldKey) -> (index: Int, field: FormFieldView)? {
+        guard let f = (data.at("extra.forms")?.array ?? []).first(where: { $0["id"]?.uint == form }) else { return nil }
+        let fields = (f["fields"]?.array ?? []).map(FormFieldView.init)
+        return key.find(in: fields).map { ($0, fields[$0]) }
+    }
 
     /// Submit: the answers (by question index) make a task in the form's
     /// list, logged "submitted the form <name>" for its owner to hear about

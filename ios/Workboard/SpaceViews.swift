@@ -170,7 +170,7 @@ private struct StatusRow: View {
             Menu {
                 ForEach(Edits.statusPalette.indices, id: \.self) { i in
                     Button(ColorMenu.names[i]) {
-                        client.edit { d, _ in Edits.setStatusColor(&d, space: spaceId, index: index, to: Edits.statusPalette[i]) }
+                        change { d, at, _ in Edits.setStatusColor(&d, space: spaceId, index: at, to: Edits.statusPalette[i]) }
                     }
                 }
             } label: {
@@ -187,7 +187,7 @@ private struct StatusRow: View {
             Menu {
                 ForEach(Self.kinds, id: \.0) { k, label in
                     Button {
-                        client.edit { d, _ in Edits.setStatusKind(&d, space: spaceId, index: index, to: k) }
+                        change { d, at, _ in Edits.setStatusKind(&d, space: spaceId, index: at, to: k) }
                     } label: {
                         CheckedLabel(L(label), checked: k == status.kind)
                     }
@@ -199,11 +199,20 @@ private struct StatusRow: View {
         }
         .disabled(!client.canChange(space: spaceId))
         .deleteSwipe(canDelete && client.canChange(space: spaceId)) {
-            client.edit { d, me in Edits.deleteStatus(&d, space: spaceId, index: index, me: me, ts: nowTs()) }
+            change { d, at, me in Edits.deleteStatus(&d, space: spaceId, index: at, me: me, ts: nowTs()) }
         }
         .onAppear { name = status.name }
         .onChange(of: status.name) { if !focused { name = status.name } }
         .onChange(of: focused) { _, now in if now { was = status.name } else { save() } }
+    }
+
+    /// Change this status wherever it is now, found by its name (a space's
+    /// are told apart by it): a teammate may have removed one above it
+    /// while its menu or swipe showed. Nothing when it is gone.
+    func change(_ edit: @escaping (inout JSON, _ at: Int, _ me: UInt64) -> Void) {
+        let now = client.view.spaces.first { $0.id == spaceId }?.statuses ?? []
+        guard let at = now.firstIndex(where: { $0.name == status.name }) else { return }
+        client.edit { d, me in edit(&d, at, me) }
     }
 
     /// An empty or taken name goes back to the status's name.

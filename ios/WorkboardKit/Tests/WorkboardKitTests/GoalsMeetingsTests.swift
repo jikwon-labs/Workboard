@@ -202,6 +202,31 @@ final class DashboardTests: XCTestCase {
 }
 
 final class FormTests: XCTestCase {
+    /// Answers and the editor's swipes hold a question by what it is: when
+    /// a teammate removes a question before it while the form is filled
+    /// in, each answer still goes to its own question.
+    func testAnswersStayWithTheirQuestionWhenOneBeforeItGoes() {
+        var d = SampleWorkspace.make()
+        Edits.addForm(&d, list: 120, me: 1, id: 830)
+        Edits.setFormField(&d, form: 830, index: nil, to: FormFieldView(label: "Seats", map: "number"))
+        Edits.setFormField(&d, form: 830, index: nil, to: FormFieldView(label: "Note", map: "text"))
+        Edits.setFormField(&d, form: 830, index: nil, to: FormFieldView(label: "Note", map: "text"))
+        let before = WorkspaceView(d).forms(d)[0].fields
+        let keys = FormFieldKey.keys(before)
+        XCTAssertEqual(keys.map(\.nth), [0, 0, 0, 0, 1], "questions alike are counted")
+        // typed in: Title, Seats, the second Note
+        let answers: [FormFieldKey: String] = [keys[0]: "Laptop", keys[2]: "3", keys[4]: "second"]
+        // a teammate removes Details
+        Edits.removeFormField(&d, form: 830, index: 1)
+        let now = WorkspaceView(d).forms(d)[0].fields
+        XCTAssertEqual(Edits.formAnswers(answers, fields: now), [0: "Laptop", 1: "3", 3: "second"])
+        XCTAssertEqual(Edits.formField(d, form: 830, keys[2])?.index, 1, "Seats is found where it is now")
+        XCTAssertNil(Edits.formField(d, form: 830, keys[1]), "Details is gone")
+        XCTAssertEqual(Edits.submitForm(&d, form: 830, answers: Edits.formAnswers(answers, fields: now), me: 2, id: 9000, ts: 5), .success(9000))
+        let t = d["tasks"]!.array!.first { $0["id"] == 9000 }!
+        XCTAssertEqual(t["description"], "Seats: 3\nNote: second")
+    }
+
     func testSubmittingMakesATaskLikeTheMac() {
         var d = SampleWorkspace.make()
         Edits.addForm(&d, list: 120, me: 1, id: 830)

@@ -449,6 +449,14 @@ extension Edits {
 
     // MARK: checklist names and people
 
+    /// Checklist item `ref` of `task` where it is now in `data`, and what
+    /// it holds; nil when it is gone (CheckRef).
+    public static func checkItem(_ data: JSON, task: UInt64, _ ref: CheckRef) -> (index: Int, item: CheckItemView)? {
+        guard let t = (data["tasks"]?.array ?? []).first(where: { $0["id"]?.uint == task }) else { return nil }
+        let items = (t["checklist"]?.array ?? []).map(CheckItemView.init)
+        return ref.find(in: items).map { ($0, items[$0]) }
+    }
+
     @discardableResult
     public static func renameCheckItem(_ data: inout JSON, task: UInt64, index: Int, to text: String, ts: Int64) -> Bool {
         let clean = text.trimmed
@@ -594,5 +602,25 @@ extension Edits {
             changed = true
         }
         return changed
+    }
+}
+
+/// A checklist item held while a menu, a swipe or Rename for it shows.
+/// Items have no ids, and a teammate may remove one before it meanwhile, so
+/// it is found again by its text: where it was if still there, or the one
+/// item with that text. Nothing is changed when it can't be told apart.
+public struct CheckRef: Equatable, Sendable {
+    public let index: Int
+    public let text: String
+
+    public init(index: Int, text: String) {
+        self.index = index
+        self.text = text
+    }
+
+    public func find(in items: [CheckItemView]) -> Int? {
+        if items.indices.contains(index), items[index].text == text { return index }
+        let same = items.indices.filter { items[$0].text == text }
+        return same.count == 1 ? same[0] : nil
     }
 }

@@ -971,14 +971,20 @@ impl Files {
     /// screen that isn't here yet was looked for on disk every frame. One
     /// being fetched isn't (it's written under another name until it's all
     /// here); one found missing is looked for again once its transfer
-    /// state changes, or after LOOK_AGAIN (it may come another way).
-    fn in_cache(&mut self, sha: &str, now: Instant) -> bool {
+    /// state changes, or after LOOK_AGAIN (it may come another way): the
+    /// window is drawn again then, as nothing else may come to draw it (a
+    /// picture coming in for another workspace stayed blank).
+    fn in_cache(&mut self, sha: &str, now: Instant, ctx: Option<&egui::Context>) -> bool {
         let state = self.state(sha);
         if matches!(state, Some(Transfer::Down(_))) {
             return false;
         }
         if let Some((at, was)) = self.missing.get(sha) {
-            if *was == state && now.duration_since(*at) < LOOK_AGAIN {
+            let since = now.duration_since(*at);
+            if *was == state && since < LOOK_AGAIN {
+                if let Some(c) = ctx {
+                    c.request_repaint_after(LOOK_AGAIN - since);
+                }
                 return false;
             }
         }
@@ -1069,7 +1075,7 @@ impl Files {
             if self.asked.contains(&k) {
                 continue;
             }
-            let here = self.in_cache(&sha, Instant::now());
+            let here = self.in_cache(&sha, Instant::now(), ctx);
             if max == FETCH_ONLY && here {
                 self.fetches.remove(&sha);
                 continue;

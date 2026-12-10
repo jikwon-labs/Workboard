@@ -1826,3 +1826,37 @@ fn a_file_to_save_is_fetched_only_from_its_own_workspace() {
     crate::app::together::forget_token("127.0.0.1:9", "dev-save-a");
     crate::app::together::forget_token("127.0.0.1:10", "dev-save-b");
 }
+
+/// A picture on screen that isn't in the cache is looked for on disk only
+/// now and then; the window is drawn again when it's due, so one that
+/// comes another way (fetched for another workspace) shows without the
+/// mouse being moved.
+#[test]
+fn a_missing_picture_is_looked_for_again_without_input() {
+    let sha = "ab".repeat(32);
+    let att = Attachment {
+        file: sha.clone(),
+        name: "elsewhere.png".into(),
+        kind: MediaKind::Image,
+        bytes: 10,
+        w: 30,
+        h: 20,
+        secs: 0.0,
+        thumb: None,
+    };
+    let mut f = crate::app::files::Files::new(temp_home("look-again-cache"));
+    let remote = crate::app::files::Remote::None;
+    f.want(&att, crate::app::files::THUMB);
+    f.tick(None, &remote);
+    assert!(f.local(&sha).is_none());
+
+    // looked for a moment ago: not looked for now, but drawn again soon
+    let ctx = egui::Context::default();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let a = asked.clone();
+    ctx.set_request_repaint_callback(move |info| *a.lock().unwrap() = Some(info.delay));
+    f.want(&att, crate::app::files::THUMB);
+    f.tick(Some(&ctx), &remote);
+    let delay = asked.lock().unwrap().expect("a repaint was asked for");
+    assert!(delay <= std::time::Duration::from_millis(500), "{delay:?}");
+}

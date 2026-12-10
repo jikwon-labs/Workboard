@@ -122,11 +122,25 @@ pub fn bgra_frame_into(
 /// seconds in: the window is drawn again then, not at every display
 /// refresh (a 30 fps video drew it 66 times a second). A little after the
 /// frame's time so it is ready; no oftener than 60 times a second.
-pub fn until_next_frame(t: f64, fps: f32) -> std::time::Duration {
+///
+/// `shown` is the video time the last frame was handed out at. A phone
+/// video's frames don't all come on the beat its frame rate says: when
+/// none has come since the last beat, it is looked for again in a few
+/// milliseconds for the first half of the frame instead of a whole frame
+/// later (which showed it late, a stutter).
+pub fn until_next_frame(t: f64, fps: f32, shown: Option<f64>) -> std::time::Duration {
     let step = 1.0 / fps.clamp(1.0, 60.0) as f64;
-    let next = ((t.max(0.0) / step).floor() + 1.0) * step;
-    std::time::Duration::from_secs_f64((next - t + 0.002).clamp(0.004, 0.25))
+    let t = t.max(0.0);
+    let beat = (t / step).floor() * step;
+    let next = beat + step;
+    let wait = (next - t + 0.002).clamp(0.004, 0.25);
+    let late = shown.is_none_or(|s| s < beat) && t - beat < step / 2.0;
+    std::time::Duration::from_secs_f64(if late { wait.min(LATE_LOOK) } else { wait })
 }
+
+/// How soon a frame that didn't come on its beat is looked for again
+/// (`until_next_frame`).
+const LATE_LOOK: f64 = 0.005;
 
 /// A video track's transform as whole steps, `[a, b, c, d]` each -1, 0 or 1
 /// (what bgra_frame_into takes). Anything not a quarter turn or flip is taken
@@ -1693,6 +1707,8 @@ mod mac {
         /// the last frame handed out: its pixels are written over for the
         /// next one once egui has let go of it
         frame: std::sync::Arc<egui::ColorImage>,
+        /// the video time `frame` was handed out at (`next_frame_in`)
+        shown: Option<f64>,
     }
 
     impl Player {
@@ -1743,6 +1759,7 @@ mod mac {
                     turn,
                     fps,
                     frame: Default::default(),
+                    shown: None,
                 })
             })
         }
@@ -1782,6 +1799,7 @@ mod mac {
                 }
                 CVPixelBufferUnlockBaseAddress(pb, 1);
                 CVBufferRelease(pb);
+                self.shown = t.to_secs().map(f64::from);
                 Some(self.frame.clone())
             })
         }
@@ -1794,7 +1812,11 @@ mod mac {
             }
             let t: CMTime =
                 unsafe { msg_send![self.output, itemTimeForHostTime: CACurrentMediaTime()] };
-            Some(super::until_next_frame(t.to_secs()? as f64, self.fps))
+            Some(super::until_next_frame(
+                t.to_secs()? as f64,
+                self.fps,
+                self.shown,
+            ))
         }
 
         pub fn play(&mut self) {
@@ -1953,11 +1975,25 @@ fn video_frames_are_turned_upright() {
 #[test]
 fn the_next_video_frame_is_waited_for() {
     let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
-    assert!((ms(until_next_frame(0.0, 30.0)) - 35.33).abs() < 0.1);
+    // the frame of this beat already shown
+    let on_time = |t: f64| Some(t);
+    assert!((ms(until_next_frame(0.0, 30.0, on_time(0.0))) - 35.33).abs() < 0.1);
     // 10 ms into a frame: the rest of it
-    assert!((ms(until_next_frame(1.0 + 0.010, 30.0)) - 25.33).abs() < 0.1);
-    assert!(ms(until_next_frame(5.0, 240.0)) >= 16.6);
-    assert!(ms(until_next_frame(0.0333, 30.0)) >= 4.0);
+    assert!((ms(until_next_frame(1.010, 30.0, on_time(1.005))) - 25.33).abs() < 0.1);
+    assert!(ms(until_next_frame(5.0, 240.0, on_time(5.0))) >= 16.6);
+    assert!(ms(until_next_frame(0.0333, 30.0, on_time(0.0333))) >= 4.0);
+    // a phone video's frame not there on its beat: looked for again soon,
+    // not a whole frame later
+    let beat = 1.0 + 1.0 / 30.0;
+    let late = ms(until_next_frame(beat + 0.002, 30.0, Some(beat - 0.03)));
+    assert!((4.0..=6.0).contains(&late), "{late}");
+    assert!(
+        ms(until_next_frame(0.002, 30.0, None)) <= 6.0,
+        "no frame yet"
+    );
+    // half a frame late it waits for the next beat again
+    let given_up = ms(until_next_frame(beat + 0.020, 30.0, Some(beat - 0.03)));
+    assert!((given_up - 15.33).abs() < 0.1, "{given_up}");
 }
 
 /// A picture decoded for the screen, written as a file again, reads back

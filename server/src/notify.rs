@@ -35,6 +35,7 @@ impl Hub {
         let chans = push::channel_ids(&data);
         let mut g = self.state();
         let members_before = member_ids(g.canon.as_deref());
+        let access_before = huddle_access(g.canon.as_deref());
         // the messages already there, to tell which ones are new (only when
         // someone could be notified: an iPhone, or a computer watching)
         let pushes = self.pusher.is_some() && !g.saved.push.is_empty();
@@ -157,6 +158,7 @@ impl Hub {
             // through the whole copy), in turn with the other revisions
             let new = self.next_revision(&mut g, false);
             let people_changed = member_ids(g.canon.as_deref()) != members_before;
+            let access_changed = huddle_access(g.canon.as_deref()) != access_before;
             let mut order = self.order();
             drop(g);
             order.send(new, &self.updates);
@@ -164,6 +166,10 @@ impl Hub {
             // someone added or removed people: owners and admins see the new list
             if people_changed {
                 let _ = self.access.send(EVERYONE);
+            }
+            // someone may no longer be in a huddle they are in
+            if access_changed {
+                self.recheck_huddles();
             }
         }
         fix.refused

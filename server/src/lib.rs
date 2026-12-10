@@ -99,8 +99,12 @@ pub const RESULT_FILE: &str = "admin-result.json";
 pub const RUNNING_FILE: &str = "running.lock";
 /// LiveKit address and keys for voice huddles (written by deploy/use-livekit-cloud.sh).
 pub const LIVEKIT_FILE: &str = "livekit.json";
-/// How long a call token lets someone into a huddle.
-pub const CALL_TOKEN_SECS: i64 = 6 * 3600;
+/// How long a call token lets someone into a huddle. Apps ask for one
+/// each time they join and use it at once; once in, LiveKit gives them
+/// fresh ones itself, so a long huddle (or the recorder in it) stays. Kept
+/// short so a token someone keeps after they may no longer be in the
+/// huddle (left a private channel, access removed) soon lets nobody in.
+pub const CALL_TOKEN_SECS: i64 = 15 * 60;
 pub const KEEP_HOURLY: usize = 48;
 pub const KEEP_DAILY: usize = 30;
 /// Invite codes stop working after this long.

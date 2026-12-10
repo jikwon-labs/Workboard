@@ -384,6 +384,35 @@ impl Hub {
         }
     }
 
+    /// Forget the seats in huddles their people may no longer be in (see
+    /// `recheck_huddles`): the huddles shown stop listing them.
+    pub(crate) fn drop_unallowed_seats(&self) {
+        let seats: Vec<(u64, (u64, u64))> = self
+            .in_calls
+            .by_conn
+            .locked()
+            .iter()
+            .map(|(c, s)| (*c, *s))
+            .collect();
+        let gone: Vec<u64> = seats
+            .into_iter()
+            .filter(|(_, (member, channel))| !self.may_huddle(*member, *channel))
+            .map(|(c, _)| c)
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        {
+            let mut m = self.in_calls.by_conn.locked();
+            for c in &gone {
+                m.remove(c);
+            }
+        }
+        self.in_calls
+            .changed
+            .send_modify(|n| *n = n.wrapping_add(1));
+    }
+
     /// Whether `member` is in the huddle of `channel` now, on any of their
     /// apps: a phone isn't told of a huddle they already joined elsewhere.
     pub(crate) fn in_call(&self, member: u64, channel: u64) -> bool {
@@ -908,7 +937,11 @@ impl Conn {
             Some(m @ Msg::Restore { .. }) => {
                 let h = hub.clone();
                 let r = off_thread(move || match h.request(member, conn, m) {
-                    Reply::To(r) => Ok(r.to_json()),
+                    Reply::To(r) => {
+                        // the workspace restored may let fewer people in huddles
+                        h.recheck_huddles();
+                        Ok(r.to_json())
+                    }
                     Reply::Denied(why) => Err(why),
                 })
                 .await;
@@ -920,7 +953,15 @@ impl Conn {
                 | Msg::Revoke { .. }
                 | Msg::AccessList
                 | Msg::BackupList),
-            ) => match hub.request(member, conn, m) {
+            ) => match {
+                let revoke = matches!(m, Msg::Revoke { .. });
+                let reply = hub.request(member, conn, m);
+                // someone whose access went is taken out of huddles too
+                if revoke && matches!(reply, Reply::To(_)) {
+                    hub.recheck_huddles();
+                }
+                reply
+            } {
                 Reply::To(Msg::Invite {
                     member: who, code, ..
                 }) => {

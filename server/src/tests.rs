@@ -542,6 +542,89 @@ fn a_huddle_lets_in_whoever_may_see_its_conversation() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Someone who may no longer be in a huddle (left its private channel)
+/// is taken out of it on LiveKit, and can't get a new token; the others
+/// and the recorder stay. Skipped without livekit-server.
+#[test]
+fn whoever_may_no_longer_be_in_a_huddle_is_taken_out() {
+    let Some(bin) = crate::testing::livekit_bin() else {
+        eprintln!("skipped: livekit-server isn't installed");
+        return;
+    };
+    const SECRET: &str = "test-secret-test-secret-test-secret-0123";
+    let lk = crate::testing::start_livekit(&bin, "testkey", SECRET).expect("start livekit-server");
+    let home = crate::testing::TempHome::new("huddle-out");
+    std::fs::create_dir_all(&*home).unwrap();
+    let cfg = LiveKitCfg {
+        url: format!("ws://127.0.0.1:{}", lk.port),
+        key: "testkey".into(),
+        secret: SECRET.into(),
+    };
+    std::fs::write(
+        home.join(LIVEKIT_FILE),
+        serde_json::to_string(&cfg).unwrap(),
+    )
+    .unwrap();
+    let mut saved = Saved::default();
+    for m in [2, 3] {
+        saved.devices.insert(
+            format!("dev{m}"),
+            Device {
+                tag: m as u16,
+                member: m,
+                token: "x".into(),
+                created: 0,
+            },
+        );
+    }
+    let hub = Arc::new(test_hub(&home, Some(hook_workspace()), saved));
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    use ::livekit::prelude::{Room, RoomEvent, RoomOptions};
+    // Bo and Cy in #secret's huddle, with the server's tokens
+    let join = |member: u64| {
+        let Ok(Msg::CallToken { url, token, .. }) = hub.call(member, 12) else {
+            panic!("no token for {member}");
+        };
+        rt.block_on(Room::connect(&url, &token, RoomOptions::default()))
+            .expect("into the huddle")
+    };
+    let (_bo, mut bo_events) = join(2);
+    let (_cy, _cy_events) = join(3);
+    assert_eq!(
+        hub.take_out_of_huddles(&cfg).unwrap(),
+        Vec::<String>::new(),
+        "both may be there"
+    );
+    // Bo leaves the private channel, as his app would: that alone takes
+    // him out
+    hub.mcp_edit(2, |w| {
+        w["channels"][2]["members"] = json!([3]);
+        Ok(())
+    })
+    .unwrap();
+    let out = rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(e) = bo_events.recv().await {
+                if matches!(e, RoomEvent::Disconnected { .. }) {
+                    return true;
+                }
+            }
+            true
+        })
+        .await
+    });
+    assert_eq!(out, Ok(true), "Bo's app hears it is out");
+    assert!(hub.call(2, 12).is_err(), "and gets no new token");
+    assert_eq!(hub.take_out_of_huddles(&cfg).unwrap(), Vec::<String>::new());
+    // Cy's access is removed: signed out everywhere, out of the huddle too
+    hub.state().saved.devices.clear();
+    assert_eq!(hub.take_out_of_huddles(&cfg).unwrap(), ["3"]);
+}
+
 // What the server says in a conversation for someone (a recording started,
 // its meeting notes) goes under the workspace's own bot: marked as the
 // bot's, under the name its owner gave it ("Workboard" before that), and
@@ -591,6 +674,14 @@ fn the_server_posts_for_someone_as_the_workspaces_bot() {
     let m = said("Build passed");
     assert_eq!(m["bot"], "CI");
     assert!(m.get("workboard_bot").is_none(), "{m}");
+    // the server marks what it posts for a plain member too, events and
+    // all (only their own apps can't)
+    assert!(hub
+        .post_as_workboard_with(2, 10, "Writing them", Some(notes::WRITING_EVENT))
+        .is_some());
+    let m = said("Writing them");
+    assert_eq!(m["event"], notes::WRITING_EVENT, "{m}");
+    assert_eq!(m["workboard_bot"], true);
     assert_eq!(
         notes::started_text("en", ""),
         notes::say(

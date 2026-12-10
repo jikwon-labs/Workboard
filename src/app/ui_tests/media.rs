@@ -868,7 +868,10 @@ fn a_program_marked_as_a_picture_is_saved_not_opened() {
     h.scroll_into_view("Attachment run.command");
     h.click("Attachment run.command");
     assert!(
-        h.app.file_saves.iter().any(|a| a.name == "run.command"),
+        h.app
+            .file_saves
+            .iter()
+            .any(|(_, a)| a.name == "run.command"),
         "it goes to Downloads like any file"
     );
     assert!(
@@ -889,7 +892,7 @@ fn a_program_marked_as_a_picture_is_saved_not_opened() {
         .toast
         .as_ref()
         .is_some_and(|(t, _)| t.contains("plan.png is still downloading")));
-    assert!(!h.app.file_saves.iter().any(|a| a.name == "plan.png"));
+    assert!(!h.app.file_saves.iter().any(|(_, a)| a.name == "plan.png"));
 }
 
 #[test]

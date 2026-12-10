@@ -3093,7 +3093,10 @@ impl App {
             FontId::proportional(13.0),
             t.text,
         );
-        let saving = self.file_saves.iter().any(|s| s.file == a.file);
+        let saving = self
+            .file_saves
+            .iter()
+            .any(|(ws, s)| s.file == a.file && *ws == self.ws_file);
         let (status, bad) = match self.files.state(&a.file) {
             Some(Transfer::Down(f)) => (trf!("Loading {}%", (f * 100.0) as u32), false),
             Some(Transfer::Up(f)) => (trf!("Sending {}%", (f * 100.0) as u32), false),
@@ -3136,8 +3139,13 @@ impl App {
         match self.files.local(&a.file) {
             Some(path) => self.save_to_downloads(&path, a),
             None => {
-                if !self.file_saves.iter().any(|s| s.file == a.file) {
-                    self.file_saves.push(a.clone());
+                let ws = self.ws_file.clone();
+                if !self
+                    .file_saves
+                    .iter()
+                    .any(|(w, s)| s.file == a.file && *w == ws)
+                {
+                    self.file_saves.push((ws, a.clone()));
                 }
                 self.files.fetch(a);
             }
@@ -3145,18 +3153,24 @@ impl App {
     }
 
     /// Once a frame: files asked to be saved that have come in are saved;
-    /// the rest are asked for again.
+    /// the rest are asked for again from the workspace they were asked in.
+    /// One asked in another workspace waits for it to open again: its
+    /// server is where the file is (another one may not have it, and isn't
+    /// to be asked for it), and it's saved then, or as soon as it's here
+    /// (a download already going finishes).
     pub(super) fn save_fetched_files(&mut self) {
         if self.file_saves.is_empty() {
             return;
         }
         let saves = std::mem::take(&mut self.file_saves);
-        for a in saves {
+        for (ws, a) in saves {
             match self.files.local(&a.file) {
                 Some(path) => self.save_to_downloads(&path, &a),
                 None => {
-                    self.files.fetch(&a);
-                    self.file_saves.push(a);
+                    if ws == self.ws_file {
+                        self.files.fetch(&a);
+                    }
+                    self.file_saves.push((ws, a));
                 }
             }
         }

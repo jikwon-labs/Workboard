@@ -281,6 +281,7 @@ impl App {
         super::taskfields::forget_task_files(self.files.dir(), file);
         self.chat.held.retain(|h| h.ws != file);
         self.chat.following.retain(|f| f.ws != file);
+        self.file_saves.retain(|(ws, _)| ws != file);
         self.forget_previews(file);
     }
 

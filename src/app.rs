@@ -810,8 +810,9 @@ pub struct App {
     downloads: file_view::Downloads,
     /// The saved file last asked to be shown in Finder (for the tests).
     downloads_revealed: Option<PathBuf>,
-    /// plain files someone clicked to save, waiting to be fetched
-    file_saves: Vec<Attachment>,
+    /// plain files someone clicked to save, waiting to be fetched, with
+    /// the workspace they were clicked in (files.rs `save_fetched_files`)
+    file_saves: Vec<(String, Attachment)>,
     /// of those, the ones to show with Quick Look once saved (file ids)
     file_looks: Vec<String>,
     /// What the iPad's on-screen keyboard covered last frame (files.rs)

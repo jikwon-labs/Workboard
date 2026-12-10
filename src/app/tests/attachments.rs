@@ -1763,3 +1763,66 @@ fn the_same_file_goes_up_to_each_server_it_is_sent_to() {
     let kept = std::fs::read_to_string(c.files.dir().join(".uploads.json")).unwrap();
     assert!(kept.contains("server:127.0.0.1:9"), "{kept}");
 }
+
+/// A file asked to be saved to Downloads is fetched from the workspace it
+/// was asked in: after switching, the other workspace's server isn't asked
+/// for it (it may not have it, and shouldn't hear of it). It's saved once
+/// it's here all the same.
+#[test]
+fn a_file_to_save_is_fetched_only_from_its_own_workspace() {
+    use crate::app::files::Transfer;
+    let mut a = app();
+    let on = |a: &mut App, addr: &str, device: &str| {
+        crate::app::together::save_token(addr, device, "tok");
+        a.data.extra.shared = Some(crate::sync::SharedCfg {
+            folder: String::new(),
+            device: device.into(),
+            tag: 1,
+            server: Some(addr.into()),
+        });
+    };
+    on(&mut a, "127.0.0.1:9", "dev-save-a");
+    let sha = "5a".repeat(32);
+    let att = Attachment {
+        file: sha.clone(),
+        name: "save-across.txt".into(),
+        kind: MediaKind::File,
+        ..Default::default()
+    };
+    a.save_file(&att);
+    tick_until(
+        &mut a,
+        "the fetch failing",
+        |a| a.files_tick(None),
+        |a| matches!(a.files.state(&sha), Some(Transfer::Failed(_))),
+    );
+    let tries = a.files.fetch_tries(&sha).unwrap().0;
+    // another workspace, on another server, opens
+    a.ws_file = "workspace-save-b.json".into();
+    on(&mut a, "127.0.0.1:10", "dev-save-b");
+    a.files.retry_due(&sha);
+    for _ in 0..5 {
+        a.files_tick(None);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        a.files.fetch_tries(&sha).unwrap().0,
+        tries,
+        "not asked of it"
+    );
+    assert_eq!(a.files.state(&sha), None);
+    assert_eq!(a.file_saves.len(), 1, "still waiting");
+    // here after all (a download that was going): saved
+    let saved = std::env::temp_dir()
+        .join("workboard-test-downloads")
+        .join("save-across.txt");
+    let _ = std::fs::remove_file(&saved);
+    std::fs::create_dir_all(a.files.dir()).unwrap();
+    std::fs::write(a.files.dir().join(&sha), b"notes").unwrap();
+    a.files_tick(None);
+    assert!(saved.is_file(), "saved to Downloads");
+    assert!(a.file_saves.is_empty());
+    let _ = std::fs::remove_file(&saved);
+    crate::app::together::forget_token("127.0.0.1:9", "dev-save-a");
+    crate::app::together::forget_token("127.0.0.1:10", "dev-save-b");
+}

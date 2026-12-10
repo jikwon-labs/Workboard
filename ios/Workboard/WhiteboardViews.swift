@@ -667,12 +667,14 @@ struct WhiteboardCanvas: View {
         pick = pick.kept(currentBoard)
     }
 
+    /// Up as long as the app's other notices (NoticeToast, 4 s): a shorter
+    /// one was gone before it could be read after the menu closed.
     func say(_ s: LocalizedStringKey) {
         toast = s
         toastId += 1
         let n = toastId
         Task {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(4))
             if toastId == n { toast = nil }
         }
     }

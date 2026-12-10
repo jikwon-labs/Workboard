@@ -156,6 +156,12 @@ public struct HuddleSignals: Equatable, Sendable {
         reactions.removeAll { now.timeIntervalSince($0.at) >= Self.reactionSeconds }
     }
 
+    /// When the next reaction finishes showing (nil: none shows), for the
+    /// huddle screen to prune then, again and again while any is left.
+    public var nextExpiry: Date? {
+        reactions.map(\.at).min().map { $0.addingTimeInterval(Self.reactionSeconds) }
+    }
+
     public func reactions(of who: String) -> [Reaction] {
         reactions.filter { $0.who == who }
     }

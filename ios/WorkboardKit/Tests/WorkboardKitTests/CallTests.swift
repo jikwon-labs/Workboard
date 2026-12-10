@@ -142,4 +142,31 @@ final class HuddleSignalTests: XCTestCase {
         s.prune(t0.addingTimeInterval(HuddleSignals.reactionSeconds + 0.1))
         XCTAssertTrue(s.reactions.isEmpty)
     }
+
+    /// The huddle screen prunes when the next reaction is due, again while
+    /// any is left: one that came while an older one went (the count the
+    /// same as before) still goes, and nothing stays to redraw for ever.
+    func testEveryReactionHasATimeToGo() {
+        var s = HuddleSignals()
+        let t0 = Date(timeIntervalSince1970: 1000)
+        let secs = HuddleSignals.reactionSeconds
+        XCTAssertNil(s.nextExpiry, "nothing to wait for")
+        s.take(.react("\u{1F44D}"), from: "2-dev", at: t0)
+        XCTAssertEqual(s.nextExpiry, t0.addingTimeInterval(secs))
+        // the first one goes as a second one comes: still one showing
+        let later = t0.addingTimeInterval(secs + 0.5)
+        s.take(.react("\u{1F389}"), from: "3-dev", at: later)
+        XCTAssertEqual(s.reactions.map(\.emoji), ["\u{1F389}"])
+        XCTAssertEqual(s.nextExpiry, later.addingTimeInterval(secs), "its own time, not the first one's")
+        // prune at each time it gives, until none is left
+        var now = later
+        var rounds = 0
+        while let due = s.nextExpiry, rounds < 10 {
+            now = max(now, due)
+            s.prune(now)
+            rounds += 1
+        }
+        XCTAssertTrue(s.reactions.isEmpty)
+        XCTAssertEqual(rounds, 1)
+    }
 }

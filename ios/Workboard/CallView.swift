@@ -205,11 +205,14 @@ private struct HuddleStage: View {
                 ScreensStage(room: room, people: people, screens: calls.screens, signals: calls.signals, handUp: calls.handUp) { opened = $0 }
             }
         }
-        // reactions that finished showing go
-        .task(id: calls.signals.reactions.count) {
-            guard !calls.signals.reactions.isEmpty else { return }
-            try? await Task.sleep(for: .seconds(HuddleSignals.reactionSeconds))
-            calls.pruneReactions()
+        // reactions that finished showing go, each when its time is up,
+        // until none is left (started again whenever the reactions change)
+        .task(id: calls.signals.reactions.map(\.id)) {
+            while let due = calls.signals.nextExpiry {
+                try? await Task.sleep(for: .seconds(max(0.05, due.timeIntervalSinceNow)))
+                if Task.isCancelled { return }
+                calls.pruneReactions()
+            }
         }
         // a screen that ended leaves the full-screen view for another one, or closes it
         .onChange(of: calls.screens.map(\.id)) { _, ids in

@@ -249,18 +249,25 @@ impl App {
     /// The TrackTime dialog. Returns true when it should close.
     pub(super) fn track_time_body(&mut self, ui: &mut Ui, t: &Theme, task: &mut u64) -> bool {
         let mut close = false;
+        // the tasks the rest of the app shows me (not archived, not in
+        // someone else's Personal space), and the one my timer runs on so
+        // it can be stopped
         let tasks: Vec<(u64, String)> = self
             .data
             .tasks
             .iter()
+            .filter(|x| self.task_visible(x) || self.data.is_my_timer(x))
             .map(|x| (x.id, x.name.clone()))
             .collect();
+        if !tasks.iter().any(|x| x.0 == *task) {
+            *task = 0;
+        }
         let cur = tasks
             .iter()
             .find(|x| x.0 == *task)
             .map(|x| x.1.clone())
             .unwrap_or_else(|| tr("Choose a task").into());
-        egui::ComboBox::from_id_salt("tt_task")
+        let pick = egui::ComboBox::from_id_salt("tt_task")
             .selected_text(cur)
             .width(380.0f32.min(ui.available_width()))
             .show_ui(ui, |ui| {
@@ -268,6 +275,7 @@ impl App {
                     ui.selectable_value(task, *id, n);
                 }
             });
+        name_it(&pick.response, "Task to track");
         let now = now_ts();
         let running = self
             .data

@@ -2291,3 +2291,62 @@ fn a_checklist_rename_stays_on_its_item_when_a_teammate_removes_an_earlier_one()
         "{names:?}"
     );
 }
+
+#[test]
+fn track_time_offers_only_the_tasks_i_can_see() {
+    let mut d = Data::seed();
+    let me = d.me;
+    let other = d.members.iter().find(|m| m.id != me).unwrap().id;
+    let (sid, lid) = (9_101, 9_102);
+    d.spaces.push(Space {
+        id: sid,
+        name: "Their Space".into(),
+        statuses: d.spaces[0].statuses.clone(),
+        lists: vec![ListItem {
+            id: lid,
+            name: "Their List".into(),
+            ..Default::default()
+        }],
+        private_owner: Some(other),
+        ..Default::default()
+    });
+    let mut theirs = d.tasks[0].clone();
+    theirs.id = 9_103;
+    theirs.list_id = lid;
+    theirs.name = "Their own task".into();
+    theirs.assignees = vec![me];
+    theirs.parent = None;
+    d.tasks.insert(0, theirs);
+    let mut shelved = d.tasks[1].clone();
+    shelved.id = 9_104;
+    shelved.name = "Shelved task".into();
+    shelved.assignees = vec![me];
+    shelved.archived = true;
+    shelved.parent = None;
+    d.tasks.insert(0, shelved);
+    let mut h = Ui1::with_data(d);
+    h.click("Profile menu");
+    h.click("Track Time");
+    let task = match h.app.modal {
+        Some(Modal::TrackTime { task }) => task,
+        _ => panic!("Track Time opens"),
+    };
+    let first = h.app.task(task).expect("it starts on a task").clone();
+    assert!(h.app.task_visible(&first), "{:?}", first.name);
+    h.click("Task to track");
+    let other_task = h
+        .app
+        .data
+        .tasks
+        .iter()
+        .find(|x| x.id != first.id && h.app.task_visible(x))
+        .unwrap()
+        .name
+        .clone();
+    assert!(h.has(&other_task), "the list is open");
+    assert!(
+        !h.has("Their own task"),
+        "a task in someone's Personal space"
+    );
+    assert!(!h.has("Shelved task"), "an archived task");
+}

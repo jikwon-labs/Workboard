@@ -1982,12 +1982,12 @@ impl App {
                                                     self.sheet_force = true;
                                                 }
                                                 // nothing to pick from: say why instead of an empty list
-                                                _ if !self.data.tasks.iter().any(|x| self.data.task_live(x)) => {
+                                                _ if !self.data.tasks.iter().any(|x| self.task_visible(x)) => {
                                                     self.toast(tr("Make a task first: time is tracked on tasks"));
                                                     self.new_sheet_task(ws);
                                                 }
                                                 _ => {
-                                                    let first = self.data.tasks.iter().find(|x| x.assignees.contains(&me) && self.data.task_live(x)).map(|x| x.id).unwrap_or(0);
+                                                    let first = self.data.tasks.iter().find(|x| x.assignees.contains(&me) && self.task_visible(x)).map(|x| x.id).unwrap_or(0);
                                                     self.modal = Some(Modal::TrackTime { task: first });
                                                 }
                                             }

@@ -1275,12 +1275,14 @@ impl App {
         match id {
             "create_task" => self.open_quick_add(None),
             "track_time" => {
+                let shown = |x: &&Task| self.task_visible(x);
                 let first = self
                     .data
                     .tasks
                     .iter()
+                    .filter(shown)
                     .find(|x| x.assignees.contains(&self.data.me))
-                    .or(self.data.tasks.first())
+                    .or(self.data.tasks.iter().find(shown))
                     .map(|x| x.id)
                     .unwrap_or(0);
                 self.modal = Some(Modal::TrackTime { task: first });

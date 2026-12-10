@@ -4,6 +4,7 @@
 // delete (the bar over them is in WhiteboardPickViews.swift); two fingers
 // move and zoom the board; Undo and Redo take back this iPhone's steps.
 
+import PhotosUI
 import SwiftUI
 import UIKit
 import WorkboardKit
@@ -244,6 +245,15 @@ struct WhiteboardCanvas: View {
     @State private var hereLens = HereLens(.canvas)
     /// The board as last made, kept while it doesn't change.
     @State private var memo = BoardMemo()
+    /// The board's pictures, fetched and decoded (WhiteboardPictureViews.swift).
+    @State private var pictures = BoardPictureLoader()
+    /// Adding pictures: asking where from, the two pickers, and how many
+    /// are still going up.
+    @State private var askSource = false
+    @State private var choosingPhotos = false
+    @State private var importing = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var adding = 0
 
     var history: BoardUndo { BoardHistory.shared.steps }
 
@@ -271,6 +281,9 @@ struct WhiteboardCanvas: View {
             .hereSurface(.whiteboard(boardId), lens: hereLens)
         }
         .hereEnter(.whiteboard(boardId))
+        .background { pictureSources(board) }
+        // pictures and PDFs dragged in from another app beside it (iPad)
+        .fileDrop(enabled: client.canEdit && client.state.isConnected) { url in addFiles([url]) }
         .onChange(of: offset, initial: true) { hereLens.pan = CGPoint(x: offset.width, y: offset.height) }
         .onChange(of: zoom, initial: true) { hereLens.zoom = zoom }
         .onChange(of: board) { pick = pick.kept(board) }
@@ -379,7 +392,7 @@ struct WhiteboardCanvas: View {
             // what is on the board, drawn again only when it (or the view
             // of it) changes, not with each move of the pen
             BoardLayer(strokes: board?.strokes ?? [], shapes: shownShapes(board), lines: shownLines(board), pickedLines: pick.lines,
-                       erasing: erasing, offset: offset, zoom: zoom, dark: scheme == .dark)
+                       erasing: erasing, offset: offset, zoom: zoom, dark: scheme == .dark, pictures: pictures.images)
                 .equatable()
             // the stroke being drawn and the line being dragged
             Canvas { ctx, _ in
@@ -548,6 +561,16 @@ struct WhiteboardCanvas: View {
             }
             .accessibilityLabel("Color")
             .accessibilityIdentifier("boardColor")
+            Button { askSource = true } label: {
+                Group {
+                    if adding > 0 { ProgressView() } else { Image(systemName: "photo.badge.plus").font(.system(size: 19)) }
+                }
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+            }
+            .disabled(!client.canEdit || !client.state.isConnected)
+            .accessibilityLabel("Add a picture or PDF")
+            .accessibilityIdentifier("boardAddPicture")
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -567,7 +590,7 @@ struct WhiteboardCanvas: View {
                 SelectHint()
             } else if tool == .shape {
                 Picker("Shape", selection: $kind) {
-                    ForEach(BoardShape.Kind.allCases, id: \.self) { k in
+                    ForEach(BoardShape.Kind.drawable, id: \.self) { k in
                         Image(systemName: k.systemImage).tag(k).accessibilityLabel(k.title)
                     }
                 }
@@ -764,7 +787,90 @@ struct WhiteboardCanvas: View {
     }
 
     func editShape(_ id: UInt64) {
-        editingShape = currentBoard?.shapes.first { $0.id == id }
+        // a picture's text is only its file's name
+        editingShape = currentBoard?.shapes.first { $0.id == id && $0.kind != .image }
+    }
+
+    // MARK: pictures
+
+    /// Fetching the board's pictures, and the pickers that add more
+    /// (hung on an empty view: the body was too long to type-check).
+    func pictureSources(_ board: WhiteboardView?) -> some View {
+        Color.clear
+            .task(id: board?.shapes.filter(\.isPicture).map(\.file) ?? []) {
+                await pictures.load(board?.shapes ?? [], client: client)
+            }
+            .onChange(of: client.state.isConnected) { if client.state.isConnected { pictures.retry() } }
+            .confirmationDialog("Add a picture or PDF", isPresented: $askSource, titleVisibility: .visible) {
+                Button("Photos") { choosingPhotos = true }
+                Button("Files") { importing = true }
+            }
+            .photosPicker(isPresented: $choosingPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .images)
+            .onChange(of: photoItems) {
+                let items = photoItems
+                photoItems = []
+                if !items.isEmpty { addPhotos(items) }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .pdf], allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result else { return }
+                addFiles(urls)
+            }
+    }
+
+    /// The board point in the middle of the view: where added pictures go.
+    var viewMiddle: [Double] {
+        let c = toBoard(CGPoint(x: size.width / 2, y: size.height / 2))
+        return [c.x, c.y]
+    }
+
+    func addPhotos(_ items: [PhotosPickerItem]) {
+        let (server, auth, at) = (client.settings.server, client.fileAuth, viewMiddle)
+        adding += 1
+        Task {
+            var made: [BoardPicture] = []
+            var failure: String?
+            for item in items {
+                do { made.append(try await BoardPictureMaker.photo(item, server: server, auth: auth)) } catch { failure = error.localizedDescription }
+            }
+            putOn(made, at: at, failure: failure, cut: false)
+        }
+    }
+
+    func addFiles(_ urls: [URL]) {
+        let (server, auth, at) = (client.settings.server, client.fileAuth, viewMiddle)
+        adding += 1
+        Task {
+            var made: [BoardPicture] = []
+            var failure: String?
+            var cut = false
+            for url in urls {
+                do {
+                    let got = try await BoardPictureMaker.file(url, server: server, auth: auth)
+                    made += got.pictures
+                    cut = cut || got.cut
+                } catch let e as FileError {
+                    failure = e.explanation
+                } catch {
+                    failure = error.localizedDescription
+                }
+            }
+            putOn(made, at: at, failure: failure, cut: cut)
+        }
+    }
+
+    /// Pictures that went up go on the board, laid out from `at`, as one
+    /// step for Undo.
+    func putOn(_ made: [BoardPicture], at: [Double], failure: String?, cut: Bool) {
+        adding -= 1
+        if !made.isEmpty {
+            let ids = made.map { _ in client.newId() }
+            change { Edits.addPictures(&$0, board: boardId, pictures: made, ids: ids, at: at) }
+        }
+        if let failure {
+            say("\(failure)")
+        } else if cut {
+            say("Only the first \(WhiteboardPictures.maxPages) pages of a PDF go on a whiteboard.")
+        }
     }
 
     func pickActions(_ b: WhiteboardView) -> PickBar.Actions {
@@ -1168,7 +1274,7 @@ struct WhiteboardCanvas: View {
     }
 }
 
-/// What is on a whiteboard (the grid, lines, shapes and strokes), drawn on
+/// What is on a whiteboard (the grid, pictures, lines, shapes and strokes), drawn on
 /// a layer of its own: compared by what it shows, so the stroke being drawn
 /// over it doesn't draw every stroke again with each move of the pen.
 struct BoardLayer: View, Equatable {
@@ -1181,6 +1287,8 @@ struct BoardLayer: View, Equatable {
     let offset: CGSize
     let zoom: CGFloat
     let dark: Bool
+    /// The pictures decoded so far (by file).
+    var pictures = BoardImages()
 
     var body: some View {
         Canvas { ctx, size in
@@ -1189,6 +1297,8 @@ struct BoardLayer: View, Equatable {
             c.translateBy(x: offset.width, y: offset.height)
             c.scaleBy(x: zoom, y: zoom)
             let p = BoardPainter(ctx: c, dark: dark)
+            // pictures under everything, so what is drawn on them shows
+            for sh in shapes where sh.kind == .image { p.picture(sh, pictures.byFile[sh.file]) }
             for l in lines { p.line(l, shapes, picked: pickedLines.contains(l.id)) }
             for sh in shapes { p.shape(sh) }
             for s in strokes where !erasing.contains(s.id) { p.stroke(s.points, s.color, s.width) }

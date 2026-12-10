@@ -77,7 +77,8 @@ extension WhiteboardShapes {
 
     /// Corner `k` (0 top left, 1 top right, 2 bottom right, 3 bottom left)
     /// of `s` dragged to board point `q`: the opposite corner stays put. A
-    /// table only gets wider or narrower (its rows set its height).
+    /// table only gets wider or narrower (its rows set its height); a
+    /// picture keeps its shape.
     public static func resized(_ s: BoardShape, corner k: Int, to q: CGPoint) -> CGRect {
         let br = s.rect
         let fixed = [CGPoint(x: br.maxX, y: br.maxY), CGPoint(x: br.minX, y: br.maxY),
@@ -85,8 +86,13 @@ extension WhiteboardShapes {
         let sx: CGFloat = k == 0 || k == 3 ? -1 : 1
         let sy: CGFloat = k < 2 ? -1 : 1
         let table = s.kind == .table
-        let w = max((q.x - fixed.x) * sx, max(minSize.width, table ? 120 : 0))
+        var w = max((q.x - fixed.x) * sx, max(minSize.width, table ? 120 : 0))
         var h = max((q.y - fixed.y) * sy, minSize.height)
+        if s.kind == .image, s.size[0] > 0, s.size[1] > 0 {
+            // a picture keeps its shape: the side pulled further sets the size
+            let ratio = s.size[0] / s.size[1]
+            if w / ratio >= h { h = w / ratio } else { w = h * ratio }
+        }
         let x0 = sx < 0 ? fixed.x - w : fixed.x
         var y0 = sy < 0 ? fixed.y - h : fixed.y
         if table {
@@ -419,9 +425,12 @@ extension Edits {
             guard let sj = b["shapes"]?.array?.first(where: { $0["id"]?.uint == shape }) else { return false }
             let s = BoardShape(sj)
             let table = s.kind == .table
+            // from a picture: a box to write about it in
+            let image = s.kind == .image
             let text = table ? WhiteboardShapes.newTable : ""
-            let size = table ? [s.size[0], WhiteboardShapes.tableHeight(text)] : s.size
-            var n: JSON = ["id": .id(id), "kind": sj["kind"] ?? "rect",
+            let size = table ? [s.size[0], WhiteboardShapes.tableHeight(text)]
+                : image ? [BoardShape.Kind.rect.newSize.width, BoardShape.Kind.rect.newSize.height] : s.size
+            var n: JSON = ["id": .id(id), "kind": image ? "rect" : sj["kind"] ?? "rect",
                            "pos": nums([at.x - size[0] / 2, at.y - size[1] / 2]), "size": nums(size),
                            "text": .string(text), "color": sj["color"] ?? colour(s.color)]
             if !s.align.isEmpty { n["align"] = .string(s.align) }

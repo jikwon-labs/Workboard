@@ -12,6 +12,11 @@ public struct BoardShape: Identifiable, Hashable, Sendable {
     /// ShapeKind in src/model/extra.rs; anything else is drawn as `.rect`.
     public enum Kind: String, CaseIterable, Sendable {
         case rect, pill, diamond, ellipse, text, table
+        /// A picture (or a PDF's page) put on the board: `BoardShape.file`.
+        case image
+
+        /// What the Shape tool puts down (a picture comes from the picker).
+        public static let drawable: [Kind] = [.rect, .pill, .diamond, .ellipse, .text, .table]
 
         /// SHAPE_KINDS in src/app/more/wb_shapes.rs: a new shape's size.
         public var newSize: CGSize {
@@ -22,6 +27,7 @@ public struct BoardShape: Identifiable, Hashable, Sendable {
             case .ellipse: CGSize(width: 120, height: 120)
             case .text: CGSize(width: 160, height: 40)
             case .table: CGSize(width: WhiteboardShapes.tableWidth, height: WhiteboardShapes.tableHeight(WhiteboardShapes.newTable))
+            case .image: CGSize(width: 288, height: 216)
             }
         }
     }
@@ -35,6 +41,9 @@ public struct BoardShape: Identifiable, Hashable, Sendable {
     public let filled: Bool
     /// "left", "right", or "" for the middle.
     public let align: String
+    /// A picture's file (its sha256, fetched like a chat picture); `text`
+    /// is then the file's name.
+    public let file: String
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
@@ -47,7 +56,12 @@ public struct BoardShape: Identifiable, Hashable, Sendable {
         color = (j["color"]?.array ?? []).compactMap { $0.int.map(Int.init) }
         filled = j["filled"]?.bool ?? false
         align = j["align"]?.string ?? ""
+        let f = j["file"]?.string ?? ""
+        file = FileAPI.isFileName(f) ? f : ""
     }
+
+    /// A picture the phone can fetch and show.
+    public var isPicture: Bool { kind == .image && !file.isEmpty }
 
     /// The same shape `d` further along, while a finger moves it.
     public func moved(by d: CGSize) -> BoardShape {

@@ -36,6 +36,9 @@ struct BoardPainter {
         case .table:
             table(s, r, col)
             return
+        case .image:
+            // drawn under the strokes with its picture (`picture`)
+            return
         case .text:
             if s.filled {
                 ctx.fill(Path(roundedRect: r, cornerRadius: 4), with: .color(fill))
@@ -229,6 +232,7 @@ extension BoardShape.Kind {
         case .ellipse: "Circle"
         case .text: "Text"
         case .table: "Database table"
+        case .image: "Picture"
         }
     }
 
@@ -240,6 +244,7 @@ extension BoardShape.Kind {
         case .ellipse: "circle"
         case .text: "textformat"
         case .table: "tablecells"
+        case .image: "photo"
         }
     }
 }

@@ -1079,6 +1079,17 @@
         }
       }
     },
+    "Add a picture or PDF": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진이나 PDF 넣기"
+          }
+        }
+      }
+    },
     "Add a task": {
       "localizations": {
         "ko": {
@@ -2617,6 +2628,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "서버에 연결할 수 없습니다. 다시 시도하는 중…"
+          }
+        }
+      }
+    },
+    "Can't show this file": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 파일을 표시할 수 없습니다"
           }
         }
       }
@@ -5764,12 +5786,56 @@
         }
       }
     },
+    "Only pictures and PDFs can go on a whiteboard.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "화이트보드에는 사진과 PDF만 넣을 수 있습니다."
+          }
+        }
+      }
+    },
+    "Only the first %lld pages of a PDF go on a whiteboard.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF는 앞에서부터 %lld쪽까지만 화이트보드에 들어갑니다."
+          }
+        }
+      }
+    },
     "Opens your tasks due today in Workboard.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "Workboard 에서 오늘 마감인 내 작업을 엽니다."
+          }
+        }
+      }
+    },
+    "Photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진 보관함"
+          }
+        }
+      }
+    },
+    "Picture": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진"
           }
         }
       }
@@ -8360,6 +8426,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 iPhone은 더 이상 서버에 로그인되어 있지 않습니다."
+          }
+        }
+      }
+    },
+    "This PDF has no pages that can be shown.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 PDF에는 보여 줄 수 있는 쪽이 없습니다."
           }
         }
       }

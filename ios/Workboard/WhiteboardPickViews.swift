@@ -57,6 +57,9 @@ struct PickBar: View {
             if let id = pick.note, let n = board.notes.first(where: { $0.id == id }) {
                 colourMenu(n.color, Self.noteColours)
                 button("Edit text", "pencil", id: "pickEdit", actions.edit)
+            } else if let id = pick.shape, let s = board.shapes.first(where: { $0.id == id }), s.kind == .image {
+                // a picture has no colour, fill or words to set
+                moreMenu
             } else if let id = pick.shape, let s = board.shapes.first(where: { $0.id == id }) {
                 colourMenu(s.color, WhiteboardView.colors)
                 if s.kind != .text {
@@ -382,6 +385,8 @@ struct BoardMiniature: View {
             c.scaleBy(x: k, y: k)
             let p = BoardPainter(ctx: c, dark: dark)
             for n in notes { c.fill(Path(roundedRect: n.rect, cornerRadius: 4), with: .color(Color(rgb: n.color).opacity(0.85))) }
+            // pictures as where they are (a card doesn't fetch them)
+            for s in shapes where s.kind == .image { p.picture(s, nil) }
             for l in lines { p.line(l, shapes) }
             for s in shapes { p.shape(s) }
             for s in strokes { p.stroke(s.points, s.color, s.width) }

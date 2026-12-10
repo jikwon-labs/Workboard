@@ -85,6 +85,7 @@ mod typing;
 mod ui_tests;
 mod voice;
 mod watch;
+mod widget_feed;
 mod workflows;
 use menus::{Dialog, Modal};
 pub use pages::Section;
@@ -898,6 +899,8 @@ pub struct App {
     /// Something shared from another Mac app (its inbox item's id) waiting
     /// for the Share window (share_in.rs).
     share_wait: Option<String>,
+    /// What the desktop widgets were last given (widget_feed.rs).
+    widget_feed: widget_feed::WidgetRt,
     /// Quitting: whether it was confirmed, wanted, or being asked about.
     quit: QuitState,
     /// Pasting into a message box: what came in and the keys around it.
@@ -1652,6 +1655,7 @@ impl App {
             reminder_about: (None, None),
             link_pending: None,
             share_wait: None,
+            widget_feed: Default::default(),
         };
         // back where the workspace was left when the app last closed
         app.back_to_ws_spot();

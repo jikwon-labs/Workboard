@@ -34,6 +34,14 @@ public enum DayFormat {
     /// An "HH:mm" time on the formatter's reference day, or nil.
     public static func date(fromTime s: String) -> Date? { timeFormatter.date(from: s) }
 
+    /// A time of day as the Mac app writes it: "14:30" -> "2:30 PM".
+    public static func macTime(_ hhmm: String) -> String {
+        let p = hhmm.split(separator: ":").compactMap { Int($0) }
+        guard p.count >= 2 else { return hhmm }
+        let h = p[0] % 12 == 0 ? 12 : p[0] % 12
+        return String(format: "%d:%02d %@", h, p[1], p[0] < 12 ? "AM" : "PM")
+    }
+
     /// A day and a time of day together ("2026-11-18", "14:30"), as meetings keep them.
     public static func date(day: String, time: String) -> Date? { dayTimeFormatter.date(from: "\(day) \(time)") }
 }

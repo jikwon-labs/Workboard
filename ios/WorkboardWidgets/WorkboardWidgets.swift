@@ -1,5 +1,10 @@
-// The widget extension: Today and Unread on the Home Screen and Lock Screen,
-// and the huddle's Live Activity.
+// The widget extension: Today, This week and Unread on the Home Screen and
+// Lock Screen, and the huddle's Live Activity.
+//
+// The Mac app has the same widgets (without the Live Activity) for the
+// desktop and Notification Center: scripts/bundle.sh compiles these files
+// with swiftc into Workboard.app/Contents/PlugIns/WorkboardWidgets.appex.
+// The Mac app writes the summary from Rust (src/app/widget_feed.rs).
 //
 // The widgets read the summary the app writes to the shared folder
 // (WidgetSnapshot in WorkboardKit, AppGroup.swift); they never talk to the
@@ -8,14 +13,21 @@
 
 import SwiftUI
 import WidgetKit
+// (on the Mac the summary's file is compiled into the extension itself,
+// scripts/bundle.sh)
+#if canImport(WorkboardKit)
 import WorkboardKit
+#endif
 
 @main
 struct WorkboardWidgets: WidgetBundle {
     var body: some Widget {
         TodayWidget()
+        WeekWidget()
         UnreadWidget()
+        #if os(iOS)
         HuddleLiveActivity()
+        #endif
     }
 }
 

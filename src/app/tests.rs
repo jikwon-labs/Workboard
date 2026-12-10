@@ -2371,6 +2371,16 @@ fn workboard_links_are_read_back() {
         parse_link(&super::nav::whiteboard_link(12)),
         Some(Link::Whiteboard(12))
     );
+    // the widgets' links (written for the iPhone app, ios/WorkboardWidgets)
+    assert_eq!(
+        parse_link("workboard://open/today"),
+        Some(Link::Loc(Location::TodayOverdue))
+    );
+    assert_eq!(
+        parse_link("workboard://open/inbox"),
+        Some(Link::Loc(Location::Inbox))
+    );
+    assert_eq!(parse_link("workboard://open/task"), None);
     assert_eq!(parse_link("workboard://whiteboard"), None);
     assert_eq!(parse_link("workboard://task/abc"), None);
     assert_eq!(parse_link("workboard://task"), None);

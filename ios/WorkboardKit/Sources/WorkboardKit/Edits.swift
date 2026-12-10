@@ -439,12 +439,7 @@ public enum Edits {
     }
 
     /// A time of day as the Mac app writes it in history: "14:30" -> "2:30 PM".
-    public static func macTime(_ hhmm: String) -> String {
-        let p = hhmm.split(separator: ":").compactMap { Int($0) }
-        guard p.count >= 2 else { return hhmm }
-        let h = p[0] % 12 == 0 ? 12 : p[0] % 12
-        return String(format: "%d:%02d %@", h, p[1], p[0] < 12 ? "AM" : "PM")
-    }
+    public static func macTime(_ hhmm: String) -> String { DayFormat.macTime(hhmm) }
 
     /// A date with its time like the Mac app's history: "Tomorrow at 2:30 PM".
     static func macWhen(_ day: String, time: String?, today: Date) -> String {

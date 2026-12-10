@@ -9,6 +9,12 @@
 // so the widget can work out "today" by itself when the day turns over
 // before the app runs again; the unread count the app's icon shows; and the
 // conversations, for the Shortcuts "Join huddle" action to pick from.
+//
+// This file needs nothing but Foundation: the Mac's widget extension
+// (scripts/bundle.sh) compiles it on its own, without the rest of
+// WorkboardKit. Making the summary from a workspace is in
+// WidgetSnapshot+Make.swift; the Mac app writes the same file from Rust
+// (src/app/widget_feed.rs).
 
 import Foundation
 
@@ -61,25 +67,6 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// How many tasks it keeps (a large widget shows up to about eight).
     public static let maxTasks = 30
 
-    /// The summary of `view` for me.
-    public static func make(view: WorkspaceView, data: JSON, me: UInt64, workspace: String, inbox: [InboxItem]? = nil, day: String, now: Int64 = nowTs()) -> WidgetSnapshot {
-        let horizon = Self.day(after: day, days: 7)
-        let key = { (t: TaskView) in (t.due ?? "") + (t.dueTime ?? "99:99") }
-        let tasks = view.myTasks(me: me)
-            .filter { ($0.due ?? "9999") <= horizon }
-            .sorted { (key($0), $0.id) < (key($1), $1.id) }
-            .prefix(maxTasks)
-            .map { Item(id: $0.id, name: $0.name, due: $0.due ?? day, time: $0.dueTime) }
-        let conversations = view.visibleChannels(me: me)
-            .map { Conversation(id: $0.id, name: $0.kind == .direct ? view.title(of: $0, me: me) : "# \($0.name)") }
-        return WidgetSnapshot(
-            workspace: workspace,
-            tasks: Array(tasks),
-            unread: Notify.badge(data, view: view, me: me, inbox: inbox, now: now),
-            conversations: conversations
-        )
-    }
-
     /// Due on `day` or before, as the widget works it out when it draws:
     /// overdue first, then by time.
     public func today(day: String) -> [Item] {
@@ -88,6 +75,31 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public func overdue(day: String, now: String) -> Int {
         tasks.filter { $0.isOverdue(day: day, now: now) }.count
+    }
+
+    /// One heading of the week widget and the tasks under it.
+    public struct Group: Equatable, Sendable {
+        /// The day ("2026-12-08"), or nil for the overdue ones before it.
+        public var day: String?
+        public var items: [Item]
+    }
+
+    /// The week from `day` as the week widget lists it: the ones past their
+    /// day first, then each day up to six days on that has tasks, in the
+    /// order they were written (by day and time).
+    public func week(day: String) -> [Group] {
+        let last = Self.day(after: day, days: 6)
+        var groups: [Group] = []
+        let late = tasks.filter { $0.due < day }
+        if !late.isEmpty { groups.append(Group(day: nil, items: late)) }
+        for t in tasks where t.due >= day && t.due <= last {
+            if groups.last?.day == t.due {
+                groups[groups.count - 1].items.append(t)
+            } else {
+                groups.append(Group(day: t.due, items: [t]))
+            }
+        }
+        return groups
     }
 
     /// "2026-12-08" plus `days`.

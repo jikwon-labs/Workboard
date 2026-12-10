@@ -4,7 +4,11 @@
 
 import SwiftUI
 import WidgetKit
+// (on the Mac the summary's file is compiled into the extension itself,
+// scripts/bundle.sh)
+#if canImport(WorkboardKit)
 import WorkboardKit
+#endif
 
 struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
@@ -14,7 +18,11 @@ struct TodayWidget: Widget {
         }
         .configurationDisplayName("Today's tasks")
         .description("Your tasks due today, overdue ones first, and what's unread.")
+        #if os(iOS)
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
+        #else
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        #endif
     }
 }
 
@@ -139,7 +147,7 @@ struct TodayView: View {
             Text(t.name).font(.subheadline).lineLimit(1)
             Spacer(minLength: 0)
             if family != .systemSmall, let time = t.time, t.due == entry.day {
-                Text(Edits.macTime(time)).font(.caption2).foregroundStyle(late ? .red : .secondary)
+                Text(DayFormat.macTime(time)).font(.caption2).foregroundStyle(late ? .red : .secondary)
             }
         }
     }

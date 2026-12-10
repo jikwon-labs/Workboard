@@ -122,6 +122,16 @@
         }
       }
     },
+    "Nothing due this week": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이번 주 마감 없음"
+          }
+        }
+      }
+    },
     "Nothing due today": {
       "localizations": {
         "ko": {
@@ -142,6 +152,26 @@
         }
       }
     },
+    "Overdue": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지남"
+          }
+        }
+      }
+    },
+    "This week": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이번 주"
+          }
+        }
+      }
+    },
     "Today": {
       "localizations": {
         "ko": {
@@ -158,6 +188,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "오늘 할 일"
+          }
+        }
+      }
+    },
+    "Tomorrow": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내일"
           }
         }
       }
@@ -198,6 +238,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "출시 글 쓰기"
+          }
+        }
+      }
+    },
+    "Your tasks due this week, day by day, overdue ones first.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이번 주 마감인 내 작업을 날짜별로(지난 것부터) 보여 줍니다."
           }
         }
       }

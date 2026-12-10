@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- 위젯 확장(scripts/bundle.sh 의 WorkboardWidgets.appex). 위젯은 샌드박스여야 macOS 가 띄운다.
+       앱이 이 그룹 폴더에 써 둔 요약(widget.json, src/app/widget_feed.rs)만 읽는다. 서버에는 붙지 않는다.
+       팀 ID 로 시작하는 그룹이라 프로필이 필요 없다. scripts/bundle.sh 의 GROUP 과 같아야 한다. -->
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.application-groups</key>
+  <array><string>K6599UJ4KM.local.workboard.app</string></array>
+</dict>
+</plist>

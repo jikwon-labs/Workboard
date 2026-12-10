@@ -3,7 +3,11 @@
 
 import SwiftUI
 import WidgetKit
+// (on the Mac the summary's file is compiled into the extension itself,
+// scripts/bundle.sh)
+#if canImport(WorkboardKit)
 import WorkboardKit
+#endif
 
 struct UnreadWidget: Widget {
     var body: some WidgetConfiguration {
@@ -13,7 +17,11 @@ struct UnreadWidget: Widget {
         }
         .configurationDisplayName("Unread")
         .description("What's waiting for you: the number on the app's icon.")
+        #if os(iOS)
         .supportedFamilies([.systemSmall, .accessoryCircular, .accessoryInline, .accessoryRectangular])
+        #else
+        .supportedFamilies([.systemSmall])
+        #endif
     }
 }
 

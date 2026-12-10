@@ -1283,6 +1283,12 @@ impl App {
         if !self.data.extra.notify.dock_badge {
             return 0;
         }
+        self.unread_total()
+    }
+
+    /// The Dock's number whether or not it is shown there (the desktop
+    /// widgets show it too, widget_feed.rs).
+    pub(super) fn unread_total(&self) -> usize {
         let me = self.data.me;
         let dms: usize = self
             .data
@@ -1301,7 +1307,7 @@ impl App {
     }
 
     /// Once a frame: banner clicks, news after changes came in, the clock,
-    /// the Dock badge.
+    /// the Dock badge and the desktop widgets.
     pub(super) fn notify_tick(&mut self, ctx: Option<&egui::Context>) {
         if let Some(ctx) = ctx {
             // the thread's own window in front counts as the app's (the
@@ -1326,7 +1332,13 @@ impl App {
             self.plan_clock(now, false);
         }
         if self.persist {
-            let c = self.dock_count();
+            let unread = self.unread_total();
+            self.widget_tick(unread);
+            let c = if self.data.extra.notify.dock_badge {
+                unread
+            } else {
+                0
+            };
             crate::notifier::set_badge(&if c == 0 {
                 String::new()
             } else if c > 99 {

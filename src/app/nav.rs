@@ -31,7 +31,8 @@ pub(crate) enum Link {
 
 /// Reads a workboard:// link: workboard://task/ID, doc/ID, whiteboard/ID,
 /// channel/ID, list/ID, folder/ID, space/ID, and the fixed pages (home, inbox, replies, assigned, my-tasks,
-/// today, everything). Spaces around the link and a trailing slash or
+/// today, everything), also as open/PAGE (what the widgets link to, written
+/// for the iPhone app). Spaces around the link and a trailing slash or
 /// punctuation are ignored.
 pub(crate) fn parse_link(s: &str) -> Option<Link> {
     let s = s
@@ -45,6 +46,14 @@ pub(crate) fn parse_link(s: &str) -> Option<Link> {
         return None;
     }
     let num = || id.and_then(|x| x.parse::<u64>().ok());
+    if let ("open", Some(page)) = (kind.as_str(), id) {
+        return parse_link(&format!("workboard://{}", page)).filter(|l| {
+            matches!(
+                l,
+                Link::Loc(Location::Inbox | Location::TodayOverdue | Location::Home)
+            )
+        });
+    }
     Some(match (kind.as_str(), id) {
         ("task", _) => Link::Task(num()?),
         ("doc", _) => Link::Doc(num()?),

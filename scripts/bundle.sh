@@ -173,6 +173,57 @@ cat > "$SHX/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# 위젯 확장: 데스크톱·알림 센터의 오늘·이번 주·안 읽음 위젯. iPhone 위젯(ios/WorkboardWidgets)과 같은
+# Swift 코드를 WorkboardKit 없이 컴파일한다(요약 파일 WidgetSnapshot.swift 와 날짜 DayFormat.swift 만).
+# 앱이 요약(widget.json)을 앱 그룹 폴더에 쓰고(src/app/widget_feed.rs) 아래 라이브러리로 다시 그리게 한다.
+# 데스크톱 위젯은 macOS 14 부터라 그 아래 macOS 에서는 확장이 없는 것처럼 지나간다.
+WX="$APP/Contents/PlugIns/WorkboardWidgets.appex"
+mkdir -p "$WX/Contents/MacOS" "$WX/Contents/Resources/en.lproj"
+xcrun swiftc -O -parse-as-library -swift-version 5 -module-name WorkboardWidgets \
+  -target "$(uname -m)-apple-macos14" -application-extension \
+  ios/WorkboardWidgets/WorkboardWidgets.swift \
+  ios/WorkboardWidgets/TodayWidget.swift \
+  ios/WorkboardWidgets/WeekWidget.swift \
+  ios/WorkboardWidgets/UnreadWidget.swift \
+  ios/WorkboardShared/AppGroup.swift \
+  ios/WorkboardKit/Sources/WorkboardKit/WidgetSnapshot.swift \
+  ios/WorkboardKit/Sources/WorkboardKit/DayFormat.swift \
+  -o "$WX/Contents/MacOS/WorkboardWidgets"
+# 위젯 문구의 한국어(영어는 코드에 있는 그대로)
+xcrun xcstringstool compile ios/WorkboardWidgets/Localizable.xcstrings --output-directory "$WX/Contents/Resources"
+cat > "$WX/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>WorkboardWidgets</string>
+  <key>CFBundleDisplayName</key><string>Workboard</string>
+  <key>CFBundleIdentifier</key><string>local.workboard.app.widgets</string>
+  <key>CFBundleExecutable</key><string>WorkboardWidgets</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>
+  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>
+  </dict>
+  <key>WBAppGroup</key><string>$GROUP</string>
+</dict>
+</plist>
+PLIST
+# 앱이 새 요약을 쓴 뒤 WidgetKit 에 다시 그리라고 하는 함수(WidgetCenter 는 Swift 에서만 부를 수 있다).
+# 앱이 처음 필요할 때 이 라이브러리를 열어 부른다(src/app/widget_feed.rs reload_widgets).
+WLIB="$APP/Contents/Frameworks/libWorkboardWidgetCenter.dylib"
+xcrun swiftc -O -parse-as-library -emit-library -module-name WorkboardWidgetCenter \
+  -target "$(uname -m)-apple-macos11" \
+  -Xlinker -install_name -Xlinker @rpath/libWorkboardWidgetCenter.dylib \
+  mac/WidgetReload.swift -o "$WLIB"
+
 # 권한 창(마이크·카메라)의 한국어 문구. 영어는 위 Info.plist 의 기본값을 쓴다.
 mkdir -p "$APP/Contents/Resources/en.lproj" "$APP/Contents/Resources/ko.lproj"
 cat > "$APP/Contents/Resources/ko.lproj/InfoPlist.strings" <<'STRINGS'
@@ -192,6 +243,9 @@ if security find-identity -v -p codesigning | grep -qF "$ID"; then
   codesign --force --options runtime --timestamp --entitlements Resources/WorkboardNotifications.entitlements --sign "$ID" "$NSE"
   # 공유 확장: 샌드박스, 공유받은 파일 읽기, 앱 그룹만. 알림 확장처럼 프로필이 필요 없다.
   codesign --force --options runtime --timestamp --entitlements Resources/WorkboardShare.entitlements --sign "$ID" "$SHX"
+  # 위젯 확장: 샌드박스(위젯은 필수)와 앱 그룹만. 다시 그리기 라이브러리는 앱과 같은 인증서로.
+  codesign --force --options runtime --timestamp --entitlements Resources/WorkboardWidgets.entitlements --sign "$ID" "$WX"
+  codesign --force --options runtime --timestamp --sign "$ID" "$WLIB"
   # 푸시 권한을 허락하는 Developer ID 프로필(Apple 개발자 계정의 "Workboard Mac Developer ID", 2031-08 만료).
   # 이 인증서(K6599UJ4KM)로 서명할 때만 맞는다. 다른 SIGN_IDENTITY 로는 앱이 실행되지 않는다.
   cp Resources/Workboard.provisionprofile "$APP/Contents/embedded.provisionprofile"
@@ -205,6 +259,8 @@ else
   done
   codesign --force --sign - --entitlements Resources/WorkboardNotifications.entitlements "$NSE" >/dev/null 2>&1 || true
   codesign --force --sign - --entitlements Resources/WorkboardShare.entitlements "$SHX" >/dev/null 2>&1 || true
+  codesign --force --sign - --entitlements Resources/WorkboardWidgets.entitlements "$WX" >/dev/null 2>&1 || true
+  codesign --force --sign - "$WLIB" >/dev/null 2>&1 || true
   codesign --force --sign - "$APP" >/dev/null 2>&1 || true
   SIGNED_WITH_ID=0
 fi

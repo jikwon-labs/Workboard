@@ -175,6 +175,46 @@ final class WorkspaceSwitchTests: FakeServerTestCase {
         XCTAssertEqual(c.savedWorkspaces.map(\.server), [ub])
     }
 
+    /// A device token is kept under the server's address however it was
+    /// typed: typing it another way keeps the sign-in. One an older build
+    /// kept under the address as typed is found and moved on first use.
+    func testATokenIsFoundHoweverTheAddressIsTyped() {
+        let t = MemoryTokenStore()
+        t.setToken("abc", for: "macmini")
+        XCTAssertEqual(t.token(for: "ws://macmini:8787/ws"), "abc")
+        XCTAssertEqual(t.token(for: "MacMini:8787"), "abc")
+        XCTAssertEqual(t.names, ["ws://macmini:8787/ws"])
+        XCTAssertNil(t.token(for: "ws://macmini:9000"), "another port is another server")
+        XCTAssertNil(t.token(for: "macmini/w/abc"), "another workspace on it too")
+        t.setToken(nil, for: "ws://macmini:8787")
+        XCTAssertNil(t.token(for: "macmini"))
+
+        let old = MemoryTokenStore(saved: ["macmini": "old", "push-unregister|macmini": "u"])
+        XCTAssertEqual(old.token(for: "macmini"), "old")
+        XCTAssertEqual(old.names, ["ws://macmini:8787/ws", "push-unregister|macmini"], "moved; other names stay")
+        XCTAssertEqual(old.token(for: "ws://macmini:8787"), "old")
+        XCTAssertEqual(old.token(for: "push-unregister|macmini"), "u")
+        // forgetting it takes an entry left under the typed address too
+        let both = MemoryTokenStore(saved: ["macmini": "old"])
+        both.setToken(nil, for: "macmini")
+        XCTAssertEqual(both.names, [])
+    }
+
+    func testTypingTheServerAnotherWayStaysSignedIn() async throws {
+        let a = FakeServer(snapshot: SampleWorkspace.make(), requireSignIn: true)
+        let port = try await a.start(port: 0)
+        defer { a.stop() }
+        let c = device("ws://127.0.0.1:\(port)")
+        await until("sign-in screen") { c.needsSignIn }
+        c.signIn(.invite(code: a.invite(member: 3), email: nil, newPassword: nil))
+        await until("signed in") { c.canEdit && c.state.isConnected }
+        c.setServer("127.0.0.1:\(port)")
+        XCTAssertTrue(c.hasToken)
+        await until("back in") { c.state.isConnected }
+        XCTAssertFalse(c.needsSignIn)
+        XCTAssertEqual(c.me, 3)
+    }
+
     func testForgettingAKeptWorkspaceRemovesItsCopyAndSignIn() async throws {
         let a = FakeServer(snapshot: SampleWorkspace.make(), requireSignIn: true)
         let b = FakeServer(snapshot: other("Other Team"))

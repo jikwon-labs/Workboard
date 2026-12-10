@@ -126,6 +126,13 @@ pub(crate) fn label_role(canon: &mut Value, member: u64, role: Role) -> bool {
     set_member_field(canon, member, "role", json!(role.label()))
 }
 
+/// Whether `label_role` would change anything: looked at first, so the
+/// team's copy is only copied (`Arc::make_mut`) to change it.
+pub(crate) fn role_unlabeled(canon: Option<&Value>, member: u64, role: Role) -> bool {
+    canon.is_some_and(copy_shape_ok)
+        && member_record(canon, member).is_some_and(|m| m.get("role") != Some(&json!(role.label())))
+}
+
 /// Someone invited signed in: they're no longer shown as invited, wherever
 /// they joined from (the iPhone app doesn't take it off their entry itself).
 pub(crate) fn still_invited(canon: Option<&Value>, member: u64) -> bool {

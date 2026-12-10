@@ -178,11 +178,11 @@ impl Hub {
         // their apps hear the new role before the copy it lets them
         // see (an app goes by its role for what it may see)
         let _ = self.access.send(from);
-        let relabeled = g
-            .canon
-            .as_mut()
-            .map(Arc::make_mut)
-            .is_some_and(|c| label_role(c, who, role));
+        let relabeled = role_unlabeled(g.canon.as_deref(), who, role)
+            && g.canon
+                .as_mut()
+                .map(Arc::make_mut)
+                .is_some_and(|c| label_role(c, who, role));
         if relabeled {
             self.broadcast_canon(g, false);
         }
@@ -234,10 +234,11 @@ impl Hub {
         g.saved.set_role(who, Role::Member);
         g.dirty = true;
         let _ = self.access.send(from);
-        if g.canon
-            .as_mut()
-            .map(Arc::make_mut)
-            .is_some_and(|c| label_role(c, who, Role::Member))
+        if role_unlabeled(g.canon.as_deref(), who, Role::Member)
+            && g.canon
+                .as_mut()
+                .map(Arc::make_mut)
+                .is_some_and(|c| label_role(c, who, Role::Member))
         {
             self.broadcast_canon(g, false);
         }

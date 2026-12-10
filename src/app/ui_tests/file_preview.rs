@@ -445,7 +445,9 @@ fn a_page_that_cant_be_drawn_says_so_and_isnt_asked_for_again() {
     open(&mut h, "ui-broken.svg");
     let ctx = h.ctx.clone();
     let asked = h.app.file_view.as_mut().unwrap().fail_pages(&ctx);
-    h.until("the drawing turned down", |h| shows(h, "Can't show this drawing."));
+    h.until("the drawing turned down", |h| {
+        shows(h, "Can't show this drawing.")
+    });
     for _ in 0..20 {
         h.frame(vec![]);
     }

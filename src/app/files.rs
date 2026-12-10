@@ -16,7 +16,9 @@
 // fetched is tried again later (see RETRY_SECS), as is one that a sent
 // message refers to but that didn't get to the server (`upload_soon`). Those
 // waiting uploads are written to <cache>/.uploads.json, so quitting doesn't
-// lose them: they carry on at the next start.
+// lose them: they carry on at the next start. Transfers and waiting uploads
+// are kept for each place files go (a server or shared folder), as the same
+// file may be sent in workspaces on different ones.
 //
 // A video goes out with a still (a small JPEG, `Attachment::thumb`), so the
 // others show the still and fetch the video only when it's played.
@@ -226,6 +228,14 @@ impl Remote {
     }
 }
 
+/// What a file's transfer is kept by: where it goes or comes from (the
+/// workspace's `Remote::target`, "" for this computer only) and its sha.
+/// The same file sent in two workspaces on different servers (or shared
+/// folders) has to get to each.
+fn tkey(target: &str, sha: &str) -> String {
+    format!("{}\n{}", target, sha)
+}
+
 /// One upload waiting in the backlog file.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 struct Waiting {
@@ -253,24 +263,25 @@ enum Job {
     },
     Upload {
         sha: String,
+        /// its state's key (`tkey`)
+        key: String,
         ctype: String,
         addr: String,
         auth: wb_net::Auth,
     },
     Download {
         sha: String,
+        key: String,
         addr: String,
         auth: wb_net::Auth,
     },
     FromFolder {
         sha: String,
+        key: String,
         folder: PathBuf,
     },
     /// copy a cached file into the shared folder
-    ToFolder {
-        sha: String,
-        folder: PathBuf,
-    },
+    ToFolder { sha: String, folder: PathBuf },
     Decode {
         key: String,
         sha: String,
@@ -310,7 +321,12 @@ pub(super) struct Files {
     /// video getting ready never holds up the pictures on screen)
     decode: Sender<Job>,
     done: Receiver<Done>,
+    /// transfers by `tkey`: the same file may be going to (or coming
+    /// from) another workspace's server too
     states: Arc<Mutex<HashMap<String, Transfer>>>,
+    /// where the open workspace's files go (`Remote::target`, "" for
+    /// none), as last told by `tick`: what `state` and the rest look at
+    here: String,
     /// files a message on screen wants (asked while drawing)
     wants: RefCell<Vec<(String, String, MediaKind, u32)>>,
     asked: HashSet<String>,
@@ -322,7 +338,8 @@ pub(super) struct Files {
     /// files that must get to the server (or the shared folder) though no
     /// message box waits for them (sent messages, earlier ones when sharing
     /// starts, task attachments), tried again like fetches until they're
-    /// there; kept in BACKLOG
+    /// there; kept in BACKLOG. By `tkey`: one file may be waiting for
+    /// two servers.
     background: HashMap<String, Bg>,
     /// `background` changed since it was last written
     backlog_dirty: bool,
@@ -332,7 +349,8 @@ pub(super) struct Files {
     started: Instant,
     /// "server\nsha" for each file known to be on a server
     on_server: Arc<Mutex<HashSet<String>>>,
-    /// uploads to stop (their attachment was taken out of the message box)
+    /// uploads to stop (their attachment was taken out of the message
+    /// box), by `tkey`
     cancelled: Arc<Mutex<HashSet<String>>>,
     /// the server sign-in last read from the keychain: (server, device,
     /// together::token_gen() then, token)
@@ -469,7 +487,7 @@ impl Files {
             .into_iter()
             .map(|w| {
                 (
-                    w.att.file.clone(),
+                    tkey(&w.target, &w.att.file),
                     Bg {
                         att: w.att,
                         target: w.target,
@@ -489,6 +507,7 @@ impl Files {
             decode,
             done,
             states,
+            here: String::new(),
             wants: Default::default(),
             asked: Default::default(),
             missing: Default::default(),
@@ -520,8 +539,14 @@ impl Files {
         (wb_server_name_ok(sha) && holds_file(&p, sha)).then_some(p)
     }
 
+    /// Where a file's transfer is for the open workspace: going up to its
+    /// server (or shared folder), coming from there, failed, or done.
     pub fn state(&self, sha: &str) -> Option<Transfer> {
-        self.states.lock().unwrap().get(sha).cloned()
+        self.states
+            .lock()
+            .unwrap()
+            .get(&tkey(&self.here, sha))
+            .cloned()
     }
 
     /// A Pending for a file already in the cache (one read back after a
@@ -632,34 +657,33 @@ impl Files {
     }
 
     fn upload_one(&self, att: &Attachment, remote: &Remote) {
+        let key = tkey(&remote.target().unwrap_or_default(), &att.file);
         let (addr, auth) = match remote {
             Remote::Server { addr, auth } => (addr, auth),
             Remote::SignedOut(_) => {
                 self.states
                     .lock()
                     .unwrap()
-                    .insert(att.file.clone(), Transfer::Failed(NOT_SIGNED_IN.into()));
+                    .insert(key, Transfer::Failed(NOT_SIGNED_IN.into()));
                 return;
             }
             Remote::None | Remote::Folder(_) => {
-                self.states
-                    .lock()
-                    .unwrap()
-                    .insert(att.file.clone(), Transfer::Done);
+                self.states.lock().unwrap().insert(key, Transfer::Done);
                 return;
             }
         };
         {
             let mut s = self.states.lock().unwrap();
-            if matches!(s.get(&att.file), Some(Transfer::Up(_))) {
+            if matches!(s.get(&key), Some(Transfer::Up(_))) {
                 return;
             }
-            s.insert(att.file.clone(), Transfer::Up(0.0));
+            s.insert(key.clone(), Transfer::Up(0.0));
             drop(s);
-            self.cancelled.lock().unwrap().remove(&att.file);
+            self.cancelled.lock().unwrap().remove(&key);
             let ctype = media::content_type(Path::new(&att.name)).to_string();
             let _ = self.lane(att.kind).send(Job::Upload {
                 sha: att.file.clone(),
+                key,
                 ctype,
                 addr: addr.clone(),
                 auth: auth.clone(),
@@ -679,9 +703,13 @@ impl Files {
             match remote {
                 Remote::None => {}
                 Remote::Folder(f) => {
-                    if self.local(&p.file).is_none()
-                        || holds_file(&f.join("files").join(&p.file), &p.file)
-                    {
+                    if self.local(&p.file).is_none() {
+                        continue;
+                    }
+                    // ready for this folder (a message box's attachment
+                    // may go), and copied there from the backlog
+                    self.upload_one(&p, remote);
+                    if holds_file(&f.join("files").join(&p.file), &p.file) {
                         continue;
                     }
                     self.wait_for(&p, &target);
@@ -714,9 +742,10 @@ impl Files {
 
     /// Put a file in the backlog (once).
     fn wait_for(&mut self, att: &Attachment, target: &str) {
-        if !self.background.contains_key(&att.file) {
+        let key = tkey(target, &att.file);
+        if !self.background.contains_key(&key) {
             self.background.insert(
-                att.file.clone(),
+                key,
                 Bg {
                     att: att.clone(),
                     target: target.to_string(),
@@ -731,19 +760,31 @@ impl Files {
     }
 
     /// Take a file out of the backlog and stop its upload (a task
-    /// attachment dismissed before it got there).
+    /// attachment dismissed before it got there) in the open workspace.
     pub fn forget(&mut self, att: &Attachment) {
         for p in parts(att) {
-            if self.background.remove(&p.file).is_some() {
+            if self.background.remove(&tkey(&self.here, &p.file)).is_some() {
                 self.backlog_dirty = true;
             }
             self.cancel_upload(&p.file);
         }
     }
 
-    /// Files waiting in the backlog (they must stay in the cache).
+    /// Files waiting in the backlog (they must stay in the cache), once
+    /// for each place they wait for.
     pub fn waiting(&self) -> impl Iterator<Item = &String> {
-        self.background.keys()
+        self.background.values().map(|b| &b.att.file)
+    }
+
+    /// Nothing more goes to `target` from here (its workspace was deleted
+    /// from this computer): its waiting uploads are dropped, so their
+    /// files may leave the cache.
+    pub fn forget_target(&mut self, target: &str) {
+        let before = self.background.len();
+        self.background.retain(|_, b| b.target != target);
+        if self.background.len() != before {
+            self.backlog_dirty = true;
+        }
     }
 
     fn is_on_server(&self, addr: &str, sha: &str) -> bool {
@@ -756,13 +797,14 @@ impl Files {
     /// Stop sending a file (its tile was removed before it got there),
     /// unless a sent message or sharing still needs it on the server.
     pub fn cancel_upload(&self, sha: &str) {
-        if self.background.contains_key(sha) {
+        let key = tkey(&self.here, sha);
+        if self.background.contains_key(&key) {
             return;
         }
         let mut s = self.states.lock().unwrap();
-        if matches!(s.get(sha), Some(Transfer::Up(_))) {
-            self.cancelled.lock().unwrap().insert(sha.to_string());
-            s.remove(sha);
+        if matches!(s.get(&key), Some(Transfer::Up(_))) {
+            self.cancelled.lock().unwrap().insert(key.clone());
+            s.remove(&key);
         }
     }
 
@@ -952,13 +994,14 @@ impl Files {
     /// Try a failed transfer again (now, not when the next try is due).
     pub fn retry(&mut self, sha: &str) {
         self.missing.remove(sha);
-        self.states.lock().unwrap().remove(sha);
+        self.states.lock().unwrap().remove(&tkey(&self.here, sha));
         self.asked.retain(|k| !k.starts_with(sha));
         self.fetches.remove(sha);
     }
 
     /// Once a frame: collect finished work, start what's wanted.
     pub fn tick(&mut self, ctx: Option<&egui::Context>, remote: &Remote) {
+        self.here = remote.target().unwrap_or_default();
         if let Some(c) = ctx {
             let mut g = self.ctx.lock().unwrap();
             if g.is_none() {
@@ -1046,6 +1089,17 @@ impl Files {
             {
                 continue;
             }
+            {
+                // coming in for another workspace already (into the same
+                // cache file): it's here when that's done
+                let tail = format!("\n{}", sha);
+                let s = self.states.lock().unwrap();
+                if s.iter()
+                    .any(|(k, t)| matches!(t, Transfer::Down(_)) && k.ends_with(&tail))
+                {
+                    continue;
+                }
+            }
             let now = Instant::now();
             // not there yet: the sender may still be putting it up (a
             // message goes before its files), so look again soon for a while
@@ -1076,19 +1130,22 @@ impl Files {
                     },
                 );
             }
+            let key = tkey(&self.here, &sha);
             let job = match remote {
                 Remote::Server { addr, auth } => Job::Download {
                     sha: sha.clone(),
+                    key: key.clone(),
                     addr: addr.clone(),
                     auth: auth.clone(),
                 },
                 Remote::Folder(f) => Job::FromFolder {
                     sha: sha.clone(),
+                    key: key.clone(),
                     folder: f.join("files"),
                 },
                 Remote::None | Remote::SignedOut(_) => continue,
             };
-            self.states.lock().unwrap().insert(sha, Transfer::Down(0.0));
+            self.states.lock().unwrap().insert(key, Transfer::Down(0.0));
             let _ = self.lane(kind).send(job);
         }
     }
@@ -1102,17 +1159,18 @@ impl Files {
             return;
         };
         let now = Instant::now();
-        let shas: Vec<String> = self
+        // (by key: the same file may wait for another server too)
+        let keys: Vec<(String, String)> = self
             .background
             .iter()
             .filter(|(_, b)| b.target == target)
-            .map(|(s, _)| s.clone())
+            .map(|(k, b)| (k.clone(), b.att.file.clone()))
             .collect();
-        for sha in shas {
+        for (key, sha) in keys {
             match remote {
                 Remote::Folder(f) => {
                     let folder = f.join("files");
-                    let Some(b) = self.background.get(&sha) else {
+                    let Some(b) = self.background.get(&key) else {
                         continue;
                     };
                     // copied a moment ago: look again a little later
@@ -1126,11 +1184,11 @@ impl Files {
                     }
                     // there now, or gone from the cache (nothing to copy)
                     if holds_file(&folder.join(&sha), &sha) || self.local(&sha).is_none() {
-                        self.background.remove(&sha);
+                        self.background.remove(&key);
                         self.backlog_dirty = true;
                         continue;
                     }
-                    let Some(b) = self.background.get_mut(&sha) else {
+                    let Some(b) = self.background.get_mut(&key) else {
                         continue;
                     };
                     if b.fetch.next.is_some() {
@@ -1146,21 +1204,21 @@ impl Files {
                 }
                 Remote::Server { addr, .. } => {
                     if self.is_on_server(addr, &sha) {
-                        self.background.remove(&sha);
+                        self.background.remove(&key);
                         self.backlog_dirty = true;
                         continue;
                     }
-                    let state = self.state(&sha);
+                    let state = self.states.lock().unwrap().get(&key).cloned();
                     if matches!(state, Some(Transfer::Up(_))) {
                         continue;
                     }
                     // gone from the cache (cleaned up): nothing to send
                     if state.is_none() && self.local(&sha).is_none() {
-                        self.background.remove(&sha);
+                        self.background.remove(&key);
                         self.backlog_dirty = true;
                         continue;
                     }
-                    let Some(b) = self.background.get_mut(&sha) else {
+                    let Some(b) = self.background.get_mut(&key) else {
                         continue;
                     };
                     let f = &mut b.fetch;
@@ -1184,8 +1242,8 @@ impl Files {
                 }
                 // waits for a sign-in (upload says why)
                 Remote::SignedOut(_) => {
-                    if self.state(&sha).is_none() {
-                        if let Some(b) = self.background.get(&sha) {
+                    if !self.states.lock().unwrap().contains_key(&key) {
+                        if let Some(b) = self.background.get(&key) {
                             let att = b.att.clone();
                             self.upload_one(&att, remote);
                         }
@@ -1270,33 +1328,43 @@ impl Files {
         if let Some(f) = self.fetches.get_mut(sha) {
             f.next = Some(Instant::now());
         }
-        if let Some(b) = self.background.get_mut(sha) {
+        for b in self.background.values_mut().filter(|b| b.att.file == sha) {
             b.fetch.next = Some(Instant::now());
         }
     }
 
-    /// Tries so far at getting a file to the server, and whether the next
-    /// one waits (tests).
+    /// Tries so far at getting a file to a server (the first it waits
+    /// for), and whether the next one waits (tests).
     #[cfg(test)]
     pub fn upload_tries(&self, sha: &str) -> Option<(usize, bool)> {
-        self.background.get(sha).map(|b| {
-            (
-                b.fetch.tries,
-                b.fetch.next.is_some_and(|n| n > Instant::now()),
-            )
-        })
+        self.background
+            .values()
+            .find(|b| b.att.file == sha)
+            .map(|b| {
+                (
+                    b.fetch.tries,
+                    b.fetch.next.is_some_and(|n| n > Instant::now()),
+                )
+            })
     }
 
     /// Say where a transfer is (tests: one still going up).
     #[cfg(test)]
     pub fn set_state(&self, sha: &str, t: Transfer) {
-        self.states.lock().unwrap().insert(sha.to_string(), t);
+        self.states.lock().unwrap().insert(tkey(&self.here, sha), t);
     }
 
-    /// Whether a file waits in the backlog (tests).
+    /// Whether a file waits in the backlog, for anywhere (tests).
     #[cfg(test)]
     pub fn is_waiting(&self, sha: &str) -> bool {
-        self.background.contains_key(sha)
+        self.background.values().any(|b| b.att.file == sha)
+    }
+
+    /// Whether a file waits in the backlog for `remote` (tests).
+    #[cfg(test)]
+    pub fn is_waiting_for(&self, sha: &str, remote: &Remote) -> bool {
+        let target = remote.target().unwrap_or_default();
+        self.background.contains_key(&tkey(&target, sha))
     }
 
     /// Start the cleaning on a worker thread when it's due (not while the
@@ -1729,17 +1797,18 @@ fn move_file(
     on_server: &Mutex<HashSet<String>>,
     wake: &impl Fn(),
 ) {
-    let set = |sha: &str, t: Transfer| {
-        states.lock().unwrap().insert(sha.to_string(), t);
+    // (by the transfer's key, `tkey`)
+    let set = |key: &str, t: Transfer| {
+        states.lock().unwrap().insert(key.to_string(), t);
         wake();
     };
-    let stopped = |sha: &str| cancelled.lock().unwrap().contains(sha);
+    let stopped = |key: &str| cancelled.lock().unwrap().contains(key);
     // progress at most every 1%; false once the upload was cancelled
-    let report = |sha: &str, up: bool| {
+    let report = |key: &str, up: bool| {
         let mut last = -1i32;
-        let sha = sha.to_string();
+        let key = key.to_string();
         move |done: u64, total: u64| {
-            if up && stopped(&sha) {
+            if up && stopped(&key) {
                 return false;
             }
             let pct = if total == 0 {
@@ -1751,7 +1820,7 @@ fn move_file(
                 last = pct;
                 let f = pct as f32 / 100.0;
                 set(
-                    &sha,
+                    &key,
                     if up {
                         Transfer::Up(f)
                     } else {
@@ -1765,15 +1834,16 @@ fn move_file(
     match job {
         Job::Upload {
             sha,
+            key,
             ctype,
             addr,
             auth,
         } => {
             let path = dir.join(&sha);
-            let result = if stopped(&sha) {
+            let result = if stopped(&key) {
                 Err(wb_net::FileError::Cancelled)
             } else {
-                let mut progress = report(&sha, true);
+                let mut progress = report(&key, true);
                 wb_net::upload(&addr, &auth, &sha, &path, &ctype, &mut progress)
             };
             match result {
@@ -1782,33 +1852,38 @@ fn move_file(
                         .lock()
                         .unwrap()
                         .insert(format!("{}\n{}", addr, sha));
-                    set(&sha, Transfer::Done)
+                    set(&key, Transfer::Done)
                 }
                 Err(wb_net::FileError::Cancelled) => {
-                    cancelled.lock().unwrap().remove(&sha);
-                    states.lock().unwrap().remove(&sha);
+                    cancelled.lock().unwrap().remove(&key);
+                    states.lock().unwrap().remove(&key);
                     wake();
                 }
-                Err(e) => set(&sha, Transfer::Failed(e.explain())),
+                Err(e) => set(&key, Transfer::Failed(e.explain())),
             }
         }
-        Job::Download { sha, addr, auth } => {
-            let mut progress = report(&sha, false);
+        Job::Download {
+            sha,
+            key,
+            addr,
+            auth,
+        } => {
+            let mut progress = report(&key, false);
             match wb_net::download(&addr, &auth, &sha, &dir.join(&sha), &mut progress) {
                 Ok(()) => {
                     on_server
                         .lock()
                         .unwrap()
                         .insert(format!("{}\n{}", addr, sha));
-                    set(&sha, Transfer::Done)
+                    set(&key, Transfer::Done)
                 }
-                Err(e) => set(&sha, Transfer::Failed(e.explain())),
+                Err(e) => set(&key, Transfer::Failed(e.explain())),
             }
         }
-        Job::FromFolder { sha, folder } => match store(dir, &folder.join(&sha), &sha) {
-            Ok(()) => set(&sha, Transfer::Done),
+        Job::FromFolder { sha, key, folder } => match store(dir, &folder.join(&sha), &sha) {
+            Ok(()) => set(&key, Transfer::Done),
             Err(_) => set(
-                &sha,
+                &key,
                 Transfer::Failed("The file isn't in the shared folder yet.".into()),
             ),
         },
@@ -2004,12 +2079,23 @@ impl App {
         self.attach_ready_task_files();
         self.save_task_files();
         self.clean_tick();
-        // attachments that waited for a sign-in go up once there is one
-        if matches!(remote, Remote::Server { .. }) {
-            let waiting: Vec<Attachment> = self.boxed_attachments().into_iter().filter(|a| matches!(self.files.state(&a.file), Some(Transfer::Failed(e)) if e == NOT_SIGNED_IN)).collect();
-            for a in waiting {
-                self.files.upload(&a, &remote);
-            }
+        // the message boxes' attachments go where this workspace's files go
+        // now: ones never sent there (sharing started or stopped since, or
+        // the file went up for another workspace) and, once there's a
+        // sign-in, ones that waited for it
+        let signed_in = matches!(remote, Remote::Server { .. });
+        let due: Vec<Attachment> = self
+            .boxed_attachments()
+            .iter()
+            .flat_map(parts)
+            .filter(|p| match self.files.state(&p.file) {
+                None => self.files.local(&p.file).is_some(),
+                Some(Transfer::Failed(e)) => signed_in && e == NOT_SIGNED_IN,
+                _ => false,
+            })
+            .collect();
+        for p in due {
+            self.files.upload_one(&p, &remote);
         }
         if let Some(p) = self.paste.pasted.take() {
             if self.section == Section::Chat && self.chat.open.is_some() {

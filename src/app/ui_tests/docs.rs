@@ -1376,7 +1376,13 @@ fn a_view_only_doc_doesnt_tick_move_or_take_new_pages() {
     h.app.sync_rt.role = Some(wb_net::Role::Member);
     let me = h.app.data.me;
     let share = |h: &mut Ui1, space: u64, level: &str| {
-        let s = h.app.data.spaces.iter_mut().find(|s| s.id == space).unwrap();
+        let s = h
+            .app
+            .data
+            .spaces
+            .iter_mut()
+            .find(|s| s.id == space)
+            .unwrap();
         s.sharing = Some(SpaceSharing {
             everyone: false,
             people: vec![SpaceGrant {
@@ -1405,7 +1411,10 @@ fn a_view_only_doc_doesnt_tick_move_or_take_new_pages() {
     // the location says where it is and moves nothing
     h.click("Doc location");
     assert!(!h.has("Workspace (no Space)"), "no list of places");
-    assert_eq!(h.app.data.docs.iter().find(|d| d.id == id).unwrap().space, Some(sid));
+    assert_eq!(
+        h.app.data.docs.iter().find(|d| d.id == id).unwrap().space,
+        Some(sid)
+    );
     h.key(egui::Key::Escape);
     // shared with me to edit: it ticks, and the location offers only
     // Spaces I may put things in

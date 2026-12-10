@@ -1719,3 +1719,47 @@ fn a_picture_decoded_for_the_chat_is_kept_and_read_back_next_time() {
     assert!(decode_for_screen(&dir, &small_sha, "png", MediaKind::Image, THUMB).is_some());
     assert!(!kept_path(&dir, &small_sha, THUMB).exists());
 }
+
+/// The same file sent in two workspaces on different servers goes up to
+/// each: how its upload goes, and the uploads waiting to be tried again,
+/// are kept for each server. One server still working on it (or failing)
+/// held the other back, and the second server never got it.
+#[test]
+fn the_same_file_goes_up_to_each_server_it_is_sent_to() {
+    use crate::app::files::Transfer;
+    let ServerTeam {
+        server, a: team, ..
+    } = ServerTeam::start();
+    let there = team.media_remote();
+    assert!(matches!(there, crate::app::files::Remote::Server { .. }));
+    // made in a workspace only on this computer
+    let mut c = app();
+    c.add_media(false, Some(test_picture("both.png", 16, 16)), None);
+    let att = until_ready(&mut c, false).remove(0);
+    let sha = att.file.clone();
+    // sent in a workspace on a server that can't be reached
+    let dead = dead_server();
+    c.files.upload_soon(&att, &dead);
+    c.files.settle(&dead, |f| {
+        matches!(f.state(&sha), Some(Transfer::Failed(_)))
+    });
+    // and going up there again now
+    c.files.set_state(&sha, Transfer::Up(0.5));
+    // sent in another workspace, on a server that's there: it goes up
+    c.files.upload_soon(&att, &there);
+    let on_server = server.home.join(workboard_server::FILES_DIR).join(&sha);
+    c.files.settle(&there, |f| {
+        f.state(&sha) == Some(Transfer::Done) && on_server.is_file()
+    });
+    assert!(
+        c.files.is_waiting_for(&sha, &dead),
+        "still waits for the first"
+    );
+    assert!(!c.files.is_waiting_for(&sha, &there), "done for the second");
+    // the first server's upload is its own
+    c.files.tick(None, &dead);
+    assert_eq!(c.files.state(&sha), Some(Transfer::Up(0.5)));
+    // and its backlog entry is on disk for the next start
+    let kept = std::fs::read_to_string(c.files.dir().join(".uploads.json")).unwrap();
+    assert!(kept.contains("server:127.0.0.1:9"), "{kept}");
+}

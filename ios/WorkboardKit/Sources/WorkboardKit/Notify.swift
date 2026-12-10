@@ -338,11 +338,11 @@ public enum Notify {
         var keys = Set<String>()
         func add(_ note: Note) { if keys.insert(note.key).inserted { out.append(note) } }
         // a keyword in a message that doesn't already mention me (told as a mention)
-        let named = Mentions.members(of: data)
+        let named = Mentions.names(Mentions.members(of: data))
         func keywordHit(_ m: JSON) -> String? {
             guard n.mentions, !n.keywordList.isEmpty else { return nil }
             let saved = (m["mentions"]?.array ?? []).compactMap(\.uint)
-            let mentionsMe = saved.isEmpty ? Mentions.ids(in: m["text"]?.string ?? "", members: named).contains(me) : saved.contains(me)
+            let mentionsMe = saved.isEmpty ? Mentions.ids(in: m["text"]?.string ?? "", names: named).contains(me) : saved.contains(me)
             return mentionsMe ? nil : n.keywordIn(m["text"]?.string ?? "")
         }
 

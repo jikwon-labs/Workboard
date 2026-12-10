@@ -11,19 +11,29 @@ public enum Mentions {
     /// may follow it, so "@지원님" still mentions 지원. When several people
     /// share the name, the ones in `picked` are meant, else all of them.
     public static func ids(in text: String, members: [(id: UInt64, name: String)], picked: [UInt64] = []) -> [UInt64] {
+        guard mayMention(text) else { return [] }
+        return ids(in: text, names: names(members), picked: picked)
+    }
+
+    /// Members' names as bytes, made once for many texts (the Inbox and
+    /// notifications look through every message).
+    public struct Names: Sendable {
+        let people: [(id: UInt64, name: [UInt8])]
+    }
+
+    public static func names(_ members: [(id: UInt64, name: String)]) -> Names {
+        Names(people: members.map { (id: $0.id, name: Array($0.name.utf8)) })
+    }
+
+    /// `ids(in:members:picked:)` with the names made ready already.
+    public static func ids(in text: String, names: Names, picked: [UInt64] = []) -> [UInt64] {
+        // most texts mention nobody: no "@", nothing to look at
+        guard mayMention(text) else { return [] }
         let t = Array(text.utf8)
-        let people = members.map { (id: $0.id, name: Array($0.name.utf8)) }
-        let at = UInt8(ascii: "@")
-        func alnum(_ b: UInt8) -> Bool {
-            (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
-        }
+        let people = names.people
         var out: [UInt64] = []
-        for i in t.indices where t[i] == at {
-            if i > 0 {
-                // text[..i] must end with whitespace (char::is_whitespace)
-                let before = String(decoding: t[..<i], as: UTF8.self)
-                guard before.unicodeScalars.last?.properties.isWhitespace == true else { continue }
-            }
+        for i in t.indices where t[i] == UInt8(ascii: "@") {
+            guard startsWord(t, i) else { continue }
             let rest = t[(i + 1)...]
             func fits(_ name: [UInt8]) -> Bool {
                 guard !name.isEmpty, rest.starts(with: name) else { return false }
@@ -31,7 +41,9 @@ public enum Mentions {
                 let runsOn = next < rest.endIndex && alnum(rest[next])
                 return !(alnum(name[name.count - 1]) && runsOn)
             }
-            guard let best = people.filter({ fits($0.name) }).map(\.name.count).max() else { continue }
+            var best = -1
+            for p in people where p.name.count > best && fits(p.name) { best = p.name.count }
+            guard best >= 0 else { continue }
             let named = people.filter { $0.name.count == best && fits($0.name) }.map(\.id)
             let chosen = named.filter { picked.contains($0) }
             for id in chosen.isEmpty ? named : chosen where !out.contains(id) {
@@ -39,6 +51,23 @@ public enum Mentions {
             }
         }
         return out
+    }
+
+    /// Whether `text` has an "@" at all.
+    static func mayMention(_ text: String) -> Bool {
+        text.utf8.contains(UInt8(ascii: "@"))
+    }
+
+    /// Whether the "@" at byte `i` of `t` (whole UTF-8 text) starts a word:
+    /// it is first, or what comes before it ends with whitespace
+    /// (char::is_whitespace). Only the last character before it is decoded.
+    static func startsWord(_ t: [UInt8], _ i: Int) -> Bool {
+        guard i > 0 else { return true }
+        // back to the first byte of the last character (not 10xxxxxx)
+        var j = i - 1
+        while j > 0, i - j < 4, t[j] & 0xC0 == 0x80 { j -= 1 }
+        let before = String(decoding: t[j..<i], as: UTF8.self)
+        return before.unicodeScalars.last?.properties.isWhitespace == true
     }
 
     /// Everyone in the workspace, as mentioned_ids gets them (data.members):
@@ -80,10 +109,7 @@ public enum Mentions {
         let t = Array(text.utf8)
         var all = false, here = false
         for i in t.indices where t[i] == UInt8(ascii: "@") {
-            if i > 0 {
-                let before = String(decoding: t[..<i], as: UTF8.self)
-                guard before.unicodeScalars.last?.properties.isWhitespace == true else { continue }
-            }
+            guard startsWord(t, i) else { continue }
             let rest = Array(t[(i + 1)...])
             if everyoneWords.contains(where: { fits(rest, Array($0.utf8)) }) { all = true }
             if fits(rest, Array(hereWord.utf8)) { here = true }
@@ -133,10 +159,7 @@ public enum Mentions {
         let groups = teams(of: data)
         let t = Array(text.utf8)
         for i in t.indices where t[i] == UInt8(ascii: "@") {
-            if i > 0 {
-                let before = String(decoding: t[..<i], as: UTF8.self)
-                guard before.unicodeScalars.last?.properties.isWhitespace == true else { continue }
-            }
+            guard startsWord(t, i) else { continue }
             let rest = Array(t[(i + 1)...])
             guard let best = groups.map({ Array($0.name.utf8) }).filter({ fits(rest, $0) }).map(\.count).max() else { continue }
             let person = people.map { Array($0.name.utf8) }.filter { fits(rest, $0) }.map(\.count).max() ?? 0

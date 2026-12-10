@@ -69,8 +69,10 @@ public enum Inbox {
         let notify = data.at("extra.notify")
         func on(_ k: String) -> Bool { notify?[k]?.bool ?? true }
         let (commentsOn, mentionsOn, assignedOn) = (on("comments"), on("mentions"), on("assigned"))
+        // the names made ready once for every message and comment
+        let names = Mentions.names(members)
         func mentions(_ text: String, _ ids: [UInt64]) -> Bool {
-            ids.isEmpty ? Mentions.ids(in: text, members: members).contains(me) : ids.contains(me)
+            ids.isEmpty ? Mentions.ids(in: text, names: names).contains(me) : ids.contains(me)
         }
         var out: [InboxItem] = []
         for t in data["tasks"]?.array ?? [] {
@@ -109,11 +111,14 @@ public enum Inbox {
                                          tab: imported ? importedTab(key) : tab(key, primary: mentionsOn)))
                 }
                 let replies = m["replies"]?.array ?? []
-                for (i, r) in replies.enumerated() {
+                // whether I wrote in the thread before this reply
+                var wroteBefore = false
+                for r in replies {
                     let ra = r["author"]?.uint ?? 0
+                    defer { if ra == me { wroteBefore = true } }
                     guard ra != me, let rid = r["id"]?.uint else { continue }
                     let mention = mentions(r["text"]?.string ?? "", (r["mentions"]?.array ?? []).compactMap(\.uint))
-                    let reply = author == me || replies[..<i].contains { $0["author"]?.uint == me }
+                    let reply = author == me || wroteBefore
                     guard mention || reply else { continue }
                     let key = "chat:\(cid):\(rid)"
                     out.append(InboxItem(key: key, ts: r["ts"]?.int ?? 0, author: ra, title: title, text: r["text"]?.string ?? "",

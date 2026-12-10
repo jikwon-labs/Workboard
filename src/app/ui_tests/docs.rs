@@ -303,6 +303,45 @@ fn a_long_doc_paints_only_the_bullets_in_sight_and_follows_changes() {
     assert_eq!(dots(&h), seen);
 }
 
+/// The kept layout of a doc's body is made again when the window moves to
+/// a screen of another scale, or egui makes its font atlas anew (it fills
+/// up in a long session): the old one points at glyph pictures that are
+/// gone, and showed garbled or blank text until the next keystroke.
+#[test]
+fn a_docs_kept_layout_is_made_again_for_a_new_font_atlas() {
+    let mut h = Ui1::new();
+    h.app.new_doc(None);
+    let id = h.app.doc_open.unwrap();
+    for d in h.app.data.docs.iter_mut().filter(|d| d.id == id) {
+        d.body = "- one\n- two\nthree".into();
+    }
+    h.settle();
+    if h.app.doc_preview {
+        h.click("Edit");
+    }
+    let layout = |h: &Ui1| crate::app::docs::body_layout(&h.ctx, id).expect("kept");
+    let laid = layout(&h);
+    h.frame(vec![]);
+    assert!(std::sync::Arc::ptr_eq(&layout(&h), &laid), "kept");
+    // another screen scale
+    h.ppp = 2.0;
+    h.frame(vec![]);
+    let scaled = layout(&h);
+    assert!(!std::sync::Arc::ptr_eq(&scaled, &laid), "laid out again");
+    // a new atlas at the same scale
+    let mut defs = h.ctx.fonts(|f| f.lock().fonts.definitions().clone());
+    defs.families
+        .entry(egui::FontFamily::Name("atlas-test".into()))
+        .or_default();
+    h.ctx.set_fonts(defs);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(
+        !std::sync::Arc::ptr_eq(&layout(&h), &scaled),
+        "laid out again"
+    );
+}
+
 /// A doc opens to read: clicking into a meeting's notes put the cursor in
 /// them and typing changed them. Edit is a click away, the doc's other
 /// pages keep it, and the doc opens in View again the next time. An empty

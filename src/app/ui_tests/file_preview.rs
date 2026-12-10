@@ -314,10 +314,24 @@ fn a_web_page_shows_its_code_and_opens_in_the_browser() {
     assert!(shows(&h, "plain\n"));
     assert!(!h.has("Open in browser"));
     // laid out once, not again each frame
-    let laid = h.app.file_view.as_ref().unwrap().text_layout();
-    assert!(laid.is_some());
+    let layout = |h: &Ui1| h.app.file_view.as_ref().unwrap().text_layout().unwrap();
+    let laid = layout(&h);
     h.frame(vec![]);
-    assert_eq!(h.app.file_view.as_ref().unwrap().text_layout(), laid);
+    assert!(std::sync::Arc::ptr_eq(&layout(&h), &laid));
+    // laid out again for a new font atlas (it points into it): at another
+    // screen scale, and when egui makes the atlas anew at the same scale
+    h.ppp = 2.0;
+    h.frame(vec![]);
+    let scaled = layout(&h);
+    assert!(!std::sync::Arc::ptr_eq(&scaled, &laid), "another scale");
+    let mut defs = h.ctx.fonts(|f| f.lock().fonts.definitions().clone());
+    defs.families
+        .entry(egui::FontFamily::Name("atlas-test".into()))
+        .or_default();
+    h.ctx.set_fonts(defs);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(!std::sync::Arc::ptr_eq(&layout(&h), &scaled), "a new atlas");
 }
 
 #[test]

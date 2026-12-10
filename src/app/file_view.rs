@@ -132,10 +132,14 @@ pub(super) struct FileView {
     widths: HashMap<usize, Vec<f32>>,
     /// The file in the cache under its ending, once it's there.
     path: Option<PathBuf>,
-    /// A text file laid out, with the width, colour and screen scale it
-    /// was laid out for: up to 1 MB of text was copied and hashed by egui
-    /// every frame to find the same layout again.
-    text_galley: Option<((u32, Color32, u32), std::sync::Arc<egui::Galley>)>,
+    /// A text file laid out, with the width, colour and font atlas
+    /// (screen scale) it was laid out for: up to 1 MB of text was copied
+    /// and hashed by egui every frame to find the same layout again.
+    #[allow(clippy::type_complexity)]
+    text_galley: Option<(
+        (u32, Color32, crate::fonts_stamp::FontsStamp),
+        std::sync::Arc<egui::Galley>,
+    )>,
 }
 
 impl FileView {
@@ -159,10 +163,8 @@ impl FileView {
 
     /// The text file's layout kept between frames, if any.
     #[cfg(test)]
-    pub fn text_layout(&self) -> Option<*const egui::Galley> {
-        self.text_galley
-            .as_ref()
-            .map(|(_, g)| std::sync::Arc::as_ptr(g))
+    pub fn text_layout(&self) -> Option<std::sync::Arc<egui::Galley>> {
+        self.text_galley.as_ref().map(|(_, g)| g.clone())
     }
 
     /// How many PDF pages are drawn now.
@@ -684,7 +686,7 @@ impl App {
                                 let key = (
                                     ui.available_width().to_bits(),
                                     t.text,
-                                    ui.ctx().pixels_per_point().to_bits(),
+                                    crate::fonts_stamp::FontsStamp::now(ui.ctx()),
                                 );
                                 let galley = match &v.text_galley {
                                     Some((k, g)) if *k == key => g.clone(),

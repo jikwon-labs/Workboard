@@ -6,6 +6,7 @@ mod app;
 mod emoji;
 mod filters;
 mod find_flash;
+mod fonts_stamp;
 mod hangul;
 mod i18n;
 mod linkpreview;

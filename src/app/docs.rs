@@ -841,16 +841,19 @@ impl App {
         // reads every line of the doc, and egui asks on every frame. Kept
         // as the finished layout with the text it was made from, so a
         // frame with nothing new costs one comparison of the text (not a
-        // hash of it, a copy of the job and egui's own hash of that)
+        // hash of it, a copy of the job and egui's own hash of that). Made
+        // again too when egui makes its font atlas anew (another screen
+        // scale, or the atlas full): the layout points into it
         let job_id = body_id.with("job");
         let look = (t.dark, t.text, t.text2, t.text3, t.column_bg);
         let mut layouter = |ui: &Ui, s: &str, wrap: f32| {
             let key = (wrap.to_bits(), shown.start, shown.end, look);
+            let fonts = crate::fonts_stamp::FontsStamp::now(ui.ctx());
             let kept = ui.data_mut(|m| {
                 let k = m.get_temp_mut_or_default::<BodyLayout>(job_id);
                 k.galley
                     .clone()
-                    .filter(|_| k.key == Some(key) && k.text == s)
+                    .filter(|_| k.key == Some(key) && k.fonts == fonts && k.text == s)
             });
             if let Some(g) = kept {
                 return g;
@@ -861,6 +864,7 @@ impl App {
                 k.text.clear();
                 k.text.push_str(s);
                 k.key = Some(key);
+                k.fonts = fonts.clone();
                 k.galley = Some(g.clone());
             });
             g
@@ -2704,10 +2708,11 @@ fn paint_line_marks(
 
 /// The doc body's layout as last made in the editor (see its layouter):
 /// the text it was made from, what else it depends on (width, the lines
-/// showing their markers, the colours) and the layout.
+/// showing their markers, the colours, the font atlas) and the layout.
 #[derive(Clone, Default)]
 struct BodyLayout {
     text: String,
+    fonts: crate::fonts_stamp::FontsStamp,
     #[allow(clippy::type_complexity)]
     key: Option<(
         u32,
@@ -2716,6 +2721,14 @@ struct BodyLayout {
         (bool, Color32, Color32, Color32, Color32),
     )>,
     galley: Option<std::sync::Arc<egui::Galley>>,
+}
+
+/// The editor's kept layout of doc `doc`'s body, if any (tests).
+#[cfg(test)]
+pub(super) fn body_layout(ctx: &egui::Context, doc: u64) -> Option<std::sync::Arc<egui::Galley>> {
+    let job_id = egui::Id::new(("doc_body", doc)).with("job");
+    ctx.data(|m| m.get_temp::<BodyLayout>(job_id))
+        .and_then(|k| k.galley)
 }
 
 /// A line of the doc body that gets a painted mark (bullet, checkbox,

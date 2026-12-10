@@ -8,6 +8,8 @@ struct DocsView: View {
     @Environment(Nav.self) private var nav
     @State private var folderPrompt: DocFolderPrompt?
     @State private var deletingFolder: UInt64?
+    /// Reorder folders, from a folder's menu: the folders get drag handles
+    @State private var reordering: EditMode = .inactive
 
     var body: some View {
         let v = client.view
@@ -28,7 +30,7 @@ struct DocsView: View {
                 }
             }
             DocFiltersSection()
-            DocFoldersSection(prompt: $folderPrompt, deleting: $deletingFolder)
+            DocFoldersSection(prompt: $folderPrompt, deleting: $deletingFolder, reordering: $reordering)
             if !docs.isEmpty {
                 Section {
                     ForEach(spaces) { s in
@@ -53,8 +55,17 @@ struct DocsView: View {
             PopularWikisSection()
         }
         .calmList()
+        .environment(\.editMode, $reordering)
         .calmBar(String(localized: "Docs"))
-        .floatingAdd("New doc", id: "newDocButton", action: newDoc)
+        .toolbar {
+            if reordering.isEditing {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { withAnimation { reordering = .inactive } }
+                        .accessibilityIdentifier("reorderDone")
+                }
+            }
+        }
+        .floatingAdd("New doc", id: "newDocButton", allowed: !reordering.isEditing, action: newDoc)
         .docFolderPrompt($folderPrompt)
         .confirmDeleteDocFolder($deletingFolder)
     }

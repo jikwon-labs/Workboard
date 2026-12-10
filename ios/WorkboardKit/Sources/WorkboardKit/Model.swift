@@ -408,6 +408,9 @@ public struct DocView: Identifiable, Hashable, Sendable {
     /// written when taken out of one, is none). A folder since deleted
     /// counts as none: see WorkspaceView.folder(of:).
     public let folder: UInt64?
+    /// Where a top level doc was dragged in the Docs sidebar (Doc::rank),
+    /// nil until someone did; read it with `sideKey`.
+    public let rank: Double?
     /// Its tags, the meeting note and wiki marks, and when anyone opened
     /// it (for Popular Wikis), as the Mac keeps them (DocPage.swift).
     public let tags: [String]
@@ -427,6 +430,7 @@ public struct DocView: Identifiable, Hashable, Sendable {
         archived = j["archived"]?.bool ?? false
         parent = j["parent"]?.uint
         folder = j["folder"]?.uint.flatMap { $0 == 0 ? nil : $0 }
+        rank = j["rank"]?.double
         title = j["title"]?.string ?? ""
         body = j["body"]?.string ?? ""
         updated = j["updated"]?.int ?? 0

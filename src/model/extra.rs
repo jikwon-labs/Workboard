@@ -712,6 +712,11 @@ pub struct DocFolder {
     pub by: u64,
     #[serde(default)]
     pub created: i64,
+    /// Where it sits in the Docs sidebar once someone dragged a folder there
+    /// (see `App::doc_folders_in_order`). Left out until then; once set it
+    /// stays, so it needs no wb-sync default rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<f64>,
 }
 
 impl AiChat {

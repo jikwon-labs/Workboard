@@ -5,7 +5,9 @@ import WorkboardKit
 // (src/app/hubs/doc_folders.rs; rules in WorkboardKit DocFolders.swift):
 // Docs lists the folders by name, a folder opens as a page of its docs with
 // a + for a new doc in it, and its ⋯ menu renames or deletes it. A doc's ⋯
-// menu files it in a folder or takes it out (Move to folder).
+// menu files it in a folder or takes it out (Move to folder). Reorder in a
+// folder's menu puts the folders, or a folder's docs, in an order by hand,
+// as dragging does on the Mac.
 
 /// What a folder name prompt is for.
 enum DocFolderPrompt: Identifiable, Equatable {
@@ -100,15 +102,16 @@ private struct DeleteDocFolderModifier: ViewModifier {
 func folderName(_ f: DocFolderView) -> String { f.isUntitled ? String(localized: "Untitled") : f.name }
 
 /// Docs' Folders section: each folder with how many docs it holds, and New
-/// folder.
+/// folder. While `reordering`, the folders are dragged into an order.
 struct DocFoldersSection: View {
     @Environment(SyncClient.self) private var client
     @Binding var prompt: DocFolderPrompt?
     @Binding var deleting: UInt64?
+    @Binding var reordering: EditMode
 
     var body: some View {
         let v = client.view
-        let folders = v.docFoldersByName
+        let folders = v.docFoldersInOrder
         if !folders.isEmpty || client.canEdit {
             Section {
                 ForEach(folders) { f in
@@ -124,10 +127,24 @@ struct DocFoldersSection: View {
                     }
                     .accessibilityIdentifier("docFolder-\(f.id)")
                     .contextMenu {
-                        if client.canEdit { DocFolderMenuItems(folder: f.id, prompt: $prompt, deleting: $deleting) }
+                        if client.canEdit {
+                            DocFolderMenuItems(folder: f.id, prompt: $prompt, deleting: $deleting)
+                            if folders.count > 1 {
+                                Button { withAnimation { reordering = .active } } label: {
+                                    Label("Reorder folders", systemImage: "arrow.up.arrow.down")
+                                }
+                                .accessibilityIdentifier("reorderDocFoldersButton")
+                            }
+                        }
                     }
                 }
-                if client.canEdit {
+                .onMove { from, to in
+                    guard client.canEdit, let i = from.first else { return }
+                    var ids = folders.map(\.id)
+                    ids.move(fromOffsets: from, toOffset: to)
+                    client.edit { d, _ in Edits.placeDocFolder(&d, order: ids, moved: folders[i].id) }
+                }
+                if client.canEdit && !reordering.isEditing {
                     Button { prompt = .new(doc: nil) } label: {
                         HStack(spacing: 14) {
                             Image(systemName: "folder.badge.plus").font(.system(size: 17)).frame(width: 26)
@@ -172,7 +189,9 @@ func newDoc(inFolder folder: UInt64, client: SyncClient, nav: Nav) {
     nav.path.append(.doc(id))
 }
 
-/// A folder's page: its docs, last edited first, and + for a new one.
+/// A folder's page: its docs in the sidebar's order (put in order by hand,
+/// else last edited first), and + for a new one. Reorder docs in its menu
+/// gives them drag handles.
 struct DocsInFolderView: View {
     @Environment(SyncClient.self) private var client
     @Environment(Nav.self) private var nav
@@ -180,11 +199,12 @@ struct DocsInFolderView: View {
     let folderId: UInt64
     @State private var prompt: DocFolderPrompt?
     @State private var deleting: UInt64?
+    @State private var reordering: EditMode = .inactive
 
     var body: some View {
         let v = client.view
         if let f = v.docFolder(folderId) {
-            let docs = topDocs(client).filter { v.folder(of: $0) == folderId }.sorted { $0.updated > $1.updated }
+            let docs = v.inSideOrder(topDocs(client).filter { v.folder(of: $0) == folderId })
             List {
                 CalmTitle(verbatim: folderName(f), icon: Image(systemName: "folder").font(.system(size: 24, weight: .semibold)).foregroundStyle(.secondary))
                 if docs.isEmpty {
@@ -194,22 +214,45 @@ struct DocsInFolderView: View {
                 } else {
                     Section {
                         ForEach(docs) { d in DocRow(doc: d) }
+                            .onMove { from, to in
+                                guard let i = from.first else { return }
+                                var ids = docs.map(\.id)
+                                ids.move(fromOffsets: from, toOffset: to)
+                                let editable = Set(ids.filter { client.canEdit(doc: $0) })
+                                client.edit { d, _ in
+                                    Edits.placeDoc(&d, order: ids, moved: docs[i].id, editable: { editable.contains($0) })
+                                }
+                            }
                     }
                 }
             }
+            .environment(\.editMode, $reordering)
             .calmList()
             .calmBar(folderName(f))
-            .floatingAdd("New doc", id: "newDocInFolderButton") { newDoc(inFolder: folderId, client: client, nav: nav) }
+            .floatingAdd("New doc", id: "newDocInFolderButton", allowed: !reordering.isEditing) {
+                newDoc(inFolder: folderId, client: client, nav: nav)
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        DocFolderMenuItems(folder: folderId, prompt: $prompt, deleting: $deleting)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
+                    if reordering.isEditing {
+                        Button("Done") { withAnimation { reordering = .inactive } }
+                            .accessibilityIdentifier("reorderDone")
+                    } else {
+                        Menu {
+                            DocFolderMenuItems(folder: folderId, prompt: $prompt, deleting: $deleting)
+                            if docs.count > 1 {
+                                Button { withAnimation { reordering = .active } } label: {
+                                    Label("Reorder docs", systemImage: "arrow.up.arrow.down")
+                                }
+                                .accessibilityIdentifier("reorderDocsButton")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .disabled(!client.canEdit)
+                        .accessibilityLabel("Folder options")
+                        .accessibilityIdentifier("docFolderMenu")
                     }
-                    .disabled(!client.canEdit)
-                    .accessibilityLabel("Folder options")
-                    .accessibilityIdentifier("docFolderMenu")
                 }
             }
             .docFolderPrompt($prompt)
@@ -235,7 +278,7 @@ struct MoveToFolderMenu: View {
                 client.edit { d, _ in Edits.fileDoc(&d, doc: doc.id, folder: nil) }
             } label: { CheckedLabel("No folder", checked: now == nil) }
                 .accessibilityIdentifier("noDocFolderButton")
-            ForEach(v.docFoldersByName) { f in
+            ForEach(v.docFoldersInOrder) { f in
                 Button {
                     client.edit { d, _ in Edits.fileDoc(&d, doc: doc.id, folder: f.id) }
                 } label: { CheckedLabel(folderName(f), checked: now == f.id) }

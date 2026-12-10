@@ -17,7 +17,7 @@ final class DocFolderTests: XCTestCase {
         // every field the Mac's DocFolder has
         XCTAssertEqual(folders(d)[0], ["id": 701, "name": "Plans", "by": 2, "created": 50])
         var v = WorkspaceView(d)
-        XCTAssertEqual(v.docFoldersByName.map(\.id), [702, 701, 703], "by name, ignoring case; an unnamed one as Untitled")
+        XCTAssertEqual(v.docFoldersInOrder.map(\.id), [702, 701, 703], "by name, ignoring case; an unnamed one as Untitled")
         XCTAssertTrue(v.docFolder(703)!.isUntitled)
         XCTAssertTrue(Edits.renameDocFolder(&d, folder: 702, to: " Budget "))
         XCTAssertFalse(Edits.renameDocFolder(&d, folder: 702, to: "Budget"), "no change")
@@ -25,6 +25,60 @@ final class DocFolderTests: XCTestCase {
         XCTAssertFalse(Edits.renameDocFolder(&d, folder: 999, to: "X"))
         v = WorkspaceView(d)
         XCTAssertEqual(v.docFolder(702)?.name, "Budget")
+    }
+
+    /// Docs put in order by hand (the Mac's drag, the iPhone's Reorder):
+    /// the moved one goes between its neighbours and the rest are held
+    /// where they were, so a later change doesn't move one to the top.
+    func testDocsArePutInOrderByHand() {
+        var d = SampleWorkspace.make()
+        Edits.addDoc(&d, title: "Budget", space: nil, me: 1, id: 403, ts: 10)
+        for (id, ts) in [(401, 1000), (402, 1001), (403, 1002)] as [(UInt64, Int64)] {
+            d.updateItem(at: "docs", id: id) { $0["updated"] = .int(ts) }
+        }
+        var v = WorkspaceView(d)
+        XCTAssertEqual(v.inSideOrder(v.docs).map(\.id), [403, 402, 401], "newest first while none was moved")
+        // 401 to the top
+        XCTAssertTrue(Edits.placeDoc(&d, order: [401, 403, 402], moved: 401, editable: { _ in true }))
+        XCTAssertEqual(doc(d, 401)["rank"]?.double, -1003)
+        XCTAssertEqual(doc(d, 403)["rank"]?.double, -1002, "held where it was")
+        v = WorkspaceView(d)
+        XCTAssertEqual(v.inSideOrder(v.docs).map(\.id), [401, 403, 402])
+        // 403 between 402 and nothing: last
+        Edits.placeDoc(&d, order: [401, 402, 403], moved: 403, editable: { _ in true })
+        d.updateItem(at: "docs", id: 403) { $0["updated"] = .int(9999) }
+        v = WorkspaceView(d)
+        XCTAssertEqual(v.inSideOrder(v.docs).map(\.id), [401, 402, 403], "a change no longer moves it")
+        // one I may only view is left as it is
+        var e = SampleWorkspace.make()
+        XCTAssertFalse(Edits.placeDoc(&e, order: [402, 401], moved: 402, editable: { $0 != 402 }))
+        Edits.placeDoc(&e, order: [402, 401], moved: 401, editable: { $0 != 402 })
+        XCTAssertNil(doc(e, 402)["rank"])
+        XCTAssertNotNil(doc(e, 401)["rank"])
+    }
+
+    /// Folders are listed by name until put in order by hand; the first
+    /// time they are all numbered, after that only the moved one changes,
+    /// and a folder made later comes after the ranked ones.
+    func testFoldersArePutInOrderByHand() {
+        var d = SampleWorkspace.make()
+        Edits.newDocFolder(&d, name: "Alpha", me: 1, id: 701, ts: 50)
+        Edits.newDocFolder(&d, name: "Beta", me: 1, id: 702, ts: 51)
+        Edits.newDocFolder(&d, name: "Gamma", me: 1, id: 703, ts: 52)
+        XCTAssertTrue(Edits.placeDocFolder(&d, order: [703, 701, 702], moved: 703))
+        XCTAssertEqual(folders(d).map { $0["rank"]?.double }, [1, 2, 0])
+        var v = WorkspaceView(d)
+        XCTAssertEqual(v.docFoldersInOrder.map(\.id), [703, 701, 702])
+        Edits.placeDocFolder(&d, order: [703, 702, 701], moved: 701)
+        XCTAssertEqual(folders(d)[0]["rank"]?.double, 3, "after Beta")
+        XCTAssertEqual(folders(d)[1]["rank"]?.double, 2, "the others stay")
+        Edits.newDocFolder(&d, name: "Delta", me: 1, id: 704, ts: 53)
+        v = WorkspaceView(d)
+        XCTAssertEqual(v.docFoldersInOrder.map(\.id), [703, 702, 701, 704], "a new one after the ranked")
+        // moving it numbers them all again, in the order shown
+        Edits.placeDocFolder(&d, order: [703, 704, 702, 701], moved: 704)
+        v = WorkspaceView(d)
+        XCTAssertEqual(v.docFoldersInOrder.map(\.id), [703, 704, 702, 701])
     }
 
     func testTopLevelDocsAreFiledAndTakenOut() {

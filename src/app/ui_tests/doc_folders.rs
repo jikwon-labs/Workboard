@@ -253,6 +253,58 @@ fn docs_are_dragged_into_their_place() {
     assert_eq!(h.app.doc_open, None);
 }
 
+/// Folders are listed by name until one is dragged above or below another;
+/// then they keep that order, and a folder made later comes after them.
+#[test]
+fn folders_are_dragged_into_their_place() {
+    let mut h = Ui1::new();
+    let a = h.app.new_doc_folder("Alpha");
+    let b = h.app.new_doc_folder("Beta");
+    let c = h.app.new_doc_folder("Gamma");
+    h.open_docs_list();
+    let rows = |h: &Ui1| {
+        let mut v: Vec<(f32, u64)> = [(a, "Alpha"), (b, "Beta"), (c, "Gamma")]
+            .iter()
+            .map(|(id, n)| (h.rect(&format!("Doc folder {}", n)).top(), *id))
+            .collect();
+        v.sort_by(|x, y| x.0.total_cmp(&y.0));
+        v.into_iter().map(|x| x.1).collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&h), [a, b, c], "by name");
+    // Gamma onto the top half of Alpha: first
+    let alpha = h.rect("Doc folder Alpha");
+    h.drag_by(
+        h.rect("Doc folder Gamma").center(),
+        alpha.center() - vec2(0.0, alpha.height() / 4.0),
+    );
+    assert_eq!(rows(&h), [c, a, b]);
+    // Alpha onto the bottom half of Beta: last
+    let beta = h.rect("Doc folder Beta");
+    h.drag_by(
+        h.rect("Doc folder Alpha").center(),
+        beta.center() + vec2(0.0, beta.height() / 4.0),
+    );
+    assert_eq!(rows(&h), [c, b, a]);
+    // a new folder comes after the ones placed, and can be placed too
+    let d = h.app.new_doc_folder("Delta");
+    h.settle();
+    assert!(h.rect("Doc folder Delta").top() > h.rect("Doc folder Alpha").top());
+    let gamma = h.rect("Doc folder Gamma");
+    h.drag_by(
+        h.rect("Doc folder Delta").center(),
+        gamma.center() + vec2(0.0, gamma.height() / 4.0),
+    );
+    let order: Vec<u64> = h
+        .app
+        .doc_folders_in_order()
+        .into_iter()
+        .map(|f| f.0)
+        .collect();
+    assert_eq!(order, [c, d, b, a]);
+    // a drag opened nothing
+    assert_eq!(h.app.hub.doc_folder, None);
+}
+
 /// The folder's icon folds it; the rest of its row opens its page, which
 /// lists only its docs and whose New Doc makes one in it. A filter goes
 /// back to the filter's page.

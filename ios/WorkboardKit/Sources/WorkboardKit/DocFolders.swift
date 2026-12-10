@@ -7,6 +7,11 @@
 // where they are and are back in it when the folder is restored from Trash.
 // Anyone who may make docs adds, renames or deletes a folder (the sync shares
 // the list item by item, like the Mac's).
+//
+// Folders and top level docs can be put in an order by hand (`rank`, a
+// number, smallest first), as the Mac's sidebar does by dragging: a folder
+// with no rank comes after the ranked ones, by name; a doc with no rank sits
+// by when it last changed, newest first (Doc::side_key).
 
 import Foundation
 
@@ -18,12 +23,15 @@ public struct DocFolderView: Identifiable, Hashable, Sendable {
     /// Who made it.
     public let by: UInt64
     public let created: Int64
+    /// Where it was put by hand (DocFolder::rank), nil until then.
+    public let rank: Double?
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
         name = j["name"]?.string ?? ""
         by = j["by"]?.uint ?? 0
         created = j["created"]?.int ?? 0
+        rank = j["rank"]?.double
     }
 
     /// No name to show ("Untitled" in its place).
@@ -31,14 +39,26 @@ public struct DocFolderView: Identifiable, Hashable, Sendable {
 }
 
 extension WorkspaceView {
-    /// The folders by name, as the Mac lists them (doc_folders_by_name):
+    /// The folders as the Mac lists them (doc_folders_in_order): those put
+    /// in order by hand first, in that order, then the rest by name,
     /// ignoring case, the older first for the same name.
-    public var docFoldersByName: [DocFolderView] {
+    public var docFoldersInOrder: [DocFolderView] {
         docFolders.sorted { a, b in
-            let x = a.isUntitled ? "untitled" : a.name.lowercased()
-            let y = b.isUntitled ? "untitled" : b.name.lowercased()
-            return x != y ? x < y : a.id < b.id
+            switch (a.rank, b.rank) {
+            case let (x?, y?): return x != y ? x < y : a.id < b.id
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil):
+                let x = a.isUntitled ? "untitled" : a.name.lowercased()
+                let y = b.isUntitled ? "untitled" : b.name.lowercased()
+                return x != y ? x < y : a.id < b.id
+            }
         }
+    }
+
+    /// Docs in the order the Mac's sidebar lists them (Doc::side_key).
+    public func inSideOrder(_ docs: [DocView]) -> [DocView] {
+        docs.sorted { a, b in a.sideKey != b.sideKey ? a.sideKey < b.sideKey : a.id < b.id }
     }
 
     public func docFolder(_ id: UInt64) -> DocFolderView? { docFolders.first { $0.id == id } }
@@ -52,7 +72,89 @@ extension WorkspaceView {
     }
 }
 
+extension DocView {
+    /// Its place among the docs of its folder, smallest first (Doc::side_key):
+    /// where it was put, or else newest first by when it last changed.
+    public var sideKey: Double { rank ?? -Double(updated) }
+}
+
 extension Edits {
+    /// place_doc, for a list reordered by hand: `order` is the docs of one
+    /// folder (or of none) as they now stand, `moved` the one that moved.
+    /// It gets a rank between its new neighbours; the others that may be
+    /// changed (`editable`) and have none are held where they were, so a
+    /// later change to one doesn't move it to the top. False when nothing
+    /// changed.
+    @discardableResult
+    public static func placeDoc(_ data: inout JSON, order: [UInt64], moved: UInt64, editable: (UInt64) -> Bool) -> Bool {
+        guard let at = order.firstIndex(of: moved), editable(moved) else { return false }
+        let docs = data["docs"]?.array ?? []
+        func key(_ id: UInt64) -> Double? {
+            guard let d = docs.first(where: { $0["id"]?.uint == id }) else { return nil }
+            return d["rank"]?.double ?? -Double(d["updated"]?.int ?? 0)
+        }
+        let above = at > 0 ? key(order[at - 1]) : nil
+        let under = at + 1 < order.count ? key(order[at + 1]) : nil
+        let rank: Double
+        switch (above, under) {
+        case let (a?, b?): rank = (a + b) / 2
+        case let (a?, nil): rank = a + 1
+        case let (nil, b?): rank = b - 1
+        case (nil, nil): rank = 0
+        }
+        var changed = false
+        for id in order {
+            changed = data.tryUpdateItem(at: "docs", id: id) { d in
+                if id == moved {
+                    guard d["rank"]?.double != rank else { return false }
+                    d["rank"] = .double(rank)
+                    return true
+                }
+                guard d["rank"]?.double == nil, editable(id) else { return false }
+                d["rank"] = .double(-Double(d["updated"]?.int ?? 0))
+                return true
+            } || changed
+        }
+        return changed
+    }
+
+    /// place_doc_folder, for the folders reordered by hand: `order` is all
+    /// of them as they now stand, `moved` the one that moved. The first
+    /// time (or with a folder made since) they are all numbered in that
+    /// order; after that only the moved one gets a rank between its
+    /// neighbours'.
+    @discardableResult
+    public static func placeDocFolder(_ data: inout JSON, order: [UInt64], moved: UInt64) -> Bool {
+        guard let at = order.firstIndex(of: moved) else { return false }
+        let all = data.at("extra.doc_folders")?.array ?? []
+        func rank(_ id: UInt64) -> Double? { all.first { $0["id"]?.uint == id }?["rank"]?.double }
+        if order.contains(where: { $0 != moved && rank($0) == nil }) {
+            var changed = false
+            for (i, id) in order.enumerated() {
+                changed = data.tryUpdateItem(at: "extra.doc_folders", id: id) { f in
+                    guard f["rank"]?.double != Double(i) else { return false }
+                    f["rank"] = .double(Double(i))
+                    return true
+                } || changed
+            }
+            return changed
+        }
+        let above = at > 0 ? rank(order[at - 1]) : nil
+        let under = at + 1 < order.count ? rank(order[at + 1]) : nil
+        let r: Double
+        switch (above, under) {
+        case let (a?, b?): r = (a + b) / 2
+        case let (a?, nil): r = a + 1
+        case let (nil, b?): r = b - 1
+        case (nil, nil): r = 0
+        }
+        return data.tryUpdateItem(at: "extra.doc_folders", id: moved) { f in
+            guard f["rank"]?.double != r else { return false }
+            f["rank"] = .double(r)
+            return true
+        }
+    }
+
     /// new_doc_folder: a folder for everyone, named `name` (trimmed).
     public static func newDocFolder(_ data: inout JSON, name: String, me: UInt64, id: UInt64, ts: Int64) {
         data.append(at: "extra.doc_folders", ["id": .id(id), "name": .string(name.trimmed), "by": .id(me), "created": .int(ts)])

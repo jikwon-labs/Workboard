@@ -1,11 +1,13 @@
 // The Docs sidebar's folders (`Extra::doc_folders`), the team's: its top
 // level docs are filed in them (`Doc::folder`). The sidebar lists the
-// folders by name, each with its docs, over the docs in no folder. A
+// folders (by name until one is dragged into place, `DocFolder::rank`),
+// each with its docs, over the docs in no folder. A
 // folder's row works as a Folder's on Home: its icon folds it, the rest of
 // the row opens it as a page of its docs, and "..." and "+" show under the
 // pointer. A doc dragged onto a folder goes into it, onto the heading it
 // comes out; dragged above or below another doc it goes there, in that
-// doc's folder (`Doc::rank`). A doc's menu has Move to folder too.
+// doc's folder (`Doc::rank`); a folder dragged above or below another goes
+// there. A doc's menu has Move to folder too.
 
 use super::*;
 use crate::app::parity::close_any;
@@ -15,6 +17,10 @@ use crate::sync::Level;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct DocDrag(pub u64);
 
+/// A folder being dragged in the Docs sidebar (its id).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct FolderDrag(pub u64);
+
 /// A top level doc's line in the Docs sidebar.
 struct SideDoc {
     id: u64,
@@ -23,6 +29,35 @@ struct SideDoc {
     wiki: bool,
     /// its title has what the sidebar's search holds
     hit: bool,
+}
+
+/// While something other than `id` (a `P`, whose id `of` tells) is dragged
+/// over `id`'s row `rect`: a line above or below the row, by which half the
+/// mouse is in, where it would go; when the mouse is let go there, hands
+/// back the dragged id and whether below.
+fn drop_line<P: Clone + Send + Sync + 'static>(
+    ui: &Ui,
+    t: &Theme,
+    rect: Rect,
+    of: impl Fn(&P) -> u64,
+    id: u64,
+) -> Option<(u64, bool)> {
+    let dragged = of(&*egui::DragAndDrop::payload::<P>(ui.ctx())?);
+    if dragged == id || !ui.rect_contains_pointer(rect) {
+        return None;
+    }
+    let at = ui.ctx().pointer_interact_pos()?;
+    let below = at.y > rect.center().y;
+    let y = if below { rect.bottom() } else { rect.top() };
+    let x0 = rect.left() + 8.0;
+    let stroke = Stroke::new(2.0_f32, t.accent_text);
+    ui.painter()
+        .line_segment([pos2(x0, y), pos2(rect.right() - 4.0, y)], stroke);
+    ui.painter().circle_stroke(pos2(x0, y), 3.0, stroke);
+    if !ui.input(|i| i.pointer.any_released()) {
+        return None;
+    }
+    egui::DragAndDrop::take_payload::<P>(ui.ctx()).map(|_| (dragged, below))
 }
 
 /// Where a folder's folded state is kept (my own, in `folded_nav`).
@@ -40,17 +75,70 @@ fn shown_name(name: &str) -> String {
 }
 
 impl App {
-    /// The Docs folders by name: (id, name as shown).
-    pub(crate) fn doc_folders_by_name(&self) -> Vec<(u64, String)> {
-        let mut v: Vec<(u64, String)> = self
+    /// The Docs folders as the sidebar lists them: (id, name as shown).
+    /// Those dragged into place (`DocFolder::rank`) come first in that
+    /// order, then the rest by name; before any folder was dragged, all by
+    /// name.
+    pub(crate) fn doc_folders_in_order(&self) -> Vec<(u64, String)> {
+        let mut v: Vec<(Option<f64>, u64, String)> = self
             .data
             .extra
             .doc_folders
             .iter()
-            .map(|f| (f.id, shown_name(&f.name)))
+            .map(|f| (f.rank, f.id, shown_name(&f.name)))
             .collect();
-        v.sort_by_cached_key(|(id, n)| (n.to_lowercase(), *id));
-        v
+        v.sort_by(|a, b| match (a.0, b.0) {
+            (Some(x), Some(y)) => x.total_cmp(&y).then(a.1.cmp(&b.1)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => (a.2.to_lowercase(), a.1).cmp(&(b.2.to_lowercase(), b.1)),
+        });
+        v.into_iter().map(|(_, id, n)| (id, n)).collect()
+    }
+
+    /// Folder `folder` let go just above (or `below`) folder `target`'s
+    /// row: put in that place. The first time, every folder is given its
+    /// place as listed, so the others stay where they were.
+    pub(crate) fn place_doc_folder(&mut self, folder: u64, target: u64, below: bool) {
+        if folder == target {
+            return;
+        }
+        let mut order: Vec<u64> = self
+            .doc_folders_in_order()
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| *id != folder)
+            .collect();
+        let Some(i) = order.iter().position(|id| *id == target) else {
+            return;
+        };
+        order.insert(if below { i + 1 } else { i }, folder);
+        let fs = &mut self.data.extra.doc_folders;
+        let rank_of =
+            |fs: &Vec<DocFolder>, id: u64| fs.iter().find(|f| f.id == id).and_then(|f| f.rank);
+        let at = order.iter().position(|id| *id == folder).unwrap();
+        let unranked = order
+            .iter()
+            .any(|id| *id != folder && rank_of(fs, *id).is_none());
+        if unranked {
+            // the first drag (or a folder made since): number them all
+            for f in fs.iter_mut() {
+                f.rank = order.iter().position(|id| *id == f.id).map(|i| i as f64);
+            }
+        } else {
+            let above = at.checked_sub(1).and_then(|j| rank_of(fs, order[j]));
+            let under = order.get(at + 1).and_then(|id| rank_of(fs, *id));
+            let rank = match (above, under) {
+                (Some(a), Some(b)) => (a + b) / 2.0,
+                (Some(a), None) => a + 1.0,
+                (None, Some(b)) => b - 1.0,
+                (None, None) => 0.0,
+            };
+            if let Some(f) = fs.iter_mut().find(|f| f.id == folder) {
+                f.rank = Some(rank);
+            }
+        }
+        self.dirty = true;
     }
 
     /// The folder doc `d` is listed under: the one it is filed in, while
@@ -90,6 +178,7 @@ impl App {
             name: name.trim().to_string(),
             by: self.data.me,
             created: now_ts(),
+            rank: None,
         });
         self.dirty = true;
         id
@@ -318,7 +407,7 @@ impl App {
             }
         }
         let mut any = false;
-        for (fid, name) in self.doc_folders_by_name() {
+        for (fid, name) in self.doc_folders_in_order() {
             let all = filed.remove(&fid).unwrap_or_default();
             let count = all.len();
             let name_hit = q.is_empty() || name.to_lowercase().contains(q);
@@ -492,6 +581,14 @@ impl App {
         if let Some(doc) = self.doc_drop(ui, t, r) {
             self.drop_doc(doc, Some(fid));
         }
+        // dragged above or below another folder, it goes there
+        let resp = resp.interact(Sense::click_and_drag());
+        if resp.drag_started() && !on_button {
+            egui::DragAndDrop::set_payload(ui.ctx(), FolderDrag(fid));
+        }
+        if let Some((f, below)) = drop_line::<FolderDrag>(ui, t, r, |d| d.0, fid) {
+            self.place_doc_folder(f, fid, below);
+        }
     }
 
     /// A doc's row, `indent` further in inside a folder; it can be dragged
@@ -537,31 +634,9 @@ impl App {
         if resp.drag_started() {
             egui::DragAndDrop::set_payload(ui.ctx(), DocDrag(id));
         }
-        if let Some((doc, below)) = self.doc_drop_line(ui, t, r, id) {
+        if let Some((doc, below)) = drop_line::<DocDrag>(ui, t, r, |d| d.0, id) {
             self.place_doc(doc, folder, id, below);
         }
-    }
-
-    /// While a doc other than `id` is dragged over `id`'s row `rect`: a line
-    /// above or below it, by which half the mouse is in, where it would go;
-    /// when the mouse is let go there, hands back the doc and whether below.
-    fn doc_drop_line(&self, ui: &Ui, t: &Theme, rect: Rect, id: u64) -> Option<(u64, bool)> {
-        let dragged = egui::DragAndDrop::payload::<DocDrag>(ui.ctx())?;
-        if dragged.0 == id || !ui.rect_contains_pointer(rect) {
-            return None;
-        }
-        let at = ui.ctx().pointer_interact_pos()?;
-        let below = at.y > rect.center().y;
-        let y = if below { rect.bottom() } else { rect.top() };
-        let x0 = rect.left() + 8.0;
-        let stroke = Stroke::new(2.0_f32, t.accent_text);
-        ui.painter()
-            .line_segment([pos2(x0, y), pos2(rect.right() - 4.0, y)], stroke);
-        ui.painter().circle_stroke(pos2(x0, y), 3.0, stroke);
-        if !ui.input(|i| i.pointer.any_released()) {
-            return None;
-        }
-        egui::DragAndDrop::take_payload::<DocDrag>(ui.ctx()).map(|d| (d.0, below))
     }
 
     /// While a doc is dragged over `rect`: rings it and, when the mouse is
@@ -584,23 +659,27 @@ impl App {
         egui::DragAndDrop::take_payload::<DocDrag>(ui.ctx()).map(|d| d.0)
     }
 
-    /// The dragged doc's name by the pointer, over everything.
+    /// The dragged doc's (or folder's) name by the pointer, over everything.
     fn doc_drag_ghost(&self, ui: &Ui, t: &Theme) {
-        let Some(d) = egui::DragAndDrop::payload::<DocDrag>(ui.ctx()) else {
-            return;
+        let doc = egui::DragAndDrop::payload::<DocDrag>(ui.ctx()).and_then(|d| {
+            let doc = self.data.docs.iter().find(|x| x.id == d.0)?;
+            Some(if doc.title.is_empty() {
+                tr("Untitled").to_string()
+            } else {
+                doc.title.clone()
+            })
+        });
+        let folder = egui::DragAndDrop::payload::<FolderDrag>(ui.ctx())
+            .and_then(|f| self.doc_folder_name(f.0));
+        let (icon, title) = match (doc, folder) {
+            (Some(t), _) => (Icon::Docs, t),
+            (None, Some(n)) => (Icon::Folder, n),
+            (None, None) => return,
         };
         let Some(at) = ui.ctx().pointer_interact_pos() else {
             return;
         };
-        let Some(doc) = self.data.docs.iter().find(|x| x.id == d.0) else {
-            return;
-        };
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        let title = if doc.title.is_empty() {
-            tr("Untitled").to_string()
-        } else {
-            doc.title.clone()
-        };
         let p = ui.ctx().layer_painter(egui::LayerId::new(
             egui::Order::Tooltip,
             egui::Id::new("doc_drag_ghost"),
@@ -616,7 +695,7 @@ impl App {
             Stroke::new(1.0_f32, t.border),
             egui::StrokeKind::Inside,
         );
-        line_icon(&p, Icon::Docs, r.left_center() + vec2(15.0, 0.0), t.text2);
+        line_icon(&p, icon, r.left_center() + vec2(15.0, 0.0), t.text2);
         p.galley(
             pos2(r.left() + 28.0, r.center().y - g.size().y / 2.0),
             g,
@@ -677,7 +756,7 @@ impl App {
                 self.file_doc(id, None);
                 close_any(ui);
             }
-            for (fid, name) in self.doc_folders_by_name() {
+            for (fid, name) in self.doc_folders_in_order() {
                 let pr = menu_pick(ui, &t, Some(Icon::Folder), &name, now == Some(fid), "");
                 name_it(&pr, &format!("Into folder {}", name));
                 if pr.clicked() {

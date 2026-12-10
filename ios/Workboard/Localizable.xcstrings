@@ -5851,6 +5851,26 @@
         }
       }
     },
+    "Reorder docs": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "문서 순서 바꾸기"
+          }
+        }
+      }
+    },
+    "Reorder folders": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "폴더 순서 바꾸기"
+          }
+        }
+      }
+    },
     "Restored \"%@\".": {
       "localizations": {
         "ko": {

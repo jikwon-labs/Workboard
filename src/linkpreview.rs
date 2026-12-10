@@ -7,6 +7,8 @@
 // message (`Message::preview`).
 
 use crate::model::LinkPreview;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// How much of a page is read for its <head>.
 const MAX_BYTES: usize = 512 * 1024;
@@ -66,6 +68,42 @@ pub fn fetch(url: &str) -> Option<LinkPreview> {
         description: "A page for tests".into(),
         site: "example.com".into(),
     })
+}
+
+/// Pages fetched lately, newest last: an address sent again (the same
+/// link pasted by several people, or twice) gets its preview without
+/// visiting the page again or a thread of its own. A page that gave
+/// nothing is asked again sooner: it may have been the network.
+static KEPT: Mutex<Vec<(String, Instant, Option<LinkPreview>)>> = Mutex::new(Vec::new());
+const KEEP_FOUND: Duration = Duration::from_secs(30 * 60);
+const KEEP_NONE: Duration = Duration::from_secs(60);
+const KEPT_PAGES: usize = 64;
+
+/// What a fetch of `url` gave lately, if it was fetched: Some(None) when
+/// the page gave no preview.
+pub fn kept(url: &str) -> Option<Option<LinkPreview>> {
+    let now = Instant::now();
+    let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    k.retain(|(_, at, p)| {
+        now.duration_since(*at) < if p.is_some() { KEEP_FOUND } else { KEEP_NONE }
+    });
+    k.iter().find(|(u, ..)| u == url).map(|(_, _, p)| p.clone())
+}
+
+/// `fetch`, or what a fetch of the same address gave lately. Blocks when
+/// it fetches.
+pub fn fetch_kept(url: &str) -> Option<LinkPreview> {
+    if let Some(p) = kept(url) {
+        return p;
+    }
+    let p = fetch(url);
+    let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    k.retain(|(u, ..)| u != url);
+    if k.len() >= KEPT_PAGES {
+        k.remove(0);
+    }
+    k.push((url.to_string(), Instant::now(), p.clone()));
+    p
 }
 
 /// The preview a page's HTML gives (see the top of this file).
@@ -229,6 +267,19 @@ fn clean(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_fetched_lately_is_not_fetched_again() {
+        let url = "https://example.com/kept-for-a-while";
+        assert_eq!(kept(url), None);
+        let p = fetch_kept(url).expect("a preview");
+        assert_eq!(kept(url), Some(Some(p.clone())));
+        assert_eq!(fetch_kept(url), Some(p));
+        // a page that gave nothing is remembered too, for a shorter while
+        let none = "https://nothing.invalid/kept";
+        assert_eq!(fetch_kept(none), None);
+        assert_eq!(kept(none), Some(None));
+    }
 
     #[test]
     fn korean_in_separate_letters_is_joined() {

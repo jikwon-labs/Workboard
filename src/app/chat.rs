@@ -719,16 +719,18 @@ impl App {
         let tx = self.previews.tx.clone();
         let ctx = self.previews.ctx.clone();
         let ws = self.ws_file.clone();
+        let known = crate::linkpreview::kept(&url).is_some();
         let job = move || {
-            if let Some(p) = crate::linkpreview::fetch(&url) {
+            if let Some(p) = crate::linkpreview::fetch_kept(&url) {
                 let _ = tx.send((ws, ch, msg, p));
                 if let Some(c) = ctx.lock().unwrap().as_ref() {
                     c.request_repaint();
                 }
             }
         };
-        // (the tests' fetch visits nothing and answers at once)
-        if cfg!(test) {
+        // (the tests' fetch visits nothing and answers at once; a page
+        // fetched lately is kept)
+        if cfg!(test) || known {
             job();
         } else {
             std::thread::spawn(job);

@@ -267,8 +267,9 @@ impl Registry {
     }
 
     /// The workspaces `email` and `password` sign in to: (id, name), "" for
-    /// the first. Each workspace counts a wrong try as signing in does.
-    fn signs_in_to(&self, email: &str, password: &str) -> Result<Vec<(String, String)>, String> {
+    /// the first. Each workspace counts a wrong try as signing in does, but
+    /// for one right in another workspace.
+    pub(crate) fn signs_in_to(&self, email: &str, password: &str) -> Result<Vec<(String, String)>, String> {
         let hubs: Vec<Arc<Hub>> = self
             .all()
             .into_iter()
@@ -286,13 +287,26 @@ impl Registry {
         }
         let mut found = vec![];
         let mut why = None;
+        let mut wrong = vec![];
         for hub in hubs {
-            match hub.check_password(email, password) {
-                Ok((g, _)) => {
-                    drop(g);
-                    found.push((hub.id.clone().unwrap_or_default(), hub.name()));
+            // (the lock it holds on success goes at once)
+            match hub.check_password(email, password).map(|_| ()) {
+                Ok(()) => found.push((hub.id.clone().unwrap_or_default(), hub.name())),
+                Err(e) => {
+                    if e == crate::auth::NO_MATCH {
+                        wrong.push(hub);
+                    }
+                    why = Some(e);
                 }
-                Err(e) => why = Some(e),
+            }
+        }
+        // right for one workspace: the same person with another password in
+        // the others isn't guessing there, and looking up their workspaces
+        // mustn't lock them out of those (a guess that is right nowhere
+        // still counts everywhere)
+        if !found.is_empty() {
+            for hub in wrong {
+                hub.forgive_try(email);
             }
         }
         match (found.is_empty(), why) {

@@ -10,6 +10,9 @@ pub(crate) type Signed = (u64, Role, u16, Option<String>);
 /// `Saved::seed_key` may set it up with its maker's email alone.
 pub(crate) const SEED_GRACE_MS: i64 = 10 * 60_000;
 
+/// What a wrong email or password is told (`check_password`).
+pub(crate) const NO_MATCH: &str = "That email and password don't match an account on this server.";
+
 /// Why a hello that signs in no way that works is turned away.
 const HAS_WORKSPACE: &str = "This server already has a workspace. Sign in with your email and password, or ask its owner or an admin for an invite code.";
 
@@ -374,6 +377,12 @@ impl Hub {
         Err(HAS_WORKSPACE.into())
     }
 
+    /// Take back the wrong try `check_password` counted for `email` here:
+    /// it was right for another workspace (see `Registry::signs_in_to`).
+    pub(crate) fn forgive_try(&self, email: &str) {
+        self.state().unfail(email);
+    }
+
     /// The member whose account `email` and `pw` are, counting a wrong try
     /// (and refusing while the email is locked). The lock is held on return
     /// so the account can't change before it is used.
@@ -409,7 +418,7 @@ impl Hub {
             .filter(|(m, a)| ok && g.saved.accounts.get(m) == Some(a))
             .map(|(m, _)| m);
         let Some(member) = member else {
-            return Err("That email and password don't match an account on this server.".into());
+            return Err(NO_MATCH.into());
         };
         g.fails.remove(&norm_email(email));
         Ok((g, member))

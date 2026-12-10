@@ -1111,6 +1111,53 @@ fn hello(device: &str) -> Hello {
     }
 }
 
+/// Looking up the workspaces an email and password sign in to (as the
+/// sign-in screen does) counts no wrong try in another workspace where the
+/// same person has another password, when it was right in one: they aren't
+/// locked out of it. A password right nowhere still counts everywhere.
+#[test]
+fn listing_workspaces_doesnt_lock_out_the_same_person_elsewhere() {
+    let root = std::env::temp_dir().join(format!("wb-listlock-{:x}", wb_sync::random_u64()));
+    let workspace = |dir: &Path, name: &str, pw: &str| {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join(WORKSPACE_FILE),
+            json!({"workspace": name, "members": [{"id": 1, "name": "Ann", "email": "ann@x.io"}],
+                "extra": {"sync": {}}})
+            .to_string(),
+        )
+        .unwrap();
+        let mut saved = Saved::default();
+        saved.accounts.insert(1, Account::new("ann@x.io", pw));
+        std::fs::write(dir.join(STATE_FILE), serde_json::to_string(&saved).unwrap()).unwrap();
+    };
+    workspace(&root, "First", "first-pass-1");
+    workspace(
+        &root.join(registry::WORKSPACES_DIR).join("abc"),
+        "Second",
+        "second-pass-2",
+    );
+    let (_stop_tx, stop) = watch::channel(false);
+    let r = registry::Registry::open(root.clone(), Options::default(), stop).unwrap();
+    for _ in 0..=MAX_TRIES {
+        assert_eq!(
+            r.signs_in_to("ann@x.io", "first-pass-1").unwrap(),
+            [(String::new(), "First".to_string())]
+        );
+    }
+    assert_eq!(
+        r.signs_in_to("ann@x.io", "second-pass-2").unwrap(),
+        [("abc".to_string(), "Second".to_string())]
+    );
+    // guesses still count, in both
+    for _ in 0..MAX_TRIES {
+        assert!(r.signs_in_to("ann@x.io", "a-guess-123").is_err());
+    }
+    let e = r.signs_in_to("ann@x.io", "second-pass-2").unwrap_err();
+    assert!(e.contains("Too many wrong tries"), "{e}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn wrong_tries_are_forgotten_and_never_pile_up() {
     let mut g = Inner {

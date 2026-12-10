@@ -123,6 +123,21 @@ impl Data {
         );
     }
 
+    /// Whether this Mac's Spotlight finds the workspace's tasks, docs and
+    /// channels (Settings > Notifications, src/app/spotlight.rs): on unless
+    /// turned off here.
+    pub fn show_in_spotlight() -> bool {
+        std::fs::read_to_string(Self::dir().join("show-in-spotlight"))
+            .map_or(true, |s| s.trim() != "off")
+    }
+
+    pub fn set_show_in_spotlight(on: bool) {
+        let _ = super::write_file_atomic(
+            &Self::dir().join("show-in-spotlight"),
+            if on { b"on" } else { b"off" },
+        );
+    }
+
     /// Where each workspace was left on this computer (the app keeps what
     /// goes in it): read back on the next start. Never sent to the team.
     pub fn workspace_spots<T: serde::de::DeserializeOwned>() -> std::collections::HashMap<String, T>

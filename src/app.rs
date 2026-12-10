@@ -69,6 +69,7 @@ mod share_in;
 mod sharing;
 mod shell;
 mod slack;
+mod spotlight;
 mod task_window;
 mod taskfields;
 mod templates;
@@ -757,6 +758,8 @@ pub struct App {
     watch_rt: watch::WatchRt,
     /// this Mac's push token on its way to the servers (push.rs)
     push_rt: push::PushRt,
+    /// What this Mac's Spotlight has of the workspace (spotlight.rs).
+    spotlight: spotlight::SpotlightRt,
     /// Where each workspace file lives (team server, shared folder, this computer), read once.
     ws_places: HashMap<String, &'static str>,
     /// The page each workspace showed when it was left, and its open task:
@@ -1309,6 +1312,7 @@ impl App {
         crate::links::wake(&cc.egui_ctx);
         crate::notifier::attach(cc);
         crate::os::attach_window(cc);
+        crate::spotlight::listen();
         Self::build(screenshot, None)
     }
 
@@ -1537,6 +1541,10 @@ impl App {
             notify_rt: Default::default(),
             watch_rt: Default::default(),
             push_rt: Default::default(),
+            spotlight: spotlight::SpotlightRt::new(
+                persist && cfg!(target_os = "macos"),
+                !persist || Data::show_in_spotlight(),
+            ),
             ws_places: HashMap::new(),
             ws_spots: if persist {
                 Data::workspace_spots()
@@ -6421,6 +6429,7 @@ impl App {
         self.save_tick(Some(ctx));
         self.huddle_tick(Some(ctx));
         self.notify_tick(Some(ctx));
+        self.spotlight_tick(Some(ctx));
         self.huddle_bar(ctx);
         if signing_in {
             // signed out: nothing of the workspace stays on the screen

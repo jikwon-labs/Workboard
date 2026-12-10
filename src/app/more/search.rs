@@ -148,6 +148,16 @@ impl App {
                             Hit::Whiteboard(id),
                         )
                     }),
+                super::nav::Link::Channel(id) => {
+                    self.data.channels.iter().find(|c| c.id == id).map(|c| {
+                        (
+                            Some(Icon::Hash),
+                            self.channel_label(c),
+                            tr("Channel").into(),
+                            Hit::Chat(id),
+                        )
+                    })
+                }
             };
             match hit {
                 // archived, or in someone else's Personal space

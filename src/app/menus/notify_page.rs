@@ -88,6 +88,8 @@ impl App {
         let (mut ch, mut test, mut open_settings) = (false, false, false);
         let mut while_quit = !self.push_rt.off;
         let while_quit_was = while_quit;
+        let mut spotlight = self.spotlight.on;
+        let spotlight_was = spotlight;
         // (a direct message muted on its own stays so, whatever channels do)
         let dms: std::collections::HashSet<u64> = self
             .data
@@ -359,11 +361,35 @@ impl App {
                 |_, _| false,
             );
         });
+        // this Mac's Spotlight (spotlight.rs)
+        if cfg!(target_os = "macos") {
+            section_gap(ui);
+            section_title(ui, t, "Search");
+            card(ui, t, |ui| {
+                setting_row(
+                    ui,
+                    t,
+                    &tn,
+                    Icon::Search,
+                    "Show in Spotlight",
+                    &mut spotlight,
+                    false,
+                    RowOpts {
+                        desc: Some("Find tasks, docs and channels with Spotlight on this Mac"),
+                        ..Default::default()
+                    },
+                    |_, _| false,
+                );
+            });
+        }
         ui.add_space(8.0);
 
         let sound = n.sound;
         if while_quit != while_quit_was {
             self.set_push_while_quit(while_quit);
+        }
+        if spotlight != spotlight_was {
+            self.set_show_in_spotlight(spotlight);
         }
         if open_settings && persist {
             crate::os::open_notification_settings();

@@ -25,10 +25,12 @@ pub(crate) enum Link {
     Loc(Location),
     Doc(u64),
     Whiteboard(u64),
+    /// A channel or direct message (from Spotlight).
+    Channel(u64),
 }
 
 /// Reads a workboard:// link: workboard://task/ID, doc/ID, whiteboard/ID,
-/// list/ID, folder/ID, space/ID, and the fixed pages (home, inbox, replies, assigned, my-tasks,
+/// channel/ID, list/ID, folder/ID, space/ID, and the fixed pages (home, inbox, replies, assigned, my-tasks,
 /// today, everything). Spaces around the link and a trailing slash or
 /// punctuation are ignored.
 pub(crate) fn parse_link(s: &str) -> Option<Link> {
@@ -47,6 +49,7 @@ pub(crate) fn parse_link(s: &str) -> Option<Link> {
         ("task", _) => Link::Task(num()?),
         ("doc", _) => Link::Doc(num()?),
         ("whiteboard", _) => Link::Whiteboard(num()?),
+        ("channel", _) => Link::Channel(num()?),
         ("list", _) => Link::Loc(Location::List(num()?)),
         ("folder", _) => Link::Loc(Location::Folder(num()?)),
         ("space", _) => Link::Loc(Location::Space(num()?)),
@@ -784,6 +787,12 @@ impl App {
                 .iter()
                 .any(|w| w.id == id)
                 .then_some(true),
+            Link::Channel(id) => self
+                .data
+                .channels
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| self.can_see(c)),
         }
     }
 
@@ -812,6 +821,10 @@ impl App {
                 } else {
                     w.name.clone()
                 }
+            }
+            Link::Channel(id) => {
+                let c = self.data.channels.iter().find(|c| c.id == id)?;
+                self.channel_label(c)
             }
             // the fixed pages have English names in the code; the others
             // are names people gave them
@@ -863,6 +876,10 @@ impl App {
                 self.open_task = None;
                 self.section = Section::Whiteboards;
                 self.sweep.wb.open = Some(id);
+            }
+            (Some(Link::Channel(id)), Some(true)) => {
+                self.open_task = None;
+                self.open_chat_at(id, None);
             }
             (_, Some(false)) => self.toast(tr("This link points to something archived or private")),
             _ => self.toast(tr("This link can't be opened in this Workspace")),

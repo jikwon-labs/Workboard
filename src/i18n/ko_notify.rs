@@ -47,6 +47,8 @@ pub const T: &[(&str, &str)] = &[
     ("When off, notifications show only inside Workboard", "끄면 Workboard 안에서만 알림 표시"),
     ("Notify me while Workboard is quit", "Workboard가 꺼져 있을 때도 알림 받기"),
     ("The team server sends banners even when the app isn't running", "앱을 실행하지 않아도 팀 서버가 알림을 보냅니다"),
+    ("Show in Spotlight", "Spotlight에 표시"),
+    ("Find tasks, docs and channels with Spotlight on this Mac", "이 Mac의 Spotlight에서 작업, 문서, 채널 찾기"),
     ("Notification sound", "알림 소리"),
     ("Show the unread count on the Dock icon", "Dock 아이콘에 안 읽은 수 표시"),
     ("Show the unread count on the app icon", "앱 아이콘에 안 읽은 수 표시"),

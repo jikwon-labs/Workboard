@@ -262,3 +262,50 @@ fn a_new_channel_default_keeps_a_muted_dm_muted() {
     );
     assert!(h.app.data.extra.notify.dm_muted(dm));
 }
+
+/// "Show in Spotlight": off takes everything out of this Mac's Spotlight
+/// and keeps it out; on hands it all over again.
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "Spotlight and its switch are on the Mac only"
+)]
+fn show_in_spotlight_off_empties_spotlight_and_on_fills_it() {
+    use crate::spotlight::{sent, Op};
+    let mut h = Ui1::new();
+    h.app.spotlight = super::super::spotlight::SpotlightRt::new(true, true);
+    sent();
+    h.app.open_settings("Notifications");
+    h.settle();
+    let first = sent();
+    assert!(matches!(first.first(), Some(Op::RemoveAll(_))));
+    assert!(
+        first
+            .iter()
+            .any(|op| matches!(op, Op::Index(_, items) if !items.is_empty())),
+        "on at first: the workspace goes to Spotlight"
+    );
+    h.click("Show in Spotlight");
+    assert!(!h.app.spotlight.on);
+    h.settle();
+    assert_eq!(
+        sent()
+            .into_iter()
+            .filter(|op| !matches!(op, Op::RemoveAll(_)))
+            .count(),
+        0,
+        "off: only taken out, nothing handed over"
+    );
+    h.click("Show in Spotlight");
+    assert!(h.app.spotlight.on);
+    h.settle();
+    let n = h.app.spotlight_items().len();
+    let back: usize = sent()
+        .iter()
+        .map(|op| match op {
+            Op::Index(_, items) => items.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(back, n, "on again: everything is handed over again");
+}

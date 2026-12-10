@@ -19,6 +19,7 @@ mod os;
 mod preview;
 mod scrub;
 mod single;
+mod spotlight;
 mod startup;
 use wb_sync as sync;
 mod media;

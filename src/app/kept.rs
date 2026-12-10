@@ -84,6 +84,9 @@ pub(super) struct Kept {
     chat: RefCell<Option<(nav::InboxKey, SeenKey, Rc<ChatIndex>)>>,
     /// The names an @ can stand for (`App::mention_names`).
     names: RefCell<Option<(nav::InboxKey, Rc<Vec<String>>)>>,
+    /// Everyone's names as a task comment can @mention them, longest first
+    /// (`App::kept_people_names`).
+    people_names: RefCell<Option<(nav::InboxKey, Rc<Vec<String>>)>>,
     /// Message texts as shown, for the names they were worked out with.
     texts: RefCell<(Rc<Vec<String>>, HashMap<String, Rc<ShownText>>)>,
     /// The open conversation's messages in time order: (key, the copies'
@@ -117,6 +120,8 @@ pub(super) struct Kept {
     /// key of the tasks shown with closed ones.
     #[allow(clippy::type_complexity)]
     pub(super) board_hidden: RefCell<Option<(FilteredKey, Rc<HashMap<String, usize>>)>>,
+    /// The open task's feed (`App::feed_index`), by task.
+    pub(super) feed: RefCell<Option<(u64, Rc<comments::FeedIndex>)>>,
     /// The open dashboard's numbers (`App::dash_stats`).
     pub(super) dash: RefCell<Option<(pages::DashKey, Rc<pages::DashStats>)>>,
     /// `App::groups` for the last few keys.
@@ -335,6 +340,25 @@ impl App {
         let names = Rc::new(self.mention_names());
         if let Some(k) = key {
             *self.kept.names.borrow_mut() = Some((k, names.clone()));
+        }
+        names
+    }
+
+    /// `people_names`, longest first (so "@Ann Lee" is found before
+    /// "@Ann"), kept until the workspace changes: the task window and its
+    /// comments ask on every frame.
+    pub(super) fn kept_people_names(&self) -> Rc<Vec<String>> {
+        let key = self.inbox_key();
+        if let (Some(k), Some((kept, names))) = (key, &*self.kept.people_names.borrow()) {
+            if k == *kept {
+                return names.clone();
+            }
+        }
+        let mut names = self.people_names();
+        names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        let names = Rc::new(names);
+        if let Some(k) = key {
+            *self.kept.people_names.borrow_mut() = Some((k, names.clone()));
         }
         names
     }

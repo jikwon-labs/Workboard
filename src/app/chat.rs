@@ -4269,7 +4269,7 @@ impl App {
                 };
                 let enter = take_enter(ui, text_id);
                 format_keys(ui, text_id, &mut self.chat.channel.text);
-                let names = self.mention_names();
+                let names = self.kept_mention_names();
                 let mut lay = |ui: &Ui, s: &str, w: f32| mention_layout(ui, s, w, &names, &t);
                 let r = capped(ui, text_id, |ui| {
                     ui.add(
@@ -4631,7 +4631,7 @@ impl App {
                 let people = mention_matches(people, typed_at.as_deref().unwrap_or(""));
                 let teams = self.team_names();
                 let slash_names = self.slash_choices("/");
-                let names = self.mention_names();
+                let names = self.kept_mention_names();
                 let mut lay = |ui: &Ui, s: &str, w: f32| mention_layout(ui, s, w, &names, &t);
                 let mut picked: Option<u64> = None;
                 let mut insert: Option<String> = None;
@@ -5507,7 +5507,7 @@ impl App {
                     .find(|m| m.id == mid)
             })
             .is_some_and(stands_without_text);
-        let names = self.mention_names();
+        let names = self.kept_mention_names();
         let mut lay = |ui: &Ui, s: &str, w: f32| mention_layout(ui, s, w, &names, &t);
         let Some((_, _, text)) = self.chat.edit.as_mut() else {
             return;

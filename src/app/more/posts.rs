@@ -213,7 +213,7 @@ impl App {
                             })
                             .inner;
                         ui.separator();
-                        let names = self.mention_names();
+                        let names = self.kept_mention_names();
                         let mut lay = |ui: &Ui, s: &str, w: f32| {
                             crate::app::chat::mention_layout(ui, s, w, &names, &t)
                         };

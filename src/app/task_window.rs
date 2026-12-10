@@ -1274,6 +1274,7 @@ impl App {
             .filter(|q| !q.is_empty());
         let only_id = win_id.with("comments_only");
         let mut only_comments: bool = right_ui.data(|d| d.get_temp(only_id)).unwrap_or(false);
+        let mut rows = crate::widgets::LazyRows::new(right_ui.ctx());
         let feed = egui::ScrollArea::vertical()
             .id_salt("activity")
             .max_height(list_h)
@@ -1282,7 +1283,14 @@ impl App {
             .show(&mut right_ui, |ui| {
                 // the history lines show from the start, not only once a
                 // comment is there
-                self.comment_feed(ui, &mut task, q.as_deref(), only_comments, win_id);
+                self.comment_feed(
+                    ui,
+                    &mut task,
+                    q.as_deref(),
+                    only_comments,
+                    win_id,
+                    &mut rows,
+                );
                 if has_comments || q.is_some() {
                     return;
                 }
@@ -1334,6 +1342,7 @@ impl App {
                 assignee_menu(ui, &t, data, &mut task.assignees)
             });
         }
+        rows.keep_in_place(right_ui.ctx(), &feed);
         crate::widgets::redo_when_stuck_list_changes(right_ui.ctx(), &feed);
         right_ui.add_space(6.0);
         if level < crate::sync::Level::Comment {
@@ -1382,7 +1391,7 @@ impl App {
                 && right_ui
                     .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)));
         // tinted as the comment will be once sent: people, not @here
-        let names = self.people_names();
+        let names = self.kept_people_names();
         let tc = t.clone();
         let mut lay = |ui: &Ui, s: &str, w: f32| super::chat::mention_layout(ui, s, w, &names, &tc);
         let cr = right_ui.add(

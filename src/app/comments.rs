@@ -154,7 +154,69 @@ enum Act {
     Resolve { id: u64, done: bool },
 }
 
+/// How a task's feed is made of its history (`App::feed_index`): the
+/// lines shown at the top level (all but comments' replies) and each
+/// comment's replies in order, as places in `activity`.
+pub(super) struct FeedIndex {
+    top: Vec<usize>,
+    replies: HashMap<u64, Vec<usize>>,
+    /// What it was worked out from: each line's (id, parent, comment).
+    from: Vec<(u64, Option<u64>, bool)>,
+}
+
+impl FeedIndex {
+    fn of(task: &Task) -> FeedIndex {
+        let ids: HashSet<u64> = task
+            .activity
+            .iter()
+            .filter(|a| a.comment)
+            .map(|a| a.id)
+            .collect();
+        let is_reply = |a: &Activity| a.parent.is_some_and(|p| p != a.id && ids.contains(&p));
+        let mut top = vec![];
+        let mut replies: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, a) in task.activity.iter().enumerate() {
+            if !is_reply(a) {
+                top.push(i);
+            }
+            if a.comment {
+                if let Some(p) = a.parent.filter(|p| *p != a.id) {
+                    replies.entry(p).or_default().push(i);
+                }
+            }
+        }
+        FeedIndex {
+            top,
+            replies,
+            from: Self::shape(task).collect(),
+        }
+    }
+
+    fn shape(task: &Task) -> impl Iterator<Item = (u64, Option<u64>, bool)> + '_ {
+        task.activity.iter().map(|a| (a.id, a.parent, a.comment))
+    }
+
+    /// Made from this history as it is now.
+    fn fits(&self, task: &Task) -> bool {
+        self.from.len() == task.activity.len() && self.from.iter().copied().eq(Self::shape(task))
+    }
+}
+
 impl App {
+    /// The feed of `task` (`FeedIndex`), kept while its history keeps its
+    /// lines (checked line by line, no hashing): the task window asks on
+    /// every frame.
+    fn feed_index(&self, task: &Task) -> std::rc::Rc<FeedIndex> {
+        if let Some((id, f)) = &*self.kept.feed.borrow() {
+            if *id == task.id && f.fits(task) {
+                return f.clone();
+            }
+        }
+        let f = std::rc::Rc::new(FeedIndex::of(task));
+        *self.kept.feed.borrow_mut() = Some((task.id, f.clone()));
+        f
+    }
+
     /// Each task keeps its own unsent comment: put the box's text away for
     /// the task it was typed in and bring back what was typed for `id`.
     pub(super) fn swap_comment_draft(&mut self, id: u64) {
@@ -176,6 +238,9 @@ impl App {
     /// The task window's comments and activity lines, oldest first.
     /// `q` keeps only comments containing it; `only_comments` hides the
     /// activity lines.
+    /// `rows`: the feed's lines and comments out of sight only hold their
+    /// place (see `LazyRows`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn comment_feed(
         &mut self,
         ui: &mut Ui,
@@ -183,6 +248,7 @@ impl App {
         q: Option<&str>,
         only_comments: bool,
         win_id: egui::Id,
+        rows: &mut crate::widgets::LazyRows,
     ) {
         let t = self.t();
         let me = self.data.me;
@@ -190,42 +256,41 @@ impl App {
         let reply_id = win_id.with("comment_reply");
         let mut editing: Option<(u64, String)> = ui.data(|d| d.get_temp(edit_id)).unwrap_or(None);
         let mut replying: Option<(u64, String)> = ui.data(|d| d.get_temp(reply_id)).unwrap_or(None);
-        let mut names: Vec<String> = self
-            .data
-            .members
-            .iter()
-            .flat_map(|m| m.names())
-            .map(String::from)
-            .collect();
-        names.sort_by_key(|n| std::cmp::Reverse(n.len()));
-        let ids: HashSet<u64> = task
-            .activity
-            .iter()
-            .filter(|a| a.comment)
-            .map(|a| a.id)
-            .collect();
-        let is_reply = |a: &Activity| a.parent.is_some_and(|p| p != a.id && ids.contains(&p));
-        // each comment's replies, in order, gathered once (not by going
-        // through the whole history for every comment)
-        let mut replies_of: HashMap<u64, Vec<&Activity>> = HashMap::new();
-        for r in task.activity.iter().filter(|r| r.comment) {
-            if let Some(p) = r.parent.filter(|p| *p != r.id) {
-                replies_of.entry(p).or_default().push(r);
-            }
-        }
+        let names = self.kept_people_names();
+        // which lines are comments' replies and each comment's replies, in
+        // order: kept for the history as it is (not worked out on every frame)
+        let feed = self.feed_index(task);
         let mut acts: Vec<Act> = vec![];
         let mut shown = 0;
-        for a in task.activity.iter().filter(|a| !is_reply(a)) {
+        // with a menu open everything is drawn: its line may scroll away
+        let all = any_menu_was_open(ui.ctx());
+        for &i in &feed.top {
+            let a = &task.activity[i];
             if let Some(q) = q {
                 if !a.comment || !a.text.to_lowercase().contains(q) {
                     continue;
                 }
             }
+            if !a.comment && only_comments {
+                continue;
+            }
+            shown += 1;
+            let replies: Vec<&Activity> = feed
+                .replies
+                .get(&a.id)
+                .map_or(vec![], |v| v.iter().map(|&r| &task.activity[r]).collect());
+            let reply_open = replying.as_ref().is_some_and(|(p, _)| *p == a.id);
+            let busy = all
+                || reply_open
+                || editing
+                    .as_ref()
+                    .is_some_and(|(e, _)| *e == a.id || replies.iter().any(|r| r.id == *e));
+            let row_id = win_id.with(("feed_row", a.id, a.ts));
+            if !busy && rows.skip(ui, row_id, || a.text.clone()) {
+                continue;
+            }
+            let top = ui.cursor().top();
             if !a.comment {
-                if only_comments {
-                    continue;
-                }
-                shown += 1;
                 let who = self.who(a.author);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
@@ -238,17 +303,15 @@ impl App {
                     );
                     ui.label(RichText::new(fmt_ago(a.ts)).small().color(t.text3));
                 });
+                rows.measured(ui, row_id, top);
                 continue;
             }
-            shown += 1;
             self.comment_card(ui, &t, a, &names, &mut editing, &mut acts);
-            let replies: &[&Activity] = replies_of.get(&a.id).map_or(&[], |v| v.as_slice());
-            let reply_open = replying.as_ref().is_some_and(|(p, _)| *p == a.id);
             if !replies.is_empty() || reply_open {
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
                     ui.vertical(|ui| {
-                        for r in replies {
+                        for r in &replies {
                             self.comment_card(ui, &t, r, &names, &mut editing, &mut acts);
                         }
                         if let Some((_, text)) = replying.as_mut().filter(|(p, _)| *p == a.id) {
@@ -285,6 +348,7 @@ impl App {
                 });
                 ui.add_space(6.0);
             }
+            rows.measured(ui, row_id, top);
         }
         if q.is_some() && shown == 0 {
             ui.label(RichText::new(tr("No comments match")).color(t.text3));

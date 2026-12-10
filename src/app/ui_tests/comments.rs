@@ -650,3 +650,56 @@ fn a_link_to_a_private_doc_shows_no_title() {
     assert!(h.has(&link));
     assert!(!h.tree.iter().any(|(n, _)| n == "Project brief"));
 }
+
+/// A task with a long history lays out only the comments in sight, and a
+/// comment changed meanwhile shows as it is once scrolled to.
+#[test]
+fn a_long_comment_feed_draws_only_what_is_in_sight() {
+    let mut h = Ui1::new();
+    h.click_left("Task Write copy for landing page", 120.0);
+    let id = h.app.open_task.unwrap();
+    let me = h.app.data.me;
+    let t = h.app.data.tasks.iter_mut().find(|t| t.id == id).unwrap();
+    t.activity.retain(|a| !a.comment);
+    for i in 0..30 {
+        t.activity.push(Activity {
+            ts: now_ts() - 600 + i,
+            author: me,
+            text: format!("comment number {}", i),
+            comment: true,
+            id: 77_000 + i as u64,
+            ..Default::default()
+        });
+    }
+    h.app.dirty = true;
+    h.settle();
+    // down at the newest; the oldest is named but not laid out
+    assert!(!h.painted_text("comment number 29").is_empty());
+    assert!(h.painted_text("comment number 0").is_empty());
+    assert!(h.has("comment number 0"), "still found by its text");
+    // changed out of sight, then scrolled to
+    let t = h.app.data.tasks.iter_mut().find(|t| t.id == id).unwrap();
+    let c = t.activity.iter_mut().find(|a| a.id == 77_000).unwrap();
+    c.text = "comment number 0, changed".into();
+    h.app.dirty = true;
+    h.settle();
+    h.scroll_into_view("comment number 0, changed");
+    assert!(!h.painted_text("comment number 0, changed").is_empty());
+    // a new one comes at the bottom
+    h.click("Comment box");
+    h.type_text("the newest one");
+    h.click("Send Comment");
+    h.settle();
+    // (down the feed with the wheel: the comment box covers its bottom)
+    let (over, _) = h.painted_text("comment number 0, changed")[0];
+    for _ in 0..20 {
+        h.frame(vec![egui::Event::PointerMoved(over.center())]);
+        h.frame(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            modifiers: Default::default(),
+        }]);
+        h.settle();
+    }
+    assert!(!h.painted_text("the newest one").is_empty());
+}

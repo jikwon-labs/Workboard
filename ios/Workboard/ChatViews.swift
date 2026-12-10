@@ -525,7 +525,7 @@ struct ConversationView: View {
                     let grouped = prev != nil && prev!.runKey == m.runKey && m.ts - prev!.ts < 300 && prev!.replies.isEmpty && m.id != readLine
                     VStack(alignment: .leading, spacing: 0) {
                         if m.id == readLine { ReadLine() }
-                        MessageRow(message: m, channelId: c.id, compact: grouped)
+                        MessageRow(message: m, channelId: c.id, compact: grouped, client: client).equatable()
                         if !m.replies.isEmpty {
                             NavigationLink(value: Nav.Route.thread(channel: c.id, message: m.id)) {
                                 RepliesChip(message: m)
@@ -685,7 +685,7 @@ struct ThreadView: View {
         if let c, let m = c.messages.first(where: { $0.id == messageId }) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    MessageRow(message: m, channelId: c.id, compact: false)
+                    MessageRow(message: m, channelId: c.id, compact: false, client: client).equatable()
                     HStack {
                         Text(m.replies.isEmpty ? "No replies yet" : m.replies.count == 1 ? "1 reply" : "\(m.replies.count) replies")
                             .font(.footnote.weight(.medium))
@@ -694,7 +694,7 @@ struct ThreadView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    ForEach(m.replies) { r in MessageRow(message: r, channelId: c.id, compact: false, isReply: true) }
+                    ForEach(m.replies) { r in MessageRow(message: r, channelId: c.id, compact: false, isReply: true, client: client).equatable() }
                 }
                 .padding(.vertical, 8)
             }
@@ -758,7 +758,11 @@ struct ThreadView: View {
     }
 }
 
-struct MessageRow: View {
+/// One message. What it shows from the rest of the workspace (who wrote it,
+/// the bot's name and icon, the linked task's name, me, whether I can edit
+/// and am connected) is handed to it, and it is compared by those: a change
+/// elsewhere in the workspace doesn't draw every message on screen again.
+struct MessageRow: View, Equatable {
     @Environment(SyncClient.self) private var client
     @Environment(CallManager.self) private var calls
     @Environment(\.openURL) private var openURL
@@ -766,6 +770,34 @@ struct MessageRow: View {
     let channelId: UInt64
     let compact: Bool
     var isReply = false
+    let author: MemberView?
+    let bot: String?
+    let botIcon: AttachmentView?
+    let taskName: String?
+    let me: UInt64?
+    let canEdit: Bool
+    let connected: Bool
+
+    init(message: MessageView, channelId: UInt64, compact: Bool, isReply: Bool = false, client: SyncClient) {
+        let v = client.view
+        self.message = message
+        self.channelId = channelId
+        self.compact = compact
+        self.isReply = isReply
+        author = v.member(message.author)
+        bot = v.botOf(message)
+        botIcon = message.workboardBot ? v.botIcon : nil
+        taskName = message.task.flatMap { v.task($0)?.name }
+        me = client.me
+        canEdit = client.canEdit
+        connected = client.state.isConnected
+    }
+
+    static func == (a: MessageRow, b: MessageRow) -> Bool {
+        a.message == b.message && a.channelId == b.channelId && a.compact == b.compact && a.isReply == b.isReply && a.author == b.author
+            && a.bot == b.bot && a.botIcon == b.botIcon && a.taskName == b.taskName && a.me == b.me && a.canEdit == b.canEdit && a.connected == b.connected
+    }
+
     @State private var editing = false
     @State private var draft = ""
     @State private var confirmDelete = false
@@ -781,12 +813,11 @@ struct MessageRow: View {
     static let quick = ["👍", "❤️", "😂", "🎉", "👀", "✅"]
 
     var body: some View {
-        let author = client.view.member(message.author)
         HStack(alignment: .top, spacing: 12) {
             if compact {
                 Color.clear.frame(width: 36, height: 1)
             } else if message.workboardBot {
-                BotIcon(client.view.botIcon, size: 36)
+                BotIcon(botIcon, size: 36)
             } else if message.isGitHub {
                 GitHubIcon(size: 36)
             } else {
@@ -817,11 +848,9 @@ struct MessageRow: View {
 
     /// The name line, the text, pictures, a linked task, a call card and reactions.
     @ViewBuilder private var content: some View {
-        let author = client.view.member(message.author)
         VStack(alignment: .leading, spacing: 2) {
             if !compact {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    let bot = client.view.botOf(message)
                     Text(bot ?? author?.name ?? String(localized: "Someone")).font(.subheadline.weight(.semibold))
                     if bot != nil {
                         Text("APP").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
@@ -871,7 +900,7 @@ struct MessageRow: View {
                 ForwardedCard(forwarded: f)
             }
             if let p = message.preview {
-                LinkPreviewCard(preview: p, mine: message.author == client.me) {
+                LinkPreviewCard(preview: p, mine: message.author == me) {
                     _ = client.edit { d, me in Edits.removePreview(&d, channel: channelId, message: message.id, me: me) }
                 }
             }
@@ -879,9 +908,9 @@ struct MessageRow: View {
                 AttachmentsView(attachments: message.attachments)
                     .padding(.top, 4)
             }
-            if let tid = message.task, let t = client.view.task(tid) {
+            if let tid = message.task, let taskName {
                 NavigationLink(value: Nav.Route.task(tid)) {
-                    Label(t.name, systemImage: "checklist").font(.caption).lineLimit(1)
+                    Label(taskName, systemImage: "checklist").font(.caption).lineLimit(1)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(Capsule().fill(Color.accentColor.opacity(0.12)))
                 }
@@ -895,7 +924,7 @@ struct MessageRow: View {
                     } label: { Label("Join huddle", systemImage: "headphones") }
                         .font(.subheadline.weight(.medium))
                         .padding(.top, 2)
-                        .disabled(!client.state.isConnected)
+                        .disabled(!connected)
                         .accessibilityIdentifier("joinHuddle-\(message.id)")
                 } else if let url = URL(string: call) {
                     Link(destination: url) { Label("Join call", systemImage: "phone.fill") }
@@ -906,7 +935,7 @@ struct MessageRow: View {
             if !message.reactions.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(message.reactions, id: \.emoji) { r in
-                        let mine = r.users.contains(client.me ?? 0)
+                        let mine = r.users.contains(me ?? 0)
                         Button { react(r.emoji) } label: {
                             Text("\(r.emoji) \(r.users.count)")
                                 .font(.caption.weight(.medium))
@@ -917,7 +946,7 @@ struct MessageRow: View {
                                 .overlay(Capsule().strokeBorder(mine ? Color.wbAccent : .clear, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
-                        .disabled(!client.canEdit)
+                        .disabled(!canEdit)
                         .accessibilityLabel("\(r.emoji) \(r.users.count)\(mine ? ", yours" : "")")
                     }
                 }
@@ -928,8 +957,8 @@ struct MessageRow: View {
 
     /// What a long press offers.
     @ViewBuilder private var menu: some View {
-        let mine = message.author == client.me
-        if client.canEdit {
+        let mine = message.author == me
+        if canEdit {
             Section("React") {
                 ForEach(Self.quick, id: \.self) { e in
                     Button("React \(e)") { react(e) }
@@ -937,7 +966,7 @@ struct MessageRow: View {
             }
             Section {
                 // huddle and call cards and polls aren't edited, as on the Mac
-                if message.isEditable(by: client.me) {
+                if message.isEditable(by: me) {
                     Button { draft = message.text; editing = true } label: { Label("Edit message", systemImage: "pencil") }
                 }
                 if !isReply {
@@ -950,13 +979,13 @@ struct MessageRow: View {
         if !message.text.isEmpty {
             Button { UIPasteboard.general.string = message.text } label: { Label("Copy text", systemImage: "doc.on.doc") }
         }
-        if client.canEdit && message.call == nil {
+        if canEdit && message.call == nil {
             Button { forwarding = true } label: { Label("Forward message", systemImage: "arrowshape.turn.up.right") }
         }
         Button {
             client.editLocal { d in Edits.toggleSaved(&d, channel: channelId, message: message.id) }
         } label: { Label(message.saved ? "Remove from saved" : "Save for later", systemImage: message.saved ? "bookmark.slash" : "bookmark") }
-        if client.canEdit && !isReply && message.task == nil && !message.text.isEmpty {
+        if canEdit && !isReply && message.task == nil && !message.text.isEmpty {
             Button {
                 let id = client.newId()
                 let list = client.editableSpaces.flatMap(\.allListIds).first ?? 0
@@ -974,7 +1003,7 @@ struct MessageRow: View {
                 }
             } label: { Label("Remind me", systemImage: "alarm") }
         }
-        if client.canEdit && mine {
+        if canEdit && mine {
             Button(role: .destructive) { confirmDelete = true } label: { Label("Delete message", systemImage: "trash") }
         }
     }

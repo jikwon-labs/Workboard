@@ -454,44 +454,125 @@ pub(crate) struct AllHashes {
 }
 
 pub(crate) fn hash_all(data: &Value) -> AllHashes {
-    fn go(v: &Value, parent: Option<u64>, out: &mut AllHashes) {
-        for item in v.as_array().into_iter().flatten() {
-            if let (Some(id), Some(obj)) = (id_of(item), item.as_object()) {
-                let h = own_hash(obj);
-                let h = match parent {
-                    Some(p) => {
-                        out.parents.insert(id, p);
-                        fnv(format!("{}/{}", h, p).as_bytes())
-                    }
-                    None => h,
-                };
-                out.hashes.insert(id, h);
-                out.parts.insert(
-                    id,
-                    parts_of(obj)
-                        .into_iter()
-                        .map(|(p, v)| (p, part_hash(&v)))
-                        .collect(),
-                );
-                for (_, child) in obj {
-                    if is_id_array(child) {
-                        go(child, Some(id), out);
+    hash_all_from(data, SPREAD_FROM)
+}
+
+/// About how many items a workspace has before `hash_all` spreads the work
+/// over several threads (each thread costs a little to start).
+const SPREAD_FROM: usize = 4096;
+
+/// `hash_all`, spread over several threads when the workspace has about
+/// `spread_from` items or more: each takes a run of top-level items in
+/// turn, and the runs are put together in their order, so the result is
+/// what one walk gives (of an id there twice, the later place counts).
+fn hash_all_from(data: &Value, spread_from: usize) -> AllHashes {
+    fn go(item: &Value, parent: Option<u64>, out: &mut AllHashes) {
+        if let (Some(id), Some(obj)) = (id_of(item), item.as_object()) {
+            let h = own_hash(obj);
+            let h = match parent {
+                Some(p) => {
+                    out.parents.insert(id, p);
+                    fnv(format!("{}/{}", h, p).as_bytes())
+                }
+                None => h,
+            };
+            out.hashes.insert(id, h);
+            out.parts.insert(
+                id,
+                parts_of(obj)
+                    .into_iter()
+                    .map(|(p, v)| (p, part_hash(&v)))
+                    .collect(),
+            );
+            for (_, child) in obj {
+                if is_id_array(child) {
+                    for c in child.as_array().unwrap() {
+                        go(c, Some(id), out);
                     }
                 }
             }
         }
     }
-    let mut out = AllHashes {
+    let empty = || AllHashes {
         hashes: BTreeMap::new(),
         parts: BTreeMap::new(),
         parents: BTreeMap::new(),
     };
-    for path in SHARED {
-        if let Some(v) = get_path(data, path) {
-            go(v, None, &mut out);
+    let tops: Vec<&Value> = SHARED
+        .iter()
+        .filter_map(|path| get_path(data, path)?.as_array())
+        .flatten()
+        .collect();
+    // about how many items each holds (what is in its lists)
+    let size = |x: &Value| -> usize {
+        1 + x.as_object().map_or(0, |o| {
+            o.values()
+                .filter_map(|c| c.as_array())
+                .map(|a| a.len())
+                .sum::<usize>()
+        })
+    };
+    let sizes: Vec<usize> = tops.iter().map(|x| size(x)).collect();
+    let total: usize = sizes.iter().sum();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    if threads < 2 || total < spread_from {
+        let mut out = empty();
+        for x in &tops {
+            go(x, None, &mut out);
+        }
+        return out;
+    }
+    // runs of top-level items of about the same size, a few for each thread
+    let per = total.div_ceil(threads * 4).max(1);
+    let mut runs: Vec<std::ops::Range<usize>> = vec![];
+    let (mut start, mut acc) = (0, 0);
+    for (k, n) in sizes.iter().enumerate() {
+        acc += n;
+        if acc >= per {
+            runs.push(start..k + 1);
+            (start, acc) = (k + 1, 0);
         }
     }
+    if start < tops.len() {
+        runs.push(start..tops.len());
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<(usize, AllHashes)> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads.min(runs.len()))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut mine = vec![];
+                    loop {
+                        let r = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(run) = runs.get(r) else { break };
+                        let mut out = empty();
+                        for x in &tops[run.clone()] {
+                            go(x, None, &mut out);
+                        }
+                        mine.push((r, out));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("fingerprinting thread"))
+            .collect()
+    });
+    done.sort_by_key(|(r, _)| *r);
+    let mut out = empty();
+    for (_, part) in done {
+        out.hashes.extend(part.hashes);
+        out.parts.extend(part.parts);
+        out.parents.extend(part.parents);
+    }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn hash_all_spread(data: &Value, spread: bool) -> AllHashes {
+    hash_all_from(data, if spread { 0 } else { usize::MAX })
 }
 
 /// id -> the item it sits in, for every shared item inside another one.

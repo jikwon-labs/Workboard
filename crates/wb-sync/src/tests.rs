@@ -3532,3 +3532,28 @@ fn a_copy_needing_no_ids_is_left_as_it_is() {
         &json!({"tasks": [{"id": 1, "activity": [{"id": 3}]}]})
     ));
 }
+
+/// Fingerprinting spread over several threads gives exactly what one walk
+/// gives, ids there twice included.
+#[test]
+fn fingerprinting_on_several_threads_is_the_same_as_on_one() {
+    for seed in 1..=20u64 {
+        let mut r = Rng(seed.wrapping_mul(0xD1B54A32D192ED03) | 1);
+        let mut id = 50_000;
+        let mut v = rich_workspace(&mut r);
+        for _ in 0..30 {
+            rich_edit(&mut r, &mut v, &mut id);
+        }
+        if seed % 3 == 0 {
+            // an id twice: a task copied into a doc's place, a message twice
+            let t = v["tasks"][0].clone();
+            v["tasks"].as_array_mut().unwrap().push(t);
+        }
+        let one = hash::hash_all_spread(&v, false);
+        let many = hash::hash_all_spread(&v, true);
+        assert_eq!(one.hashes, many.hashes, "seed {seed}");
+        assert_eq!(one.parts, many.parts, "seed {seed}");
+        assert_eq!(one.parents, many.parents, "seed {seed}");
+        assert_eq!(one.hashes, fingerprints(&v));
+    }
+}

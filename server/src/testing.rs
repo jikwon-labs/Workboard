@@ -478,10 +478,15 @@ pub fn ai_setup(ai: Arc<FakeClaude>, per_hour: u32) -> AiSetup {
 /// of `messages` messages each (every fifth one private to members 1-3),
 /// stamped as an app would and made shareable like the server's copy.
 pub fn perf_workspace(tasks: usize, channels: usize, messages: usize) -> Value {
+    perf_workspace_with(10, tasks, channels, messages)
+}
+
+/// `perf_workspace` with `members` members (1 the owner) in place of ten.
+pub fn perf_workspace_with(members: u64, tasks: usize, channels: usize, messages: usize) -> Value {
     use serde_json::json;
     #[cfg(test)]
     crate::CHECK_QUICK_UPDATES.store(false, std::sync::atomic::Ordering::Relaxed);
-    let members: Vec<Value> = (1..=10u64)
+    let members: Vec<Value> = (1..=members)
         .map(|m| {
             let role = if m == 1 { "Owner" } else { "Member" };
             json!({"id": m, "name": format!("Person {m}"), "role": role})

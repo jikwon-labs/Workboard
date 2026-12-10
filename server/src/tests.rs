@@ -3371,3 +3371,221 @@ fn perf_push_that_changes_nothing() {
     );
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The processor time this thread has used: what the timing tests measure
+/// when the machine is busy with other work (wall time then mostly says
+/// how busy it is). Wall time where it can't be read.
+pub(crate) fn thread_time() -> Duration {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn clock_gettime(clock: i32, tp: *mut [i64; 2]) -> i32;
+        }
+        // CLOCK_THREAD_CPUTIME_ID
+        let mut tp = [0i64; 2];
+        if unsafe { clock_gettime(16, &mut tp) } == 0 {
+            return Duration::new(tp[0] as u64, tp[1] as u32);
+        }
+    }
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// Pushes `parts` one after another as `member` into a hub holding `canon`
+/// (members 1 the owner, the rest plain members), with a connection that
+/// reads every update (`reader`) and one that never reads (`stalled`), and
+/// someone else taking the workspace's lock all along. The spread of the
+/// pushes and of the waits for the lock.
+fn perf_pushes(
+    canon: &Value,
+    member: u64,
+    parts: Vec<Value>,
+    reader: bool,
+    stalled: bool,
+) -> (String, String) {
+    let home = crate::testing::temp_home("perf-pushes");
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    for m in 2..=30 {
+        saved.roles.insert(m, Role::Member);
+    }
+    let hub = Arc::new(test_hub(&home, Some(canon.clone()), saved));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reader = reader.then(|| {
+        let mut rx = hub.updates.subscribe();
+        std::thread::spawn(move || {
+            while let Ok(c) = rx.blocking_recv() {
+                for member in [1, 2, 5] {
+                    let _ = c.delta_for(member, &[]);
+                }
+            }
+        })
+    });
+    let stalled = stalled.then(|| hub.updates.subscribe());
+    let prober = {
+        let (hub, stop) = (hub.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let mut waits = vec![];
+            while !stop.load(Ordering::Relaxed) {
+                let t = std::time::Instant::now();
+                drop(hub.state());
+                waits.push(t.elapsed());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            waits
+        })
+    };
+    let mut parts = parts.into_iter();
+    // the first one makes the summary deltas are made from
+    hub.push(member, "dev", parts.next().unwrap());
+    let mut times = vec![];
+    let mut cpu = vec![];
+    for part in parts {
+        let (t, c) = (std::time::Instant::now(), thread_time());
+        hub.push(member, "dev", part);
+        times.push(t.elapsed());
+        cpu.push(thread_time() - c);
+    }
+    stop.store(true, Ordering::Relaxed);
+    let mut waits = prober.join().unwrap();
+    drop(stalled);
+    drop(hub);
+    if let Some(r) = reader {
+        r.join().unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&home);
+    (
+        format!(
+            "{} (cpu {})",
+            perf_spread(&mut times),
+            perf_spread(&mut cpu)
+        ),
+        perf_spread(&mut waits),
+    )
+}
+
+/// Pushes into a workspace the size of a busy team's after a year: 30
+/// people, 5 000 tasks, 25 channels of 2 000 messages (50 000 messages),
+/// from the owner and from a plain member (whose copies the server checks
+/// item by item, spaces.rs), renaming a task or sending a message into a
+/// big channel. Timing only, run by hand:
+/// `cargo test -p workboard-server --release perf_ -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn perf_pushes_into_a_team_workspace() {
+    let n = 100;
+    let canon = crate::testing::perf_workspace_with(30, 5_000, 25, 2_000);
+    eprintln!("PERF team workspace: {} MB", canon.to_string().len() >> 20);
+    let task = canon["tasks"][0].clone();
+    let tid = task["id"].as_u64().unwrap();
+    let rename = |i: usize| {
+        let stamp = 1_795_000_000_000 + i as i64;
+        let mut t = task.clone();
+        t["name"] = json!(format!("perf {i}"));
+        let mut meta = wb_sync::SyncMeta {
+            v: wb_sync::META_V,
+            ..Default::default()
+        };
+        meta.stamps.insert(tid, stamp);
+        meta.fields
+            .entry(tid)
+            .or_default()
+            .insert("name".into(), stamp);
+        json!({"tasks": [t], "extra": {"sync": meta}})
+    };
+    let mut channel = canon["channels"][0].clone();
+    channel["messages"] = json!([]);
+    let message = |member: u64, i: usize| {
+        let stamp = 1_795_000_000_000 + i as i64;
+        let id = 90_000_000 + i as u64;
+        let mut ch = channel.clone();
+        ch["messages"] = json!([{
+            "id": id,
+            "author": member,
+            "text": format!("new message {i}"),
+            "ts": 1_795_000_000 + i as i64,
+        }]);
+        let mut meta = wb_sync::SyncMeta {
+            v: wb_sync::META_V,
+            ..Default::default()
+        };
+        meta.stamps.insert(id, stamp);
+        json!({"channels": [ch], "extra": {"sync": meta}})
+    };
+    for (who, name) in [(1u64, "owner"), (5, "member")] {
+        for (what, parts) in [
+            ("rename", (0..=n).map(rename).collect::<Vec<_>>()),
+            (
+                "message",
+                (0..=n).map(|i| message(who, i)).collect::<Vec<_>>(),
+            ),
+        ] {
+            for (case, reader, stalled) in [("alone", false, false), ("reader+stalled", true, true)]
+            {
+                let (pushes, waits) = perf_pushes(&canon, who, parts.clone(), reader, stalled);
+                eprintln!("PERF {name} {what} {case}: {n} pushes {pushes}; lock wait {waits}");
+            }
+        }
+    }
+}
+
+/// The processor time each step of a push takes in a team workspace (30
+/// people, 50 000 messages), on its own, to see where a push's time goes.
+/// Timing only, run by hand:
+/// `cargo test -p workboard-server --release perf_ -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn perf_push_steps() {
+    let canon = crate::testing::perf_workspace_with(30, 5_000, 25, 2_000);
+    let task = canon["tasks"][0].clone();
+    let id = task["id"].as_u64().unwrap();
+    let rename = |i: usize| {
+        let stamp = 1_795_000_000_000 + i as i64;
+        let mut t = task.clone();
+        t["name"] = json!(format!("perf {i}"));
+        let mut meta = wb_sync::SyncMeta {
+            v: wb_sync::META_V,
+            ..Default::default()
+        };
+        meta.stamps.insert(id, stamp);
+        meta.fields
+            .entry(id)
+            .or_default()
+            .insert("name".into(), stamp);
+        json!({"tasks": [t], "extra": {"sync": meta}})
+    };
+    let mut c = canon.clone();
+    let step = |name: &str, f: &mut dyn FnMut()| {
+        let mut times = vec![];
+        for _ in 0..20 {
+            let t = thread_time();
+            f();
+            times.push(thread_time() - t);
+        }
+        eprintln!("PERF step {name}: cpu {}", perf_spread(&mut times));
+    };
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let mut i = 0;
+    step("copy the workspace", &mut || {
+        std::hint::black_box(c.clone());
+    });
+    step("check an owner's copy", &mut || {
+        let mut d = rename(1);
+        std::hint::black_box(guard_push(&c, &mut d, 1, &saved));
+    });
+    step("check a member's copy", &mut || {
+        let mut d = rename(1);
+        std::hint::black_box(guard_push(&c, &mut d, 5, &saved));
+    });
+    step("merge", &mut || {
+        i += 1;
+        std::hint::black_box(wb_sync::merge_unhashed_noting(&mut c, &[rename(i)]));
+    });
+    step("summary of the workspace", &mut || {
+        std::hint::black_box(wb_sync::Summary::of(&c));
+    });
+    step("write the workspace out", &mut || {
+        std::hint::black_box(serde_json::to_string(&c).unwrap());
+    });
+}

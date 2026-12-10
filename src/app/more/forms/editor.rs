@@ -220,10 +220,13 @@ impl App {
             });
         });
         ui.add_space(8.0);
+        // each question's key (`FormsUi::keys`), fitted to a teammate's change
+        self.fit_question_keys(fi);
+        let keys = self.sweep.forms.keys.clone();
         let mut rects = vec![];
         let mut act = None;
-        for i in 0..n {
-            let picked = self.sweep.forms.picked == Some(i);
+        for (i, &key) in keys.iter().enumerate() {
+            let picked = self.sweep.forms.picked == Some(key);
             let out = egui::Frame::new()
                 .fill(t.card)
                 .stroke(if picked {
@@ -240,7 +243,7 @@ impl App {
                 })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    self.question_card(ui, t, fi, i, &mut act)
+                    self.question_card(ui, t, fi, i, key, &mut act)
                 });
             ch |= out.inner;
             let rect = out.response.rect;
@@ -249,13 +252,14 @@ impl App {
                     .input(|x| x.pointer.interact_pos())
                     .is_some_and(|p| rect.contains(p))
             {
-                self.sweep.forms.picked = Some(i);
+                self.sweep.forms.picked = Some(key);
             }
             rects.push(rect);
             ui.add_space(10.0);
         }
         // a question dragged by its handle goes where it is dropped
-        if let Some(from) = self.sweep.forms.drag {
+        let dragged = self.sweep.forms.drag;
+        if let Some(from) = dragged.and_then(|k| keys.iter().position(|x| *x == k)) {
             let at = ui.input(|x| x.pointer.interact_pos());
             let to = at.map_or(from, |p| {
                 rects.iter().filter(|r| p.y > r.center().y).count()
@@ -277,17 +281,28 @@ impl App {
                     let q = f.fields.remove(from);
                     let to = if to > from { to - 1 } else { to };
                     f.fields.insert(to.min(f.fields.len()), q);
-                    self.sweep.forms.picked = Some(to);
+                    let keys = &mut self.sweep.forms.keys;
+                    let k = keys.remove(from);
+                    keys.insert(to.min(keys.len()), k);
+                    self.sweep.forms.picked = Some(k);
                     self.sweep.forms.choice = None;
                     ch = true;
                 }
             }
         }
         if let Some(a) = act {
+            // (the keys move with their questions)
             let f = &mut self.data.extra.forms[fi];
+            let fu = &mut self.sweep.forms;
             match a {
-                QuestionAct::Up(i) if i > 0 => f.fields.swap(i, i - 1),
-                QuestionAct::Down(i) if i + 1 < f.fields.len() => f.fields.swap(i, i + 1),
+                QuestionAct::Up(i) if i > 0 => {
+                    f.fields.swap(i, i - 1);
+                    fu.keys.swap(i, i - 1);
+                }
+                QuestionAct::Down(i) if i + 1 < f.fields.len() => {
+                    f.fields.swap(i, i + 1);
+                    fu.keys.swap(i, i + 1);
+                }
                 QuestionAct::Copy(i) => {
                     let mut q = f.fields[i].clone();
                     // a copy of the one-per-form kinds would replace the
@@ -296,9 +311,12 @@ impl App {
                         q.map = "text".into();
                     }
                     f.fields.insert(i + 1, q);
+                    let k = fu.new_key();
+                    fu.keys.insert(i + 1, k);
                 }
                 QuestionAct::Delete(i) => {
                     f.fields.remove(i);
+                    fu.keys.remove(i);
                 }
                 _ => {}
             }
@@ -318,9 +336,14 @@ impl App {
                 map: k,
                 ..Default::default()
             });
-            self.sweep.forms.picked = Some(f.fields.len() - 1);
+            let key = self.sweep.forms.new_key();
+            self.sweep.forms.keys.push(key);
+            self.sweep.forms.picked = Some(key);
             ch = true;
         }
+        // what was changed here (typed, moved, added) is the questions'
+        // shape now: the keys already moved with it
+        self.sweep.forms.keys_fit(&self.data.extra.forms[fi]);
         if ch {
             self.form_touched(fid);
         }
@@ -345,11 +368,12 @@ impl App {
         t: &Theme,
         fi: usize,
         i: usize,
+        key: u64,
         act: &mut Option<QuestionAct>,
     ) -> bool {
         let fid = self.data.extra.forms[fi].id;
         let n = self.data.extra.forms[fi].fields.len();
-        let picked = self.sweep.forms.picked == Some(i);
+        let picked = self.sweep.forms.picked == Some(key);
         let mut ch = false;
         let taken = self.taken_kinds(fi, Some(i));
         ui.horizontal(|ui| {
@@ -368,7 +392,7 @@ impl App {
                 }
             }
             if grip.drag_started() {
-                self.sweep.forms.drag = Some(i);
+                self.sweep.forms.drag = Some(key);
             }
             // the number
             let (nr, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
@@ -393,6 +417,9 @@ impl App {
             let fld = &mut self.data.extra.forms[fi].fields[i];
             let r = ui.add(
                 field(&mut fld.label)
+                    // its own id, so typing stays in this question when a
+                    // teammate's change moves it
+                    .id(egui::Id::new(("form question", fid, key)))
                     .min_size(vec2(0.0, 32.0))
                     .hint_text(tr("Question"))
                     // the width is the text area's: the field adds its margin (16) and
@@ -420,7 +447,7 @@ impl App {
             if let Some(Some(new)) = popup(
                 ui,
                 &kind,
-                ui.id().with(("form_kind", fid, i)),
+                ui.id().with(("form_kind", fid, key)),
                 372.0,
                 |ui| kind_menu(ui, t, &taken, &k),
             ) {
@@ -459,7 +486,7 @@ impl App {
                 popup(
                     ui,
                     &more,
-                    ui.id().with(("form_q_menu", fid, i)),
+                    ui.id().with(("form_q_menu", fid, key)),
                     190.0,
                     |ui| {
                         let rows: [(Icon, String, &str, bool, QuestionAct); 4] = [
@@ -532,16 +559,17 @@ impl App {
         });
         if self.data.extra.forms[fi].fields[i].map == "dropdown" {
             ui.add_space(4.0);
-            ch |= self.question_choices(ui, t, fi, i);
+            ch |= self.question_choices(ui, t, fi, i, key);
         }
         ch
     }
 
     /// A dropdown question's choices: a chip each with its ×, and a field
     /// where Enter adds what was typed (several at once, split at commas).
-    fn question_choices(&mut self, ui: &mut Ui, t: &Theme, fi: usize, i: usize) -> bool {
+    fn question_choices(&mut self, ui: &mut Ui, t: &Theme, fi: usize, i: usize, key: u64) -> bool {
+        let fid = self.data.extra.forms[fi].id;
         let mut ch = false;
-        let editing = self.sweep.forms.choice.as_ref().is_some_and(|c| c.0 == i);
+        let editing = self.sweep.forms.choice.as_ref().is_some_and(|c| c.0 == key);
         let opts: Vec<String> = self.data.extra.forms[fi].fields[i]
             .options
             .iter()
@@ -597,6 +625,7 @@ impl App {
                     .unwrap_or_default();
                 let r = ui.add(
                     field(&mut text)
+                        .id(egui::Id::new(("form new choice", fid, key)))
                         .hint_text(tr("Type a choice"))
                         .desired_width(150.0),
                 );
@@ -639,7 +668,7 @@ impl App {
                     false,
                 );
                 if b.clicked() {
-                    self.sweep.forms.choice = Some((i, String::new(), None));
+                    self.sweep.forms.choice = Some((key, String::new(), None));
                 }
             }
         });
@@ -702,7 +731,7 @@ impl App {
                 );
             });
         }
-        if let Some((_, _, problem)) = self.sweep.forms.choice.as_ref().filter(|c| c.0 == i) {
+        if let Some((_, _, problem)) = self.sweep.forms.choice.as_ref().filter(|c| c.0 == key) {
             ui.horizontal(|ui| {
                 ui.add_space(52.0);
                 match problem {

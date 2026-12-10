@@ -1460,3 +1460,121 @@ fn long_choices_wrap_inside_the_window() {
     h.click(&format!("Remove choice {}", last));
     assert!(!form(&h, fid).fields[1].options.contains(&last));
 }
+
+/// A blank form with two dropdown questions after Title and Details,
+/// "Colour" (3) and "Size" (4), open on Edit.
+fn form_with_two_dropdowns(h: &mut Ui1) -> u64 {
+    let fid = blank_form(h);
+    let f = h
+        .app
+        .data
+        .extra
+        .forms
+        .iter_mut()
+        .find(|f| f.id == fid)
+        .unwrap();
+    for name in ["Colour", "Size"] {
+        f.fields.push(FormField {
+            label: name.into(),
+            map: "dropdown".into(),
+            ..Default::default()
+        });
+    }
+    h.settle();
+    fid
+}
+
+/// A teammate's change takes the form's first question away.
+fn teammate_removes_first_question(h: &mut Ui1, fid: u64) {
+    let f = h
+        .app
+        .data
+        .extra
+        .forms
+        .iter_mut()
+        .find(|f| f.id == fid)
+        .unwrap();
+    f.fields.remove(0);
+    h.app.dirty = true;
+    h.settle();
+}
+
+/// (text, choices) of each question.
+fn questions_now(h: &Ui1, fid: u64) -> Vec<(String, Vec<String>)> {
+    form(h, fid)
+        .fields
+        .iter()
+        .map(|q| (q.label.clone(), q.options.clone()))
+        .collect()
+}
+
+#[test]
+fn a_choice_being_typed_stays_on_its_question_when_a_teammate_removes_an_earlier_one() {
+    let mut h = Ui1::new();
+    let fid = form_with_two_dropdowns(&mut h);
+    h.click("Add choice 3");
+    h.type_text("Re");
+    teammate_removes_first_question(&mut h, fid);
+    h.type_text("d");
+    h.key(egui::Key::Enter);
+    h.settle();
+    assert_eq!(
+        questions_now(&h, fid),
+        [
+            ("Details".to_string(), vec![]),
+            ("Colour".to_string(), vec!["Red".to_string()]),
+            ("Size".to_string(), vec![]),
+        ]
+    );
+}
+
+#[test]
+fn a_question_being_renamed_stays_itself_when_a_teammate_removes_an_earlier_one() {
+    let mut h = Ui1::new();
+    let fid = form_with_two_dropdowns(&mut h);
+    h.click("Question 3");
+    h.key(egui::Key::End);
+    h.type_text(" one");
+    teammate_removes_first_question(&mut h, fid);
+    h.type_text(" two");
+    h.settle();
+    let names: Vec<String> = questions_now(&h, fid).into_iter().map(|q| q.0).collect();
+    assert_eq!(names, ["Details", "Colour one two", "Size"]);
+}
+
+#[test]
+fn a_dragged_question_stays_itself_when_a_teammate_removes_an_earlier_one() {
+    let mut h = Ui1::new();
+    let fid = form_with_two_dropdowns(&mut h);
+    let from = h.find("Drag question 3").expect("the handle");
+    let press = |pressed| egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    h.frame(vec![egui::Event::PointerMoved(from)]);
+    h.frame(vec![press(true)]);
+    for i in 1..=4 {
+        h.frame(vec![egui::Event::PointerMoved(
+            from - vec2(0.0, 5.0 * i as f32),
+        )]);
+    }
+    teammate_removes_first_question(&mut h, fid);
+    // dropped above what is now the first question
+    let to = h.find("Drag question 1").expect("the first handle");
+    for i in 1..=8 {
+        h.frame(vec![egui::Event::PointerMoved(
+            from + (to - from) * (i as f32 / 8.0),
+        )]);
+    }
+    h.frame(vec![egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    }]);
+    h.settle();
+    let names: Vec<String> = questions_now(&h, fid).into_iter().map(|q| q.0).collect();
+    assert_eq!(names, ["Colour", "Details", "Size"]);
+}

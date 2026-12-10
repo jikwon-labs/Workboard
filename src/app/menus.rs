@@ -966,6 +966,7 @@ impl App {
         self.sweep.forms.choice = None;
         self.sweep.forms.picked = None;
         self.sweep.forms.drag = None;
+        self.sweep.forms.keys.clear();
         self.sweep.reminder_edit = None;
         self.sweep.confirm = None;
         self.sweep.card_rename = None;

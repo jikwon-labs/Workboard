@@ -37,12 +37,23 @@ pub struct FormsUi {
     pub by_name: bool,
     /// The question whose answer stopped the last submit.
     pub error_at: Option<usize>,
-    /// A choice being typed into a dropdown question: (question, text, problem).
-    pub choice: Option<(usize, String, Option<String>)>,
-    /// The question last clicked in the editor (outlined).
-    pub picked: Option<usize>,
-    /// The question whose handle is being dragged.
-    pub drag: Option<usize>,
+    /// A choice being typed into a dropdown question: (question's key,
+    /// text, problem).
+    pub choice: Option<(u64, String, Option<String>)>,
+    /// The key of the question last clicked in the editor (outlined).
+    pub picked: Option<u64>,
+    /// The key of the question whose handle is being dragged.
+    pub drag: Option<u64>,
+    /// A key for each of the open form's questions in the editor, in their
+    /// order. Questions have no id of their own, and a teammate's change
+    /// can move them while one is being typed in or dragged: the key stays
+    /// with its question (`App::fit_question_keys`), so what is going on
+    /// stays with it too, and ends if the question is gone.
+    pub keys: Vec<u64>,
+    /// The questions as (text, kind) when `keys` last matched them.
+    keys_shape: Vec<(String, String)>,
+    /// The last key given out.
+    last_key: u64,
     /// The Answers tab's filter: 0 all, 1 not done, 2 done.
     pub answers_filter: u8,
     /// The open form's questions as (text, kind) when `App::form.fill` and
@@ -50,6 +61,71 @@ pub struct FormsUi {
     fill_shape: Vec<(String, String)>,
     /// Answers per form, and the workspace state they were counted for.
     answers: (u64, usize, usize, std::rc::Rc<HashMap<u64, Vec<u64>>>),
+}
+
+impl FormsUi {
+    /// A key for a question new to the editor (`FormsUi::keys`).
+    pub(super) fn new_key(&mut self) -> u64 {
+        self.last_key += 1;
+        self.last_key
+    }
+
+    /// Notes the questions as they are after the editor changed them itself
+    /// (and moved `keys` along), so `App::fit_question_keys` leaves them.
+    pub(super) fn keys_fit(&mut self, f: &Form) {
+        self.keys_shape = question_shape(f);
+    }
+}
+
+/// A form's questions as (text, kind), what they are told apart by.
+fn question_shape(f: &Form) -> Vec<(String, String)> {
+    f.fields
+        .iter()
+        .map(|q| (q.label.clone(), q.map.clone()))
+        .collect()
+}
+
+/// Where each question of `was` is in `now`, by its text and kind: first
+/// those still in their place, then those moved. Also which of `now` are
+/// taken.
+fn match_questions(
+    was: &[(String, String)],
+    now: &[(String, String)],
+) -> (Vec<Option<usize>>, Vec<bool>) {
+    let mut used = vec![false; now.len()];
+    let mut to: Vec<Option<usize>> = vec![None; was.len()];
+    for (i, q) in was.iter().enumerate() {
+        if now.get(i) == Some(q) {
+            used[i] = true;
+            to[i] = Some(i);
+        }
+    }
+    for (i, q) in was.iter().enumerate() {
+        if to[i].is_some() {
+            continue;
+        }
+        if let Some(j) = (0..now.len()).find(|&j| !used[j] && now[j] == *q) {
+            used[j] = true;
+            to[i] = Some(j);
+        }
+    }
+    (to, used)
+}
+
+/// After `match_questions`: a question not found that has one of the same
+/// kind, not taken, in its place, is that one with its text changed.
+fn match_renamed(
+    was: &[(String, String)],
+    now: &[(String, String)],
+    to: &mut [Option<usize>],
+    used: &mut [bool],
+) {
+    for (i, q) in was.iter().enumerate() {
+        if to[i].is_none() && i < now.len() && !used[i] && now[i].1 == q.1 {
+            used[i] = true;
+            to[i] = Some(i);
+        }
+    }
 }
 
 /// Question kinds of a form: what the answer fills in.
@@ -541,6 +617,7 @@ impl App {
             self.sweep.forms.choice = None;
             self.sweep.forms.picked = None;
             self.sweep.forms.drag = None;
+            self.sweep.forms.keys.clear();
             self.sweep.forms.answers_filter = 0;
             self.form.fill.clear();
         }
@@ -561,43 +638,17 @@ impl App {
     /// with the same kind when only its text changed; an answer whose
     /// question is gone or asks for another kind now is dropped.
     fn fit_form_fill(&mut self, fi: usize) {
-        let now: Vec<(String, String)> = self.data.extra.forms[fi]
-            .fields
-            .iter()
-            .map(|q| (q.label.clone(), q.map.clone()))
-            .collect();
+        let now = question_shape(&self.data.extra.forms[fi]);
         let was = std::mem::take(&mut self.sweep.forms.fill_shape);
         if was != now {
-            let mut used = vec![false; now.len()];
-            let mut to: Vec<Option<usize>> = vec![None; was.len()];
-            // first the questions still where they were, then the moved ones
-            for (i, q) in was.iter().enumerate() {
-                if now.get(i) == Some(q) {
-                    used[i] = true;
-                    to[i] = Some(i);
-                }
-            }
-            for (i, q) in was.iter().enumerate() {
-                if to[i].is_some() {
-                    continue;
-                }
-                if let Some(j) = (0..now.len()).find(|&j| !used[j] && now[j] == *q) {
-                    used[j] = true;
-                    to[i] = Some(j);
-                }
-            }
+            let (mut to, mut used) = match_questions(&was, &now);
             // the problem says the question's text: kept only when that is the same
             let error_at = self
                 .sweep
                 .forms
                 .error_at
                 .and_then(|i| to.get(i).copied().flatten());
-            for (i, q) in was.iter().enumerate() {
-                if to[i].is_none() && i < now.len() && !used[i] && now[i].1 == q.1 {
-                    used[i] = true;
-                    to[i] = Some(i);
-                }
-            }
+            match_renamed(&was, &now, &mut to, &mut used);
             for (i, v) in std::mem::take(&mut self.form.fill) {
                 if let Some(Some(j)) = to.get(i) {
                     self.form.fill.insert(*j, v);
@@ -609,6 +660,48 @@ impl App {
             }
         }
         self.sweep.forms.fill_shape = now;
+    }
+
+    /// Keeps `FormsUi::keys` with the open form's questions when they
+    /// change other than in the editor itself (a teammate's change, which
+    /// can move, add or remove questions); the editor moves the keys along
+    /// with what it does. A question is found again as on Fill out
+    /// (`fit_form_fill`), but by its place only when as many questions
+    /// as before are there (a teammate renamed it): with one gone or added
+    /// the places have moved. A question not found gets a new key.
+    pub(super) fn fit_question_keys(&mut self, fi: usize) {
+        let now = question_shape(&self.data.extra.forms[fi]);
+        let ui = &mut self.sweep.forms;
+        if ui.keys_shape == now && ui.keys.len() == now.len() {
+            return;
+        }
+        let was = std::mem::take(&mut ui.keys_shape);
+        let (mut to, mut used) = match_questions(&was, &now);
+        if was.len() == now.len() {
+            match_renamed(&was, &now, &mut to, &mut used);
+        }
+        let mut keys: Vec<Option<u64>> = vec![None; now.len()];
+        for (i, j) in to.iter().enumerate() {
+            if let (Some(j), Some(k)) = (j, ui.keys.get(i)) {
+                keys[*j] = Some(*k);
+            }
+        }
+        ui.keys = keys
+            .into_iter()
+            .map(|k| k.unwrap_or_else(|| ui.new_key()))
+            .collect();
+        ui.keys_shape = now;
+        // what was going on with a question that is gone ends
+        let has = |k: &u64| ui.keys.contains(k);
+        if !ui.picked.as_ref().is_some_and(has) {
+            ui.picked = None;
+        }
+        if !ui.drag.as_ref().is_some_and(has) {
+            ui.drag = None;
+        }
+        if !ui.choice.as_ref().is_some_and(|c| has(&c.0)) {
+            ui.choice = None;
+        }
     }
 
     /// The bar over an open form: back to the list and the form's name on the

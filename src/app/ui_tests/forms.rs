@@ -1578,3 +1578,39 @@ fn a_dragged_question_stays_itself_when_a_teammate_removes_an_earlier_one() {
     let names: Vec<String> = questions_now(&h, fid).into_iter().map(|q| q.0).collect();
     assert_eq!(names, ["Colour", "Details", "Size"]);
 }
+
+#[test]
+fn an_answer_being_typed_stays_on_its_question_when_a_teammate_removes_an_earlier_one() {
+    let mut h = Ui1::new();
+    let fid = blank_form(&mut h);
+    let f = h
+        .app
+        .data
+        .extra
+        .forms
+        .iter_mut()
+        .find(|f| f.id == fid)
+        .unwrap();
+    for name in ["Where", "When"] {
+        f.fields.push(FormField {
+            label: name.into(),
+            map: "text".into(),
+            ..Default::default()
+        });
+    }
+    h.settle();
+    h.click("Fill out");
+    h.click("Answer 3");
+    h.type_text("Kit");
+    teammate_removes_first_question(&mut h, fid);
+    h.type_text("chen");
+    h.settle();
+    // Details, Where, When now
+    let fill = &h.app.form.fill;
+    assert_eq!(
+        fill.get(&1).map(|s| s.as_str()),
+        Some("Kitchen"),
+        "{fill:?}"
+    );
+    assert_eq!(fill.get(&2).map_or("", |s| s.as_str()), "", "{fill:?}");
+}

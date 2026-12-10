@@ -8,6 +8,9 @@ impl App {
     pub(super) fn form_fill_page(&mut self, ui: &mut Ui, fi: usize) {
         let t = self.t();
         let f = self.data.extra.forms[fi].clone();
+        // the answer boxes and menus go by each question's key (the answers
+        // themselves are fitted by `fit_form_fill`)
+        self.fit_question_keys(fi);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(t.column_bg))
             .show_inside(ui, |ui| {
@@ -98,9 +101,10 @@ impl App {
                             .color(t.text3),
                     );
                 }
-                for (i, fld) in f.fields.iter().enumerate() {
+                let keys = self.sweep.forms.keys.clone();
+                for ((i, fld), &key) in f.fields.iter().enumerate().zip(&keys) {
                     ui.add_space(14.0);
-                    self.form_fill_question(ui, t, f.id, i, fld, &members);
+                    self.form_fill_question(ui, t, (f.id, key), i, fld, &members);
                 }
                 ui.add_space(18.0);
                 ui.separator();
@@ -152,7 +156,10 @@ impl App {
         &mut self,
         ui: &mut Ui,
         t: &Theme,
-        fid: u64,
+        // the form and the question's key (`FormsUi::keys`): what its boxes
+        // and menus go by, so they stay with it when a teammate's change
+        // moves it
+        (fid, key): (u64, u64),
         i: usize,
         fld: &FormField,
         members: &[(u64, String)],
@@ -257,9 +264,9 @@ impl App {
                     if let Some(true) = popup(
                         ui,
                         &b,
-                        ui.id().with(("form_due", fid, i)),
+                        ui.id().with(("form_due", fid, key)),
                         DATE_MENU_W,
-                        |ui| date_menu(ui, t, ui.id().with(("form_due_cal", fid, i)), &mut d),
+                        |ui| date_menu(ui, t, ui.id().with(("form_due_cal", fid, key)), &mut d),
                     ) {
                         *v = d
                             .map(|d| d.format("%Y-%m-%d").to_string())
@@ -277,7 +284,7 @@ impl App {
                         (v.clone(), t.text)
                     };
                     let b = select_button(ui, t, None, t.text2, &text, color, vec2(w, 38.0), &name);
-                    popup(ui, &b, ui.id().with(("form_dd", fid, i)), w, |ui| {
+                    popup(ui, &b, ui.id().with(("form_dd", fid, key)), w, |ui| {
                         if !fld.options.iter().any(|o| !o.trim().is_empty()) {
                             ui.label(
                                 RichText::new(tr("No choices yet"))
@@ -320,7 +327,7 @@ impl App {
                         vec2(w, 38.0),
                         &name,
                     );
-                    popup(ui, &b, ui.id().with(("form_who", fid, i)), w, |ui| {
+                    popup(ui, &b, ui.id().with(("form_who", fid, key)), w, |ui| {
                         for (id, n) in members {
                             let on = *v == id.to_string();
                             let m = self.data.member(*id).cloned();
@@ -345,7 +352,12 @@ impl App {
                     }
                 }
                 "description" => {
-                    let r = ui.add(field_multi(v).desired_rows(4).desired_width(f32::INFINITY));
+                    let r = ui.add(
+                        field_multi(v)
+                            .id(egui::Id::new(("form answer", fid, key)))
+                            .desired_rows(4)
+                            .desired_width(f32::INFINITY),
+                    );
                     name_it(&r, &name);
                 }
                 k => {
@@ -356,6 +368,7 @@ impl App {
                     };
                     let r = ui.add(
                         field(v)
+                            .id(egui::Id::new(("form answer", fid, key)))
                             .min_size(vec2(0.0, 38.0))
                             .hint_text(hint)
                             .desired_width(f32::INFINITY),

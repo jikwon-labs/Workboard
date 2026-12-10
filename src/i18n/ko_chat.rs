@@ -338,6 +338,7 @@ pub const T: &[(&str, &str)] = &[
     ("any message", "모든 메시지"),
     ("make a task in", "작업 만들기:"),
     ("make a task in {}", "{}에 작업 만들기"),
+    ("a deleted List (nothing is made)", "삭제된 목록(아무것도 만들지 않음)"),
     ("post a message in", "메시지 올리기:"),
     ("post in {}: {}", "{}에 올리기: {}"),
     ("reply in its thread", "스레드에 답장"),

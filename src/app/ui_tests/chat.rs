@@ -3462,6 +3462,56 @@ fn workflows_run_when_a_message_is_posted() {
     assert!(h.has("APP") || !h.painted_text("APP").is_empty());
 }
 
+/// A workflow whose List went to the Trash makes no task (it would sit
+/// where no one sees it) and its row says so; the List back, it works.
+#[test]
+fn a_workflow_makes_no_task_in_a_deleted_list() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    let list = h.app.data.first_list().unwrap();
+    h.app.data.extra.automations.push(Automation {
+        id: 77_101,
+        enabled: true,
+        trigger: "message".into(),
+        channel: Some(cid),
+        action: "task".into(),
+        value: list.to_string(),
+        ..Default::default()
+    });
+    h.app.do_delete(Target::List(list));
+    h.settle();
+    let n = h.app.data.tasks.len();
+    h.send_message("Fix the login page");
+    assert_eq!(h.app.data.tasks.len(), n, "no task in the deleted List");
+    h.app.modal = Some(Modal::ChannelSettings(cid));
+    h.settle();
+    h.click("Workflows");
+    assert!(h
+        .texts()
+        .iter()
+        .any(|t| t.ends_with("make a task in a deleted List (nothing is made)")));
+    h.app.modal = None;
+    // the List back from the Trash: tasks are made again
+    let i = h
+        .app
+        .data
+        .extra
+        .trash
+        .iter()
+        .position(|x| x.kind == "List")
+        .unwrap();
+    h.app.restore_trash(i);
+    h.settle();
+    h.send_message("Fix the signup page");
+    assert!(h
+        .app
+        .data
+        .tasks
+        .iter()
+        .any(|t| t.name == "Fix the signup page" && t.list_id == list));
+}
+
 /// Owners and admins on a server see a channel's webhooks with their
 /// address and the slash commands in Integrations; the "/" list offers the
 /// server's commands.

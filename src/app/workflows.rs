@@ -77,11 +77,16 @@ impl App {
             "reply" => trf!("reply in its thread: {}", a.value),
             "task" => trf!(
                 "make a task in {}",
-                a.value
+                // its List deleted (or not come yet): it makes nothing
+                match a
+                    .value
                     .parse::<u64>()
                     .ok()
-                    .map(|id| self.data.list_name(id))
-                    .unwrap_or_default()
+                    .filter(|id| self.data.space_of_list(*id).is_some())
+                {
+                    Some(id) => self.data.list_name(id),
+                    None => tr("a deleted List (nothing is made)").into(),
+                }
             ),
             _ => trf!(
                 "post in {}: {}",
@@ -167,7 +172,16 @@ impl App {
             match a.action.as_str() {
                 "reply" => post(self, ch, Some(msg), text),
                 "task" => {
-                    if let Some(list) = a.value.parse::<u64>().ok() {
+                    // a List gone to the Trash (or not here): the task
+                    // would sit where no one sees it, so none is made
+                    // (the row in Workflows says so), as a status
+                    // automation's Move skips a missing List
+                    if let Some(list) = a
+                        .value
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|l| self.data.space_of_list(*l).is_some())
+                    {
                         let name: String = said
                             .lines()
                             .next()

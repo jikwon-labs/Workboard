@@ -269,7 +269,9 @@ extension Edits {
                 sendReply(&data, channel: channel, to: message, text: fill(value), me: me, id: id, ts: ts)
                 _ = changeMessage(&data, channel: channel, message: id) { $0["bot"] = .string(workflowBot) }
             case "task":
-                if let list = UInt64(value) {
+                // a List gone to the Trash (or not here): the task would sit
+                // where no one sees it, so none is made (as on the Mac)
+                if let list = UInt64(value), rawLists(data)[list] != nil {
                     let name = String((said.split(separator: "\n").first.map(String.init) ?? "").prefix(120))
                     if !name.trimmed.isEmpty { addTask(&data, list: list, name: name, assignees: [me], me: me, id: ids(), ts: ts) }
                 }

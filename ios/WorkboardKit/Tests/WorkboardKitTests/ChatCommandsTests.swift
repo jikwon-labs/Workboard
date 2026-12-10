@@ -65,6 +65,16 @@ final class ChatCommandsTests: XCTestCase {
         XCTAssertEqual(d, before)
     }
 
+    func testAWorkflowMakesNoTaskInADeletedList() {
+        var d = SampleWorkspace.make()
+        XCTAssertTrue(Edits.addWorkflow(&d, channel: 301, keyword: "", action: "task", text: "", target: nil, list: 999_999, id: 982))
+        let before = (d["tasks"]?.array ?? []).count
+        var next: UInt64 = 5000
+        Edits.sendMessage(&d, channel: 301, text: "Fix the login page", me: 1, id: 990, ts: 10)
+        Edits.runWorkflows(&d, channel: 301, message: 990, me: 1, ts: 10) { next += 1; return next }
+        XCTAssertEqual((d["tasks"]?.array ?? []).count, before, "no task in a List that isn't there")
+    }
+
     func testAPostStartsWorkflowsByItsTitleAsOnTheMac() {
         var d = SampleWorkspace.make()
         XCTAssertTrue(Edits.addWorkflow(&d, channel: 301, keyword: "outage", action: "post", text: "{user} posted: {text}", target: 302, list: nil, id: 980))

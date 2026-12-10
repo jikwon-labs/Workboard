@@ -1166,7 +1166,6 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
         stop: watch::channel(false).1,
         connections: AtomicUsize::new(0),
         hashing: AtomicUsize::new(0),
-        peeking: AtomicUsize::new(0),
         max_file: MAX_FILE,
         claim_wait: Duration::from_secs(CLAIM_WAIT_SECS),
         pusher: None,

@@ -40,11 +40,11 @@ impl Hub {
         // made here too, rather than by `Arc::make_mut` under the lock.
         // Both count when the team's copy is still that one afterwards:
         // nothing changes it in place while `held` holds it too.
-        // (other pushes doing the same hold it too, but don't keep it:
-        // only holders beyond them call for a copy)
-        let peeking = Peeking::new(&self.peeking);
-        let held_by_others =
-            |held: &Arc<Value>| Arc::strong_count(held) > 1 + self.peeking.load(Ordering::SeqCst);
+        // (Another push doing the same at once holds it too: then both make
+        // a copy, the first to merge uses its own, and the other checks
+        // again under the lock and merges in place; better than copying
+        // under the lock.)
+        let held_by_others = |held: &Arc<Value>| Arc::strong_count(held) > 2;
         let early = {
             let g = self.state();
             g.canon
@@ -96,7 +96,6 @@ impl Hub {
                 None => spaces::PutBack::default(),
             },
         };
-        drop(peeking);
         // the messages this change has that the team's copy doesn't: the
         // new ones, once merged (only when someone could be told)
         let unseen = match &g.canon {
@@ -514,23 +513,6 @@ const GRAVES_PRUNED_EVERY: i64 = 3_600_000;
 /// Tests: how many pushes merged into a copy made outside the lock.
 #[cfg(test)]
 pub(crate) static COPIED_ASIDE: AtomicUsize = AtomicUsize::new(0);
-
-/// A push between taking the team's copy to check against and merging
-/// into it (`Hub::peeking`).
-struct Peeking<'a>(&'a AtomicUsize);
-
-impl<'a> Peeking<'a> {
-    fn new(n: &'a AtomicUsize) -> Peeking<'a> {
-        n.fetch_add(1, Ordering::SeqCst);
-        Peeking(n)
-    }
-}
-
-impl Drop for Peeking<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
 
 /// The longest a member's changed reading state waits for a quiet moment
 /// before it goes to their phones anyway.

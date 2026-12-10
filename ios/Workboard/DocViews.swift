@@ -223,8 +223,11 @@ struct DocDetailView: View {
                             } else {
                                 // with Edit, a checkbox ticks and a table opens to edit, as on the Mac
                                 MarkdownBody(text: d.body,
-                                             onToggle: can ? { line in toggle(d, line: line) } : nil,
+                                             // (the doc as it is when ticked: the body is
+                                             // compared by its text alone)
+                                             onToggle: can ? { line in toggle(docId, line: line) } : nil,
                                              onTable: can ? { tableEdit = TableEdit(block: $0, inEditor: false) } : nil)
+                                    .equatable()
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     // read as one text, like the plain body was
@@ -435,7 +438,8 @@ struct DocDetailView: View {
     }
 
     /// A checkbox ticked while reading: the doc saved with that line changed.
-    func toggle(_ d: DocView, line: Int) {
+    func toggle(_ id: UInt64, line: Int) {
+        guard let d = client.view.docs.first(where: { $0.id == id }) else { return }
         let body = DocFormat.toggleCheck(d.body, line: line)
         if body != d.body { _ = client.saveDoc(d.id, title: d.title, body: body) }
     }
@@ -578,6 +582,7 @@ struct DocVersionDetail: View {
                             .accessibilityIdentifier("versionIsCurrent")
                     }
                     MarkdownBody(text: v.body)
+                        .equatable()
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .ignore)
@@ -611,7 +616,11 @@ struct DocVersionDetail: View {
 /// and links (links to docs, tasks and whiteboards, and "[task:ID]" marks,
 /// read as their names). With `onToggle`, a checkbox ticks (its line, from
 /// 0); with `onTable`, a table opens to edit.
-struct MarkdownBody: View {
+///
+/// Compared by its text (and whether it ticks and edits): a change elsewhere
+/// in the workspace doesn't draw a long doc again. Its lines are worked out
+/// once per text, and laid out as they scroll into sight.
+struct MarkdownBody: View, Equatable {
     let text: String
     var onToggle: ((Int) -> Void)?
     var onTable: ((DocTable.Block) -> Void)?
@@ -619,13 +628,26 @@ struct MarkdownBody: View {
     @Environment(\.linkTitle) private var linkTitle
     @Environment(SyncClient.self) private var client
 
+    static func == (a: MarkdownBody, b: MarkdownBody) -> Bool {
+        a.text == b.text && (a.onToggle == nil) == (b.onToggle == nil) && (a.onTable == nil) == (b.onTable == nil)
+    }
+
     enum Line: Hashable {
         case heading(Int, String), bullet(String), number(String, String), check(Bool, String), quote(String), code(String), rule, text(String), blank
         case table(DocTable.Block)
     }
 
     /// Each shown line with the text's line it starts at.
-    var lines: [(at: Int, line: Line)] {
+    var lines: [Row] { MarkdownCache.shared.lines(text) { Self.parse($0).map { Row(at: $0.at, line: $0.line) } } }
+
+    struct Row {
+        let at: Int
+        let line: Line
+        /// What "On this page" scrolls to.
+        var anchor: String { "docLine-\(at)" }
+    }
+
+    static func parse(_ text: String) -> [(at: Int, line: Line)] {
         var out: [(Int, Line)] = []
         var code: [String]? = nil
         var codeAt = 0
@@ -670,19 +692,20 @@ struct MarkdownBody: View {
 
     /// One line's marks in the font of `style`, italics leaning in Korean too.
     func inline(_ s: String, _ style: UIFont.TextStyle = .body, bold: Bool = false) -> Text {
-        let a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        let a = MarkdownCache.shared.inline(s)
         let named = DocLinks.named(a, title: linkTitle, mark: { client.taskMarkTitle($0) })
         return Text(Slant.italics(named, style: style, bold: bold, size: typeSize))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, row in
+        LazyVStack(alignment: .leading, spacing: 6) {
+            // each row known by its line, so "On this page" can scroll to
+            // a heading not laid out yet
+            ForEach(lines, id: \.anchor) { row in
                 switch row.line {
                 case .heading(let n, let s):
                     inline(s, n == 1 ? .title2 : n == 2 ? .title3 : .headline, bold: n < 3)
                         .font(n == 1 ? .title2.bold() : n == 2 ? .title3.bold() : .headline).padding(.top, 4)
-                        .id("docLine-\(row.at)")
                 case .bullet(let s): HStack(alignment: .firstTextBaseline, spacing: 8) { Text("\u{2022}"); inline(s) }
                 case .number(let n, let s): HStack(alignment: .firstTextBaseline, spacing: 6) { Text("\(n).").monospacedDigit(); inline(s) }
                 case .check(let on, let s):
@@ -724,6 +747,32 @@ struct MarkdownBody: View {
                 }
             }
         }
+    }
+}
+
+/// What MarkdownBody worked out, kept: the lines of the last few texts and
+/// each line's marks (a doc is drawn again often, and mostly the same).
+@MainActor
+final class MarkdownCache {
+    static let shared = MarkdownCache()
+    private var parsed: [(text: String, rows: [MarkdownBody.Row])] = []
+    private var marks: [String: AttributedString] = [:]
+
+    func lines(_ text: String, _ parse: (String) -> [MarkdownBody.Row]) -> [MarkdownBody.Row] {
+        if let hit = parsed.first(where: { $0.text == text }) { return hit.rows }
+        let l = parse(text)
+        parsed.insert((text, l), at: 0)
+        if parsed.count > 4 { parsed.removeLast() }
+        return l
+    }
+
+    /// A line's inline Markdown (bold, italics, code, links).
+    func inline(_ s: String) -> AttributedString {
+        if let a = marks[s] { return a }
+        let a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        if marks.count > 5000 { marks.removeAll() }
+        marks[s] = a
+        return a
     }
 }
 

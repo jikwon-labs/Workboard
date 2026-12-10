@@ -105,6 +105,13 @@ struct DocEditor: UIViewRepresentable {
         var applying = false
         /// the text changed while Korean was being composed and isn't restyled yet
         var stale = false
+        /// Where the text changed since the last restyle (in today's text),
+        /// and how long it should be now: only those lines are restyled.
+        /// Nil, or a change to a "```" line (it changes every line after
+        /// it), restyles all of it.
+        var dirty: NSRange?
+        var dirtyLength = 0
+        var fenceChanged = false
 
         init(_ parent: DocEditor) { self.parent = parent }
 
@@ -402,10 +409,11 @@ struct DocEditor: UIViewRepresentable {
         func textViewDidChange(_ tv: UITextView) {
             textView = tv
             parent.text = tv.text
-            hint?.isHidden = !tv.text.isEmpty
-            offer?.isHidden = !tv.text.isEmpty
+            let empty = tv.textStorage.length == 0
+            hint?.isHidden = !empty
+            offer?.isHidden = !empty
             // restyling while Korean is being composed would cut the syllable
-            if tv.markedTextRange == nil { restyle(tv) } else { stale = true }
+            if tv.markedTextRange == nil { restyle(tv, changed: true) } else { stale = true }
             updateSlash(tv)
         }
 
@@ -413,8 +421,31 @@ struct DocEditor: UIViewRepresentable {
             guard !applying, tv.markedTextRange == nil else { return }
             // a syllable finished by moving the cursor changes no text, so
             // restyle here; otherwise only what the next letter looks like
-            if stale { restyle(tv) } else { tv.typingAttributes = typingLook(tv) }
+            if stale { restyle(tv, changed: true) } else { tv.typingAttributes = typingLook(tv) }
             updateSlash(tv)
+        }
+
+        /// The text is about to change at `range` to `rep`: noted, so the
+        /// restyle after it looks only at the lines it touches.
+        func noteChange(_ tv: UITextView, _ range: NSRange, _ rep: String) {
+            let ns = tv.textStorage.string as NSString
+            guard NSMaxRange(range) <= ns.length else {
+                fenceChanged = true
+                return
+            }
+            // a "```" line changed: every line after it may be in or out of code now
+            if ns.substring(with: DocFormat.lineRange(ns, range)).contains("```") { fenceChanged = true }
+            let added = (rep as NSString).length
+            let now = NSRange(location: range.location, length: added)
+            if let d = dirty {
+                // what changed before, moved by this change, and this change
+                let start = min(d.location, now.location)
+                let end = max(NSMaxRange(d) + added - range.length, NSMaxRange(now))
+                dirty = NSRange(location: start, length: max(end, start) - start)
+            } else {
+                dirty = now
+            }
+            dirtyLength = ns.length + added - range.length
         }
 
         func textViewDidEndEditing(_ tv: UITextView) { hideSlash() }
@@ -427,50 +458,84 @@ struct DocEditor: UIViewRepresentable {
                 return false
             }
             // Return on a list item starts the next one (or ends an empty one)
-            guard rep == "\n", !applying, tv.markedTextRange == nil else { return true }
+            guard rep == "\n", !applying, tv.markedTextRange == nil else {
+                noteChange(tv, range, rep)
+                return true
+            }
             let ns = tv.text as NSString
             let without = ns.replacingCharacters(in: range, with: "")
             let (new, caret) = DocFormat.newline(in: without, at: range.location)
-            if new == ns.replacingCharacters(in: range, with: "\n") { return true }
+            if new == ns.replacingCharacters(in: range, with: "\n") {
+                noteChange(tv, range, rep)
+                return true
+            }
             replaceAll(tv, with: new, selection: NSRange(location: caret, length: 0))
             return false
         }
 
         /// Draws the formatting over the plain text without changing it.
-        func restyle(_ tv: UITextView) {
+        /// `changed`: after typing, when only the lines the noted changes
+        /// touched need it (a long doc took a while to restyle whole on
+        /// every letter); otherwise, or when that isn't known, all of it.
+        func restyle(_ tv: UITextView, changed: Bool = false) {
             textView = tv
             stale = false
-            tv.textStorage.beginEditing()
-            Self.style(tv.textStorage)
-            tv.textStorage.endEditing()
+            let storage = tv.textStorage
+            let ns = storage.string as NSString
+            var region: NSRange?
+            if changed, !fenceChanged, let d = dirty, dirtyLength == ns.length, NSMaxRange(d) <= ns.length {
+                let r = DocFormat.lineRange(ns, d)
+                if !ns.substring(with: r).contains("```") { region = r }
+            }
+            dirty = nil
+            fenceChanged = false
+            storage.beginEditing()
+            if let region {
+                Self.style(storage, in: region, inCode: DocFormat.inCodeBlock(ns, at: region.location))
+            } else {
+                Self.style(storage)
+            }
+            storage.endEditing()
             tv.typingAttributes = typingLook(tv)
-            hint?.isHidden = !tv.text.isEmpty
-            offer?.isHidden = !tv.text.isEmpty
+            let empty = storage.length == 0
+            hint?.isHidden = !empty
+            offer?.isHidden = !empty
         }
 
         /// What a letter typed at the cursor looks like: bold between the
         /// marks the Bold button puts in, a heading on a "# " line. Korean
         /// being composed is drawn in it, since restyling waits until the
         /// syllable is done (it showed plain inside **…** until then).
+        /// Only the cursor's line is looked at: nothing else changes it.
         func typingLook(_ tv: UITextView) -> [NSAttributedString.Key: Any] {
-            let ns = tv.text as NSString
+            let ns = tv.textStorage.string as NSString
             let sel = tv.selectedRange
             guard sel.location != NSNotFound, NSMaxRange(sel) <= ns.length else {
                 return [.font: Self.baseFont, .foregroundColor: UIColor.label]
             }
-            let probe = NSMutableAttributedString(string: ns.replacingCharacters(in: sel, with: "a"))
-            Self.style(probe)
-            return probe.attributes(at: sel.location, effectiveRange: nil)
+            let line = DocFormat.lineRange(ns, sel)
+            let inLine = NSRange(location: sel.location - line.location, length: sel.length)
+            let probe = NSMutableAttributedString(string: (ns.substring(with: line) as NSString).replacingCharacters(in: inLine, with: "a"))
+            Self.style(probe, in: NSRange(location: 0, length: probe.length), inCode: DocFormat.inCodeBlock(ns, at: line.location))
+            return probe.attributes(at: inLine.location, effectiveRange: nil)
         }
 
         /// The formatting of `storage`'s Markdown, drawn over it.
         static func style(_ storage: NSMutableAttributedString) {
+            style(storage, in: NSRange(location: 0, length: storage.length), inCode: false)
+        }
+
+        /// The same for the whole lines in `whole`, which start in a code
+        /// block or not (`inCode`); the rest stays as it is.
+        static func style(_ storage: NSMutableAttributedString, in whole: NSRange, inCode: Bool) {
             let base = Self.baseFont
-            let whole = NSRange(location: 0, length: storage.length)
             let mono = UIFont.monospacedSystemFont(ofSize: base.pointSize * 0.9, weight: .regular)
             storage.setAttributes([.font: base, .foregroundColor: UIColor.label], range: whole)
             var italic: [NSRange] = []
-            for run in DocFormat.runs(storage.string) where NSMaxRange(run.range) <= storage.length && run.range.length > 0 {
+            let text = (storage.string as NSString).substring(with: whole)
+            for found in DocFormat.runs(text, inCode: inCode) {
+                let run = DocFormat.Run(found.style, NSRange(location: found.range.location + whole.location, length: found.range.length))
+                guard NSMaxRange(run.range) <= NSMaxRange(whole), run.range.length > 0 else { continue }
                 let r = run.range
                 switch run.style {
                 case .heading(let n):

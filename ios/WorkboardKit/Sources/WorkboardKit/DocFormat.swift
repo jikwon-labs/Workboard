@@ -146,10 +146,12 @@ public enum DocFormat {
     /// The styled runs of `text`: whole-line styles first (headings, quotes,
     /// ticked items, code blocks), then inline ones and markers, so later
     /// runs can be drawn over earlier ones.
-    public static func runs(_ text: String) -> [Run] {
+    /// `inCode`: the text starts inside a code block (it is the lines of a
+    /// longer text after an opening fence; see `inCodeBlock`).
+    public static func runs(_ text: String, inCode startsInCode: Bool = false) -> [Run] {
         let ns = text as NSString
         var out: [Run] = []
-        var inCode = false
+        var inCode = startsInCode
         var start = 0
         for line in text.components(separatedBy: "\n") {
             let len = (line as NSString).length
@@ -192,6 +194,42 @@ public enum DocFormat {
             inline(ns, from: start + pre, to: start + len, into: &out)
         }
         return out
+    }
+
+    /// Whether the line starting at `loc` (just after a "\n", or 0) is
+    /// inside a code block: after an odd number of "```" lines, as `runs`
+    /// counts them. Only the lines with "```" in them are looked at, so a
+    /// long doc's state at a line is quick to tell.
+    public static func inCodeBlock(_ ns: NSString, at loc: Int) -> Bool {
+        var inCode = false
+        var from = 0
+        var lastLine = -1
+        while from < loc {
+            let r = ns.range(of: "```", range: NSRange(location: from, length: loc - from))
+            if r.location == NSNotFound { break }
+            let line = lineRange(ns, NSRange(location: r.location, length: 0))
+            if line.location != lastLine {
+                lastLine = line.location
+                // the line as `runs` sees it: without its "\n"
+                let ends = NSMaxRange(line) > line.location && ns.character(at: NSMaxRange(line) - 1) == 10
+                let text = ns.substring(with: NSRange(location: line.location, length: line.length - (ends ? 1 : 0)))
+                if text.trimmingCharacters(in: .whitespaces).hasPrefix("```") { inCode.toggle() }
+            }
+            from = NSMaxRange(line)
+        }
+        return inCode
+    }
+
+    /// The whole lines (split at "\n" only, as `runs` splits them) that
+    /// `range` touches, each with its "\n"; a range ending just after a
+    /// "\n" takes the line after it too.
+    public static func lineRange(_ ns: NSString, _ range: NSRange) -> NSRange {
+        let before = ns.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: range.location))
+        let start = before.location == NSNotFound ? 0 : before.location + 1
+        let end0 = NSMaxRange(range)
+        let after = ns.range(of: "\n", range: NSRange(location: end0, length: ns.length - end0))
+        let end = after.location == NSNotFound ? ns.length : after.location + 1
+        return NSRange(location: start, length: end - start)
     }
 
     /// **bold**, *italic*, ~~strike~~, `code` and [text](url) links in one line.

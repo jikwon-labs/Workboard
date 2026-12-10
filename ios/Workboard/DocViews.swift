@@ -171,6 +171,8 @@ struct DocDetailView: View {
     @State private var linkTask: LinkTaskRequest?
     /// A heading picked in "On this page", to scroll to (its line).
     @State private var jumpTo: Int?
+    /// The words in the text being written, as last counted.
+    @State private var words: Int?
 
     var body: some View {
         if let d = client.view.docs.first(where: { $0.id == docId }) {
@@ -186,13 +188,25 @@ struct DocDetailView: View {
                             .padding(.top, 12)
                             .accessibilityIdentifier("docTitleField")
                         // the Mac's format bar counts the words being written
+                        // (again once typing pauses, off the main thread: a
+                        // long doc took a while to count on every letter)
+                        let count = words ?? Edits.docWordCount(draft)
                         Group {
                             if let who = client.view.member(d.owner) {
-                                Text("\(who.name) · \(Edits.docWordCount(draft)) words")
+                                Text("\(who.name) · \(count) words")
                             } else {
-                                Text("\(Edits.docWordCount(draft)) words")
+                                Text("\(count) words")
                             }
                         }
+                        .task(id: draft) {
+                            if words != nil { try? await Task.sleep(nanoseconds: 300_000_000) }
+                            guard !Task.isCancelled else { return }
+                            let text = draft
+                            let n = await Task.detached(priority: .utility) { Edits.docWordCount(text) }.value
+                            guard !Task.isCancelled else { return }
+                            words = n
+                        }
+                        .onDisappear { words = nil }
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

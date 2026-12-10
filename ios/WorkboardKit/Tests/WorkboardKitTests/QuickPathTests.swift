@@ -149,5 +149,39 @@ final class QuickPathTests: XCTestCase {
         XCTAssertEqual(Sync.fillActivityIds(&fewer, filled: filled), Sync.fillActivityIds(&f2))
         XCTAssertEqual(fewer, f2)
     }
+
+    /// The editor restyles only the lines a keystroke touched: the runs of
+    /// those lines, started in or out of a code block as `inCodeBlock` says,
+    /// are the runs of the whole text there.
+    func testRunsOfSomeLinesAreTheRunsOfTheWholeText() {
+        let pieces = ["# Title", "## Sub **b**", "- item *it*", "- [ ] todo", "- [x] done", "1. one", "> quote", "```", "  ```swift", "code `x`",
+                      "---", "| a | b |", "plain [l](https://x.y) ~~s~~", "", "   ", "한글 *기울임*", "a\u{2028}```", "\t```", "x ``` y", "`` `"]
+        var r = Rand(s: 3)
+        for _ in 0..<60 {
+            let text = (0..<(5 + r.below(30))).map { _ in pieces[r.below(pieces.count)] }.joined(separator: "\n") + (r.below(2) == 0 ? "\n" : "")
+            let ns = text as NSString
+            let all = DocFormat.runs(text)
+            // where each line starts, and whether it is in a code block
+            var starts: [Int] = [0]
+            for i in 0..<ns.length where ns.character(at: i) == 10 { starts.append(i + 1) }
+            for (k, loc) in starts.enumerated() {
+                let prefix = ns.substring(to: loc)
+                var inCode = false
+                for line in prefix.components(separatedBy: "\n").dropLast() where line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { inCode.toggle() }
+                XCTAssertEqual(DocFormat.inCodeBlock(ns, at: loc), inCode, "line \(k) of \(text.debugDescription)")
+            }
+            for _ in 0..<10 {
+                let a = r.below(ns.length + 1), b = min(ns.length, a + r.below(12))
+                let region = DocFormat.lineRange(ns, NSRange(location: a, length: b - a))
+                let sub = ns.substring(with: region)
+                guard !sub.contains("```") else { continue }
+                let part = DocFormat.runs(sub, inCode: DocFormat.inCodeBlock(ns, at: region.location))
+                    .filter { $0.range.length > 0 }
+                    .map { DocFormat.Run($0.style, NSRange(location: $0.range.location + region.location, length: $0.range.length)) }
+                let want = all.filter { $0.range.length > 0 && $0.range.location >= region.location && NSMaxRange($0.range) <= NSMaxRange(region) }
+                XCTAssertEqual(part, want, text.debugDescription)
+            }
+        }
+    }
 }
 

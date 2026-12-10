@@ -64,6 +64,7 @@ mod profile;
 mod push;
 mod schedule;
 mod settings;
+mod share_in;
 mod sharing;
 mod shell;
 mod slack;
@@ -885,6 +886,9 @@ pub struct App {
     reminder_about: (Option<u64>, Option<(u64, u64)>),
     /// A workboard:// link clicked in a message, opened after the pass.
     link_pending: Option<String>,
+    /// Something shared from another Mac app (its inbox item's id) waiting
+    /// for the Share window (share_in.rs).
+    share_wait: Option<String>,
     /// Quitting: whether it was confirmed, wanted, or being asked about.
     quit: QuitState,
     /// Pasting into a message box: what came in and the keys around it.
@@ -1630,6 +1634,7 @@ impl App {
             lang_choice,
             reminder_about: (None, None),
             link_pending: None,
+            share_wait: None,
         };
         // back where the workspace was left when the app last closed
         app.back_to_ws_spot();
@@ -6362,12 +6367,16 @@ impl App {
         if let Some(url) = crate::links::take() {
             if url.starts_with("workboard://join") {
                 self.open_join_link(&url);
+            } else if url.starts_with("workboard://share") {
+                // Share > Workboard in another app (share_in.rs)
+                self.share_link(&url);
             } else {
                 self.link_pending = Some(url);
             }
             ctx.request_repaint();
         }
         self.open_pending_links();
+        self.share_in_tick(signing_in);
         self.previews_tick(ctx);
         self.slack_load_tick(ctx);
         self.scheduled_tick();

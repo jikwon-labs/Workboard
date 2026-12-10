@@ -202,6 +202,12 @@ pub const T: &[(&str, &str)] = &[
     ("Forward", "전달"),
     ("Forwarded", "전달했습니다"),
     ("Forwarded from {}", "{}에서 전달됨"),
+    // Share > Workboard in another Mac app (share_in.rs)
+    ("Shared to Workboard", "Workboard로 공유"),
+    ("What was shared can't be found", "공유한 내용을 찾을 수 없습니다"),
+    ("and {} more files", "외 파일 {}개"),
+    ("Send to a conversation", "대화에 보내기"),
+    ("Create a task", "작업으로 만들기"),
     ("Also send to {}", "{}에도 보내기"),
     ("Replied in a thread", "스레드에 답장함"),
     ("Replied to {}'s thread", "{} 님의 스레드에 답장함"),

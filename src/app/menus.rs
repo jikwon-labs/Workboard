@@ -113,6 +113,9 @@ pub(super) enum Modal {
     Share {
         emails: String,
     },
+    /// Something shared from another Mac app: send it or make a task of it
+    /// (share_in.rs).
+    ShareIn(Box<super::share_in::ShareDraft>),
     CustomizeNav,
     CustomizeSidebar,
     TrackTime {
@@ -1731,6 +1734,7 @@ impl App {
             Modal::Forward { .. } => tr("Forward message").into(),
             Modal::NewPoll(_) => tr("New poll").into(),
             Modal::Share { .. } => tr("Share").into(),
+            Modal::ShareIn(_) => tr("Shared to Workboard").into(),
             Modal::CustomizeNav => tr("Customize navigation").into(),
             Modal::CustomizeSidebar => tr("Customize your sidebar").into(),
             Modal::TrackTime { .. } => tr("Track Time").into(),
@@ -1964,6 +1968,7 @@ impl App {
             Modal::Import { path, result } => close = self.import_body(ui, t, path, result),
             Modal::ChannelSettings(cid) => close = self.channel_settings_body(ui, t, cid),
             Modal::Share { emails } => close = self.share_body(ui, t, emails),
+            Modal::ShareIn(d) => close = self.share_in_body(ui, t, d),
             Modal::CustomizeNav => close = self.customize_nav_body(ui, t),
             Modal::CustomizeSidebar => close = self.customize_sidebar_body(ui, t),
             Modal::TrackTime { task } => close = self.track_time_body(ui, t, task),

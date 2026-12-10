@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- 공유 확장(scripts/bundle.sh 의 WorkboardShare.appex). macOS 의 앱 확장은 샌드박스여야 한다.
+       공유한 파일은 시스템이 읽을 수 있게 넘겨 주고, 확장은 그 복사본과 item.json 을 앱 그룹 폴더의
+       ShareInbox 에 둔다(src/app/share_in.rs). 서버에는 붙지 않는다. -->
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.files.user-selected.read-only</key><true/>
+  <key>com.apple.security.application-groups</key>
+  <array><string>K6599UJ4KM.local.workboard.app</string></array>
+</dict>
+</plist>

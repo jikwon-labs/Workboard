@@ -4,7 +4,8 @@
 // they wait here until the app takes them on its next frame. The bundle
 // declares the scheme (CFBundleURLTypes in scripts/bundle.sh). On iPad the
 // scene delegate hands them on (src/os.rs `ios::links_from`; the scheme is
-// in ios/ipad-egui/Info.plist).
+// in ios/ipad-egui/Info.plist). The Mac Share extension opens
+// workboard://share?id=... (app/share_in.rs).
 
 use std::sync::Mutex;
 

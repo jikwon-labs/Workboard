@@ -49,6 +49,7 @@ mod popout;
 mod posts;
 mod profile;
 mod quit;
+mod share_in;
 mod sign_in;
 mod slack;
 mod tasks;

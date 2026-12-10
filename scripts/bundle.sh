@@ -126,6 +126,53 @@ cat > "$NSE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# 공유 확장: Safari·Finder 등의 "공유 > Workboard". 공유한 링크·글·파일 복사본을 앱 그룹 폴더의
+# ShareInbox 에 두고 workboard://share?id=... 로 앱을 연다. 보낼 곳은 앱이 묻는다(src/app/share_in.rs).
+SHX="$APP/Contents/PlugIns/WorkboardShare.appex"
+mkdir -p "$SHX/Contents/MacOS" "$SHX/Contents/Resources"
+xcrun swiftc -O -parse-as-library -module-name WorkboardShare \
+  -target "$(uname -m)-apple-macos12" \
+  -Xlinker -e -Xlinker _NSExtensionMain -framework AppKit -framework UniformTypeIdentifiers \
+  mac/WorkboardShare/ShareViewController.swift \
+  ios/WorkboardShared/AppGroup.swift \
+  -o "$SHX/Contents/MacOS/WorkboardShare"
+if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$SHX/Contents/Resources/"; fi
+cat > "$SHX/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>WorkboardShare</string>
+  <key>CFBundleDisplayName</key><string>Workboard</string>
+  <key>CFBundleIdentifier</key><string>local.workboard.app.share</string>
+  <key>CFBundleExecutable</key><string>WorkboardShare</string>
+  <key>CFBundlePackageType</key><string>XPC!</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key><string>com.apple.share-services</string>
+    <key>NSExtensionPrincipalClass</key><string>WorkboardShare.ShareViewController</string>
+    <key>NSExtensionAttributes</key>
+    <dict>
+      <key>NSExtensionActivationRule</key>
+      <dict>
+        <key>NSExtensionActivationSupportsWebURLWithMaxCount</key><integer>1</integer>
+        <key>NSExtensionActivationSupportsFileWithMaxCount</key><integer>10</integer>
+        <key>NSExtensionActivationSupportsImageWithMaxCount</key><integer>10</integer>
+        <key>NSExtensionActivationSupportsMovieWithMaxCount</key><integer>10</integer>
+        <key>NSExtensionActivationSupportsText</key><true/>
+      </dict>
+    </dict>
+  </dict>
+  <key>WBAppGroup</key><string>$GROUP</string>
+</dict>
+</plist>
+PLIST
+
 # 권한 창(마이크·카메라)의 한국어 문구. 영어는 위 Info.plist 의 기본값을 쓴다.
 mkdir -p "$APP/Contents/Resources/en.lproj" "$APP/Contents/Resources/ko.lproj"
 cat > "$APP/Contents/Resources/ko.lproj/InfoPlist.strings" <<'STRINGS'
@@ -143,6 +190,8 @@ if security find-identity -v -p codesigning | grep -qF "$ID"; then
   done
   # 알림 확장: 샌드박스(앱 확장은 필수)와 앱 그룹만. 팀 ID 로 시작하는 그룹이라 프로필이 필요 없다.
   codesign --force --options runtime --timestamp --entitlements Resources/WorkboardNotifications.entitlements --sign "$ID" "$NSE"
+  # 공유 확장: 샌드박스, 공유받은 파일 읽기, 앱 그룹만. 알림 확장처럼 프로필이 필요 없다.
+  codesign --force --options runtime --timestamp --entitlements Resources/WorkboardShare.entitlements --sign "$ID" "$SHX"
   # 푸시 권한을 허락하는 Developer ID 프로필(Apple 개발자 계정의 "Workboard Mac Developer ID", 2031-08 만료).
   # 이 인증서(K6599UJ4KM)로 서명할 때만 맞는다. 다른 SIGN_IDENTITY 로는 앱이 실행되지 않는다.
   cp Resources/Workboard.provisionprofile "$APP/Contents/embedded.provisionprofile"
@@ -155,6 +204,7 @@ else
     codesign --force --sign - "$part" >/dev/null 2>&1 || true
   done
   codesign --force --sign - --entitlements Resources/WorkboardNotifications.entitlements "$NSE" >/dev/null 2>&1 || true
+  codesign --force --sign - --entitlements Resources/WorkboardShare.entitlements "$SHX" >/dev/null 2>&1 || true
   codesign --force --sign - "$APP" >/dev/null 2>&1 || true
   SIGNED_WITH_ID=0
 fi

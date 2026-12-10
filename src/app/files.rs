@@ -2048,7 +2048,11 @@ impl App {
             self.publish_profile_photos(c);
         }
         self.share_profile_photos();
+        self.wb_adding_tick();
         for (local, result) in self.files.take_prepared() {
+            if self.wb_prepared(local, &result, &remote) {
+                continue;
+            }
             self.profile_photo_prepared(local, &result, &remote);
             self.bot_icon_prepared(local, &result, &remote);
             let boxes = [&mut self.chat.channel.files, &mut self.chat.thread.files]
@@ -2107,7 +2111,9 @@ impl App {
             self.files.upload_one(&p, &remote);
         }
         if let Some(p) = self.paste.pasted.take() {
-            if self.section == Section::Chat && self.chat.open.is_some() {
+            if self.sweep.wb.pasting_into.is_some() {
+                self.wb_paste_pictures(p);
+            } else if self.section == Section::Chat && self.chat.open.is_some() {
                 let thread = ctx
                     .is_some_and(|c| c.memory(|m| m.focused()) == Some(egui::Id::new(THREAD_BOX)))
                     && self.chat.thread_open.is_some();
@@ -2538,6 +2544,10 @@ impl App {
                     .events
                     .iter()
                     .any(|e| matches!(e, egui::Event::Paste(_)));
+            if pasting && !typing_elsewhere && self.board_shown(ctx) {
+                self.catch_board_paste(raw, v_up);
+                return;
+            }
             if !pasting || typing_elsewhere || !self.chat_box_shown(ctx) {
                 self.paste.text_seen = false;
                 return;
@@ -2567,6 +2577,58 @@ impl App {
             }
             self.paste.text_seen = false;
         }
+    }
+
+    /// A whiteboard was drawn in the last pass or two (it is on screen).
+    fn board_shown(&self, ctx: &egui::Context) -> bool {
+        self.sweep
+            .wb
+            .shown
+            .is_some_and(|(_, pass)| ctx.cumulative_pass_nr() <= pass + 2)
+    }
+
+    /// A Cmd+V over a whiteboard: a picture or files on the clipboard go
+    /// on the board (the text of copied shapes is left to the board).
+    fn catch_board_paste(&mut self, raw: &mut egui::RawInput, v_up: bool) {
+        let Some((wid, _)) = self.sweep.wb.shown else {
+            return;
+        };
+        let text = raw
+            .events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Paste(_)));
+        if text {
+            self.paste.text_seen = true;
+        }
+        // with text the paste is seen on the Paste event, else only on V's release
+        if !(text || (v_up && !self.paste.text_seen)) {
+            if v_up {
+                self.paste.text_seen = false;
+            }
+            return;
+        }
+        if v_up {
+            self.paste.text_seen = false;
+        }
+        let p = media::pasteboard();
+        let files: Vec<PathBuf> = p
+            .files
+            .into_iter()
+            .filter(|f| {
+                let ext = f
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                ext == "pdf" || media::IMAGE_EXTS.contains(&ext.as_str())
+            })
+            .collect();
+        if files.is_empty() && p.png.is_none() {
+            return;
+        }
+        raw.events.retain(|e| !matches!(e, egui::Event::Paste(_)));
+        self.sweep.wb.pasting_into = Some(wid);
+        self.paste.pasted = Some(media::Pasted { files, png: p.png });
     }
 
     /// Whether this frame ends a Cmd+V (Ctrl+V on Windows). egui keeps the
@@ -3965,8 +4027,8 @@ pub(super) fn trash_attachments(payload: &str) -> Vec<Attachment> {
 // ------------------------------------------------------------------ cleaning
 
 /// Every attachment anywhere in a workspace (messages and replies, tasks,
-/// the Trash's saved JSON text, ...), found by its shape so nothing that
-/// holds one is missed.
+/// pictures on whiteboards, the Trash's saved JSON text, ...), found by its
+/// shape so nothing that holds one is missed.
 pub(super) fn attachments_in(v: &serde_json::Value, out: &mut Vec<Attachment>) {
     match v {
         serde_json::Value::Object(o) => {
@@ -3980,6 +4042,25 @@ pub(super) fn attachments_in(v: &serde_json::Value, out: &mut Vec<Attachment>) {
                     out.push(a);
                     return;
                 }
+            }
+            // a picture on a whiteboard (an "image" shape: its name is its text)
+            let picture = o.get("kind").and_then(|k| k.as_str()) == Some("image");
+            if let Some(f) = o
+                .get("file")
+                .and_then(|f| f.as_str())
+                .filter(|f| picture && wb_server_name_ok(f))
+            {
+                out.push(Attachment {
+                    file: f.to_string(),
+                    name: o
+                        .get("text")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    kind: MediaKind::Image,
+                    ..Default::default()
+                });
+                return;
             }
             for x in o.values() {
                 attachments_in(x, out);

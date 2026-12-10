@@ -180,7 +180,7 @@ impl App {
     }
 
     /// The "how to start" card of a board just made goes away.
-    fn close_wb_start(&mut self, wid: u64) {
+    pub(super) fn close_wb_start(&mut self, wid: u64) {
         if let Some(n) = self.sweep.wb.new.as_mut().filter(|n| n.id == wid) {
             n.start = false;
         }
@@ -608,9 +608,10 @@ impl App {
         }
     }
 
-    /// Down the left: the tools, Undo and Redo. Returns the bar's place.
+    /// Down the left: the tools, adding a picture or PDF, Undo and Redo.
+    /// Returns the bar's place.
     fn wb_tool_bar(&mut self, ui: &mut Ui, t: &Theme, rect: Rect, wid: u64) -> Rect {
-        let h = 6.0 + TOOLS.len() as f32 * (TOOL + 4.0) + 9.0 + TOOL + 4.0 + TOOL + 6.0;
+        let h = 6.0 + (TOOLS.len() + 1) as f32 * (TOOL + 4.0) + 9.0 + TOOL + 4.0 + TOOL + 6.0;
         // in a short window it stays under the name bar
         let top = (rect.center().y - h / 2.0).max(rect.top() + EDGE + BAR_H + 12.0);
         let bar = Rect::from_min_size(pos2(rect.left() + EDGE, top), vec2(TOOL + 12.0, h));
@@ -648,6 +649,25 @@ impl App {
             }
             y += TOOL + 4.0;
         }
+        // not a tool: puts pictures or a PDF's pages on the board
+        let r = Rect::from_min_size(pos2(bar.left() + 6.0, y), vec2(TOOL, TOOL));
+        if bar_button(
+            ui,
+            t,
+            r,
+            ui.id().with(("wb_add_picture", wid)),
+            "Add a picture or PDF",
+            tr("Add a picture or PDF"),
+            false,
+            true,
+            super::wb_shapes::paint_picture_icon,
+        )
+        .clicked()
+        {
+            self.close_wb_start(wid);
+            self.pick(crate::app::picking::Then::Whiteboard(wid));
+        }
+        y += TOOL + 4.0;
         ui.painter().hline(
             bar.left() + 12.0..=bar.right() - 12.0,
             y + 2.5,

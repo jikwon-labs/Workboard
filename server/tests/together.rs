@@ -2686,6 +2686,92 @@ fn whiteboard_shapes_survive_an_app_that_does_not_know_them() {
     server.stop();
 }
 
+/// Pictures on a whiteboard are "image" shapes with a `file`: two people
+/// putting pictures on one board at once both keep theirs, and an app from
+/// before pictures (which reads the shape without `file`) moving one
+/// leaves its file in place.
+#[test]
+fn whiteboard_pictures_survive_two_people_and_an_app_that_does_not_know_them() {
+    let home = TempHome::new("board-pictures");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b) = two_apps(server.port);
+    let sha = |c: char| std::iter::repeat(c).take(64).collect::<String>();
+    let pic = |id: u64, file: &str, x: f32| {
+        json!({"id": id, "kind": "image", "pos": [x, 0.0], "size": [480.0, 240.0],
+               "text": format!("{}.png", id), "color": [32, 32, 32], "file": file})
+    };
+    let first = pic(601, &sha('a'), 0.0);
+    let f2 = first.clone();
+    a.change(move |d| {
+        d["extra"]["whiteboards"] = json!([{"id": 600, "name": "Plan", "strokes": [], "notes": [],
+            "shapes": [f2]}]);
+    });
+    b.wait("the board at B", |d| {
+        d["extra"]["whiteboards"][0]["shapes"]
+            .as_array()
+            .is_some_and(|s| s.len() == 1)
+    });
+    // both put a picture on at once
+    let (pa, pb) = (pic(602, &sha('b'), 600.0), pic(603, &sha('c'), 1200.0));
+    let (pa2, pb2) = (pa.clone(), pb.clone());
+    a.change(move |d| {
+        d["extra"]["whiteboards"][0]["shapes"]
+            .as_array_mut()
+            .unwrap()
+            .push(pa2)
+    });
+    b.change(move |d| {
+        d["extra"]["whiteboards"][0]["shapes"]
+            .as_array_mut()
+            .unwrap()
+            .push(pb2)
+    });
+    let all_three = |d: &Value| {
+        d["extra"]["whiteboards"][0]["shapes"]
+            .as_array()
+            .is_some_and(|s| s.len() == 3)
+    };
+    a.wait("both pictures at A", all_three);
+    b.wait("both pictures at B", all_three);
+    // B is now an app from before pictures: its shapes have no `file`, and
+    // it fingerprints the copy it writes, as the app does after taking one in
+    for s in b.data["extra"]["whiteboards"][0]["shapes"]
+        .as_array_mut()
+        .unwrap()
+    {
+        s.as_object_mut().unwrap().remove("file");
+    }
+    let mut meta = b.meta();
+    meta.hashes = wb_sync::fingerprints(&b.data);
+    meta.field_hashes = wb_sync::part_hashes(&b.data);
+    b.data["extra"]["sync"] = serde_json::to_value(&meta).unwrap();
+    // then moves the first picture
+    b.change(|d| {
+        d["extra"]["whiteboards"][0]["shapes"][0]["pos"] = json!([40.0, 80.0]);
+    });
+    a.wait("B's move at A", |d| {
+        d["extra"]["whiteboards"][0]["shapes"][0]["pos"] == json!([40.0, 80.0])
+    });
+    let shapes = a.data["extra"]["whiteboards"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let file_of = |id: u64| {
+        shapes
+            .iter()
+            .find(|s| s["id"] == id)
+            .map(|s| s["file"].clone())
+    };
+    assert_eq!(
+        file_of(601),
+        Some(json!(sha('a'))),
+        "the moved one keeps its file"
+    );
+    assert_eq!(file_of(602), Some(json!(sha('b'))));
+    assert_eq!(file_of(603), Some(json!(sha('c'))));
+    server.stop();
+}
+
 // ---------------------------------------------------------------- accounts
 
 /// A workspace whose people have emails, and a server that writes its mails

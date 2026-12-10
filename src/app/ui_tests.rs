@@ -56,6 +56,7 @@ mod template_tests;
 mod views;
 mod voice;
 mod wb_erd;
+mod wb_images;
 mod whiteboard;
 mod wording_tests;
 mod workspaces;

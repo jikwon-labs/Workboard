@@ -16,6 +16,7 @@ mod overview;
 mod posts;
 mod search;
 mod wb_erd;
+mod wb_images;
 mod wb_library;
 mod wb_panels;
 mod wb_shapes;
@@ -36,6 +37,7 @@ pub use search::Hit;
 pub(super) use search::SearchRow;
 #[cfg(test)]
 pub(crate) use wb_erd::{board_sql as board_sql_for_test, clip_text as clip_text_for_test};
+pub(super) use wb_images::WbAdding;
 #[cfg(test)]
 pub(crate) use wb_shapes::line_path;
 pub use wb_shapes::{WbLineStyle, WbLink, WbSel};

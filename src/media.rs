@@ -383,7 +383,7 @@ pub fn png_from_pixels(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Straight RGBA pixels as a PNG file's bytes.
-fn png_of(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn png_of(w: u32, h: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     let n = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
     if w == 0 || h == 0 || rgba.len() < n {
         return None;
@@ -523,6 +523,12 @@ thread_local! {
     pub static PICKED_PICTURE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What the whiteboard's file picker returns in tests.
+    pub static PICKED_BOARD_FILES: std::cell::Cell<Vec<PathBuf>> = const { std::cell::Cell::new(vec![]) };
+}
+
 /// In tests: the picture a test chose with `PICKED_PICTURE`.
 #[cfg(test)]
 pub fn pick_picture(_message: &str) -> Option<PathBuf> {
@@ -542,6 +548,9 @@ pub fn is_tiff(bytes: &[u8]) -> bool {
 pub use mac::pasteboard;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use mac::{converted, pick_files, picture_file, probe, thumbnail, video_still_jpeg, Player};
+// tests choose with PICKED_BOARD_FILES instead
+#[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
+pub use mac::pick_board_files;
 #[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(test)))]
 pub use other::pasteboard;
 
@@ -767,6 +776,24 @@ mod other {
         vec![]
     }
 
+    /// The file picker for pictures and PDFs to put on a whiteboard.
+    #[cfg(windows)]
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn pick_board_files() -> Vec<PathBuf> {
+        let mut exts: Vec<&str> = super::IMAGE_EXTS.to_vec();
+        exts.push("pdf");
+        rfd::FileDialog::new()
+            .set_title(crate::i18n::tr("Choose pictures or PDFs"))
+            .add_filter(crate::i18n::tr("Pictures and PDFs"), &exts)
+            .pick_files()
+            .unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn pick_board_files() -> Vec<PathBuf> {
+        vec![]
+    }
+
     /// One picture (a profile photo, the bot's icon); `message` is the
     /// panel's title, translated.
     #[cfg(windows)]
@@ -851,6 +878,8 @@ mod other {
         }
     }
 }
+#[cfg(all(not(any(target_os = "macos", target_os = "ios")), not(test)))]
+pub use other::pick_board_files;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub use other::{
     converted, pick_files, pick_zip, picture_file, probe, thumbnail, video_still_jpeg, Player,
@@ -1533,6 +1562,42 @@ mod mac {
         })
     }
 
+    /// The file picker for pictures and PDFs to put on a whiteboard
+    /// (several at once). Blocks like `pick_files`.
+    #[cfg(target_os = "macos")]
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn pick_board_files() -> Vec<PathBuf> {
+        autoreleasepool(|| unsafe {
+            let panel: *mut Object = msg_send![class!(NSOpenPanel), openPanel];
+            let _: () = msg_send![panel, setAllowsMultipleSelection: YES];
+            let _: () = msg_send![panel, setCanChooseDirectories: NO];
+            let _: () = msg_send![panel, setCanChooseFiles: YES];
+            let _: () =
+                msg_send![panel, setMessage: ns(crate::i18n::tr("Choose pictures or PDFs"))];
+            let types: Vec<*mut Object> = super::IMAGE_EXTS
+                .iter()
+                .chain(std::iter::once(&"pdf"))
+                .map(|e| msg_send![class!(UTType), typeWithFilenameExtension: ns(e)])
+                .filter(|t: &*mut Object| !t.is_null())
+                .collect();
+            if !types.is_empty() {
+                let _: () = msg_send![panel, setAllowedContentTypes: array(&types)];
+            }
+            let r: isize = msg_send![panel, runModal];
+            if r != 1 {
+                return vec![];
+            }
+            let urls: *mut Object = msg_send![panel, URLs];
+            let n: usize = msg_send![urls, count];
+            (0..n)
+                .filter_map(|i| {
+                    let u: *mut Object = msg_send![urls, objectAtIndex: i];
+                    from_ns(msg_send![u, path]).map(PathBuf::from)
+                })
+                .collect()
+        })
+    }
+
     /// One picture (a profile photo, the bot's icon); `message` is the
     /// panel's message, translated.
     #[cfg(all(target_os = "macos", not(test)))]
@@ -1569,6 +1634,10 @@ mod mac {
     // (`crate::os::start_pick`), so these are never asked
     #[cfg(target_os = "ios")]
     pub fn pick_files() -> Vec<PathBuf> {
+        vec![]
+    }
+    #[cfg(target_os = "ios")]
+    pub fn pick_board_files() -> Vec<PathBuf> {
         vec![]
     }
     #[cfg(all(target_os = "ios", not(test)))]

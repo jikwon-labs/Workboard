@@ -864,6 +864,8 @@ pub struct App {
     /// the cache folder too (`taskfields::TASK_FILES`), so ones still going
     /// up when the app quits join their task after the next start.
     task_files: Vec<(u64, files::Pending)>,
+    /// Pictures and PDFs on their way onto a whiteboard (more/wb_images.rs).
+    wb_adding: more::WbAdding,
     /// A picture chosen in Edit profile, while it gets ready and goes up.
     profile_photo: Option<files::Pending>,
     /// A picture chosen as the bot's icon (Settings > General), likewise.
@@ -1619,6 +1621,7 @@ impl App {
             undo_trash: None,
             confirm_bulk_delete: false,
             task_files: vec![],
+            wb_adding: Default::default(),
             profile_photo: None,
             bot_icon_pick: None,
             people_profile: None,

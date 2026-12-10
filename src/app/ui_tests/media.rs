@@ -689,7 +689,7 @@ fn a_video_the_app_cannot_play_offers_another_app() {
 
 /// The V of a Cmd+V as egui passes it on: its press is kept back, so only
 /// the release shows, with Cmd on it while Cmd is still held.
-fn v_released(cmd: bool) -> egui::Event {
+pub(super) fn v_released(cmd: bool) -> egui::Event {
     egui::Event::Key {
         key: egui::Key::V,
         physical_key: Some(egui::Key::V),

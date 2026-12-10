@@ -16,6 +16,8 @@ pub(super) enum Then {
     },
     /// attached to a task
     Task(u64),
+    /// put on a whiteboard (pictures and PDFs)
+    Whiteboard(u64),
     ProfilePhoto,
     BotIcon,
     SlackExport,
@@ -24,7 +26,7 @@ pub(super) enum Then {
 impl Then {
     fn kind(self) -> PickKind {
         match self {
-            Then::Chat { .. } | Then::Task(_) => PickKind::Files,
+            Then::Chat { .. } | Then::Task(_) | Then::Whiteboard(_) => PickKind::Files,
             Then::ProfilePhoto | Then::BotIcon => PickKind::Picture,
             Then::SlackExport => PickKind::Zip,
         }
@@ -40,6 +42,10 @@ impl App {
         }
         let paths = match then {
             Then::Chat { .. } | Then::Task(_) => media::pick_files(),
+            #[cfg(not(test))]
+            Then::Whiteboard(_) => media::pick_board_files(),
+            #[cfg(test)]
+            Then::Whiteboard(_) => media::PICKED_BOARD_FILES.with(|p| p.take()),
             Then::ProfilePhoto => media::pick_picture(tr("Choose a profile photo"))
                 .into_iter()
                 .collect(),
@@ -70,6 +76,11 @@ impl App {
             Then::Task(tid) => {
                 for f in paths {
                     self.add_task_file(tid, f);
+                }
+            }
+            Then::Whiteboard(wid) => {
+                if !paths.is_empty() {
+                    self.wb_add_files(wid, paths, None);
                 }
             }
             Then::ProfilePhoto => {

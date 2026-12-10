@@ -324,8 +324,9 @@ pub struct WbShape {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub id: u64,
     /// "rect", "pill", "diamond", "ellipse", "text" (a label with no
-    /// outline) or "table" (a database table: `text`'s first line is its
-    /// name, each line after it a column, see `wb_erd`). Anything else is
+    /// outline), "table" (a database table: `text`'s first line is its
+    /// name, each line after it a column, see `wb_erd`) or "image" (a
+    /// picture, `file`). Anything else is
     /// drawn as "rect", so an older app shows a table as a box of its lines.
     pub kind: String,
     /// Top left corner on the board.
@@ -341,6 +342,12 @@ pub struct WbShape {
     /// How its words line up: "left" or "right"; empty is the middle.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub align: String,
+    /// An "image" shape's picture: the sha256 of the file (as
+    /// `Attachment::file`), fetched and cached like a chat picture. `text`
+    /// holds the file's name, so an app from before pictures on boards
+    /// draws a box with the name in it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub file: String,
 }
 
 /// What a whiteboard shape is drawn as. The file keeps `WbShape::kind` as
@@ -356,6 +363,8 @@ pub enum ShapeKind {
     Text,
     /// A database table: a name over a row for each column.
     Table,
+    /// A picture (or a PDF page) put on the board: `WbShape::file`.
+    Image,
 }
 
 impl ShapeKind {
@@ -368,6 +377,7 @@ impl ShapeKind {
             "ellipse" => ShapeKind::Ellipse,
             "text" => ShapeKind::Text,
             "table" => ShapeKind::Table,
+            "image" => ShapeKind::Image,
             _ => ShapeKind::Rect,
         }
     }
@@ -381,6 +391,7 @@ impl ShapeKind {
             ShapeKind::Ellipse => "ellipse",
             ShapeKind::Text => "text",
             ShapeKind::Table => "table",
+            ShapeKind::Image => "image",
         }
     }
 }

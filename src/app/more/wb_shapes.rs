@@ -304,7 +304,32 @@ pub(crate) fn paint_shape_body(p: &egui::Painter, t: &Theme, s: &WbShape, r: Rec
             p.rect_filled(r, rad, fill);
             p.rect_stroke(r, rad, st, egui::StrokeKind::Middle);
         }
+        // the picture itself is drawn under the pen (`wb_paint_images`);
+        // here only where it is, for a board's small preview
+        ShapeKind::Image => {
+            p.rect_filled(r, 2.0, t.hover);
+            paint_picture_icon(p, r.center(), t.text3);
+        }
     }
+}
+
+/// A small picture of a picture (a frame with a hill and a sun): the
+/// "Add a picture or PDF" tool, and a board's picture not loaded yet.
+pub(crate) fn paint_picture_icon(p: &egui::Painter, c: Pos2, col: Color32) {
+    let s = Stroke::new(1.5_f32, col);
+    let r = Rect::from_center_size(c, vec2(18.0, 14.0));
+    p.rect_stroke(r, 2.0, s, egui::StrokeKind::Middle);
+    p.add(egui::Shape::line(
+        vec![
+            pos2(r.left() + 2.0, r.bottom() - 2.5),
+            pos2(r.left() + 7.0, r.center().y),
+            pos2(r.left() + 10.5, r.bottom() - 4.5),
+            pos2(r.left() + 12.5, r.bottom() - 6.5),
+            pos2(r.right() - 2.0, r.bottom() - 2.5),
+        ],
+        s,
+    ));
+    p.circle_filled(pos2(r.right() - 4.5, r.top() + 4.0), 1.6, col);
 }
 
 /// Draws a line through `pts` (on screen), `w` wide, with its dashes and
@@ -378,7 +403,7 @@ fn text_area(kind: ShapeKind, r: Rect, z: f32) -> Rect {
         ShapeKind::Ellipse => Rect::from_center_size(r.center(), r.size() * 0.72),
         ShapeKind::Pill => r.shrink2(vec2(r.height() * 0.3 + 6.0 * z, 6.0 * z)),
         ShapeKind::Text => r.shrink2(vec2(4.0 * z, 2.0 * z)),
-        ShapeKind::Rect | ShapeKind::Table => r.shrink(10.0 * z),
+        ShapeKind::Rect | ShapeKind::Table | ShapeKind::Image => r.shrink(10.0 * z),
     }
 }
 
@@ -504,6 +529,7 @@ pub(super) fn paint_kind_icon(p: &egui::Painter, kind: ShapeKind, c: Pos2, col: 
             let r = Rect::from_center_size(c, vec2(16.0, 12.0));
             p.rect_stroke(r, 2.0, s, egui::StrokeKind::Middle);
         }
+        ShapeKind::Image => paint_picture_icon(p, c, col),
         ShapeKind::Table => {
             let r = Rect::from_center_size(c, vec2(18.0, 14.0));
             p.rect_filled(
@@ -742,13 +768,14 @@ impl App {
             }
         }
 
-        // (a shape a teammate took away meanwhile is not typed in)
+        // (a shape a teammate took away meanwhile is not typed in, nor a
+        // picture, whose text is only its file's name)
         let mut editing = self.sweep.wb.edit.filter(|e| {
             e.0 == wid
                 && self.data.extra.whiteboards[wi]
                     .shapes
                     .iter()
-                    .any(|s| s.id == e.1)
+                    .any(|s| s.id == e.1 && s.shape_kind() != ShapeKind::Image)
         });
         let shift = ui.input(|i| i.modifiers.shift);
         let mut grab: Option<Vec<u64>> = None;
@@ -768,7 +795,11 @@ impl App {
             if !r.intersects(rect) {
                 continue;
             }
-            paint_shape_body(&p, t, s, r, lw);
+            let kind = s.shape_kind();
+            // a picture was drawn under the pen already (`wb_paint_images`)
+            if kind != ShapeKind::Image {
+                paint_shape_body(&p, t, s, r, lw);
+            }
             // picked, moved and opened for typing with the Select tool, also
             // while typed in (a shape just put down is): before its text box,
             // which stays on top for clicks on the text
@@ -780,12 +811,16 @@ impl App {
                 );
                 let label = if s.text.is_empty() {
                     (i + 1).to_string()
-                } else if s.shape_kind() == ShapeKind::Table {
+                } else if kind == ShapeKind::Table {
                     wb_erd::table_name(&s.text).to_string()
                 } else {
                     s.text.clone()
                 };
-                name_it(&h, &format!("Shape {}", label));
+                if kind == ShapeKind::Image {
+                    name_it(&h, &format!("Picture {}", label));
+                } else {
+                    name_it(&h, &format!("Shape {}", label));
+                }
                 if h.hovered() && !h.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
                 }
@@ -807,7 +842,9 @@ impl App {
                         as usize;
                 }
             }
-            let kind = s.shape_kind();
+            if kind == ShapeKind::Image {
+                continue;
+            }
             let area = text_area(kind, r, z);
             let font = shape_font(ui.ctx(), kind, z);
             if kind == ShapeKind::Table {
@@ -1283,7 +1320,7 @@ impl App {
             rect,
             bb,
             wid,
-            colour,
+            Some(colour),
             &toggles,
             "Delete picked",
             |p, k, c, fg| paint_line_up_icon(p, k - 20, c, fg),
@@ -1369,6 +1406,7 @@ impl App {
         };
         let s = shapes[si].clone();
         let table = s.shape_kind() == ShapeKind::Table;
+        let image = s.shape_kind() == ShapeKind::Image;
         let r = Rect::from_min_size(
             view.to_screen(origin, s.pos),
             vec2(s.size[0], s.size[1]) * z,
@@ -1540,8 +1578,18 @@ impl App {
             ][k];
             let sx = if k == 0 || k == 3 { -1.0 } else { 1.0 };
             let sy = if k < 2 { -1.0 } else { 1.0 };
-            let w = ((q[0] - fixed.x) * sx).max(MIN_SIZE[0].max(if table { 120.0 } else { 0.0 }));
+            let mut w =
+                ((q[0] - fixed.x) * sx).max(MIN_SIZE[0].max(if table { 120.0 } else { 0.0 }));
             let mut h = ((q[1] - fixed.y) * sy).max(MIN_SIZE[1]);
+            if image && s.size[0] > 0.0 && s.size[1] > 0.0 {
+                // a picture keeps its shape: the side pulled further sets the size
+                let ratio = s.size[0] / s.size[1];
+                if w / ratio >= h {
+                    h = w / ratio;
+                } else {
+                    w = h * ratio;
+                }
+            }
             let x0 = if sx < 0.0 { fixed.x - w } else { fixed.x };
             let mut y0 = if sy < 0.0 { fixed.y - h } else { fixed.y };
             if table {
@@ -1556,10 +1604,13 @@ impl App {
 
         // the bar above it
         let mut toggles: Vec<(&str, &str, bool, usize)> = vec![];
-        if s.shape_kind() != ShapeKind::Text {
+        if image {
+            // a picture has no outline, fill or words to set
+        } else if s.shape_kind() != ShapeKind::Text {
             toggles.push(("Fill shape", "Fill", s.filled, 9));
         }
-        if table {
+        if image {
+        } else if table {
             toggles.push(("Copy as SQL", "Copy as SQL", false, 10));
         } else {
             for (k, (key, name, tip)) in ALIGNS.iter().enumerate() {
@@ -1573,9 +1624,13 @@ impl App {
             rect,
             r,
             wid,
-            s.color,
+            (!image).then_some(s.color),
             &toggles,
-            "Delete shape",
+            if image {
+                "Delete picture"
+            } else {
+                "Delete shape"
+            },
             |p, k, c, fg| match k {
                 9 => paint_fill_icon(p, c, fg, tint),
                 10 => line_icon(p, Icon::Copy, c, fg),
@@ -1731,7 +1786,7 @@ impl App {
             rect,
             bb,
             wid,
-            l.color,
+            Some(l.color),
             &toggles,
             "Delete line",
             |p, k, c, fg| match k {
@@ -1797,7 +1852,8 @@ impl App {
         }
     }
 
-    /// The bar over a pick (`over`, on screen): its colours, its toggles
+    /// The bar over a pick (`over`, on screen): its colours (none for a
+    /// picture, with no colour to set), its toggles
     /// (name, tip, on, icon number for `icon`), then Delete. Returns what
     /// was pressed and each toggle's button (a menu opens under one).
     #[allow(clippy::too_many_arguments)]
@@ -1808,7 +1864,7 @@ impl App {
         rect: Rect,
         over: Rect,
         wid: u64,
-        colour: [u8; 3],
+        colour: Option<[u8; 3]>,
         toggles: &[(&str, &str, bool, usize)],
         delete: &str,
         icon: impl Fn(&egui::Painter, usize, Pos2, Color32),
@@ -1819,7 +1875,11 @@ impl App {
         if !over.intersects(rect) {
             return (None, vec![]);
         }
-        let mut w = 8.0 + WB_COLORS.len() as f32 * DOT + 9.0;
+        let colours = if colour.is_some() { WB_COLORS.len() } else { 0 };
+        let mut w = 8.0;
+        if colours > 0 {
+            w += colours as f32 * DOT + 9.0;
+        }
         if !toggles.is_empty() {
             w += toggles.len() as f32 * SMALL + 9.0;
         }
@@ -1849,12 +1909,12 @@ impl App {
         let mut x = bar.left() + 8.0;
         let mut hit = None;
         let mut resps = vec![];
-        for (i, c) in WB_COLORS.iter().enumerate() {
+        for (i, c) in WB_COLORS.iter().take(colours).enumerate() {
             let r = Rect::from_min_size(pos2(x, cy - DOT / 2.0), vec2(DOT, DOT));
             let resp = ui.interact(r, ui.id().with(("wb_pick_colour", wid, i)), Sense::click());
             name_it(&resp, &format!("Pick colour {}", i + 1));
             p.circle_filled(r.center(), 8.0, ink(t, *c));
-            if *c == colour {
+            if Some(*c) == colour {
                 p.circle_stroke(r.center(), 11.0, Stroke::new(2.0_f32, t.text));
             } else {
                 hover_ring(
@@ -1872,8 +1932,10 @@ impl App {
             }
             x += DOT;
         }
-        bar_sep(&p, t, x + 4.5, cy);
-        x += 9.0;
+        if colours > 0 {
+            bar_sep(&p, t, x + 4.5, cy);
+            x += 9.0;
+        }
         if !toggles.is_empty() {
             for (k, (name, tip, on, ic)) in toggles.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(x, cy - SMALL / 2.0), vec2(SMALL, SMALL));
@@ -1980,6 +2042,8 @@ impl App {
         let wb = &mut self.data.extra.whiteboards[wi];
         let like = like_line(wb, s);
         let table = s.shape_kind() == ShapeKind::Table;
+        // from a picture: a box to write about it in
+        let image = s.shape_kind() == ShapeKind::Image;
         let text = if table {
             wb_erd::NEW_TABLE.to_string()
         } else {
@@ -1987,18 +2051,26 @@ impl App {
         };
         let size = if table {
             [s.size[0], wb_erd::table_height(&text)]
+        } else if image {
+            SHAPE_KINDS[0].2
         } else {
             s.size
         };
+        let kind = if image {
+            ShapeKind::Rect.key().to_string()
+        } else {
+            s.kind.clone()
+        };
         wb.shapes.push(WbShape {
             id: new_id,
-            kind: s.kind.clone(),
+            kind,
             pos: [at.x - size[0] / 2.0, at.y - size[1] / 2.0],
             size,
             text,
             color: s.color,
             filled: false,
             align: s.align.clone(),
+            file: String::new(),
         });
         let c = shape_rect(s).center();
         wb.lines.push(WbLine {

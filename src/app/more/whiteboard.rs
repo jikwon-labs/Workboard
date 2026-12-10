@@ -164,6 +164,14 @@ pub struct WhiteboardUi {
     /// Where the floating bars were on screen last frame: a middle-button
     /// drag that starts on one doesn't move the board.
     pub bars: Vec<egui::Rect>,
+    /// The board point in the middle of each board's view, where pictures
+    /// chosen or pasted go.
+    pub center: HashMap<u64, [f32; 2]>,
+    /// The board drawn last, and the pass it was drawn in: a Cmd+V with a
+    /// picture on the clipboard puts it there while it is on screen.
+    pub shown: Option<(u64, u64)>,
+    /// A picture pasted just now goes onto this board (`wb_paste_pictures`).
+    pub pasting_into: Option<u64>,
 }
 
 impl Default for WhiteboardUi {
@@ -190,6 +198,9 @@ impl Default for WhiteboardUi {
             line_style: WbLineStyle::default(),
             link: None,
             bars: vec![],
+            center: HashMap::new(),
+            shown: None,
+            pasting_into: None,
         }
     }
 }
@@ -599,6 +610,16 @@ impl App {
                 // strokes and notes put in without an id (an older copy)
                 // get theirs before anything goes by id
                 self.data.fix_board_ids();
+                // pictures go where the view is, and a paste onto the board
+                // shown last
+                self.sweep
+                    .wb
+                    .center
+                    .insert(wid, view.to_board(origin, rect.center()));
+                self.sweep.wb.shown = Some((wid, ui.ctx().cumulative_pass_nr()));
+                self.wb_take_dropped(ui, wid, rect, origin, view);
+                // pictures under the pen, so what is drawn on them shows
+                self.wb_paint_images(ui, &p, &t, rect, origin, view, wi);
                 paint_strokes(&p, &t, &self.data.extra.whiteboards[wi], origin, view);
                 // shapes and their lines, under the notes
                 let shape_guides =

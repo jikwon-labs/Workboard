@@ -335,6 +335,13 @@ pub const T: &[(&str, &str)] = &[
     ("Add a column", "컬럼 추가"),
     ("Database table", "DB 테이블"),
     ("Copy as SQL", "SQL로 복사"),
+    // Whiteboards: pictures and PDFs on the board
+    ("Add a picture or PDF", "사진이나 PDF 넣기"),
+    ("Choose pictures or PDFs", "넣을 사진이나 PDF를 고르세요"),
+    ("Pictures and PDFs", "사진과 PDF"),
+    ("Only pictures and PDFs can go on a whiteboard.", "화이트보드에는 사진과 PDF만 넣을 수 있습니다."),
+    ("Only the first {} pages of a PDF go on a whiteboard.", "PDF는 앞에서부터 {}쪽까지만 화이트보드에 들어갑니다."),
+    ("This PDF has no pages that can be shown.", "이 PDF에는 보여 줄 수 있는 쪽이 없습니다."),
     ("Copied the table as SQL", "테이블을 SQL로 복사했습니다"),
     ("Copy tables as SQL", "테이블 전체를 SQL로 복사"),
     ("Copied the tables as SQL", "테이블 전체를 SQL로 복사했습니다"),

@@ -2158,12 +2158,28 @@ pub(crate) mod tests {
     /// (with the cross-reference table CoreGraphics wants, so it needn't
     /// repair it and say so).
     pub(crate) fn tiny_pdf() -> Vec<u8> {
-        let objs = [
+        pdf_of(&[
             "<< /Type /Catalog /Pages 2 0 R >>",
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>",
             "<< /Length 24 >>\nstream\n0 0 0 rg 0 0 50 100 re f\nendstream",
-        ];
+        ])
+    }
+
+    /// A PDF of two pages, a wide one and a tall one.
+    pub(crate) fn two_page_pdf() -> Vec<u8> {
+        pdf_of(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>",
+            "<< /Length 24 >>\nstream\n0 0 0 rg 0 0 50 100 re f\nendstream",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] /Contents 4 0 R >>",
+        ])
+    }
+
+    /// A PDF file of these objects (numbered from 1), with its table of
+    /// where each starts.
+    fn pdf_of(objs: &[&str]) -> Vec<u8> {
         let mut out = String::from("%PDF-1.4\n");
         let mut at = vec![];
         for (i, o) in objs.iter().enumerate() {

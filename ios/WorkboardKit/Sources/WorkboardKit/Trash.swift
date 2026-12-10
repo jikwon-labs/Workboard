@@ -220,7 +220,7 @@ extension SyncClient {
         let shas = FileAPI.files(inPayload: item.payload).filter { !settings.reuploads.contains($0) }
         guard !shas.isEmpty else { return }
         settings.reuploads += shas
-        storage.save(settings)
+        saveSettings()
         flushReuploads()
     }
 
@@ -263,7 +263,7 @@ extension SyncClient {
         // Trash belongs to whoever deleted the items
         if trash.isEmpty || settings.trashOwner != settings.me { trash = [] }
         settings.trashOwner = settings.me
-        storage.save(settings)
+        saveSettings()
         setTrash(trash + [item])
     }
 
@@ -272,7 +272,7 @@ extension SyncClient {
         storage.save(trash: items)
         if items.isEmpty, settings.trashOwner != nil {
             settings.trashOwner = nil
-            storage.save(settings)
+            saveSettings()
         }
     }
 

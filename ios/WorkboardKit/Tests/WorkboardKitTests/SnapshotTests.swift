@@ -98,6 +98,34 @@ final class SnapshotTests: FakeServerTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: s.snapshotURL.path), "nothing left to write")
     }
 
+    /// An edit's settings (its waiting marks) are written off the main
+    /// thread, and are on disk after a flush; writes keep their order and
+    /// the newest settings win.
+    func testSettingsWrittenSoonLandInOrder() throws {
+        let s = storage()
+        let c = client(s, delay: 60)
+        for i in 0..<20 { XCTAssertTrue(c.edit { d, _ in Edits.rename(&d, task: 201, to: "Name \(i)", ts: nowTs()) }) }
+        c.flushSnapshot()
+        XCTAssertFalse(c.settings.waitingStamps.isEmpty)
+        XCTAssertEqual(s.loadSettings(), c.settings)
+
+        let w = SettingsWriter(storage: s)
+        var x = c.settings
+        for i in 0..<50 {
+            x.lastId = UInt64(i)
+            w.write(x)
+        }
+        x.lastId = 999
+        w.writeAndWait(x)
+        XCTAssertEqual(s.loadSettings().lastId, 999)
+        for i in 0..<50 {
+            x.lastId = UInt64(1000 + i)
+            w.write(x)
+        }
+        w.wait()
+        XCTAssertEqual(s.loadSettings().lastId, 1049)
+    }
+
     func testInboxRowsAreWorkedOutOncePerChange() throws {
         let s = storage()
         let c = client(s, delay: 60)

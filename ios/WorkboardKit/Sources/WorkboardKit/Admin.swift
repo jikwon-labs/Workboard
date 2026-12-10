@@ -352,7 +352,7 @@ extension SyncClient {
             people = list
             if settings.role != role.rawValue {
                 settings.role = role.rawValue
-                storage.save(settings)
+                saveSettings()
             }
             if role != .owner { backups = nil }
         case let .backups(list):

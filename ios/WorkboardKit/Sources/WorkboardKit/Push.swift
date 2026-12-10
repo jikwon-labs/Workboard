@@ -15,7 +15,7 @@ extension SyncClient {
     public func setPushToken(_ token: String, env: String) {
         settings.pushToken = token
         settings.pushEnv = env
-        storage.save(settings)
+        saveSettings()
         if state.isConnected, let ws = socket { sendPushToken(on: ws) }
     }
 
@@ -31,7 +31,7 @@ extension SyncClient {
         guard let t = settings.pushToken else { return }
         send(.pushToken(token: t, platform: "ios", env: settings.pushEnv, workspace: pushKey, prefs: pushPrefs), on: ws)
         settings.pushSentTo = settings.server
-        storage.save(settings)
+        saveSettings()
     }
 
     /// This iPhone's name for the open workspace in notifications ("ws").
@@ -55,7 +55,7 @@ extension SyncClient {
     func stopPushes(from server: String, token: String?) {
         guard let sent = settings.pushSentTo, ServerAddress.same(sent, server) else { return }
         settings.pushSentTo = nil
-        storage.save(settings)
+        saveSettings()
         guard state.isConnected, let ws = socket, ServerAddress.same(settings.server, server) else {
             return queueUnregister(server, token: token)
         }
@@ -70,7 +70,7 @@ extension SyncClient {
     func queueUnregister(_ server: String, token: String?) {
         if !settings.pushUnregister.contains(server) { settings.pushUnregister.append(server) }
         tokens.setToken(token ?? "", for: Self.unregisterKey(server))
-        storage.save(settings)
+        saveSettings()
         flushUnregisters()
     }
 
@@ -101,7 +101,7 @@ extension SyncClient {
     func finishUnregister(_ server: String) {
         settings.pushUnregister.removeAll { $0 == server }
         tokens.setToken(nil, for: Self.unregisterKey(server))
-        storage.save(settings)
+        saveSettings()
     }
 
     /// One unregister connection: hello, wait for welcome, push_token "".

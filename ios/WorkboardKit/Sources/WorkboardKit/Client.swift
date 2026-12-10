@@ -170,6 +170,48 @@ final class SnapshotWriter: Sendable {
     func then(_ f: @escaping @Sendable () -> Void) { queue.async(execute: f) }
 }
 
+/// Writes settings.json on a queue of its own. An edit asks for a write
+/// and goes on (encoding the waiting marks of many edits took a while on
+/// every edit); asks that come quicker than the writes are folded into one
+/// write of the newest settings. The other changes still wait for theirs.
+/// One serial queue keeps the writes in order.
+final class SettingsWriter: @unchecked Sendable {
+    let storage: Storage
+    private let queue = DispatchQueue(label: "workboard.settings", qos: .userInitiated)
+    private let lock = NSLock()
+    /// The newest settings not yet handed to a write.
+    private var pending: DeviceSettings?
+
+    init(storage: Storage) { self.storage = storage }
+
+    func write(_ s: DeviceSettings) {
+        lock.lock()
+        let queued = pending != nil
+        pending = s
+        lock.unlock()
+        if !queued { queue.async { self.writePending() } }
+    }
+
+    /// Writes `s` before returning (after any write already asked for).
+    func writeAndWait(_ s: DeviceSettings) {
+        lock.lock()
+        pending = s
+        lock.unlock()
+        queue.sync { writePending() }
+    }
+
+    /// Returns once every write asked for so far is on disk.
+    func wait() { queue.sync {} }
+
+    private func writePending() {
+        lock.lock()
+        let s = pending
+        pending = nil
+        lock.unlock()
+        if let s { storage.save(s) }
+    }
+}
+
 /// Why the sign-in screen is up.
 public enum SignInReason: Equatable, Sendable {
     /// The server wants a sign-in and this device had nothing to show.
@@ -396,6 +438,7 @@ public final class SyncClient {
     /// system ending the app doesn't lose it.
     @ObservationIgnored public var offlineSaveDelay: TimeInterval = 0.5
     @ObservationIgnored let snapshots: SnapshotWriter
+    @ObservationIgnored let settingsWriter: SettingsWriter
     /// The bookkeeping of `data`, kept parsed: `data` holds only its shared
     /// parts, written back entry by entry as they change (Sync+Kept.swift).
     @ObservationIgnored var syncMeta = SyncMeta()
@@ -430,6 +473,7 @@ public final class SyncClient {
     public init(storage: Storage = .standard, tokens: TokenStore = KeychainTokenStore(), openLater: Bool = false) {
         self.storage = storage
         self.snapshots = SnapshotWriter(storage: storage)
+        self.settingsWriter = SettingsWriter(storage: storage)
         self.tokens = tokens
         self.settings = storage.loadSettings()
         let cfg = URLSessionConfiguration.default
@@ -452,7 +496,7 @@ public final class SyncClient {
         if !trash.isEmpty, settings.trashOwner == nil { settings.trashOwner = settings.me }
         // a copy from an older build belongs to whoever is signed in now
         if settings.copyOwner == nil { settings.copyOwner = settings.me }
-        storage.save(settings)
+        saveSettings()
     }
 
     /// Read the saved copy off the main thread (with `openLater`), with
@@ -603,7 +647,7 @@ public final class SyncClient {
         aiForget()
         pendingSignIn = nil
         signInMessage = nil
-        storage.save(settings)
+        saveSettings()
         trashFollowsMe()
         disconnect()
         connect()
@@ -646,7 +690,7 @@ public final class SyncClient {
         guard !settings.meFromServer else { return }
         settings.me = id
         copyFollowsMe(byHand: true)
-        storage.save(settings)
+        saveSettings()
         trashFollowsMe()
     }
 
@@ -681,7 +725,7 @@ public final class SyncClient {
         settings.role = nil
         clearAdmin()
         aiForget()
-        storage.save(settings)
+        saveSettings()
         flushSnapshot()
         // the next person to sign in here doesn't see what this one deleted
         setTrash([])
@@ -1006,7 +1050,7 @@ public final class SyncClient {
                 settings.accountEmail = nil
                 settings.role = nil
             }
-            storage.save(settings)
+            saveSettings()
             trashFollowsMe()
             // the server forgets a connection's huddle when it ends
             if let ch = callWant { send(.callIn(channel: ch), on: ws) }
@@ -1075,7 +1119,7 @@ public final class SyncClient {
         case let .account(email):
             settle(m)
             settings.accountEmail = email
-            storage.save(settings)
+            saveSettings()
             accountRequest = .done
         case let .typing(channel, member, thread):
             heardTyping(channel: channel, member: member, thread: thread)
@@ -1154,7 +1198,7 @@ public final class SyncClient {
             }
             settings.accountEmail = nil
             settings.role = nil
-            storage.save(settings)
+            saveSettings()
             // signed out: whoever signs in next doesn't see this Trash
             setTrash([])
             signInReason = wasAttempt ? .failed : (wasIn || helloUsedToken ? .signedOut : .needed)
@@ -1246,7 +1290,7 @@ public final class SyncClient {
         let m = data == nil ? SyncMeta() : syncMeta
         settings.waitingStamps = settings.waitingStamps.filter { id, t in (m.stamps[id] ?? .min) >= t }
         settings.waitingTombs = settings.waitingTombs.filter { id, t in (m.tombs[id] ?? .min) >= t }
-        if before != (settings.waitingStamps, settings.waitingTombs) { storage.save(settings) }
+        if before != (settings.waitingStamps, settings.waitingTombs) { saveSettings() }
     }
 
     /// Drop the waiting marks the server has now shown back (or overtaken).
@@ -1262,7 +1306,7 @@ public final class SyncClient {
             if let tomb = s.tombs[id], tomb >= Self.shownBack(t, serverAhead: ahead) { return false }
             return true
         }
-        if before != (settings.waitingStamps, settings.waitingTombs) { storage.save(settings) }
+        if before != (settings.waitingStamps, settings.waitingTombs) { saveSettingsSoon() }
     }
 
     /// How far past its own clock the server lets a change time be
@@ -1404,7 +1448,7 @@ public final class SyncClient {
         settings.accountEmail = nil
         settings.role = nil
         forgetCopy()
-        storage.save(settings)
+        saveSettings()
         setTrash([])
         signInReason = .gone
         signInMessage = message
@@ -1499,12 +1543,19 @@ public final class SyncClient {
 
     // MARK: edits
 
+    /// Write settings.json before going on.
+    func saveSettings() { settingsWriter.writeAndWait(settings) }
+
+    /// Write settings.json off the main thread, soon (in milliseconds,
+    /// well before the change is pushed).
+    func saveSettingsSoon() { settingsWriter.write(settings) }
+
     /// A new id for something made on this device.
     public func newId() -> UInt64 {
         var maker = IdMaker(tag: settings.tag ?? 0, last: settings.lastId)
         let id = maker.next()
         settings.lastId = id
-        storage.save(settings)
+        saveSettingsSoon()
         return id
     }
 
@@ -1563,7 +1614,7 @@ public final class SyncClient {
                 settings.waitingStamps[id] = nil
             }
         }
-        storage.save(settings)
+        saveSettingsSoon()
         // offline, the copy on disk is all there is of this edit: write it soon
         if !state.isConnected {
             let by = Date().addingTimeInterval(offlineSaveDelay)
@@ -1661,7 +1712,7 @@ public final class SyncClient {
         syncMeta = meta
         data = d
         settings.waitingStamps = settings.waitingStamps.filter { !gone.contains($0.key) }
-        storage.save(settings)
+        saveSettings()
     }
 
     /// This phone's copy no longer comes from what the server sent (another
@@ -1733,6 +1784,7 @@ public final class SyncClient {
     /// Put the newest copy on disk before returning (the app going to the
     /// background, signing out, a relaunch in tests).
     public func flushSnapshot() {
+        settingsWriter.wait()
         saveTask?.cancel()
         saveTask = nil
         if firstUnsaved != nil, let d = data {
@@ -1757,6 +1809,7 @@ public final class SyncClient {
     /// to the background): `done` is called once it is written, on the
     /// writer's queue.
     public func flushSoon(done: @escaping @Sendable () -> Void) {
+        settingsWriter.wait()
         saveTask?.cancel()
         saveTask = nil
         if firstUnsaved != nil, let d = data {

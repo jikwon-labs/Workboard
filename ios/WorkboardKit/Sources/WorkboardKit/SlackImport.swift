@@ -868,7 +868,7 @@ extension SyncClient {
         }
         if maker.last != settings.lastId {
             settings.lastId = maker.last
-            storage.save(settings)
+            saveSettings()
         }
         return ok ? result : nil
     }

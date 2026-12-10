@@ -22,6 +22,11 @@ use crate::push::{cut, Kind, Note, Why, Words, MAX_AGE_SECS};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scope {
     pub channels: HashSet<u64>,
+    /// in those channels, the messages and replies the change has (None:
+    /// all): only they can get a new reaction, since a reaction changes
+    /// its message and a change carries what it changes (a delta, with
+    /// the messages a changed reply is in)
+    pub messages: Option<HashSet<u64>>,
     pub tasks: HashSet<u64>,
     pub members: bool,
     pub goals: bool,
@@ -39,6 +44,7 @@ pub fn scope_of(copy: &Value) -> Scope {
     };
     Scope {
         channels: ids("channels"),
+        messages: Some(crate::push::message_ids_in(copy, None)),
         tasks: ids("tasks"),
         members: copy.get("members").is_some_and(Value::is_array),
         goals: wb_sync::json::get_path(copy, "extra.goals").is_some_and(Value::is_array),
@@ -114,10 +120,17 @@ fn walk<'a>(canon: &'a Value, scope: &Scope, f: &mut dyn FnMut(Atom<'a>)) {
         if !u64_field(ch, "id").is_some_and(|i| scope.channels.contains(&i)) {
             continue;
         }
+        let wanted = |msg: &Value| match &scope.messages {
+            None => true,
+            Some(s) => u64_field(msg, "id").is_some_and(|i| s.contains(&i)),
+        };
         for m in array_at(ch, "messages") {
             let mid = u64_field(m, "id");
             let replies = array_at(m, "replies").iter().map(|r| (r, mid));
             for (msg, thread) in std::iter::once((m, None)).chain(replies) {
+                if !wanted(msg) {
+                    continue;
+                }
                 for re in array_at(msg, "reactions") {
                     let emoji = text_field(re, "emoji");
                     for u in array_at(re, "users").iter().filter_map(Value::as_u64) {

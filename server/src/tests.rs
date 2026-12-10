@@ -4026,3 +4026,94 @@ fn old_deletes_are_let_go_of_once_an_hour() {
     assert!(!hub.state().saved.graves.contains_key(&4));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// What a push tells people about (new messages and replies, new
+/// reactions) is worked out from the change itself: the same as gathering
+/// every message id and reaction of its conversations before the merge.
+#[test]
+fn new_messages_and_reactions_are_told_as_before() {
+    let canon = crate::testing::sample_workspace(4, 5, 3, 30);
+    let stamp = 1_795_000_000_000i64;
+    let meta_for = |ids: &[u64]| {
+        let mut meta = wb_sync::SyncMeta {
+            v: wb_sync::META_V,
+            ..Default::default()
+        };
+        for (k, id) in ids.iter().enumerate() {
+            meta.stamps.insert(*id, stamp + k as i64);
+        }
+        serde_json::to_value(meta).unwrap()
+    };
+    let ch = canon["channels"][1].clone();
+    let cid = ch["id"].as_u64().unwrap();
+    let last = ch["messages"][29].clone();
+    let lid = last["id"].as_u64().unwrap();
+    let now_s = 1_795_000_000i64;
+    let msg = |id: u64, text: &str| json!({"id": id, "author": 2, "text": text, "ts": now_s});
+    let one = |c: Value, ids: &[u64]| json!({"channels": [c], "extra": {"sync": meta_for(ids)}});
+    let mut cases: Vec<(&str, Value)> = vec![];
+    // a new message, as an app's delta has it
+    let mut c = ch.clone();
+    c["messages"] = json!([msg(9_000_001, "hello @Member 3 there")]);
+    cases.push(("new message", one(c, &[cid, 9_000_001])));
+    // a reply to the last message
+    let mut c = ch.clone();
+    let mut parent = last.clone();
+    parent["replies"] = json!([msg(9_000_002, "a reply")]);
+    c["messages"] = json!([parent]);
+    cases.push(("reply", one(c, &[cid, lid, 9_000_002])));
+    // a reaction on the last message
+    let mut c = ch.clone();
+    let mut reacted = last.clone();
+    reacted["reactions"] = json!([{"emoji": "+1", "users": [2]}]);
+    c["messages"] = json!([reacted]);
+    cases.push(("reaction", one(c, &[cid, lid])));
+    // an edit: nothing new
+    let mut c = ch.clone();
+    let mut edited = last.clone();
+    edited["text"] = json!("edited");
+    c["messages"] = json!([edited]);
+    cases.push(("edit", one(c, &[cid, lid])));
+    // the whole copy, with a new message in another channel
+    let mut whole = canon.clone();
+    whole["channels"][2]["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(msg(9_000_003, "in a whole copy"));
+    let mut meta: wb_sync::SyncMeta =
+        serde_json::from_value(whole["extra"]["sync"].clone()).unwrap();
+    meta.stamps.insert(9_000_003, stamp);
+    whole["extra"]["sync"] = serde_json::to_value(meta).unwrap();
+    cases.push(("whole copy", whole));
+    for (name, data) in cases {
+        let chans = push::channel_ids(&data);
+        let before = push::message_ids_in(&canon, Some(&chans));
+        let unseen = push::unseen_messages(&canon, &data, &chans);
+        let full_scope = news::Scope {
+            messages: None,
+            ..news::scope_of(&data)
+        };
+        let scope = news::scope_of(&data);
+        let keys_all = news::keys(&canon, &full_scope);
+        let keys_some = news::keys(&canon, &scope);
+        let mut after = canon.clone();
+        wb_sync::merge_unhashed(&mut after, &[data.clone()]);
+        let old = push::notes_in(&after, &before, Some(&chans), &[2], now_s);
+        let new = push::notes_where(&after, &|i| unseen.contains(&i), Some(&chans), &[2], now_s);
+        assert_eq!(new, old, "{name}");
+        assert_eq!(
+            push::new_messages_where(&after, &|i| unseen.contains(&i), Some(&chans)),
+            push::new_messages(&after, &before, Some(&chans)),
+            "{name}"
+        );
+        let manages = |m: u64| m == 1;
+        let old = news::notes(&after, &keys_all, &full_scope, &[2], &manages, now_s);
+        let new = news::notes(&after, &keys_some, &scope, &[2], &manages, now_s);
+        assert_eq!(new, old, "{name}");
+        let told = old.len() + push::notes_in(&after, &before, Some(&chans), &[2], now_s).len();
+        match name {
+            "edit" => assert_eq!(told, 0, "{name}"),
+            _ => assert!(told > 0, "{name}"),
+        }
+    }
+}

@@ -60,16 +60,11 @@ impl Hub {
         let mut g = self.state();
         let members_before = member_ids(g.canon.as_deref());
         let access_before = huddle_access(g.canon.as_deref());
-        // the messages already there, to tell which ones are new (only when
-        // someone could be notified: an iPhone, or a computer watching)
+        // whether someone could be told of new messages: an iPhone, a
+        // computer watching, a webhook
         let pushes = self.pusher.is_some() && !g.saved.push.is_empty();
         let outgoing = g.saved.hooks.iter().any(|h| h.kind == "out");
-        let before = match &g.canon {
-            Some(c) if pushes || outgoing || self.notes.receiver_count() > 0 => {
-                Some(push::message_ids_in(c, Some(&chans)))
-            }
-            _ => None,
-        };
+        let told = pushes || outgoing || self.notes.receiver_count() > 0;
         // what else the change could be news about (reactions, tasks,
         // people, goals: news.rs), only when a device could be told
         let scope = news::scope_of(&data);
@@ -102,6 +97,12 @@ impl Hub {
             },
         };
         drop(peeking);
+        // the messages this change has that the team's copy doesn't: the
+        // new ones, once merged (only when someone could be told)
+        let unseen = match &g.canon {
+            Some(c) if told => Some(push::unseen_messages(c, &data, &chans)),
+            _ => None,
+        };
         let claimer = g.saved.devices.contains_key(device);
         // the copy this push is merged into, to count what the merge
         // changes on top of the merges before it (`MergedSince`)
@@ -189,9 +190,14 @@ impl Hub {
             _ => None,
         };
         if changed {
-            if let (Some(before), Some(canon)) = (&before, &g.canon) {
+            if let (Some(unseen), Some(canon)) = (&unseen, &g.canon) {
                 let now = now_ms() / 1000;
-                let mut notes = push::notes_in(canon, before, Some(&chans), &[member], now);
+                let is_new = |i: u64| unseen.contains(&i);
+                let mut notes = if unseen.is_empty() {
+                    vec![]
+                } else {
+                    push::notes_where(canon, &is_new, Some(&chans), &[member], now)
+                };
                 if !notes.is_empty() {
                     // watch connections (ws.rs) pick out their member's
                     let _ = self.notes.send(Arc::new(notes.clone()));
@@ -202,8 +208,8 @@ impl Hub {
                     notes.extend(news::notes(canon, nb, &scope, &[member], &manages, now));
                 }
                 self.notify(&g.saved, notes);
-                if outgoing {
-                    let new = push::new_messages(canon, before, Some(&chans));
+                if outgoing && !unseen.is_empty() {
+                    let new = push::new_messages_where(canon, &is_new, Some(&chans));
                     let hub = self.clone();
                     // (not under the lock: posting an answer merges again)
                     jobs::run("hooks-out", move || hub.hooks_out(new));

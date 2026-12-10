@@ -551,6 +551,40 @@ pub fn message_ids_in(copy: &Value, only: Option<&HashSet<u64>>) -> HashSet<u64>
     s
 }
 
+/// The messages and replies in `data` (a change about to be merged into
+/// `canon`) that the conversations `only` of `canon` don't have yet. After
+/// the merge, a message in those conversations is new exactly when its id
+/// is one of these (it came from `data`, and wasn't there before), so this
+/// tells the new ones as `message_ids_in(canon, Some(only))` before the
+/// merge does, without gathering every message id of a long conversation.
+pub fn unseen_messages(canon: &Value, data: &Value, only: &HashSet<u64>) -> HashSet<u64> {
+    let mut unseen = message_ids_in(data, None);
+    if unseen.is_empty() {
+        return unseen;
+    }
+    let chans = only;
+    for ch in array_at(canon, "channels") {
+        if !u64_field(ch, "id").is_some_and(|i| chans.contains(&i)) {
+            continue;
+        }
+        // (newest first: a change to a recent message is found soonest)
+        for m in array_at(ch, "messages").iter().rev() {
+            if let Some(i) = m.get("id").and_then(Value::as_u64) {
+                unseen.remove(&i);
+            }
+            for r in array_at(m, "replies") {
+                if let Some(i) = r.get("id").and_then(Value::as_u64) {
+                    unseen.remove(&i);
+                }
+            }
+            if unseen.is_empty() {
+                return unseen;
+            }
+        }
+    }
+    unseen
+}
+
 /// Why a member might be told about a message, strongest last: each
 /// device's choices (`wb_net::PushPrefs`, `wanted`) decide which reach it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -573,6 +607,15 @@ pub fn new_messages(
     before: &HashSet<u64>,
     only: Option<&HashSet<u64>>,
 ) -> Vec<(u64, Value)> {
+    new_messages_where(canon, &|i| !before.contains(&i), only)
+}
+
+/// `new_messages`, the new ones being those `is_new` says.
+pub fn new_messages_where(
+    canon: &Value,
+    is_new: &dyn Fn(u64) -> bool,
+    only: Option<&HashSet<u64>>,
+) -> Vec<(u64, Value)> {
     let mut out = vec![];
     for ch in array_at(canon, "channels") {
         let Some(cid) = u64_field(ch, "id") else {
@@ -582,11 +625,11 @@ pub fn new_messages(
             continue;
         }
         for m in array_at(ch, "messages") {
-            if u64_field(m, "id").is_some_and(|i| !before.contains(&i)) {
+            if u64_field(m, "id").is_some_and(is_new) {
                 out.push((cid, m.clone()));
             }
             for r in array_at(m, "replies") {
-                if u64_field(r, "id").is_some_and(|i| !before.contains(&i)) {
+                if u64_field(r, "id").is_some_and(is_new) {
                     out.push((cid, r.clone()));
                 }
             }
@@ -867,6 +910,17 @@ pub fn notes_in(
     skip: &[u64],
     now_secs: i64,
 ) -> Vec<Note> {
+    notes_where(canon, &|i| !before.contains(&i), only, skip, now_secs)
+}
+
+/// `notes_in`, the new messages being those `is_new` says.
+pub fn notes_where(
+    canon: &Value,
+    is_new: &dyn Fn(u64) -> bool,
+    only: Option<&HashSet<u64>>,
+    skip: &[u64],
+    now_secs: i64,
+) -> Vec<Note> {
     // (id, full name, display name): pushes name people as the app shows
     // them (the display name when there is one), and either name mentions
     let people: Vec<(u64, String, String)> = array_at(canon, "members")
@@ -1039,7 +1093,7 @@ pub fn notes_in(
                 continue;
             };
             let author = u64_field(m, "author").unwrap_or(0);
-            if !before.contains(&mid) && !restored(m) {
+            if is_new(mid) && !restored(m) {
                 let to: Vec<(u64, Why)> = if direct {
                     with(ch_members.clone(), Why::Direct).collect()
                 } else {
@@ -1054,7 +1108,7 @@ pub fn notes_in(
                 let Some(rid) = u64_field(r, "id") else {
                     continue;
                 };
-                if before.contains(&rid) || restored(r) {
+                if !is_new(rid) || restored(r) {
                     continue;
                 }
                 let ra = u64_field(r, "author").unwrap_or(0);

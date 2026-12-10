@@ -182,6 +182,26 @@ impl<'a> TeamMeta<'a> {
     fn value(&self, path: &str) -> i64 {
         self.get("values", path).unwrap_or(0)
     }
+
+    /// The team's bookkeeping of item `id` alone (its stamp and field
+    /// stamps, and the bookkeeping's version), read as `meta_of` reads
+    /// the whole: enough for `wb_sync::part_stamp` on that item.
+    fn of_item(&self, id: u64) -> SyncMeta {
+        let Some(m) = self.0 else {
+            return SyncMeta::default();
+        };
+        let key = id.to_string();
+        let mut one = Map::new();
+        if let Some(v) = m.get("v") {
+            one.insert("v".into(), v.clone());
+        }
+        for kind in ["stamps", "fields"] {
+            if let Some(e) = m.get(kind).and_then(|k| k.get(&key)) {
+                one.insert(kind.into(), serde_json::json!({ key.clone(): e }));
+            }
+        }
+        wb_sync::json::meta_of(&serde_json::json!({"extra": {"sync": one}}))
+    }
 }
 
 /// Every item id in a copy, at any depth, as `wb_sync::fingerprints` finds
@@ -272,7 +292,7 @@ impl Cx<'_> {
         let Some(theirs) = wb_sync::part_stamp(&self.dmeta, id, e, part) else {
             return false;
         };
-        wb_sync::part_stamp(&self.cmeta, id, t, part).is_none_or(|team| theirs >= team)
+        wb_sync::part_stamp(&self.cmeta.of_item(id), id, t, part).is_none_or(|team| theirs >= team)
     }
 
     /// Their change bookkeeping for an item goes, so none of it wins.

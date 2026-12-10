@@ -525,6 +525,21 @@ struct Snapshots {
     made: std::collections::HashMap<Vec<u64>, Arc<std::sync::OnceLock<Snapshot>>>,
 }
 
+/// What people may see of one team's copy (`copy_for`), for each set of
+/// hidden items (`Hub::view_for`): everyone who sees the same reads the
+/// same, copied once. Emptied when the team's copy is another one (every
+/// change makes another: see `Inner::canon`).
+#[derive(Default)]
+struct Views {
+    /// the team's copy these are of (held weakly: its address isn't reused
+    /// while this lasts, so the same address is the same copy)
+    of: std::sync::Weak<Value>,
+    made: std::collections::HashMap<Vec<u64>, Arc<std::sync::OnceLock<Arc<Value>>>>,
+}
+
+/// At most this many views of a revision are kept.
+const VIEWS_KEPT: usize = 8;
+
 /// A copy written out (`Snapshots`) and what it leaves out (`left_out`).
 type Snapshot = (Arc<serde_json::value::RawValue>, Arc<Vec<u64>>);
 
@@ -816,6 +831,9 @@ struct Hub {
     /// the team's copy written out for welcomes and whole updates
     /// (`Hub::snapshot`)
     snapshots: Mutex<Snapshots>,
+    /// what people may see of the team's copy, for the MCP tools and the
+    /// AI (`Hub::view_for`)
+    views: Mutex<Views>,
     /// member id -> reading state changed and not yet pushed to their
     /// iPhones (notify.rs, read_push_tick)
     read_pending: Mutex<BTreeMap<u64, notify::ReadPending>>,
@@ -971,6 +989,7 @@ impl Hub {
             resumed,
             seen: Mutex::new(Default::default()),
             snapshots: Mutex::new(Default::default()),
+            views: Mutex::new(Default::default()),
             updates: broadcast::channel(64).0,
             kicks: broadcast::channel(16).0,
             notes: broadcast::channel(64).0,
@@ -1283,6 +1302,41 @@ impl Hub {
             Some(cell) => cell.get_or_init(make).clone(),
             None => make(),
         }
+    }
+
+    /// What `member` may see of the team's copy (`copy_for`), and whether
+    /// they are an owner or admin: the team's copy itself when nothing is
+    /// hidden from them, else a copy without it made once for everyone who
+    /// sees the same, until the copy changes. The MCP tools and the AI
+    /// read it for each request. None while there is no copy.
+    pub(crate) fn view_for(&self, member: u64) -> Option<(Arc<Value>, bool)> {
+        let (canon, manages) = {
+            let g = self.state();
+            (g.canon.clone()?, g.saved.role_of(member).manages())
+        };
+        let hidden = wb_sync::hidden_from(&canon, member, manages);
+        if hidden.is_empty() {
+            return Some((canon, manages));
+        }
+        let make = || {
+            let mut copy = (*canon).clone();
+            wb_sync::hide(&mut copy, &hidden);
+            Arc::new(copy)
+        };
+        let cell = {
+            let mut v = self.views.locked();
+            if v.of.as_ptr() != Arc::as_ptr(&canon) {
+                v.of = Arc::downgrade(&canon);
+                v.made.clear();
+            }
+            if v.made.len() >= VIEWS_KEPT && !v.made.contains_key(&hidden) {
+                v.made.clear();
+            }
+            v.made.entry(hidden.clone()).or_default().clone()
+        };
+        // (made out of the views' lock: others asking for the same wait for
+        // it, others asking for other views don't)
+        Some((cell.get_or_init(make).clone(), manages))
     }
 
     /// Tell every connection the team's copy changed: apps that take deltas

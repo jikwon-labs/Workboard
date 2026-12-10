@@ -217,6 +217,9 @@ pub(crate) fn drop_ids(meta: Option<&mut Value>, keys: &[&str], ids: &[u64]) {
 /// so deletes still reach everyone; an app never treats an item missing here
 /// as deleted (only a tombstone deletes), and the ids tell it to take its
 /// own copy of them away without deleting them (`wb_sync::hide`).
+/// (The server makes it through `Hub::view_for`, kept for everyone who sees
+/// the same; tests compare that with this.)
+#[cfg(test)]
 pub(crate) fn copy_for(canon: &Value, member: u64, manages: bool) -> Option<(Value, Vec<u64>)> {
     let hidden = wb_sync::hidden_from(canon, member, manages);
     if hidden.is_empty() {

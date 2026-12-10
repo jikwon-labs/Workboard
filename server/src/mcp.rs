@@ -881,23 +881,15 @@ fn now_s() -> i64 {
 /// Run tool `name` for `key`'s person.
 fn call(hub: &Arc<Hub>, key: &McpKey, name: &str, args: &Value) -> Result<Value, String> {
     let member = key.member;
-    let (canon, manages, mine) = {
-        let g = hub.state();
-        (
-            g.canon.clone(),
-            g.saved.role_of(member).manages(),
-            g.saved.mine.get(&member).cloned(),
-        )
-    };
-    let canon = canon.ok_or("The workspace isn't set up on this server yet.")?;
-    if !member_exists(Some(&canon), member) {
+    let mine = hub.state().saved.mine.get(&member).cloned();
+    // (what they may see, copied once for everyone who sees the same)
+    let (copy, manages) = hub
+        .view_for(member)
+        .ok_or("The workspace isn't set up on this server yet.")?;
+    if !member_exists(Some(&copy), member) {
         return Err("This key's person isn't in the workspace any more.".into());
     }
-    let copy = match copy_for(&canon, member, manages) {
-        Some((v, _)) => Cow::Owned(v),
-        None => Cow::Borrowed(&*canon),
-    };
-    let mut v = View::new(copy, member, manages);
+    let mut v = View::new(Cow::Borrowed(&*copy), member, manages);
     v.mine = mine.map(|m| wb_sync::mine::resolve(&m));
     let writes = matches!(
         name,
@@ -3471,6 +3463,95 @@ mod tests {
         assert!(board_items(&b, &json!({"lines": [{"from": "zz", "to": 50}]})).is_err());
     }
 
+    /// The MCP tools read what someone may see from `Hub::view_for`, made
+    /// once for everyone who sees the same: they answer as they did when
+    /// each request made its own copy (`copy_for`), and a change to the
+    /// team's copy makes the next request read the new one.
+    #[test]
+    fn tools_read_the_same_from_the_shared_view() {
+        let canon = crate::testing::sample_workspace(6, 30, 5, 20);
+        let home = crate::testing::temp_home("mcp-views");
+        let mut saved = Saved::default();
+        saved.roles.insert(1, Role::Owner);
+        saved.roles.insert(2, Role::Admin);
+        let hub = Arc::new(crate::tests::test_hub(&home, Some(canon.clone()), saved));
+        let key = |member| McpKey {
+            info: McpKeyInfo {
+                id: 1,
+                name: "test".into(),
+                write: false,
+                created: 0,
+                used: None,
+            },
+            member,
+            token: String::new(),
+        };
+        let asks = [
+            ("get_workspace", json!({})),
+            ("search", json!({"query": "number 7"})),
+            ("list_tasks", json!({})),
+            ("read_messages", json!({"channel_id": 2_004})),
+            ("read_messages", json!({"channel_id": 2_001})),
+        ];
+        let answers = |hub: &Arc<Hub>, canon: &Value| {
+            for member in [1, 2, 3, 4, 5] {
+                let manages = member <= 2;
+                for (name, args) in &asks {
+                    let copy = match crate::canon::copy_for(canon, member, manages) {
+                        Some((c, _)) => Cow::Owned(c),
+                        None => Cow::Borrowed(canon),
+                    };
+                    let mut v = View::new(copy, member, manages);
+                    v.mine = None;
+                    let alone = match *name {
+                        "get_workspace" => get_workspace(&v),
+                        "search" => search(&v, args),
+                        "list_tasks" => list_tasks(&v, args),
+                        _ => read_messages(&v, args),
+                    };
+                    let shared = call(hub, &key(member), name, args);
+                    assert_eq!(shared, alone, "{name} for {member}");
+                }
+            }
+        };
+        answers(&hub, &canon);
+        // (members 4 and 5 see the same: one copy for both)
+        let (a, _) = hub.view_for(4).unwrap();
+        let (b, _) = hub.view_for(5).unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(!Arc::ptr_eq(&a, hub.state().canon.as_ref().unwrap()));
+        assert!(call(
+            &hub,
+            &key(4),
+            "read_messages",
+            &json!({"channel_id": 2_004})
+        )
+        .is_err());
+        // nothing hidden from the owner: the team's copy itself
+        let (o, _) = hub.view_for(1).unwrap();
+        assert!(Arc::ptr_eq(&o, hub.state().canon.as_ref().unwrap()));
+        // a change: read from the new copy
+        let mut t = canon["tasks"][0].clone();
+        let id = t["id"].as_u64().unwrap();
+        t["name"] = json!("Renamed for the views");
+        let mut meta = wb_sync::SyncMeta {
+            v: wb_sync::META_V,
+            ..Default::default()
+        };
+        meta.stamps.insert(id, 1_795_000_000_000);
+        meta.fields
+            .entry(id)
+            .or_default()
+            .insert("name".into(), 1_795_000_000_000);
+        hub.push(1, "dev", json!({"tasks": [t], "extra": {"sync": meta}}));
+        let now = (**hub.state().canon.as_ref().unwrap()).clone();
+        assert_eq!(now["tasks"][0]["name"], json!("Renamed for the views"));
+        let (c, _) = hub.view_for(4).unwrap();
+        assert!(!Arc::ptr_eq(&a, &c));
+        answers(&hub, &now);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// How long copy_for and an MCP search take in a big workspace (5 000
     /// tasks, 25 channels of 2 000 messages) for someone something is
     /// hidden from (member 5, outside the private channels) and for the
@@ -3494,6 +3575,20 @@ mod tests {
         eprintln!(
             "PERF mcp copy_for member 5: {}",
             crate::tests::perf_spread(&mut copies)
+        );
+        // as each request did before Hub::view_for: a copy of its own
+        let mut own = vec![];
+        for i in 0..10 {
+            let args = json!({"query": format!("number {}", 1234 + i)});
+            let t = std::time::Instant::now();
+            let copy = copy_for(&canon, 5, false).unwrap().0;
+            let out = search(&View::new(Cow::Owned(copy), 5, false), &args).unwrap();
+            own.push(t.elapsed());
+            assert!(out["found"].as_u64().unwrap() > 0);
+        }
+        eprintln!(
+            "PERF mcp search member 5, own copy: {}",
+            crate::tests::perf_spread(&mut own)
         );
         for member in [5, 1] {
             let key = McpKey {

@@ -171,6 +171,21 @@ final class SpaceSharingTests: XCTestCase {
             GuardCase(name: "full sharing", member: 5, refused: false) { d, _ in Edits.setSharing(&d, space: 100, to: SpaceSharing(everyone: true)) },
             GuardCase(name: "owner sharing", member: 1, manages: true, refused: false) { d, _ in Edits.setSharing(&d, space: 100, to: SpaceSharing(everyone: true)) },
             GuardCase(name: "left out edit", member: 6, refused: true) { d, me in Edits.rename(&d, task: 201, to: "New", me: me, ts: ts) },
+            // into Alex's Personal space (700): the team's things stay out
+            // (keep_visible; server test only_owners_and_admins_move_the_teams_work_into_a_personal_space)
+            GuardCase(name: "personal team task in", member: 2, refused: true) { d, me in Edits.moveTasks(&d, ids: [502], to: 701, me: me, ts: ts) },
+            GuardCase(name: "personal team list in", member: 2, refused: true) { d, _ in
+                guard let l = d.at("spaces")?.array?.first(where: { $0["id"]?.uint == 500 })?["lists"]?[0] else { return }
+                d.updateItem(at: "spaces", id: 500) { $0["lists"] = [] }
+                d.updateItem(at: "spaces", id: 700) { $0["lists"] = .array(($0["lists"]?.array ?? []) + [l]) }
+            },
+            GuardCase(name: "personal someone's doc in", member: 2, refused: true,
+                      before: { d in d.updateItem(at: "docs", id: 401) { $0["space"] = 500 } }) { d, _ in Edits.moveDocToSpace(&d, doc: 401, space: 700, ts: ts) },
+            GuardCase(name: "personal own doc in", member: 2, refused: false,
+                      before: { d in d.updateItem(at: "docs", id: 403) { $0["space"] = 500 } }) { d, _ in Edits.moveDocToSpace(&d, doc: 403, space: 700, ts: ts) },
+            GuardCase(name: "personal own task out", member: 2, refused: false) { d, me in Edits.moveTasks(&d, ids: [702], to: 501, me: me, ts: ts) },
+            GuardCase(name: "personal new task", member: 2, refused: false) { d, me in Edits.addTask(&d, list: 701, name: "Mine", assignees: [], me: me, id: 9010, ts: ts) },
+            GuardCase(name: "personal admin task in", member: 2, manages: true, refused: false) { d, me in Edits.moveTasks(&d, ids: [502], to: 701, me: me, ts: ts) },
         ]
     }
 
@@ -215,6 +230,25 @@ final class SpaceSharingTests: XCTestCase {
         XCTAssertEqual(reason("comment rename task"), "You can only view and comment in this space.")
         XCTAssertEqual(reason("edit rename space"), "Only people with Full access can change the space itself.")
         XCTAssertEqual(reason("left out edit"), SpaceAccess.viewOnly)
+        XCTAssertEqual(reason("personal team task in"), SpaceAccess.personalOnly)
+    }
+
+    /// Move to... and Move to Space offer only what the server keeps: no
+    /// Personal space for the team's things of a plain member, but for
+    /// what is in it already and their own doc; owners and admins, and
+    /// workspaces where nothing is enforced, get it all.
+    func testMovesOfferAPersonalSpaceOnlyWhereTheServerKeepsThem() {
+        let v = WorkspaceView(SharingFixture.make())
+        let alex = SpaceRights(enforced: true, me: 2, manages: false)
+        let ids = { (s: [SpaceView]) in s.map(\.id) }
+        XCTAssertEqual(ids(v.moveSpaces(fromList: 501, alex)), [500], "not Product (View), not Personal")
+        XCTAssertEqual(ids(v.moveSpaces(fromList: 701, alex)), [500, 700], "out of Personal, or within it")
+        XCTAssertEqual(ids(v.moveSpaces(fromList: 0, alex)), [500], "a form without a List")
+        XCTAssertEqual(ids(v.moveSpaces(fromList: 501, SpaceRights(enforced: true, me: 2, manages: true))), [100, 500, 700])
+        XCTAssertEqual(ids(v.moveSpaces(fromList: 501, SpaceRights(enforced: false, me: 2, manages: false))), [100, 500, 700])
+        // docs: their own goes in, with its pages; someone else's doesn't
+        XCTAssertEqual(ids(v.moveSpaces(forDoc: 404, alex)), [500, 700], "a page of Alex's doc")
+        XCTAssertEqual(ids(v.moveSpaces(forDoc: 401, alex)), [500])
     }
 
     // MARK: Share & permissions

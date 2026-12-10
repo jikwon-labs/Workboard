@@ -17,7 +17,11 @@
 // Their own doc views (`views` entries with their `member`) are theirs at
 // View and Comment too. A task or doc they made, with the subtasks or sub
 // pages under it, they may delete, and bring back from their Trash.
-// Every space this person has Full in, and every edit elsewhere, passes.
+// Every space this person has Full in, and every edit elsewhere, passes,
+// but for one thing (`keep_visible`): a plain member doesn't move the
+// team's folders, Lists, tasks, forms, dashboards or docs into their
+// Personal space, where owners and admins would no longer see them; their
+// own docs and dashboards (with the pages under them) may go.
 
 import Foundation
 
@@ -40,6 +44,7 @@ public struct SpaceGuard: Sendable {
     /// something the team server would put back (refused_here's words), or
     /// nil when it doesn't.
     public func refusal(old: JSON, new: JSON) -> String? {
+        if !manages && hidesTeams(old: old, new: new) { return SpaceAccess.personalOnly }
         var limited: [(space: JSON, id: UInt64, level: SpaceLevel?)] = []
         for s in old["spaces"]?.array ?? [] {
             guard let id = Self.written(s) else { continue }
@@ -96,6 +101,65 @@ public struct SpaceGuard: Sendable {
             }
         }
         return nil
+    }
+
+    /// Whether `new` puts something the team has (in `old`, not yet in a
+    /// Personal space there) into a Personal space, out of admins' sight
+    /// (keep_visible), other than this person's own docs and dashboards and
+    /// the pages under them. What the edit makes is new, not the team's.
+    func hidesTeams(old: JSON, new: JSON) -> Bool {
+        let after = Self.inPersonal(new)
+        if after.isEmpty { return false }
+        var newly = after.subtracting(Self.inPersonal(old))
+        if newly.isEmpty { return false }
+        var had = Set<UInt64>()
+        for s in old["spaces"]?.array ?? [] { had.formUnion(Self.spaceIds(s)) }
+        for path in ["tasks", "docs", "extra.forms", "extra.dashboards"] {
+            had.formUnion((old.at(path)?.array ?? []).compactMap(Self.written))
+        }
+        newly.formIntersection(had)
+        if newly.isEmpty { return false }
+        let docs = old.at("docs")?.array ?? []
+        var mine = Set((docs + (old.at("extra.dashboards")?.array ?? [])).filter { $0["owner"]?.uint == me }.compactMap(Self.written))
+        while true {
+            let more = docs.compactMap { d -> UInt64? in
+                guard let p = d["parent"]?.uint, mine.contains(p), let id = Self.written(d), !mine.contains(id) else { return nil }
+                return id
+            }
+            if more.isEmpty { break }
+            mine.formUnion(more)
+        }
+        return !newly.isSubset(of: mine)
+    }
+
+    /// What sits in a Personal space in `data`: the spaces, their folders
+    /// and Lists, the tasks and forms on those Lists, and the dashboards
+    /// and docs (with their sub pages) in them (wb_sync::hidden_from for an
+    /// admin).
+    static func inPersonal(_ data: JSON) -> Set<UInt64> {
+        let personal = (data["spaces"]?.array ?? []).filter { $0["private_owner"]?.uint != nil }
+        if personal.isEmpty { return [] }
+        let spaces = Set(personal.compactMap(written))
+        let lists = personal.reduce(into: Set<UInt64>()) { $0.formUnion(spaceIds($1)) }
+        var out = lists
+        for path in ["tasks", "extra.forms"] {
+            for x in data.at(path)?.array ?? [] where x["list_id"]?.uint.map(lists.contains) == true {
+                if let id = written(x) { out.insert(id) }
+            }
+        }
+        for x in data.at("extra.dashboards")?.array ?? [] where x["space"]?.uint.map(spaces.contains) == true {
+            if let id = written(x) { out.insert(id) }
+        }
+        let docs = data.at("docs")?.array ?? []
+        for s in spaces { out.formUnion(Self.docs(in: s, docs, seed: [])) }
+        return out
+    }
+
+    /// A space's id with its folders' and Lists' (ids_within).
+    static func spaceIds(_ s: JSON) -> [UInt64] {
+        let folders = s["folders"]?.array ?? []
+        let lists = (s["lists"]?.array ?? []) + folders.flatMap { $0["lists"]?.array ?? [] }
+        return ([s] + folders + lists).compactMap(written)
     }
 
     /// One kind of top-level item (tasks, docs...) in a space they may not

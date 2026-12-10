@@ -130,7 +130,8 @@ struct DocContentsMenu: View {
 }
 
 /// The ⋯ menu rows that file a whole doc, for its top page: Move to Space
-/// ("Workspace (no Space)" or a space I may edit in), and the meeting
+/// ("Workspace (no Space)" or a space I may edit in, my Personal space
+/// only for my own doc on a team server), and the meeting
 /// note and wiki marks the Docs filters go by.
 struct DocFilingItems: View {
     @Environment(SyncClient.self) private var client
@@ -139,7 +140,7 @@ struct DocFilingItems: View {
     var body: some View {
         Menu {
             Button { move(nil) } label: { row(String(localized: "Workspace (no Space)"), on: doc.space == nil) }
-            ForEach(client.editableSpaces) { s in
+            ForEach(client.moveSpaces(forDoc: doc.id)) { s in
                 Button { move(s.id) } label: { row(s.privateOwner != nil ? String(localized: "Personal") : s.name, on: doc.space == s.id) }
                     .accessibilityIdentifier("moveDocToSpace-\(s.id)")
             }

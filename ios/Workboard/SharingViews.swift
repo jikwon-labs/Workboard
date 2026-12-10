@@ -205,6 +205,7 @@ extension NoticeToast {
         case SpaceAccess.viewOnly: return String(localized: "You can only view this space.")
         case SpaceAccess.commentOnly: return String(localized: "You can only view and comment in this space.")
         case SpaceAccess.fullOnly: return String(localized: "Only people with Full access can change the space itself.")
+        case SpaceAccess.personalOnly: return String(localized: "Only owners and admins can move the team's work into a Personal space.")
         case SpaceAccess.putBack: return String(localized: "Some changes were put back because that space is shared with you at a level that doesn't allow them.")
         case SyncClient.unsureSend: return String(localized: "The connection broke while sending that, so it may not have reached the server. Check whether it happened, then try again.")
         default: return n

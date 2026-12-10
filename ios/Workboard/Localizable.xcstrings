@@ -10193,6 +10193,16 @@
         }
       }
     },
+    "Only owners and admins can move the team's work into a Personal space.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "팀의 항목을 개인 스페이스로 옮기는 건 소유자와 관리자만 할 수 있습니다."
+          }
+        }
+      }
+    },
     "Only people with Full access can change the space itself.": {
       "localizations": {
         "ko": {

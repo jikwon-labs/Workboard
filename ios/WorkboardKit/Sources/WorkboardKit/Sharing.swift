@@ -163,6 +163,10 @@ public enum SpaceAccess {
     public static let viewOnly = "You can only view this space."
     public static let commentOnly = "You can only view and comment in this space."
     public static let fullOnly = "Only people with Full access can change the space itself."
+    /// What is said when a plain member's move of the team's things into
+    /// their Personal space is turned down (the Mac's refused_move; the
+    /// server's keep_visible would put it back).
+    public static let personalOnly = "Only owners and admins can move the team's work into a Personal space."
     /// What the team server says when it put changes back (PUT_BACK in
     /// server/src/lib.rs).
     public static let putBack = "Some changes were put back because that space is shared with you at a level that doesn't allow them."
@@ -252,6 +256,32 @@ extension WorkspaceView {
         return docRoot(id).flatMap(\.space).map { level(ofSpace: $0, r) } ?? .full
     }
 
+    /// The spaces something on list `list` (0: none) may move to: where I
+    /// may make things, and my Personal space only for what is in it
+    /// already, or for owners and admins (SpaceGuard's keep_visible check,
+    /// the Mac's refused_move).
+    public func moveSpaces(fromList list: UInt64, _ r: SpaceRights) -> [SpaceView] {
+        moveSpaces(keepOut: keepsOutTeams(from: rules.listSpace[list], r), r)
+    }
+
+    /// The spaces doc `id` (its whole doc) may move to: as `moveSpaces`,
+    /// and into my Personal space a doc I made goes too.
+    public func moveSpaces(forDoc id: UInt64, _ r: SpaceRights) -> [SpaceView] {
+        let root = docRoot(id)
+        return moveSpaces(keepOut: root?.owner != r.me && keepsOutTeams(from: root?.space, r), r)
+    }
+
+    func moveSpaces(keepOut: Bool, _ r: SpaceRights) -> [SpaceView] {
+        visibleSpaces(me: r.me).filter { level(ofSpace: $0.id, r) >= .edit && !(keepOut && $0.privateOwner != nil) }
+    }
+
+    /// Whether the team's things in space `from` stay out of my Personal
+    /// space: I'm a plain member where a team server enforces sharing, and
+    /// `from` isn't a Personal space.
+    func keepsOutTeams(from space: UInt64?, _ r: SpaceRights) -> Bool {
+        r.enforced && !r.manages && space.flatMap { rules.spaces[$0]?.space["private_owner"]?.uint } == nil
+    }
+
     /// The page a doc sits under, or the doc itself (doc_root).
     func docRoot(_ id: UInt64) -> DocView? {
         var cur = docs.first { $0.id == id }
@@ -337,6 +367,11 @@ extension SyncClient {
     public var editableSpaces: [SpaceView] {
         view.visibleSpaces(me: me ?? 0).filter { level(ofSpace: $0.id) >= .edit }
     }
+
+    /// Where something on list `list` may move to (Move to...).
+    public func moveSpaces(fromList list: UInt64) -> [SpaceView] { view.moveSpaces(fromList: list, rights) }
+    /// Where doc `id` may move to (Move to Space).
+    public func moveSpaces(forDoc id: UInt64) -> [SpaceView] { view.moveSpaces(forDoc: id, rights) }
 
     /// Save Share & permissions for a space.
     @discardableResult

@@ -645,6 +645,9 @@ struct ListPickerSheet: View {
     @Environment(SyncClient.self) private var client
     @Environment(\.dismiss) private var dismiss
     let current: UInt64
+    /// What is on `current` moves (not so for new tasks): then not into my
+    /// Personal space if it is the team's (moveSpaces).
+    var moving = true
     let pick: (UInt64) -> Void
 
     /// About how tall it is with every list showing, for a popover that
@@ -658,8 +661,9 @@ struct ListPickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                // (not into a space shared with me to view or comment only)
-                ForEach(client.editableSpaces) { s in
+                // (not into a space shared with me to view or comment only,
+                // nor the team's things into my Personal space)
+                ForEach(moving ? client.moveSpaces(fromList: current) : client.editableSpaces) { s in
                     Section(s.privateOwner != nil ? "Personal" : s.name) {
                         ForEach(s.lists + s.folders.flatMap(\.lists)) { l in
                             Button {

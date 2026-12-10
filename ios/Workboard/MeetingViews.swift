@@ -117,7 +117,7 @@ struct MeetingDetailView: View {
                 }
             }
             .sheet(isPresented: $choosingList) {
-                ListPickerSheet(current: 0) { list in
+                ListPickerSheet(current: 0, moving: false) { list in
                     var n = 0
                     client.edit { d, me in n = Edits.meetingActionsToTasks(&d, meeting: m.id, list: list, me: me, ts: nowTs()) { client.newId() } }
                     // what is on screen is what was saved, now ticked off

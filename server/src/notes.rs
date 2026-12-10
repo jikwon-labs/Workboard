@@ -285,7 +285,7 @@ impl Hub {
     /// event. False when it isn't there any more (deleted).
     fn rewrite_message(self: &Arc<Self>, member: u64, channel: u64, id: u64, text: &str) -> bool {
         let text = text.to_string();
-        self.mcp_edit(member, move |w| {
+        self.server_edit(member, move |w| {
             let m = wb_sync::json::array_at_mut(w, "channels")
                 .and_then(|cs| cs.iter_mut().find(|c| id_of(c) == Some(channel)))
                 .and_then(|c| wb_sync::json::array_at_mut(c, "messages"))

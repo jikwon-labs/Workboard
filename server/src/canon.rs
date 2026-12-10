@@ -387,6 +387,7 @@ pub(crate) fn guard_push(
     data: &mut Value,
     member: u64,
     saved: &Saved,
+    server: bool,
 ) -> spaces::PutBack {
     let role = saved.role_of(member);
     guard_channels(canon, data, member, role);
@@ -409,6 +410,7 @@ pub(crate) fn guard_push(
         now_ms(),
         &saved.graves,
         &saved.trashed,
+        server,
     );
     swap_hidden(canon, data, member, role);
     fix

@@ -350,7 +350,7 @@ impl Hub {
             })
         };
         let c = copy?;
-        let refused = self.push(member, if bot.is_some() { "hook" } else { "bot" }, c);
+        let refused = self.push_by_server(member, if bot.is_some() { "hook" } else { "bot" }, c);
         Some((id, !refused))
     }
 

@@ -7358,6 +7358,130 @@ fn a_plain_member_cant_write_as_someone_else_or_change_their_words() {
     server.stop();
 }
 
+/// What only the server puts on a message (a bot's name, the workspace
+/// bot's mark, a GitHub card, an event) a plain member can't put on one,
+/// not even their own, nor change; nor the author's own fields (link
+/// preview, poll) of someone else's message, nor anyone else's reactions
+/// or votes. Their own vote and reaction, a workflow's bot name on their
+/// own new message and an edit of their own words still go through.
+#[test]
+fn a_plain_member_cant_post_as_a_bot_or_change_what_others_marked() {
+    let home = TempHome::new("marks");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b) = two_apps(server.port);
+    a.change(|d| {
+        d["channels"][0]["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "id": 6001, "author": 1, "text": "Lunch?", "ts": 1,
+                "poll": {"question": "Lunch?", "options": ["Pizza", "Noodles"]},
+                "votes": {"1": [0]},
+                "reactions": [{"emoji": "👍", "users": [1]}],
+                "preview": {"url": "https://a.io", "title": "A"}
+            }));
+    });
+    b.wait("Ann's poll reaches Bo", |d| {
+        d.to_string().contains("Lunch?")
+    });
+    b.change(|d| {
+        d["channels"][0]["messages"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": 6002, "author": 2, "text": "Bo's words", "ts": 2}));
+    });
+    a.wait("Bo's message reaches Ann", |d| {
+        d.to_string().contains("Bo's words")
+    });
+    let message = |d: &Value, id: u64| -> Option<Value> {
+        d["channels"][0]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == id)
+            .cloned()
+    };
+    b.change(|d| {
+        let msgs = d["channels"][0]["messages"].as_array_mut().unwrap();
+        let ann = msgs.iter_mut().find(|m| m["id"] == 6001).unwrap();
+        ann["bot"] = json!("GitHub");
+        ann["workboard_bot"] = json!(true);
+        ann["event"] = json!("writing_notes");
+        ann["preview"] = json!({"url": "https://evil.io", "title": "Evil"});
+        ann["poll"]["closed"] = json!(5);
+        // Ann's vote changed and Bo's added; Ann's 👍 taken away, a 🎉
+        // for Ann and one for Bo
+        ann["votes"] = json!({"1": [1], "2": [0]});
+        ann["reactions"] = json!([{"emoji": "🎉", "users": [1, 2]}]);
+        let own = msgs.iter_mut().find(|m| m["id"] == 6002).unwrap();
+        own["text"] = json!("Bo's words, edited");
+        own["event"] = json!("writing_notes");
+        own["workboard_bot"] = json!(true);
+        own["github"] = json!({"kind": "pr", "title": "Fake"});
+        msgs.push(json!({"id": 6003, "author": 2, "text": "as GitHub", "ts": 3, "bot": "GitHub"}));
+        msgs.push(json!({"id": 6004, "author": 2, "text": "joined", "ts": 3, "event": "joined"}));
+        msgs.push(
+            json!({"id": 6005, "author": 2, "text": "liked by Ann", "ts": 3,
+            "reactions": [{"emoji": "👍", "users": [1]}]}),
+        );
+        msgs.push(
+            json!({"id": 6006, "author": 2, "text": "from a workflow", "ts": 3, "bot": "Workflow"}),
+        );
+    });
+    b.until("Bo is told", |b| !b.put_back.is_empty());
+    let pairs = |m: &Value| -> Vec<(String, u64)> {
+        let mut v: Vec<(String, u64)> = m["reactions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| {
+                let e = r["emoji"].as_str().unwrap().to_string();
+                r["users"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(move |u| (e.clone(), u.as_u64().unwrap()))
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    // what the team's copy has of them, Bo's gets back
+    let team_values = |d: &Value| {
+        let (Some(ann), Some(own)) = (message(d, 6001), message(d, 6002)) else {
+            return false;
+        };
+        let text = d.to_string();
+        ann["preview"]["url"] == "https://a.io"
+            && ann["poll"].get("closed").is_none()
+            && ann["votes"] == json!({"1": [0], "2": [0]})
+            && pairs(&ann) == vec![("🎉".to_string(), 2), ("👍".to_string(), 1)]
+            && own["text"] == "Bo's words, edited"
+            && message(d, 6006).is_some_and(|m| m["bot"] == "Workflow")
+            && !text.contains("as GitHub")
+            && message(d, 6004).is_none()
+            && !text.contains("liked by Ann")
+    };
+    let unmarked = |d: &Value| {
+        let (Some(ann), Some(own)) = (message(d, 6001), message(d, 6002)) else {
+            return false;
+        };
+        ["bot", "workboard_bot", "event"]
+            .iter()
+            .all(|k| ann.get(*k).is_none())
+            && ["event", "workboard_bot", "github"]
+                .iter()
+                .all(|k| own.get(*k).is_none())
+    };
+    a.wait("Ann has only Bo's honest changes", |d| {
+        team_values(d) && unmarked(d)
+    });
+    // (a mark the team's copy has no field for stays only in Bo's own
+    // copy, as any field a copy adds: nobody else sees it)
+    b.wait("Bo's copy is the team's again", team_values);
+    server.stop();
+}
+
 /// Who a Slack user comes in as is set by Import from Slack, which only the
 /// owner and admins run: a plain member's copy can't change it.
 #[test]

@@ -41,8 +41,8 @@
 // plain member can't write as someone else or change or delete what someone
 // else wrote.
 
-use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use wb_sync::json::{
     array_at, array_at_mut, get_path, meta_of, put_path, set_meta, u64_field, written_id,
 };
@@ -165,6 +165,9 @@ struct Cx {
     trashed: HashSet<u64>,
     /// in the space being checked: the tasks and docs theirs to delete
     mine: HashSet<u64>,
+    /// the server's own copy for them (a bot's post, its meeting notes):
+    /// it may put on messages what only the server puts on them
+    server: bool,
 }
 
 impl Cx {
@@ -590,6 +593,31 @@ pub const MESSAGE_KEYS: &[&str] = &[
     "mentions",
     "imported",
 ];
+/// What else only a message's author changes: the link preview their app
+/// got, what they forwarded, the thread a copy in the channel is of, a goal
+/// card, a poll. Kept apart from `MESSAGE_KEYS`, which make the marks the
+/// server keeps of deleted messages (`written_mark`).
+pub const AUTHOR_MESSAGE_KEYS: &[&str] = &[
+    "preview",
+    "forwarded",
+    "thread_of",
+    "copy_of",
+    "goal",
+    "poll",
+];
+
+/// What only the server puts on a message, as it posts for someone
+/// (hooks.rs, github.rs, joins.rs, notes.rs): a bot's name, the mark of the
+/// workspace's own bot, a GitHub card, an event ("joined", the meeting
+/// notes being written). A plain member's app never writes them but for
+/// `bot` as `WORKFLOW_BOT` on a new message, so they can't post as a bot
+/// or change what the server posted, not even on their own message.
+pub const SERVER_MESSAGE_KEYS: &[&str] = &["bot", "workboard_bot", "github", "event"];
+
+/// The bot name the apps' workflows post under, from the app that ran it
+/// (workflows.rs in the Mac app, ChatCommands.swift on the iPhone).
+pub const WORKFLOW_BOT: &str = "Workflow";
+
 /// What only a task comment's author changes. Anyone may react to it,
 /// resolve it or assign it.
 pub const COMMENT_KEYS: &[&str] = &[
@@ -598,6 +626,122 @@ pub const COMMENT_KEYS: &[&str] = &[
 
 fn author_of(v: &Value) -> Option<u64> {
     u64_field(v, "author")
+}
+
+/// Left out, null and false all say "not set".
+fn is_set(v: Option<&Value>) -> bool {
+    !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
+}
+
+/// Whether a message carries something only the server puts on one
+/// (`SERVER_MESSAGE_KEYS`), other than a workflow's bot name.
+fn server_marked(m: &Value) -> bool {
+    SERVER_MESSAGE_KEYS.iter().any(|k| {
+        is_set(m.get(*k))
+            && !(*k == "bot" && m.get("bot").and_then(|b| b.as_str()) == Some(WORKFLOW_BOT))
+    })
+}
+
+/// The (emoji, member) pairs of a message's reactions.
+fn reaction_pairs(v: &Value) -> BTreeSet<(String, u64)> {
+    let mut out = BTreeSet::new();
+    for r in array_at(v, "reactions") {
+        let Some(emoji) = r.get("emoji").and_then(|e| e.as_str()) else {
+            continue;
+        };
+        for u in array_at(r, "users") {
+            if let Some(u) = u.as_u64() {
+                out.insert((emoji.to_string(), u));
+            }
+        }
+    }
+    out
+}
+
+/// The votes of a poll: member -> their picks.
+fn vote_map(v: &Value) -> BTreeMap<String, &Value> {
+    v.get("votes")
+        .and_then(|o| o.as_object())
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| (k.clone(), v))
+        .collect()
+}
+
+/// Whether `e` has reactions or votes of someone other than `member`.
+fn others_entries(e: &Value, member: u64) -> bool {
+    reaction_pairs(e).iter().any(|(_, u)| *u != member)
+        || vote_map(e).keys().any(|k| k.parse() != Ok(member))
+}
+
+/// `theirs` with everyone's reactions and votes but `member`'s as `team`
+/// has them: each person's own entries in a message or comment, which
+/// anyone adds or takes back for themselves only (wb-sync merges them one
+/// by one, "reactions/<emoji>/<member>" and "votes/<member>"). True when that changed something: their copy
+/// added, changed or took away someone else's. A copy that leaves the
+/// field out changes nothing (an app from before polls has no votes).
+fn keep_others_entries(team: &Value, theirs: &mut Value, member: u64) -> bool {
+    let mut changed = false;
+    if theirs.get("reactions").is_some() {
+        let team_pairs = reaction_pairs(team);
+        let their_pairs = reaction_pairs(theirs);
+        let others = |p: &BTreeSet<(String, u64)>| -> Vec<(String, u64)> {
+            p.iter().filter(|(_, u)| *u != member).cloned().collect()
+        };
+        if others(&team_pairs) != others(&their_pairs) {
+            changed = true;
+            // the team's reactions, with theirs as their copy has them
+            let mine: Vec<String> = their_pairs
+                .iter()
+                .filter(|(_, u)| *u == member)
+                .map(|(e, _)| e.clone())
+                .collect();
+            let mut out: Vec<Value> = vec![];
+            for r in array_at(team, "reactions") {
+                let mut r = r.clone();
+                if let Some(users) = r.get_mut("users").and_then(|u| u.as_array_mut()) {
+                    users.retain(|u| u.as_u64() != Some(member));
+                }
+                out.push(r);
+            }
+            for emoji in mine {
+                match out
+                    .iter_mut()
+                    .find(|r| r.get("emoji").and_then(|e| e.as_str()) == Some(emoji.as_str()))
+                {
+                    Some(r) => {
+                        if let Some(users) = r.get_mut("users").and_then(|u| u.as_array_mut()) {
+                            users.push(json!(member));
+                        }
+                    }
+                    None => out.push(json!({"emoji": emoji, "users": [member]})),
+                }
+            }
+            out.retain(|r| !array_at(r, "users").is_empty());
+            theirs["reactions"] = Value::Array(out);
+        }
+    }
+    if theirs.get("votes").is_some_and(|v| v.is_object()) {
+        let mine = member.to_string();
+        let others = |v: &Value| -> BTreeMap<String, Value> {
+            vote_map(v)
+                .into_iter()
+                .filter(|(k, _)| *k != mine)
+                .map(|(k, v)| (k, v.clone()))
+                .collect()
+        };
+        let team_others = others(team);
+        if others(theirs) != team_others {
+            changed = true;
+            let own = theirs["votes"].get(&mine).cloned();
+            let mut out: Map<String, Value> = team_others.into_iter().collect();
+            if let Some(v) = own {
+                out.insert(mine, v);
+            }
+            theirs["votes"] = Value::Object(out);
+        }
+    }
+    changed
 }
 
 fn is_comment(v: &Value) -> bool {
@@ -735,10 +879,29 @@ fn drop_items(v: &mut Value, ids: &HashSet<u64>) {
     }
 }
 
+/// Whether wb-sync's field `k` of a message or comment is someone else's
+/// entry than `member`'s ("reactions/<emoji>/<member>", "votes/<member>").
+fn someone_elses_entry(k: &str, member: u64) -> bool {
+    let whose = match k.split_once('/') {
+        Some(("votes", m)) => m,
+        Some(("reactions", pair)) => match pair.rsplit_once('/') {
+            Some((_, m)) => m,
+            None => return false,
+        },
+        _ => return false,
+    };
+    whose.parse() != Ok(member)
+}
+
 /// What a message (or task comment) says and who wrote it, as one number.
 fn written_mark(e: &Value, chat: bool) -> u64 {
     let keys = if chat { MESSAGE_KEYS } else { COMMENT_KEYS };
-    let picked: Vec<Option<&Value>> = keys.iter().map(|k| e.get(*k)).collect();
+    let mut picked: Vec<Option<&Value>> = keys.iter().map(|k| e.get(*k)).collect();
+    // and what the server put on it, so one coming back from the Trash
+    // can't gain a bot or an event (one without says what it always did)
+    if chat && server_marked(e) {
+        picked.extend(SERVER_MESSAGE_KEYS.iter().map(|k| e.get(*k)));
+    }
     wb_sync::fnv(
         serde_json::to_string(&picked)
             .unwrap_or_default()
@@ -908,6 +1071,35 @@ impl Cx {
         }
     }
 
+    /// Field `k` of their copy `e` of the team's message or comment `t`
+    /// goes back to the team's; true when their copy changed it (a copy
+    /// that leaves the field out changes nothing). `loose`: left out, null
+    /// and false count as the same (fields the apps write either way).
+    fn keep_field(&mut self, id: u64, t: &Value, e: &mut Value, k: &str, loose: bool) -> bool {
+        let same = if loose {
+            e.get(k) == t.get(k) || (!is_set(e.get(k)) && !is_set(t.get(k)))
+        } else {
+            e.get(k) == t.get(k)
+        };
+        if same {
+            return false;
+        }
+        let changed = e.get(k).is_some();
+        match (t.get(k), e.as_object_mut()) {
+            (Some(v), Some(o)) => {
+                o.insert(k.to_string(), v.clone());
+            }
+            (None, Some(o)) => {
+                o.remove(k);
+            }
+            _ => {}
+        }
+        if let Some(f) = self.dmeta.fields.get_mut(&id) {
+            f.remove(k);
+        }
+        changed
+    }
+
     /// Their messages (`chat`, with replies) or a task's activity: what
     /// someone else wrote keeps its author and words; who wrote one stays
     /// who wrote it; a new one is theirs or it is left out.
@@ -934,30 +1126,30 @@ impl Cx {
             };
             match team.get(&id) {
                 Some(t) => {
-                    let protect: &[&str] = if author_of(t) == Some(member) {
-                        &["author"]
-                    } else {
-                        keys
-                    };
+                    let own = author_of(t) == Some(member);
                     let change = self.their_change(id);
                     let mut changed = false;
+                    let protect: &[&str] = if own { &["author"] } else { keys };
                     for k in protect {
-                        if e.get(*k) == t.get(*k) {
-                            continue;
+                        changed |= self.keep_field(id, t, &mut e, k, false);
+                    }
+                    if chat {
+                        // the author's own: their preview, poll, forward;
+                        // the server's own: even on their own message
+                        let author_keys: &[&str] = if own { &[] } else { AUTHOR_MESSAGE_KEYS };
+                        let server_keys: &[&str] = if self.server {
+                            &[]
+                        } else {
+                            SERVER_MESSAGE_KEYS
+                        };
+                        for k in author_keys.iter().chain(server_keys) {
+                            changed |= self.keep_field(id, t, &mut e, k, true);
                         }
-                        // a copy that leaves a field out changes nothing
-                        changed |= e.get(*k).is_some();
-                        match (t.get(*k), e.as_object_mut()) {
-                            (Some(v), Some(o)) => {
-                                o.insert(k.to_string(), v.clone());
-                            }
-                            (None, Some(o)) => {
-                                o.remove(*k);
-                            }
-                            _ => {}
-                        }
+                    }
+                    if keep_others_entries(t, &mut e, member) {
+                        changed = true;
                         if let Some(f) = self.dmeta.fields.get_mut(&id) {
-                            f.remove(*k);
+                            f.retain(|k, _| !someone_elses_entry(k, member));
                         }
                     }
                     if changed {
@@ -969,12 +1161,15 @@ impl Cx {
                     let written = chat || is_comment(&e);
                     let imported = e.get("imported").is_some_and(|i| !i.is_null());
                     let forged = written && (author_of(&e) != Some(member) || imported);
+                    // nor a bot's, nor with someone else's reactions or votes
+                    let marked = chat && !self.server && server_marked(&e);
+                    let others = !self.server && others_entries(&e, member);
                     // one the team deleted coming back from the Trash is no
                     // forgery, when it says just what it said then (any
                     // deleted id is known to all: no other words under it)
                     let back = self.cmeta.tombs.contains_key(&id)
                         && self.graves.get(&id) == Some(&written_mark(&e, chat));
-                    if forged && !back {
+                    if (forged || marked || others) && !back {
                         self.leave_out(&wb_sync::ids_within(&e));
                         continue;
                     }
@@ -1070,6 +1265,9 @@ fn docs_in(docs: &[Value], sid: u64, seed: &HashSet<u64>) -> HashSet<u64> {
 
 /// Fix up a copy from `member` (an owner or admin when `manages`) before it
 /// is merged into the team's copy `canon`: see the top of this file.
+/// `server`: the server made it for them (hooks.rs, notes.rs, joins), not
+/// their app (`SERVER_MESSAGE_KEYS`).
+#[allow(clippy::too_many_arguments)]
 pub fn guard(
     canon: &Value,
     data: &mut Value,
@@ -1079,6 +1277,7 @@ pub fn guard(
     now: i64,
     graves: &BTreeMap<u64, (u64, i64)>,
     trashed: &BTreeMap<u64, (u64, i64)>,
+    server: bool,
 ) -> PutBack {
     let all_theirs = array_at(canon, "spaces")
         .iter()
@@ -1104,6 +1303,7 @@ pub fn guard(
             .map(|(id, _)| *id)
             .collect(),
         mine: HashSet::new(),
+        server,
     };
     for s in array_at(canon, "spaces") {
         let Some(sid) = written_id(s) else { continue };

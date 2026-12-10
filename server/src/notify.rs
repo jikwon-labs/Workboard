@@ -8,6 +8,18 @@ impl Hub {
     /// everyone when it changed. True when some of its changes were turned
     /// down (and put back), to tell its sender.
     pub(crate) fn push(self: &Arc<Self>, member: u64, device: &str, data: Value) -> bool {
+        self.push_from(member, device, data, false)
+    }
+
+    /// `push` for a copy the server made for `member` itself (a bot's post,
+    /// "joined", the meeting notes): it may carry what only the server puts
+    /// on messages (`spaces::SERVER_MESSAGE_KEYS`). `what` names it in the
+    /// logs, as a device would.
+    pub(crate) fn push_by_server(self: &Arc<Self>, member: u64, what: &str, data: Value) -> bool {
+        self.push_from(member, what, data, true)
+    }
+
+    fn push_from(self: &Arc<Self>, member: u64, device: &str, data: Value, server: bool) -> bool {
         if !copy_shape_ok(&data) {
             eprintln!(
                 "ignored a copy from member {} that isn't a workspace",
@@ -41,7 +53,7 @@ impl Hub {
             _ => None,
         };
         let fix = match &g.canon {
-            Some(c) => guard_push(c, &mut data, member, &g.saved),
+            Some(c) => guard_push(c, &mut data, member, &g.saved, server),
             None => spaces::PutBack::default(),
         };
         let claimer = g.saved.devices.contains_key(device);

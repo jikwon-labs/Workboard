@@ -158,6 +158,26 @@ impl Hub {
         member: u64,
         f: impl FnOnce(&mut Value) -> Result<R, String>,
     ) -> Result<R, String> {
+        self.edit_as(member, false, f)
+    }
+
+    /// `mcp_edit` for a change the server itself makes for `member` (the
+    /// meeting notes in its "writing the notes" message): it may change what
+    /// only the server puts on messages (`spaces::SERVER_MESSAGE_KEYS`).
+    pub(crate) fn server_edit<R>(
+        self: &Arc<Self>,
+        member: u64,
+        f: impl FnOnce(&mut Value) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.edit_as(member, true, f)
+    }
+
+    fn edit_as<R>(
+        self: &Arc<Self>,
+        member: u64,
+        server: bool,
+        f: impl FnOnce(&mut Value) -> Result<R, String>,
+    ) -> Result<R, String> {
         let canon = self
             .state()
             .canon
@@ -176,7 +196,12 @@ impl Hub {
         wb_sync::json::set_meta(&mut new, &meta);
         let part =
             wb_sync::delta(&wb_sync::Summary::of(&canon), &new).ok_or("That changes nothing.")?;
-        if self.push(member, "mcp", part) {
+        let refused = if server {
+            self.push_by_server(member, "server", part)
+        } else {
+            self.push(member, "mcp", part)
+        };
+        if refused {
             return Err("The server turned that down: you may not change it.".into());
         }
         Ok(r)

@@ -473,7 +473,7 @@ impl Hub {
         // as if their app said it: the same checks, and the people told
         // are notified (iPhones too) as for any message
         if let Some(copy) = news {
-            self.push(member, "joined", copy);
+            self.push_by_server(member, "joined", copy);
         }
     }
 

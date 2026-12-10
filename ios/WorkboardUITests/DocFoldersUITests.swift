@@ -90,4 +90,73 @@ final class DocFoldersUITests: WorkboardUITestCase {
         let listed = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'doc-' AND label CONTAINS %@", "In folder \(tag)")).firstMatch
         XCTAssertTrue(listed.waitForExistence(timeout: 5), "listed on the folder's page")
     }
+
+    /// A doc row's place on the screen, by its title.
+    func docRow(_ a: XCUIApplication, _ title: String) -> XCUIElement {
+        a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'doc-' AND label CONTAINS %@", title)).firstMatch
+    }
+
+    /// The drag handle on the same line as `row` (Reorder shows one per row).
+    func handle(_ a: XCUIApplication, by row: XCUIElement) -> XCUIElement {
+        let handles = a.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).allElementsBoundByIndex
+        let y = row.frame.midY
+        return handles.min { abs($0.frame.midY - y) < abs($1.frame.midY - y) }!
+    }
+
+    /// Reorder docs on a folder's page and Reorder folders on Docs give the
+    /// rows drag handles; a row dragged up stays there after Done, in the
+    /// order the Mac's sidebar shows too.
+    func testDocsAndFoldersAreReorderedByHand() {
+        let a = launchFresh(["-wbOpen", "docs"])
+        let tag = "\(Int.random(in: 100000...999999))"
+        makeFolder(a, "Order \(tag)").tap()
+        for name in ["First \(tag)", "Second \(tag)"] {
+            a.buttons["newDocInFolderButton"].tap()
+            let title = a.textFields["docTitleField"]
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            type(title, name)
+            a.buttons["docDone"].tap()
+            a.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+        let first = docRow(a, "First \(tag)"), second = docRow(a, "Second \(tag)")
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertLessThan(second.frame.minY, first.frame.minY, "newest first before any reordering")
+
+        // Second dragged below First
+        a.buttons["docFolderMenu"].tap()
+        menuRow(a, "reorderDocsButton", label: "Reorder docs").tap()
+        XCTAssertTrue(a.buttons["reorderDone"].waitForExistence(timeout: 5))
+        let from = handle(a, by: second)
+        let below = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.4))
+        from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.6, thenDragTo: below)
+        a.buttons["reorderDone"].tap()
+        XCTAssertTrue(a.buttons["docFolderMenu"].waitForExistence(timeout: 5), "the menu is back after Done")
+        XCTAssertLessThan(first.frame.minY, second.frame.minY, "First is on top now")
+
+        // and it stays after leaving the page and coming back
+        a.navigationBars.buttons.element(boundBy: 0).tap()
+        let row = folderRow(a, "Order \(tag)")
+        XCTAssertTrue(reveal(row, in: a))
+        row.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertLessThan(first.frame.minY, second.frame.minY)
+        a.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // the folder dragged to the top of the Folders list
+        let other = makeFolder(a, "Another \(tag)")
+        XCTAssertTrue(reveal(row, in: a))
+        row.press(forDuration: 1.0)
+        menuRow(a, "reorderDocFoldersButton", label: "Reorder folders").tap()
+        XCTAssertTrue(a.buttons["reorderDone"].waitForExistence(timeout: 5))
+        let top = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'docFolder-'")).allElementsBoundByIndex
+            .min { $0.frame.minY < $1.frame.minY }!
+        if top.label != row.label {
+            handle(a, by: row).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.6, thenDragTo: top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+        }
+        a.buttons["reorderDone"].tap()
+        let folders = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'docFolder-'")).allElementsBoundByIndex
+            .sorted { $0.frame.minY < $1.frame.minY }
+        XCTAssertEqual(folders.first?.label, row.label, "first in the list")
+        XCTAssertTrue(other.exists)
+    }
 }

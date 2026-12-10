@@ -3,8 +3,9 @@
 //
 // The Mac app has the same widgets (without the Live Activity) for the
 // desktop and Notification Center: scripts/bundle.sh compiles these files
-// with swiftc into Workboard.app/Contents/PlugIns/WorkboardWidgets.appex.
-// The Mac app writes the summary from Rust (src/app/widget_feed.rs).
+// with swiftc into Workboard.app/Contents/PlugIns/WorkboardWidgets.appex,
+// with the Shortcuts actions of MacShortcuts.swift. The Mac app writes the
+// summary from Rust (src/app/widget_feed.rs).
 //
 // The widgets read the summary the app writes to the shared folder
 // (WidgetSnapshot in WorkboardKit, AppGroup.swift); they never talk to the

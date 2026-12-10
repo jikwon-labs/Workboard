@@ -1,4 +1,4 @@
-// Korean text for src/app/files.rs, huddle.rs, together.rs and nav.rs, and
+// Korean text for src/app/files.rs, huddle.rs, together.rs, nav.rs and widget_feed.rs, and
 // for src/updater.rs and src/media.rs (see src/i18n.rs).
 
 pub const T: &[(&str, &str)] = &[
@@ -11,6 +11,9 @@ pub const T: &[(&str, &str)] = &[
     ("{} reminders are due", "리마인더 {}개의 시간이 되었습니다"),
     ("{} reminders are overdue", "기한 지난 리마인더 {}개"),
     ("Overdue reminder", "기한 지난 리마인더"),
+    // widget_feed: links from the Mac's Shortcuts actions
+    ("Sign in to Workboard first.", "먼저 Workboard에 로그인하세요."),
+    ("There's no list you can add tasks to.", "작업을 추가할 수 있는 목록이 없습니다."),
     // files: attachments and the large viewer
     ("Open in another app", "다른 앱에서 열기"),
     ("Pictures", "사진"),

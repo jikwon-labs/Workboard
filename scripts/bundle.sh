@@ -173,23 +173,52 @@ cat > "$SHX/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# 위젯 확장: 데스크톱·알림 센터의 오늘·이번 주·안 읽음 위젯. iPhone 위젯(ios/WorkboardWidgets)과 같은
-# Swift 코드를 WorkboardKit 없이 컴파일한다(요약 파일 WidgetSnapshot.swift 와 날짜 DayFormat.swift 만).
-# 앱이 요약(widget.json)을 앱 그룹 폴더에 쓰고(src/app/widget_feed.rs) 아래 라이브러리로 다시 그리게 한다.
+# 위젯 확장: 데스크톱·알림 센터의 오늘·이번 주·안 읽음 위젯과 단축어 동작(작업 추가·오늘 보기·허들 들어가기).
+# iPhone 위젯(ios/WorkboardWidgets)과 같은 Swift 코드를 WorkboardKit 없이 컴파일한다(요약 파일
+# WidgetSnapshot.swift 와 날짜 DayFormat.swift 만). 앱이 요약(widget.json)을 앱 그룹 폴더에 쓰고
+# (src/app/widget_feed.rs) 아래 라이브러리로 다시 그리게 한다. 단축어 동작(MacShortcuts.swift)은
+# Rust 앱에 둘 수 없어 이 확장에 두고, workboard:// 링크로 앱에 일을 넘긴다.
 # 데스크톱 위젯은 macOS 14 부터라 그 아래 macOS 에서는 확장이 없는 것처럼 지나간다.
 WX="$APP/Contents/PlugIns/WorkboardWidgets.appex"
-mkdir -p "$WX/Contents/MacOS" "$WX/Contents/Resources/en.lproj"
-xcrun swiftc -O -parse-as-library -swift-version 5 -module-name WorkboardWidgets \
+WX_SRC=(
+  ios/WorkboardWidgets/WorkboardWidgets.swift
+  ios/WorkboardWidgets/TodayWidget.swift
+  ios/WorkboardWidgets/WeekWidget.swift
+  ios/WorkboardWidgets/UnreadWidget.swift
+  ios/WorkboardWidgets/MacShortcuts.swift
+  ios/WorkboardShared/AppGroup.swift
+  ios/WorkboardKit/Sources/WorkboardKit/WidgetSnapshot.swift
+  ios/WorkboardKit/Sources/WorkboardKit/DayFormat.swift
+)
+WX_TMP="build/widgets-tmp"
+rm -rf "$WX_TMP"
+mkdir -p "$WX/Contents/MacOS" "$WX/Contents/Resources/en.lproj" "$WX_TMP"
+# 단축어가 읽는 Metadata.appintents 는 Xcode 처럼 만든다: 컴파일러가 App Intents 형식들의 값을 적어 내고
+# (swiftconstvalues) appintentsmetadataprocessor 가 그걸 읽어 확장의 Resources 에 쓴다.
+# 찾을 프로토콜 목록은 Xcode 가 넘기는 것과 같다.
+echo '["AnyResolverProviding","AppEntity","AppEnum","AppExtension","AppIntent","AppIntentsPackage","AppShortcutProviding","AppShortcutsProvider","AppUnionValue","AppUnionValueCasesProviding","DynamicMigration_v1","DynamicOptionsProvider","EntityQuery","ExtensionPointDefining","IntentValueQuery","Resolver","StaticMigration_v1","TransientEntity","_AssistantIntentsProvider","_GenerativeFunctionExtractable","_IntentValueRepresentable"]' > "$WX_TMP/protocols.json"
+xcrun swiftc -O -wmo -parse-as-library -swift-version 5 -module-name WorkboardWidgets \
   -target "$(uname -m)-apple-macos14" -application-extension \
-  ios/WorkboardWidgets/WorkboardWidgets.swift \
-  ios/WorkboardWidgets/TodayWidget.swift \
-  ios/WorkboardWidgets/WeekWidget.swift \
-  ios/WorkboardWidgets/UnreadWidget.swift \
-  ios/WorkboardShared/AppGroup.swift \
-  ios/WorkboardKit/Sources/WorkboardKit/WidgetSnapshot.swift \
-  ios/WorkboardKit/Sources/WorkboardKit/DayFormat.swift \
+  -emit-const-values-path "$WX_TMP/WorkboardWidgets.swiftconstvalues" \
+  -Xfrontend -const-gather-protocols-file -Xfrontend "$WX_TMP/protocols.json" \
+  "${WX_SRC[@]}" \
   -o "$WX/Contents/MacOS/WorkboardWidgets"
-# 위젯 문구의 한국어(영어는 코드에 있는 그대로)
+printf '%s\n' "${WX_SRC[@]}" > "$WX_TMP/sources.txt"
+echo "$WX_TMP/WorkboardWidgets.swiftconstvalues" > "$WX_TMP/constvalues.txt"
+xcrun appintentsmetadataprocessor --output "$WX/Contents/Resources" \
+  --toolchain-dir "$(dirname "$(dirname "$(dirname "$(xcrun --find swiftc)")")")" \
+  --module-name WorkboardWidgets --sdk-root "$(xcrun --sdk macosx --show-sdk-path)" \
+  --xcode-version "$(xcodebuild -version | awk '/Build version/ {print $3}')" \
+  --platform-family macOS --deployment-target 14.0 --target-triple "$(uname -m)-apple-macos14.0" \
+  --source-file-list "$WX_TMP/sources.txt" --swift-const-vals-list "$WX_TMP/constvalues.txt" 2>&1 \
+  | grep -v "Starting App Intents\|Writing Metadata\|Metadata root" || true
+if [ ! -f "$WX/Contents/Resources/Metadata.appintents/extract.actionsdata" ]; then
+  echo "단축어 메타데이터(Metadata.appintents)를 만들지 못했다" >&2; exit 1
+fi
+rm -rf "$WX_TMP"
+# 단축어 문구(Siri 가 알아듣는 말)는 iPhone 앱 것을 같이 쓴다
+xcrun xcstringstool compile ios/Workboard/AppShortcuts.xcstrings --output-directory "$WX/Contents/Resources"
+# 위젯·단축어 문구의 한국어(영어는 코드에 있는 그대로)
 xcrun xcstringstool compile ios/WorkboardWidgets/Localizable.xcstrings --output-directory "$WX/Contents/Resources"
 cat > "$WX/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

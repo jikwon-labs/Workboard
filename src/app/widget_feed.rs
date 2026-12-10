@@ -11,6 +11,9 @@
 // it into a small library next to the app (mac/WidgetReload.swift) that is
 // loaded on the first reload. Run from `cargo run` there is no bundle, no
 // shared folder and no widgets: nothing is written.
+//
+// The Shortcuts actions (in the same extension) hand their work to the app
+// as workboard:// links: `open_shortcut_link`.
 
 use super::*;
 use serde::Serialize;
@@ -55,9 +58,16 @@ const MAX_TASKS: usize = 30;
 /// The file's name in the shared folder (WidgetSnapshot.fileName).
 pub(super) const FILE_NAME: &str = "widget.json";
 
+/// How long a huddle a Shortcut asked for waits for the server after the
+/// app opens (the iPhone's AppBridge.patience).
+const HUDDLE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// What was given to the widgets last.
 #[derive(Default)]
 pub(crate) struct WidgetRt {
+    /// A huddle a Shortcut asked for before the server was connected, and
+    /// since when (`shortcut_tick`).
+    huddle: Option<(u64, std::time::Instant)>,
     /// What the summary was made from last: unchanged, it isn't made again.
     key: Option<(u64, usize, bool, NaiveDate, String)>,
     /// What was written last: an unchanged summary isn't written again.
@@ -144,10 +154,98 @@ impl App {
         }
     }
 
+    /// A link from a Shortcuts action (ios/WorkboardWidgets/MacShortcuts.swift),
+    /// sent by macOS: workboard://quick-add?name=...&due=YYYY-MM-DD adds a
+    /// task assigned to me (to the list New task would use) and opens it;
+    /// workboard://huddle/ID starts or joins that conversation's huddle.
+    /// False when it isn't one of them.
+    pub(super) fn open_shortcut_link(&mut self, url: &str) -> bool {
+        let Some(rest) = url.trim().strip_prefix("workboard://") else {
+            return false;
+        };
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let path = path.trim_end_matches('/');
+        let huddle = path.strip_prefix("huddle/");
+        if path != "quick-add" && huddle.is_none() {
+            return false;
+        }
+        if self.login.is_some() {
+            self.toast(tr("Sign in to Workboard first."));
+            return true;
+        }
+        if let Some(id) = huddle {
+            let ch = id.parse::<u64>().ok().filter(|ch| {
+                self.data
+                    .channels
+                    .iter()
+                    .any(|c| c.id == *ch && self.can_see(c))
+            });
+            let Some(ch) = ch else {
+                self.toast(tr("This link can't be opened in this Workspace"));
+                return true;
+            };
+            self.open_chat_at(ch, None);
+            if self.on_server() && !self.huddles_on_server() {
+                // the app was just opened by the Shortcut: the connection
+                // comes in a moment
+                self.widget_feed.huddle = Some((ch, std::time::Instant::now()));
+            } else {
+                self.start_huddle(ch);
+            }
+            return true;
+        }
+        let mut name = String::new();
+        let mut due = None;
+        for pair in query.split('&') {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            match k {
+                "name" => name = wb_net::pct_decode(v),
+                "due" => due = NaiveDate::parse_from_str(v, "%Y-%m-%d").ok(),
+                _ => {}
+            }
+        }
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return true;
+        }
+        let Some(list) = self.default_list() else {
+            self.toast(tr("There's no list you can add tasks to."));
+            return true;
+        };
+        let me = self.data.me;
+        // (refused in a space shared to view only: add_task says why)
+        if let Some(id) = self.add_now(Action::Add {
+            list,
+            name,
+            status: None,
+            priority: DEFAULT_PRIORITY,
+            assignees: vec![me],
+            due,
+            parent: None,
+            open: false,
+        }) {
+            self.actions.push(Action::Open(id));
+        }
+        true
+    }
+
+    /// Starts the huddle a Shortcut asked for once the server is connected,
+    /// or after a while anyway (it then says why it can't).
+    fn shortcut_tick(&mut self) {
+        let Some((ch, since)) = self.widget_feed.huddle else {
+            return;
+        };
+        if self.huddles_on_server() || since.elapsed() >= HUDDLE_PATIENCE {
+            self.widget_feed.huddle = None;
+            self.start_huddle(ch);
+        }
+    }
+
     /// Once a frame (`notify_tick`): when the workspace, the unread count,
     /// signing in or the day changed, the summary is made again, and
     /// written when it is different.
     pub(super) fn widget_tick(&mut self, unread: usize) {
+        self.shortcut_tick();
         if !cfg!(target_os = "macos") {
             return;
         }

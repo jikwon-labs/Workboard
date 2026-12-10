@@ -1791,6 +1791,74 @@ fn a_link_from_macos_opens_in_the_frame_it_arrives() {
     );
 }
 
+/// The Mac's Shortcuts actions and widgets hand their work over as links
+/// (ios/WorkboardWidgets/MacShortcuts.swift, widget_feed.rs).
+#[test]
+fn shortcut_and_widget_links_from_macos() {
+    let mut h = Ui1::new();
+    let me = h.app.data.me;
+    // "Add a task": a task assigned to me, opened (+ and spaces escaped)
+    crate::links::arrived(
+        "workboard://quick-add?name=Call%20Bo%20%2B%20Ana%20%ED%95%9C&due=2026-12-24".into(),
+    );
+    h.frame(vec![]);
+    let t = h
+        .app
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.name == "Call Bo + Ana 한")
+        .expect("the task was added");
+    assert_eq!(t.assignees, vec![me]);
+    assert_eq!(t.due, NaiveDate::from_ymd_opt(2026, 12, 24));
+    let id = t.id;
+    h.frame(vec![]);
+    assert_eq!(h.app.open_task, Some(id), "and opened");
+    // a widget's "Today"
+    crate::links::arrived("workboard://open/today".into());
+    h.frame(vec![]);
+    assert_eq!(h.app.loc, Location::TodayOverdue);
+    // "Join a huddle": the conversation opens; without a team server the
+    // huddle says why it can't start
+    let ch = h
+        .app
+        .data
+        .channels
+        .iter()
+        .find(|c| h.app.can_see(c))
+        .map(|c| c.id)
+        .unwrap();
+    crate::links::arrived(format!("workboard://huddle/{}", ch));
+    h.frame(vec![]);
+    assert_eq!(h.app.section, Section::Chat);
+    assert_eq!(h.app.chat.open, Some(ch));
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some(tr(
+            "Huddles need the team's server. Connect in Work together."
+        ))
+    );
+    crate::links::arrived("workboard://huddle/987654321".into());
+    h.frame(vec![]);
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some(tr("This link can't be opened in this Workspace"))
+    );
+    // signed out: nothing is added
+    let n = h.app.data.tasks.len();
+    h.app.login = Some(crate::app::login::LoginScreen::start(""));
+    assert!(h.app.open_shortcut_link("workboard://quick-add?name=Later"));
+    assert_eq!(h.app.data.tasks.len(), n);
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some(tr("Sign in to Workboard first."))
+    );
+    assert!(
+        !h.app.open_shortcut_link("workboard://task/1"),
+        "other links aren't the Shortcuts'"
+    );
+}
+
 #[test]
 fn click_notification_settings_turn_kinds_off_and_set_channels() {
     let mut h = Ui1::new();

@@ -899,7 +899,8 @@ pub struct App {
     /// Something shared from another Mac app (its inbox item's id) waiting
     /// for the Share window (share_in.rs).
     share_wait: Option<String>,
-    /// What the desktop widgets were last given (widget_feed.rs).
+    /// What the desktop widgets were last given, and a huddle a Shortcut
+    /// asked for (widget_feed.rs).
     widget_feed: widget_feed::WidgetRt,
     /// Quitting: whether it was confirmed, wanted, or being asked about.
     quit: QuitState,
@@ -6393,6 +6394,8 @@ impl App {
             } else if url.starts_with("workboard://share") {
                 // Share > Workboard in another app (share_in.rs)
                 self.share_link(&url);
+            } else if self.open_shortcut_link(&url) {
+                // a Shortcuts action (widget_feed.rs)
             } else {
                 self.link_pending = Some(url);
             }

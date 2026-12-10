@@ -52,6 +52,39 @@
         }
       }
     },
+    "Add ${name} due ${due}": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${name} 추가, 마감 ${due}"
+          }
+        }
+      }
+    },
+    "Add a task": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 추가"
+          }
+        }
+      }
+    },
+    "Adds a task assigned to you in Workboard and opens it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard 에 나에게 맡긴 작업을 추가하고 엽니다."
+          }
+        }
+      }
+    },
     "All caught up": {
       "localizations": {
         "ko": {
@@ -78,6 +111,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "요금 페이지 문구 확인"
+          }
+        }
+      }
+    },
+    "Conversation": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대화"
+          }
+        }
+      }
+    },
+    "Due date": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마감일"
+          }
+        }
+      }
+    },
+    "Join a huddle": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 들어가기"
+          }
+        }
+      }
+    },
+    "Join the huddle in ${conversation}": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${conversation} 허들 들어가기"
           }
         }
       }
@@ -152,12 +229,67 @@
         }
       }
     },
+    "Opens your tasks due today in Workboard.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard 에서 오늘 마감인 내 작업을 엽니다."
+          }
+        }
+      }
+    },
     "Overdue": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "지남"
+          }
+        }
+      }
+    },
+    "Show today": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오늘 할 일 보기"
+          }
+        }
+      }
+    },
+    "Sign in to Workboard first.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 Workboard에 로그인하세요."
+          }
+        }
+      }
+    },
+    "Starts or joins the huddle in a conversation in Workboard.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard 의 대화에서 허들을 시작하거나 들어갑니다."
+          }
+        }
+      }
+    },
+    "Task": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업"
           }
         }
       }
@@ -222,12 +354,45 @@
         }
       }
     },
+    "What's the task?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어떤 작업인가요?"
+          }
+        }
+      }
+    },
     "What's waiting for you: the number on the app's icon.": {
       "localizations": {
         "ko": {
           "stringUnit": {
             "state": "translated",
             "value": "확인할 것: 앱 아이콘의 숫자입니다."
+          }
+        }
+      }
+    },
+    "Which conversation?": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "어느 대화인가요?"
+          }
+        }
+      }
+    },
+    "Workboard couldn't be opened.": {
+      "extractionState": "manual",
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workboard를 열지 못했습니다."
           }
         }
       }

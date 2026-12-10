@@ -429,6 +429,34 @@ fn an_svg_shows_as_a_drawing_at_its_own_size_and_zooms() {
     assert!(h.has("Drawing"));
 }
 
+/// A page the worker can't draw says so, and isn't asked for again on
+/// every frame (it showed Loading for ever, drawing it over and over).
+#[test]
+fn a_page_that_cant_be_drawn_says_so_and_isnt_asked_for_again() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let d = files_dir("svg-fail");
+    std::fs::write(
+        d.join("ui-broken.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="red"/></svg>"#,
+    )
+    .unwrap();
+    send(&mut h, d.join("ui-broken.svg"));
+    open(&mut h, "ui-broken.svg");
+    let ctx = h.ctx.clone();
+    let asked = h.app.file_view.as_mut().unwrap().fail_pages(&ctx);
+    h.until("the drawing turned down", |h| shows(h, "Can't show this drawing."));
+    for _ in 0..20 {
+        h.frame(vec![]);
+    }
+    assert!(shows(&h, "Can't show this drawing.") && !shows(&h, "Loading..."));
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "asked once, not every frame"
+    );
+}
+
 #[test]
 fn a_file_on_a_task_opens_over_the_task_and_esc_closes_only_the_file() {
     let mut h = Ui1::new();

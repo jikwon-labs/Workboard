@@ -65,8 +65,16 @@ impl Worker {
                 if !matches!(kind, Kind::Pdf | Kind::Svg) || !ok {
                     return;
                 }
-                // the PDF or drawing stays open while pages are asked for
+                // the PDF or drawing stays open while pages are asked for;
+                // one that won't open again says no to each page (left
+                // unanswered, they showed Loading for ever)
                 let Ok(doc) = preview::PageDoc::open(&path, kind) else {
+                    while let Ok((i, w)) = asked.recv() {
+                        if tx.send(Msg::Page(i, w, None)).is_err() {
+                            return;
+                        }
+                        ctx.request_repaint();
+                    }
                     return;
                 };
                 // pages wanted, the latest asked last: those are the ones in
@@ -111,6 +119,9 @@ pub(super) struct FileView {
     pages: HashMap<usize, (u32, TextureHandle)>,
     /// Pages asked of the worker and not back yet: index -> width.
     asked: HashMap<usize, u32>,
+    /// Pages the worker couldn't draw: not asked again (every frame, as
+    /// they were) until the file is opened again.
+    failed: HashSet<usize>,
     /// The PDF page at the top of the view (for "3 / 10").
     pub page_now: usize,
     /// PDF zoom, 1 the page's width up to PAGE_W.
@@ -136,6 +147,7 @@ impl FileView {
             worker: None,
             pages: HashMap::new(),
             asked: HashMap::new(),
+            failed: HashSet::new(),
             page_now: 0,
             zoom: 1.0,
             sheet: 0,
@@ -165,6 +177,36 @@ impl FileView {
         self.asked.clear();
         self.pages.clear();
         self.text_galley = None;
+        // tried again when it's opened again
+        self.failed.clear();
+    }
+
+    /// Put in a worker that can't draw any page (as on Windows, where PDF
+    /// pages aren't drawn), counting the pages it is asked for (tests).
+    #[cfg(test)]
+    pub fn fail_pages(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (pages, asked) = mpsc::channel::<(usize, u32)>();
+        let (tx, rx) = mpsc::channel();
+        let n = std::sync::Arc::new(AtomicUsize::new(0));
+        let (count, ctx) = (n.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            while let Ok((i, w)) = asked.recv() {
+                count.fetch_add(1, Ordering::SeqCst);
+                if tx.send(Msg::Page(i, w, None)).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        });
+        self.worker = Some(Worker { pages, rx });
+        self.pages.clear();
+        self.asked.clear();
+        self.failed.clear();
+        n
     }
 
     /// What the worker has sent since the last frame.
@@ -177,13 +219,18 @@ impl FileView {
                 Msg::Loaded(c) => self.content = Some(c),
                 Msg::Page(i, px, img) => {
                     self.asked.remove(&i);
-                    if let Some(img) = img {
-                        let tex = ctx.load_texture(
-                            format!("pdf-page-{}", i),
-                            img.into_color_image(),
-                            egui::TextureOptions::LINEAR,
-                        );
-                        self.pages.insert(i, (px, tex));
+                    match img {
+                        Some(img) => {
+                            let tex = ctx.load_texture(
+                                format!("pdf-page-{}", i),
+                                img.into_color_image(),
+                                egui::TextureOptions::LINEAR,
+                            );
+                            self.pages.insert(i, (px, tex));
+                        }
+                        None => {
+                            self.failed.insert(i);
+                        }
                     }
                 }
             }
@@ -191,10 +238,13 @@ impl FileView {
     }
 
     /// Page `i` should be drawn about `px` pixels wide: asked for unless
-    /// it's there at near that width or on its way.
+    /// it's there at near that width, on its way, or couldn't be drawn.
     fn want_page(&mut self, i: usize, px: u32) {
         let near = |have: u32| (have as f32 - px as f32).abs() <= px as f32 * 0.25;
-        if self.pages.get(&i).is_some_and(|(w, _)| near(*w)) || self.asked.contains_key(&i) {
+        if self.pages.get(&i).is_some_and(|(w, _)| near(*w))
+            || self.asked.contains_key(&i)
+            || self.failed.contains(&i)
+        {
             return;
         }
         if let Some(w) = &self.worker {
@@ -761,10 +811,19 @@ impl App {
                             }
                             None => {
                                 ui.painter().rect_filled(r, 2.0, Color32::WHITE);
+                                let says = if v.failed.contains(&i) {
+                                    if v.kind == Kind::Svg {
+                                        tr("Can't show this drawing.")
+                                    } else {
+                                        tr("Can't show this page.")
+                                    }
+                                } else {
+                                    tr("Loading...")
+                                };
                                 ui.painter().text(
                                     r.center(),
                                     Align2::CENTER_CENTER,
-                                    tr("Loading..."),
+                                    says,
                                     FontId::proportional(13.0),
                                     Color32::from_gray(150),
                                 );

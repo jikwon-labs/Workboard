@@ -148,6 +148,8 @@ pub const T: &[(&str, &str)] = &[
     ("Only the first part of the list is shown.", "목록의 앞부분만 보여 줍니다."),
     ("Slide {}", "슬라이드 {}"),
     ("Can't preview this file.", "이 파일은 미리 볼 수 없습니다."),
+    ("Can't show this page.", "이 쪽은 보여 줄 수 없습니다."),
+    ("Can't show this drawing.", "이 그림은 보여 줄 수 없습니다."),
     ("This file is too large to preview.", "파일이 너무 커서 미리 볼 수 없습니다."),
     ("This file is damaged or isn't what its name says.", "파일이 손상됐거나 이름과 다른 종류의 파일입니다."),
     ("This isn't an Excel workbook.", "엑셀 파일이 아닙니다."),

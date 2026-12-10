@@ -5710,6 +5710,73 @@ fn a_plain_member_cant_make_a_shared_space_or_doc_their_own() {
     server.stop();
 }
 
+/// What a plain member may move where (the apps offer only these moves,
+/// `refused_move` on the Mac, `SyncClient.mayMove` on the iPhone): a team
+/// folder, List or task into their own Personal space goes back to where
+/// it was, as admins would no longer see it; into a space shared with
+/// chosen people it goes (admins see that one). An owner moves the team's
+/// List into her Personal space.
+#[test]
+fn only_owners_and_admins_move_the_teams_work_into_a_personal_space() {
+    let home = TempHome::new("move-personal");
+    let server = Server::start_at(&home, 0);
+    let (mut a, mut b, _c) = ann_bo_cy(server.port, plans_workspace("edit"));
+    b.change(|d| {
+        d["spaces"].as_array_mut().unwrap().push(json!(
+            {"id": 3200, "name": "Bo's", "private_owner": 2, "statuses": [], "folders": [], "lists": [{"id": 3201, "name": "Bo's list"}]}));
+    });
+    round_trip(&mut b, &mut a, "Bo's space is in", 3030);
+    b.change(|d| {
+        let folder = find_mut(d, "spaces", 70)["folders"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        assert_eq!(folder["id"], 73);
+        find_mut(d, "spaces", 3200)["folders"] = json!([folder]);
+        find_mut(d, "tasks", 62)["list_id"] = json!(3201);
+    });
+    round_trip(&mut b, &mut a, "after Bo's moves", 3031);
+    let plans = find(&a.data, "spaces", 70).unwrap();
+    assert_eq!(plans["folders"][0]["id"], 73, "the folder stays: {}", plans);
+    assert_eq!(find(&a.data, "tasks", 62).unwrap()["list_id"], 61);
+    b.wait("Bo gets the folder and task back", |d| {
+        find(d, "spaces", 70).is_some_and(|s| s["folders"][0]["id"] == 73)
+            && find(d, "spaces", 3200).is_some_and(|s| s["folders"] == json!([]))
+            && find(d, "tasks", 62).is_some_and(|t| t["list_id"] == 61)
+    });
+    // into a space shared with chosen people it goes
+    b.change(|d| {
+        let list = find_mut(d, "spaces", 60)["lists"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        find_mut(d, "spaces", 70)["lists"]
+            .as_array_mut()
+            .unwrap()
+            .push(list);
+    });
+    a.wait("the Team list in Plans", |d| {
+        find(d, "spaces", 70).is_some_and(|s| s["lists"].to_string().contains("Team list"))
+    });
+    // the owner moves it into her Personal space
+    a.change(|d| {
+        let list = find_mut(d, "spaces", 70)["lists"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        assert_eq!(list["id"], 71);
+        d["spaces"].as_array_mut().unwrap().push(json!(
+            {"id": 3100, "name": "Ann's", "private_owner": 1, "statuses": [], "folders": [], "lists": [list]}));
+    });
+    b.wait("the Secret list leaves Bo's copy", |d| {
+        !d.to_string().contains("Secret list")
+    });
+    round_trip(&mut b, &mut a, "Bo writes after", 3032);
+    let mine = find(&a.data, "spaces", 3100).unwrap();
+    assert_eq!(mine["lists"][0]["id"], 71, "{}", mine);
+    server.stop();
+}
+
 #[test]
 fn a_private_channel_stays_closed_when_its_last_member_leaves() {
     let home = TempHome::new("last-leaves");

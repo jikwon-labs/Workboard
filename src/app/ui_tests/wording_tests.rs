@@ -148,7 +148,9 @@ fn skills_and_artifacts_come_back_once_in_older_workspaces() {
     // hidden again from Customize, they stay hidden
     h.app.modal = Some(Modal::CustomizeSidebar);
     h.settle();
-    h.click("Skills");
+    // the dialog's box, not the sidebar's row of the same name
+    let skills = h.rect_in("Skills", h.modal_rect());
+    h.click_at(skills.center());
     let mut d = h.app.data.clone();
     assert!(d.extra.hidden_nav.iter().any(|x| x == "Skills"));
     assert!(!d.show_ai_pages_again(), "only once");

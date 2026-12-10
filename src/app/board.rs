@@ -8,6 +8,32 @@ use egui::Response;
 // ---------------------------------------------------------------- board view
 
 impl App {
+    /// How many closed tasks each closed status has among the tasks shown
+    /// with closed ones (`filtered` with `show_closed` on), kept with what
+    /// those tasks are kept under: the Board asks on every frame.
+    fn hidden_closed(&self) -> std::rc::Rc<HashMap<String, usize>> {
+        let key = self.filtered_key();
+        if let (Some(k), Some((kept, counts))) = (&key, &*self.kept.board_hidden.borrow()) {
+            if k == kept {
+                return counts.clone();
+            }
+        }
+        // each task's status found from its list once (not by walking the
+        // spaces for every task)
+        let info = list_infos(&self.data);
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for x in self.filtered() {
+            if closed_in(&info, x) {
+                *counts.entry(status_in(&info, x).name.clone()).or_default() += 1;
+            }
+        }
+        let counts = std::rc::Rc::new(counts);
+        if let Some(k) = key {
+            *self.kept.board_hidden.borrow_mut() = Some((k, counts.clone()));
+        }
+        counts
+    }
+
     pub(super) fn board_view(&mut self, ui: &mut Ui) {
         let t = self.t();
         // the cards by id: each looks its task up when it's drawn, so the
@@ -18,18 +44,14 @@ impl App {
         };
         // closed tasks are hidden by default: their columns say how many
         // instead of a plain 0
-        let mut hidden_closed: HashMap<String, usize> = HashMap::new();
-        if !self.prefs.show_closed {
+        let hidden_closed = if self.prefs.show_closed {
+            std::rc::Rc::new(HashMap::new())
+        } else {
             self.prefs.show_closed = true;
-            for x in self.filtered() {
-                if self.data.is_closed(x) {
-                    *hidden_closed
-                        .entry(self.data.status_ref(x).name.clone())
-                        .or_default() += 1;
-                }
-            }
+            let hidden = self.hidden_closed();
             self.prefs.show_closed = false;
-        }
+            hidden
+        };
         // cards scrolled out of view are widgets only for the accessibility
         // tree or a menu open on one; otherwise they only hold their place
         let named = accesskit_on(ui.ctx()) || any_menu_was_open(ui.ctx());

@@ -509,6 +509,17 @@ fn board_closed_column_says_how_many_are_hidden() {
         "{} hidden",
         n
     );
+    // the count is kept between frames, and follows a task closed meanwhile
+    let id = task_named(&h, "Write copy for landing page").id;
+    let mut done = h.app.task(id).unwrap().clone();
+    done.status = st.clone();
+    h.app.actions.push(Action::Replace(done));
+    h.settle();
+    assert!(
+        !h.painted_text(&trf!("{} hidden", n + 1)).is_empty(),
+        "{} hidden after closing one more",
+        n + 1
+    );
     let label = crate::i18n::status_text(&st).to_uppercase();
     h.click(&format!("Show closed in {}", label));
     assert!(h.app.prefs.show_closed);

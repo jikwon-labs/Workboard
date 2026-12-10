@@ -1697,20 +1697,7 @@ impl App {
         // sidebar, the List's counts) and on every frame: worked out again
         // only when the workspace or what is shown changes. Only inside a
         // pass and with no change waiting (see `FilteredKey::gen`).
-        let pass = self.kept.pass().filter(|_| !self.dirty);
-        let key = pass.map(|_| kept::FilteredKey {
-            gen: self.data_gen.get(),
-            tasks: self.data.tasks.len(),
-            me: self.data.me,
-            loc: self.loc,
-            search: self.search.clone(),
-            me_mode: self.me_mode,
-            assignee: self.assignee_filter,
-            show_closed: self.prefs.show_closed,
-            filter: self.prefs.filter.clone(),
-            sort: (self.prefs.sort_by, self.prefs.sort_desc),
-            minute: now_ts().div_euclid(60),
-        });
+        let key = self.filtered_key();
         let kept = key.as_ref().and_then(|k| {
             self.kept
                 .filtered
@@ -1733,6 +1720,25 @@ impl App {
             kept.truncate(kept::FILTERED_KEPT);
         }
         v
+    }
+
+    /// What `filtered`'s answer is kept under; none outside a pass or while
+    /// a change waits.
+    fn filtered_key(&self) -> Option<kept::FilteredKey> {
+        let pass = self.kept.pass().filter(|_| !self.dirty);
+        pass.map(|_| kept::FilteredKey {
+            gen: self.data_gen.get(),
+            tasks: self.data.tasks.len(),
+            me: self.data.me,
+            loc: self.loc,
+            search: self.search.clone(),
+            me_mode: self.me_mode,
+            assignee: self.assignee_filter,
+            show_closed: self.prefs.show_closed,
+            filter: self.prefs.filter.clone(),
+            sort: (self.prefs.sort_by, self.prefs.sort_desc),
+            minute: now_ts().div_euclid(60),
+        })
     }
 
     fn filter_tasks(&self) -> Vec<&Task> {

@@ -898,8 +898,11 @@ impl Cx<'_> {
         // an admin who owns nothing: hidden from them is private to someone
         const NOBODY: u64 = u64::MAX;
         set_meta(data, &self.dmeta);
-        let mut trial = canon.clone();
-        wb_sync::merge(&mut trial, &[data.clone()]);
+        // (hiding goes by the items' own fields: the trial goes without
+        // the messages and task histories, most of a big workspace, and
+        // without fingerprints)
+        let mut trial = without_history(canon);
+        wb_sync::merge_unhashed(&mut trial, &[data.clone()]);
         let before: HashSet<u64> = wb_sync::hidden_from(canon, NOBODY, true)
             .into_iter()
             .collect();
@@ -936,6 +939,44 @@ impl Cx<'_> {
         let gone: HashSet<u64> = newly.into_iter().collect();
         drop_items(data, &gone);
     }
+}
+
+/// A copy of `canon` without the channels' messages and the tasks'
+/// histories, for a trial merge that only `wb_sync::hidden_from` reads.
+fn without_history(canon: &Value) -> Value {
+    let Some(top) = canon.as_object() else {
+        return canon.clone();
+    };
+    let light = |list: &Value, heavy: &str| -> Value {
+        match list.as_array() {
+            Some(a) => Value::Array(
+                a.iter()
+                    .map(|x| match x.as_object() {
+                        Some(o) => Value::Object(
+                            o.iter()
+                                .filter(|(k, _)| k.as_str() != heavy)
+                                .map(|(k, v)| (k.clone(), v.clone()))
+                                .collect(),
+                        ),
+                        None => x.clone(),
+                    })
+                    .collect(),
+            ),
+            None => list.clone(),
+        }
+    };
+    Value::Object(
+        top.iter()
+            .map(|(k, v)| {
+                let v = match k.as_str() {
+                    "channels" => light(v, "messages"),
+                    "tasks" => light(v, "activity"),
+                    _ => v.clone(),
+                };
+                (k.clone(), v)
+            })
+            .collect(),
+    )
 }
 
 /// Whether merging `data` into `canon` could newly hide something the

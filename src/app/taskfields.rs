@@ -577,7 +577,8 @@ impl App {
     /// move up or down, turn into a subtask or remove.
     pub(super) fn checklist_rows(&mut self, ui: &mut Ui, t: &Theme, id: egui::Id, task: &mut Task) {
         let tid = task.id;
-        let edit_id = id.with(("ck_edit", tid));
+        // this workspace's task (ids repeat between workspaces)
+        let edit_id = id.with(("ck_edit", self.ws_file.as_str(), tid));
         // the item being renamed, and its text as of the last frame: a
         // teammate's change can take an earlier item away, and the index
         // alone would then rename (or, left empty, remove) the next one

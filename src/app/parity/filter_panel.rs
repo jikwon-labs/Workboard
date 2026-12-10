@@ -383,7 +383,9 @@ impl App {
     /// the person's own (`Extra::saved_filters`).
     fn saved_filters_ui(&mut self, ui: &mut Ui, t: &Theme) {
         let name_id = egui::Id::new("saved_filter_name");
-        let edit_id = egui::Id::new("saved_filter_rename");
+        // the filter being renamed is one of this workspace's (ids repeat
+        // between workspaces)
+        let edit_id = egui::Id::new(("saved_filter_rename", self.ws_file.as_str()));
         let mut name: String = ui.data(|d| d.get_temp(name_id)).unwrap_or_default();
         let mut editing: Option<(u64, String)> = ui.data(|d| d.get_temp(edit_id));
         ui.label(RichText::new(tr("Saved filters")).strong());

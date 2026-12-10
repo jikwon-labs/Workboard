@@ -1007,6 +1007,44 @@ fn another_workspace_closes_the_picture_open_large_and_the_docs_folder() {
     assert!(h.app.settings_state.is_none());
 }
 
+/// A comment being edited (or replied to) belongs to its task in its
+/// workspace: the task window kept it under one id for every task, so the
+/// next workspace's comment with the same id opened in the edit box with
+/// the text typed here, and Save wrote it there. Only my own comments are
+/// edited.
+#[test]
+fn a_comment_being_edited_stays_with_its_workspace() {
+    let _home = own_home("ws-comment-edit");
+    let mut h = Ui1::new();
+    let id = h.open_clean_task();
+    h.click("Comment box");
+    h.type_text("Mine here");
+    h.cmd_enter();
+    let side = same_ids_workspace(&mut h);
+    h.click("Comment actions");
+    h.click("Edit");
+    h.type_text(" and half typed");
+    assert!(h.has("Edit comment box"));
+    h.app.switch_workspace(&side);
+    h.settle();
+    assert_eq!(h.app.ws_file, side);
+    // the same task with the same comment there
+    h.app.open_task = Some(id);
+    h.settle();
+    assert!(h.has("Comment actions"), "its comment shows");
+    assert!(!h.has("Edit comment box"), "not in the edit box");
+    assert_eq!(h.comments(id)[0].text, "Mine here");
+
+    // a comment that turns out not to be mine leaves the edit box
+    h.click("Comment actions");
+    h.click("Edit");
+    assert!(h.has("Edit comment box"));
+    let task = h.app.data.tasks.iter_mut().find(|t| t.id == id).unwrap();
+    task.activity.iter_mut().find(|a| a.comment).unwrap().author = 2;
+    h.settle();
+    assert!(!h.has("Edit comment box"));
+}
+
 /// A click on a banner opens what it is about in the workspace it came
 /// from, also once another one is open (ids repeat: it opened the task with
 /// the same id there). Banners from before keep opening in the open one.

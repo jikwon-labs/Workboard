@@ -252,8 +252,12 @@ impl App {
     ) {
         let t = self.t();
         let me = self.data.me;
-        let edit_id = win_id.with("comment_edit");
-        let reply_id = win_id.with("comment_reply");
+        // the comment being edited or replied to is this task's, in this
+        // workspace: ids repeat between workspaces, and the window's id is
+        // the same for every task
+        let scope = win_id.with(("comments", self.ws_file.as_str(), task.id));
+        let edit_id = scope.with("comment_edit");
+        let reply_id = scope.with("comment_reply");
         let mut editing: Option<(u64, String)> = ui.data(|d| d.get_temp(edit_id)).unwrap_or(None);
         let mut replying: Option<(u64, String)> = ui.data(|d| d.get_temp(reply_id)).unwrap_or(None);
         let names = self.kept_people_names();
@@ -306,13 +310,13 @@ impl App {
                 rows.measured(ui, row_id, top);
                 continue;
             }
-            self.comment_card(ui, &t, a, &names, &mut editing, &mut acts);
+            self.comment_card(ui, &t, a, &names, scope, &mut editing, &mut acts);
             if !replies.is_empty() || reply_open {
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
                     ui.vertical(|ui| {
                         for r in &replies {
-                            self.comment_card(ui, &t, r, &names, &mut editing, &mut acts);
+                            self.comment_card(ui, &t, r, &names, scope, &mut editing, &mut acts);
                         }
                         if let Some((_, text)) = replying.as_mut().filter(|(p, _)| *p == a.id) {
                             // Enter (or Cmd+Enter) sends, Shift+Enter is a new line
@@ -353,6 +357,12 @@ impl App {
         if q.is_some() && shown == 0 {
             ui.label(RichText::new(tr("No comments match")).color(t.text3));
         }
+        // only my own comments are edited or deleted
+        let mine = |task: &Task, id: u64| {
+            task.activity
+                .iter()
+                .any(|a| a.id == id && a.comment && a.author == me)
+        };
         for act in acts {
             let find = |task: &mut Task, id: u64| task.activity.iter().position(|a| a.id == id);
             match act {
@@ -389,11 +399,11 @@ impl App {
                     editing = task
                         .activity
                         .iter()
-                        .find(|a| a.id == id)
+                        .find(|a| a.id == id && mine(task, id))
                         .map(|a| (id, a.text.clone()));
                 }
                 Act::SaveEdit { id, text } => {
-                    if let Some(i) = find(task, id) {
+                    if let Some(i) = find(task, id).filter(|_| mine(task, id)) {
                         if task.activity[i].text != text {
                             task.activity[i].mentions = crate::model::mentioned_ids(
                                 &text,
@@ -407,6 +417,7 @@ impl App {
                     editing = None;
                 }
                 Act::CancelEdit => editing = None,
+                Act::Delete(id) if !mine(task, id) => {}
                 Act::Delete(id) => {
                     task.activity.retain(|a| a.id != id && a.parent != Some(id));
                     if editing.as_ref().is_some_and(|(e, _)| *e == id) {
@@ -440,6 +451,7 @@ impl App {
         t: &Theme,
         a: &Activity,
         names: &[String],
+        scope: egui::Id,
         editing: &mut Option<(u64, String)>,
         acts: &mut Vec<Act>,
     ) {
@@ -611,7 +623,7 @@ impl App {
                 } else if a.resolved {
                     ui.label(RichText::new(tr("Resolved")).small().color(t.text3));
                 }
-                match editing.as_mut().filter(|(id, _)| *id == a.id) {
+                match editing.as_mut().filter(|(id, _)| *id == a.id && mine) {
                     Some((_, text)) => {
                         let edit_box = ui.id().with("comment_edit_box");
                         // Enter (or Cmd+Enter) saves, Shift+Enter is a new line
@@ -631,7 +643,7 @@ impl App {
                         // emptied: saving deletes the comment instead of doing
                         // nothing; the first Save only asks, a second one deletes
                         let deletes = text.trim().is_empty();
-                        let arm_id = ui.id().with(("comment_empty_delete", a.id));
+                        let arm_id = scope.with(("comment_empty_delete", a.id));
                         let armed = deletes && ui.data(|d| d.get_temp(arm_id)).unwrap_or(false);
                         if !deletes {
                             ui.data_mut(|d| d.remove::<bool>(arm_id));

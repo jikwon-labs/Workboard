@@ -663,10 +663,8 @@ pub struct App {
     rename: Option<(Target, String)>,
     confirm_delete: Option<Target>,
     edit_statuses: Option<u64>,
-    /// The open status editor's bookkeeping: (space, the names tasks carry
-    /// for each status (None: added in the editor), the names automations
-    /// were last pointed at). See `commit_status_renames`.
-    status_edit: Option<(u64, Vec<Option<String>>, Vec<Option<String>>)>,
+    /// The open status editor's bookkeeping. See `commit_status_renames`.
+    status_edit: Option<StatusEdit>,
     palette: Option<String>,
     quick_add: Option<QuickAdd>,
     /// The open channel and thread: what is being written, edited or deleted.
@@ -954,6 +952,48 @@ struct GanttUi {
     /// Scroll to today on the next draw (on opening, and after the scale
     /// changes or Today is pressed).
     jump: bool,
+}
+
+/// The open status editor's bookkeeping, a row per status of its space in
+/// order. Statuses have no id: a teammate's change can add, remove or move
+/// them while the editor is open, so each row is found again by the name
+/// its status had when the editor last drew it (`App::fit_status_edit`).
+#[derive(Clone, Debug)]
+struct StatusEdit {
+    space: u64,
+    /// The name tasks carry for each status (None: added in the editor).
+    orig: Vec<Option<String>>,
+    /// The names automations were last pointed at.
+    rules: Vec<Option<String>>,
+    /// Each status's name as the editor last left it.
+    seen: Vec<String>,
+    /// A key per status for its boxes and menus, so what is typed stays
+    /// with its status when the rows move.
+    keys: Vec<u64>,
+    /// The last key given out.
+    last_key: u64,
+}
+
+impl StatusEdit {
+    /// Bookkeeping for statuses just as they are: nothing renamed yet.
+    fn fresh(space: u64, statuses: &[Status]) -> Self {
+        let seen: Vec<String> = statuses.iter().map(|s| s.name.clone()).collect();
+        let orig: Vec<Option<String>> = seen.iter().cloned().map(Some).collect();
+        let n = seen.len() as u64;
+        StatusEdit {
+            space,
+            rules: orig.clone(),
+            orig,
+            seen,
+            keys: (1..=n).collect(),
+            last_key: n,
+        }
+    }
+
+    fn rows_ok(&self) -> bool {
+        let n = self.seen.len();
+        self.orig.len() == n && self.rules.len() == n && self.keys.len() == n
+    }
 }
 
 /// The Goals page and the open goal.
@@ -3022,19 +3062,59 @@ impl App {
     }
 
     /// The status editor's bookkeeping for space `si`: what was kept while
-    /// it is open, or (just opened, or the statuses changed under it) the
-    /// names the statuses have now.
-    fn status_edit_lists(&self, si: usize) -> (Vec<Option<String>>, Vec<Option<String>>) {
+    /// it is open, fitted to the statuses now (`fit_status_edit`), or, just
+    /// opened, the names the statuses have now.
+    fn status_edit_lists(&self, si: usize) -> StatusEdit {
         let sp = &self.data.spaces[si];
-        if let Some((_, orig, rules)) = self
-            .status_edit
+        self.status_edit
             .as_ref()
-            .filter(|e| e.0 == sp.id && e.1.len() == sp.statuses.len() && e.2.len() == e.1.len())
-        {
-            return (orig.clone(), rules.clone());
+            .filter(|e| e.space == sp.id)
+            .and_then(|e| self.fit_status_edit(e))
+            .unwrap_or_else(|| StatusEdit::fresh(sp.id, &sp.statuses))
+    }
+
+    /// Fits status editor bookkeeping kept from an earlier frame to its
+    /// space's statuses now. Unchanged, it is as it was; after a teammate's
+    /// change each status is found again by the name the editor last saw
+    /// on it, so a status that moved keeps its pending renames and its
+    /// boxes, and one removed takes its row along. A status not found (a
+    /// teammate added or renamed it, and their app moved its tasks) starts
+    /// afresh on its name. None when the space is gone.
+    fn fit_status_edit(&self, e: &StatusEdit) -> Option<StatusEdit> {
+        let sp = self.data.spaces.iter().find(|s| s.id == e.space)?;
+        if !e.rows_ok() {
+            return Some(StatusEdit::fresh(sp.id, &sp.statuses));
         }
-        let orig: Vec<Option<String>> = sp.statuses.iter().map(|s| Some(s.name.clone())).collect();
-        (orig.clone(), orig)
+        let names: Vec<String> = sp.statuses.iter().map(|s| s.name.clone()).collect();
+        if names == e.seen {
+            return Some(e.clone());
+        }
+        let mut used = vec![false; e.seen.len()];
+        let mut out = StatusEdit {
+            space: e.space,
+            orig: vec![],
+            rules: vec![],
+            seen: names.clone(),
+            keys: vec![],
+            last_key: e.last_key,
+        };
+        for n in names {
+            match (0..e.seen.len()).find(|&k| !used[k] && e.seen[k] == n) {
+                Some(k) => {
+                    used[k] = true;
+                    out.orig.push(e.orig[k].clone());
+                    out.rules.push(e.rules[k].clone());
+                    out.keys.push(e.keys[k]);
+                }
+                None => {
+                    out.last_key += 1;
+                    out.orig.push(Some(n.clone()));
+                    out.rules.push(Some(n));
+                    out.keys.push(out.last_key);
+                }
+            }
+        }
+        Some(out)
     }
 
     /// The status editor is done with its space (closed, switched to another
@@ -3046,21 +3126,24 @@ impl App {
             self.status_edit = None;
             return;
         };
-        let kept = self.status_edit.take().filter(|e| e.0 == sid);
+        let kept = self.status_edit.take().filter(|e| e.space == sid);
         let kept = kept.or_else(|| {
-            let si = self.data.spaces.iter().position(|s| s.id == sid)?;
-            let (o, r) = self.status_edit_lists(si);
-            Some((sid, o, r))
+            let sp = self.data.spaces.iter().find(|s| s.id == sid)?;
+            Some(StatusEdit::fresh(sid, &sp.statuses))
         });
         self.settle_status_edit(kept);
     }
 
     /// Commits and settles one space's status edits (see `finish_status_edit`).
-    fn settle_status_edit(
-        &mut self,
-        edit: Option<(u64, Vec<Option<String>>, Vec<Option<String>>)>,
-    ) {
-        let Some((sid, mut orig, mut rules)) = edit else {
+    fn settle_status_edit(&mut self, edit: Option<StatusEdit>) {
+        // (fitted first: a teammate's change may have come in since it was kept)
+        let Some(StatusEdit {
+            space: sid,
+            mut orig,
+            mut rules,
+            ..
+        }) = edit.and_then(|e| self.fit_status_edit(&e))
+        else {
             return;
         };
         let Some(si) = self.data.spaces.iter().position(|s| s.id == sid) else {
@@ -5781,14 +5864,17 @@ impl App {
                 let mut changed = false;
                 // the editor was switched to this space some other way: the
                 // other space's edits are done first
-                if self.status_edit.as_ref().is_some_and(|e| e.0 != sid) {
+                if self.status_edit.as_ref().is_some_and(|e| e.space != sid) {
                     let other = self.status_edit.take();
                     self.settle_status_edit(other);
                 }
                 // the names tasks carry for each status (None: added here), so
                 // renames can be passed on to the tasks when an edit is done,
                 // and the names automations were last pointed at
-                let (mut orig, mut rules) = self.status_edit_lists(si);
+                let mut kept = self.status_edit_lists(si);
+                let (mut orig, mut rules) = (kept.orig.clone(), kept.rules.clone());
+                let mut keys = kept.keys.clone();
+                let mut last_key = kept.last_key;
                 let mut commit = false;
                 let mut removed: Option<(String, String, StatusKind)> = None;
                 let spec = Dialog {
@@ -5805,11 +5891,13 @@ impl App {
                     let mut remove = None;
                     let n = sts.len();
                     for (i, st) in sts.iter_mut().enumerate() {
+                        // the boxes and menus go by the status's key, not its place
+                        let key = keys[i];
                         ui.horizontal(|ui| {
                             let (r, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
                             hover_bg(ui, &resp, r, 10.0);
                             paint_status_circle(ui.painter(), r.center(), 7.0, st);
-                            let pid = ui.id().with(("stc", i));
+                            let pid = ui.id().with(("stc", key));
                             popup(ui, &resp, pid, 170.0, |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     for c in STATUS_PALETTE {
@@ -5827,14 +5915,18 @@ impl App {
                             // (narrower in a narrow window: the kind and the
                             // remove button stay inside it)
                             let name_w = (ui.available_width() - 175.0).clamp(80.0, 160.0);
-                            let name_edit = ui.add(field(&mut st.name).desired_width(name_w));
+                            let name_edit = ui.add(
+                                field(&mut st.name)
+                                    .id(egui::Id::new(("status name", sid, key)))
+                                    .desired_width(name_w),
+                            );
                             if name_edit.changed() {
                                 changed = true;
                             }
                             if name_edit.lost_focus() {
                                 commit = true;
                             }
-                            egui::ComboBox::from_id_salt(("kind", i)).selected_text(tr(kind_label(st.kind))).width(90.0).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("kind", key)).selected_text(tr(kind_label(st.kind))).width(90.0).show_ui(ui, |ui| {
                                 for k in [StatusKind::Open, StatusKind::Custom, StatusKind::Done, StatusKind::Closed] {
                                     if ui.selectable_value(&mut st.kind, k, tr(kind_label(k))).changed() {
                                         changed = true;
@@ -5850,6 +5942,7 @@ impl App {
                         let st = sts.remove(i);
                         let old = orig.remove(i).unwrap_or(st.name);
                         let rule_old = rules.remove(i).unwrap_or_else(|| old.clone());
+                        keys.remove(i);
                         removed = Some((old, rule_old, st.kind));
                         changed = true;
                     }
@@ -5859,6 +5952,8 @@ impl App {
                         sts.insert(pos, Status::new("new status", c, StatusKind::Custom));
                         orig.insert(pos, None);
                         rules.insert(pos, None);
+                        last_key += 1;
+                        keys.insert(pos, last_key);
                         changed = true;
                     }
                     ui.label(RichText::new(tr("Renamed statuses are renamed on their tasks too; tasks of a deleted status move to a status of the same kind.")).small().color(t.text3));
@@ -5877,7 +5972,16 @@ impl App {
                     // exists; automations wait for the rename to be done
                     self.follow_status_renames(si, &mut orig);
                 }
-                self.status_edit = Some((sid, orig, rules));
+                kept.seen = self.data.spaces[si]
+                    .statuses
+                    .iter()
+                    .map(|s| s.name.clone())
+                    .collect();
+                kept.orig = orig;
+                kept.rules = rules;
+                kept.keys = keys;
+                kept.last_key = last_key;
+                self.status_edit = Some(kept);
                 if !open {
                     self.finish_status_edit();
                 }

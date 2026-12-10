@@ -2350,3 +2350,79 @@ fn track_time_offers_only_the_tasks_i_can_see() {
     );
     assert!(!h.has("Shelved task"), "an archived task");
 }
+
+/// The first space's status editor open, a task of its first List on each
+/// of "to do" and "in progress". Returns (space, those two tasks).
+fn status_editor_open(h: &mut Ui1) -> (u64, u64, u64) {
+    let sid = h.app.data.spaces[0].id;
+    let names: Vec<String> = h.app.data.spaces[0]
+        .statuses
+        .iter()
+        .map(|s| s.name.clone())
+        .collect();
+    assert_eq!(names, ["to do", "in progress", "complete"]);
+    let list = h.app.data.lists_in(Location::Space(sid)).unwrap()[0];
+    let ids: Vec<u64> = h
+        .app
+        .data
+        .tasks
+        .iter()
+        .filter(|t| t.list_id == list)
+        .map(|t| t.id)
+        .collect();
+    let (a, b) = (ids[0], ids[1]);
+    for (t, st) in [(a, "to do"), (b, "in progress")] {
+        h.app
+            .data
+            .tasks
+            .iter_mut()
+            .find(|x| x.id == t)
+            .unwrap()
+            .status = st.into();
+    }
+    h.app.apply(Action::EditStatuses(sid));
+    h.settle();
+    (sid, a, b)
+}
+
+fn status_names(h: &Ui1) -> Vec<String> {
+    h.app.data.spaces[0]
+        .statuses
+        .iter()
+        .map(|s| s.name.clone())
+        .collect()
+}
+
+#[test]
+fn a_status_rename_stays_on_its_status_when_a_teammate_removes_an_earlier_one() {
+    let mut h = Ui1::new();
+    status_editor_open(&mut h);
+    h.click("in progress");
+    h.key(egui::Key::End);
+    h.type_text(" now");
+    // a teammate's change takes "to do" away
+    h.app.data.spaces[0].statuses.remove(0);
+    h.app.dirty = true;
+    h.settle();
+    h.type_text(" here");
+    h.settle();
+    assert_eq!(status_names(&h), ["in progress now here", "complete"]);
+}
+
+#[test]
+fn statuses_a_teammate_reorders_keep_their_tasks_while_the_editor_is_open() {
+    let mut h = Ui1::new();
+    let (_, a, b) = status_editor_open(&mut h);
+    // a teammate's change puts "in progress" first
+    h.app.data.spaces[0].statuses.swap(0, 1);
+    h.app.dirty = true;
+    h.settle();
+    h.click("complete");
+    h.key(egui::Key::End);
+    h.type_text("d");
+    h.key(egui::Key::Enter);
+    h.settle();
+    assert_eq!(status_names(&h), ["in progress", "to do", "completed"]);
+    assert_eq!(h.app.task(a).unwrap().status, "to do");
+    assert_eq!(h.app.task(b).unwrap().status, "in progress");
+}

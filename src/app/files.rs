@@ -4004,8 +4004,9 @@ fn age(m: &std::fs::Metadata, now: SystemTime) -> Duration {
 /// server or in the shared folder and come back when needed). Files in
 /// `keep` (waiting to go up, in a message box), files a workspace that
 /// isn't shared refers to (the cache is their only copy) and files only a
-/// Trash refers to (the team may drop them before a restore) always stay.
-/// Returns the hashes removed.
+/// Trash refers to (the team may drop them before a restore) always stay,
+/// as does a download on its way ("<sha>.part") unless it was given up on
+/// a day ago. Returns the hashes removed.
 pub(super) fn clean_cache(
     dir: &Path,
     spaces: &[SpaceRefs],
@@ -4033,6 +4034,9 @@ pub(super) fn clean_cache(
     // hash -> (size, last used); links by the hash they belong to
     let mut bases: HashMap<String, (u64, SystemTime)> = HashMap::new();
     let mut links: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    // "<sha>.part": a download on its way (wb_net::download), unless the
+    // file is here already (then a link, for an attachment named so)
+    let mut parts: Vec<(String, PathBuf, Duration)> = vec![];
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         let Ok(m) = e.metadata() else { continue };
@@ -4057,8 +4061,18 @@ pub(super) fn clean_cache(
                 name.clone(),
                 (m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)),
             );
+        } else if name.len() == base.len() + ".part".len() && name.ends_with(".part") {
+            parts.push((base.to_string(), e.path(), age(&m, now)));
         } else {
             links.entry(base.to_string()).or_default().push(e.path());
+        }
+    }
+    for (base, path, old) in parts {
+        if bases.contains_key(&base) {
+            links.entry(base).or_default().push(path);
+        } else if old > Duration::from_secs(24 * 3600) {
+            // a download given up on long ago: it starts over if wanted
+            let _ = std::fs::remove_file(path);
         }
     }
     let mut removed = vec![];

@@ -1024,6 +1024,12 @@ fn the_cache_drops_unused_files_after_a_while_and_old_team_files_past_its_size()
     put('9', 1000, 40); // a workspace only on this computer: never goes
     std::fs::write(dir.join(format!("{}.mov", sha('a'))), b"x").unwrap();
     std::fs::write(crate::app::files::kept_path(&dir, &sha('a'), 720), b"x").unwrap();
+    // downloads on their way (no file yet): one going now stays, one
+    // given up on days ago goes
+    std::fs::write(dir.join(format!("{}.part", sha('7'))), b"half").unwrap();
+    let given_up = dir.join(format!("{}.part", sha('8')));
+    std::fs::write(&given_up, b"half").unwrap();
+    old_file(&given_up, 3);
     std::fs::write(dir.join(".uploads.json"), b"[]").unwrap();
     std::fs::write(dir.join(".task-files.json"), b"[]").unwrap();
     old_file(&dir.join(".task-files.json"), 3);
@@ -1057,6 +1063,11 @@ fn the_cache_drops_unused_files_after_a_while_and_old_team_files_past_its_size()
         !crate::app::files::kept_path(&dir, &sha('a'), 720).exists(),
         "and its picture kept decoded"
     );
+    assert!(
+        dir.join(format!("{}.part", sha('7'))).is_file(),
+        "a download on its way stays"
+    );
+    assert!(!given_up.exists(), "one given up on long ago goes");
     assert!(dir.join(".uploads.json").is_file(), "the backlog stays");
     assert!(
         dir.join(".task-files.json").is_file(),

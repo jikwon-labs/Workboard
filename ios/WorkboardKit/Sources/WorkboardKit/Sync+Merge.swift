@@ -673,18 +673,45 @@ extension Sync {
     /// update: others' DMs and private channels, others' personal spaces and
     /// private docs) out of this copy WITHOUT tombstones, so nothing is
     /// deleted for the others, and forgets their stamps and fingerprints
-    /// (wb_sync::hide). Returns the ids of everything that left, inner items too.
+    /// (wb_sync::hide). Folders and lists among them leave the spaces this
+    /// copy has them in too (one just moved into a space closed to this
+    /// person). Returns the ids of everything that left, inner items too.
     @discardableResult
     public static func hide(_ data: inout JSON, ids: [UInt64]) -> Set<UInt64> {
         guard !ids.isEmpty else { return [] }
         let wanted = Set(ids)
         var gone: [JSON] = []
-        for path in shared {
-            guard let a = data.at(path)?.array else { continue }
+        func takeOut(_ a: [JSON]) -> [JSON]? {
             let out = a.filter { idOf($0).map(wanted.contains) ?? false }
-            guard !out.isEmpty else { continue }
+            guard !out.isEmpty else { return nil }
             gone += out
-            data.set(path, .array(a.filter { !(idOf($0).map(wanted.contains) ?? false) }))
+            return a.filter { !(idOf($0).map(wanted.contains) ?? false) }
+        }
+        for path in shared {
+            guard let a = data.at(path)?.array, let keep = takeOut(a) else { continue }
+            data.set(path, .array(keep))
+        }
+        if var spaces = data["spaces"]?.array {
+            var changed = false
+            for i in spaces.indices {
+                if let a = spaces[i]["lists"]?.array, let keep = takeOut(a) {
+                    spaces[i]["lists"] = .array(keep)
+                    changed = true
+                }
+                guard var folders = spaces[i]["folders"]?.array else { continue }
+                if let keep = takeOut(folders) {
+                    folders = keep
+                    changed = true
+                }
+                for j in folders.indices {
+                    if let a = folders[j]["lists"]?.array, let keep = takeOut(a) {
+                        folders[j]["lists"] = .array(keep)
+                        changed = true
+                    }
+                }
+                spaces[i]["folders"] = .array(folders)
+            }
+            if changed { data["spaces"] = .array(spaces) }
         }
         guard !gone.isEmpty else { return [] }
         var inner: [UInt64: UInt64] = [:]

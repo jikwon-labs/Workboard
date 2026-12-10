@@ -471,6 +471,32 @@ final class HideTests: XCTestCase {
         guard case let .welcome(w) = ServerMessage(text: #"{"type":"welcome","tag":1,"snapshot":null,"rev":0,"member":1,"role":"member","hidden":[5,6]}"#) else { return XCTFail() }
         XCTAssertEqual(w.hidden, [5, 6])
     }
+
+    /// A folder and a list just moved into a space closed to this person
+    /// are still in an open space here: their ids take them out of it
+    /// (wb_sync tests: spaces_shared_with_chosen_people_are_hidden_from_everyone_else).
+    func testFoldersAndListsLeaveTheSpaceTheyAreIn() throws {
+        func list(_ id: UInt64) -> JSON { ["id": .id(id), "name": .string("L\(id)")] }
+        func folder(_ id: UInt64, _ lists: [JSON]) -> JSON { ["id": .id(id), "name": "F", "lists": .array(lists)] }
+        var d: JSON = ["spaces": [
+            ["id": 80, "name": "Open", "folders": [folder(73, [list(74)])], "lists": [list(81), list(83)]],
+            ["id": 85, "name": "Other", "folders": [folder(86, [list(87), list(71)])], "lists": []],
+        ], "extra": ["sync": [:]]]
+        var meta = SyncMeta()
+        Sync.stamp(d, &meta, now: 10)
+        d.set("extra.sync", meta.json)
+        let gone = Sync.hide(&d, ids: [70, 71, 73, 74])
+        XCTAssertEqual(gone, [71, 73, 74])
+        XCTAssertEqual(d["spaces"], [
+            ["id": 80, "name": "Open", "folders": [], "lists": [list(81), list(83)]],
+            ["id": 85, "name": "Other", "folders": [folder(86, [list(87)])], "lists": []],
+        ])
+        var m = SyncMeta(of: d)
+        for id: UInt64 in [71, 73, 74] { XCTAssertNil(m.stamps[id], "\(id) forgotten") }
+        XCTAssertNotNil(m.stamps[87])
+        Sync.stamp(d, &m, now: 20)
+        XCTAssertTrue(m.tombs.isEmpty, "hiding is not deleting")
+    }
 }
 
 /// A field set back to its default by a Mac copy that leaves defaults out

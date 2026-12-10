@@ -161,12 +161,18 @@ impl Hub {
                             }
                         }
                     }
-                    graves.retain(|_, (_, t)| now - *t < GRAVE_DAYS * 86_400_000);
                     let trashed = &mut g.saved.trashed;
                     for id in &fix.trashed {
                         trashed.insert(*id, (member, now));
                     }
-                    trashed.retain(|_, (_, t)| now - *t < GRAVE_DAYS * 86_400_000);
+                    // (a year of deletes: looked through once an hour, not
+                    // on every change; one kept an hour longer changes nothing)
+                    if now - g.graves_pruned >= GRAVES_PRUNED_EVERY {
+                        let fresh = |t: i64| now - t < GRAVE_DAYS * 86_400_000;
+                        g.saved.graves.retain(|_, (_, t)| fresh(*t));
+                        g.saved.trashed.retain(|_, (_, t)| fresh(*t));
+                        g.graves_pruned = now;
+                    }
                 }
                 changed || !fix.is_empty()
             }
@@ -433,6 +439,9 @@ impl Hub {
         }
     }
 }
+
+/// How often a change lets go of deletes older than GRAVE_DAYS (ms).
+const GRAVES_PRUNED_EVERY: i64 = 3_600_000;
 
 /// Tests: how many pushes merged into a copy made outside the lock.
 #[cfg(test)]

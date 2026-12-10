@@ -195,6 +195,10 @@ struct Inner {
     /// the revision and hour of the last backup check (`backup_now`), which
     /// found the backups up to date
     backed_up: Option<(u64, String)>,
+    /// when `Saved::graves` and `Saved::trashed` last let go of what is
+    /// older than GRAVE_DAYS (ms; 0 at start): at most once an hour, not
+    /// on every change (notify.rs)
+    graves_pruned: i64,
     /// what the pushes merged since the last revision changed in the
     /// team's copy, while they can tell (`MergedSince`)
     merged: Option<MergedSince>,
@@ -974,6 +978,7 @@ impl Hub {
                 links: Default::default(),
                 link_fails: (0, 0),
                 backed_up: None,
+                graves_pruned: 0,
             }),
             // what the apps have of the copy now, so the first change after
             // starting goes out as a change too, not as the whole copy

@@ -1156,6 +1156,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
             links: Default::default(),
             link_fails: (0, 0),
             backed_up: None,
+            graves_pruned: 0,
             merged: None,
         }),
         updates: broadcast::channel(64).0,
@@ -1266,6 +1267,7 @@ fn wrong_tries_are_forgotten_and_never_pile_up() {
         links: Default::default(),
         link_fails: (0, 0),
         backed_up: None,
+        graves_pruned: 0,
         merged: None,
     };
     let now = now_ms();
@@ -3974,5 +3976,53 @@ fn the_clean_up_reads_each_backups_list_of_files() {
         .count();
     assert_eq!(hourly.len(), KEEP_HOURLY);
     assert_eq!(lists, KEEP_HOURLY);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Deletes older than GRAVE_DAYS are let go of by the first change after
+/// the server starts, and then at most once an hour, not on every change.
+#[test]
+fn old_deletes_are_let_go_of_once_an_hour() {
+    let canon = crate::testing::sample_workspace(3, 5, 1, 5);
+    let home = crate::testing::temp_home("graves-pruned");
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let now = now_ms();
+    let year = GRAVE_DAYS * 86_400_000;
+    saved.graves.insert(1, (7, now - year - 1));
+    saved.graves.insert(2, (7, now));
+    saved.trashed.insert(3, (1, now - year - 1));
+    let hub = Arc::new(test_hub(&home, Some(canon.clone()), saved));
+    let rename = |at: usize, name: &str| {
+        let mut t = canon["tasks"][at].clone();
+        let id = t["id"].as_u64().unwrap();
+        t["name"] = json!(name);
+        let stamp = now + 1_000 + at as i64;
+        let mut meta = wb_sync::SyncMeta {
+            v: wb_sync::META_V,
+            ..Default::default()
+        };
+        meta.stamps.insert(id, stamp);
+        meta.fields
+            .entry(id)
+            .or_default()
+            .insert("name".into(), stamp);
+        json!({"tasks": [t], "extra": {"sync": meta}})
+    };
+    hub.push(1, "dev", rename(0, "first"));
+    {
+        let g = hub.state();
+        assert_eq!(g.saved.graves.keys().copied().collect::<Vec<_>>(), vec![2]);
+        assert!(g.saved.trashed.is_empty());
+    }
+    hub.state().saved.graves.insert(4, (7, now - year - 1));
+    hub.push(1, "dev", rename(1, "second"));
+    assert!(
+        hub.state().saved.graves.contains_key(&4),
+        "not again within the hour"
+    );
+    hub.state().graves_pruned -= 3_600_000;
+    hub.push(1, "dev", rename(2, "third"));
+    assert!(!hub.state().saved.graves.contains_key(&4));
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -3593,7 +3593,7 @@ fn perf_push_steps() {
 
 #[test]
 fn fingerprints_of_some_items_are_theirs_in_the_whole_copy() {
-    let canon = crate::testing::perf_workspace_with(5, 20, 3, 10);
+    let canon = crate::testing::sample_workspace(5, 20, 3, 10);
     let all = wb_sync::fingerprints(&canon);
     let mut met = std::collections::BTreeSet::new();
     let some = wb_sync::fingerprints_where(&canon, &mut |id| {

@@ -483,9 +483,15 @@ pub fn perf_workspace(tasks: usize, channels: usize, messages: usize) -> Value {
 
 /// `perf_workspace` with `members` members (1 the owner) in place of ten.
 pub fn perf_workspace_with(members: u64, tasks: usize, channels: usize, messages: usize) -> Value {
-    use serde_json::json;
     #[cfg(test)]
     crate::CHECK_QUICK_UPDATES.store(false, std::sync::atomic::Ordering::Relaxed);
+    sample_workspace(members, tasks, channels, messages)
+}
+
+/// `perf_workspace_with` for tests that aren't timed: the updates made
+/// from what merges touch are still checked against the whole way.
+pub fn sample_workspace(members: u64, tasks: usize, channels: usize, messages: usize) -> Value {
+    use serde_json::json;
     let members: Vec<Value> = (1..=members)
         .map(|m| {
             let role = if m == 1 { "Owner" } else { "Member" };

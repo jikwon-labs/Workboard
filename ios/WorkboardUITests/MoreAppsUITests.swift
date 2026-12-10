@@ -172,6 +172,38 @@ final class MoreAppsUITests: WorkboardUITestCase {
         XCTAssertTrue(board.label.contains("1 strokes") && board.label.contains("1 notes"), board.label)
     }
 
+    /// One swipe of the eraser over two strokes takes both off the board
+    /// (they stay off after leaving it), and one Undo brings both back.
+    func testOneEraserSwipeErasesStrokesInOneUndoStep() {
+        let a = launch("whiteboards")
+        let new = a.buttons["newBoardButton"]
+        waitEnabled(new)
+        let rows = a.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'board-'"))
+        let before = rows.count
+        new.tap()
+        let more = expectation(for: NSPredicate(format: "count == %d", before + 1), evaluatedWith: rows)
+        wait(for: [more], timeout: 5)
+        let board = rows.element(boundBy: before)
+        board.tap()
+        let canvas = a.windows.firstMatch
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { canvas.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+        at(0.3, 0.45).press(forDuration: 0.1, thenDragTo: at(0.7, 0.45))
+        at(0.3, 0.55).press(forDuration: 0.1, thenDragTo: at(0.7, 0.55))
+        a.segmentedControls["boardTool"].buttons["Eraser"].tap()
+        at(0.5, 0.38).press(forDuration: 0.1, thenDragTo: at(0.5, 0.65))
+        let back = a.navigationBars.buttons.element(boundBy: 0)
+        back.tap()
+        XCTAssertTrue(board.waitForExistence(timeout: 5))
+        XCTAssertTrue(board.label.contains("0 strokes"), board.label)
+        board.tap()
+        let undo = a.buttons["boardUndo"]
+        waitEnabled(undo)
+        undo.tap()
+        back.tap()
+        XCTAssertTrue(board.waitForExistence(timeout: 5))
+        XCTAssertTrue(board.label.contains("2 strokes"), board.label)
+    }
+
     /// The Mac app's shapes and lines: a shape put down and named, a line
     /// dragged from it to a second one, the first moved, then deleted with
     /// its line.

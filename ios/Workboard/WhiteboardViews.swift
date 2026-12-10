@@ -170,6 +170,7 @@ struct BoardPick: Equatable {
 struct WhiteboardCanvas: View {
     @Environment(SyncClient.self) private var client
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var scenePhase
     let boardId: UInt64
 
     enum Tool: String, CaseIterable { case select = "Select", pen = "Pen", eraser = "Eraser", note = "Sticky note", shape = "Shape", line = "Line" }
@@ -220,8 +221,12 @@ struct WhiteboardCanvas: View {
     /// The eraser's last spot in a swipe (nil before its first).
     @State private var erasedFrom: CGPoint?
     /// The strokes the eraser's swipe has touched: hidden at once, taken
-    /// off the board in one change when the finger lifts.
+    /// off the board in one change when the swipe stops (eraseTouched).
     @State private var erasing: Set<UInt64> = []
+    /// True while a finger is on the board. SwiftUI puts it back to false
+    /// however the drag stops, also when it is cancelled (a call comes in,
+    /// the app goes to the background) and never reaches onEnded.
+    @GestureState private var touching = false
     /// Two fingers: the view when they came down.
     @State private var pinchStart: (offset: CGSize, zoom: CGFloat, centre: CGPoint, distance: CGFloat)?
 
@@ -269,7 +274,18 @@ struct WhiteboardCanvas: View {
         .onChange(of: offset, initial: true) { hereLens.pan = CGPoint(x: offset.width, y: offset.height) }
         .onChange(of: zoom, initial: true) { hereLens.zoom = zoom }
         .onChange(of: board) { pick = pick.kept(board) }
-        .onChange(of: tool) { if tool != .select { pick = BoardPick() } }
+        .onChange(of: tool) {
+            if tool != .select { pick = BoardPick() }
+            eraseTouched()
+        }
+        // strokes the eraser hid come off the board whenever the swipe stops,
+        // not only when onEnded runs: otherwise they come back
+        .onChange(of: touching) {
+            guard !touching else { return }
+            erasedFrom = nil
+            eraseTouched()
+        }
+        .onChange(of: scenePhase) { if scenePhase != .active { eraseTouched() } }
         .onAppear {
             // following someone: the board glides to their pointer
             hereLens.panTo = { p in withAnimation(.easeInOut(duration: 0.35)) { offset = CGSize(width: p.x, height: p.y) } }
@@ -809,6 +825,8 @@ struct WhiteboardCanvas: View {
         switch phase {
         case .began:
             holdTask?.cancel()
+            // the eraser's swipe stops here; what it touched stays erased
+            eraseTouched()
             drawing = []
             linking = nil
             marquee = nil
@@ -832,6 +850,7 @@ struct WhiteboardCanvas: View {
 
     func drag(_ b: WhiteboardView?) -> some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($touching) { _, on, _ in on = true }
             .onChanged { g in
                 dragging = true
                 if grab == .ignored { return }
@@ -859,7 +878,7 @@ struct WhiteboardCanvas: View {
                 defer {
                     grab = nil
                     erasedFrom = nil
-                    erasing = []
+                    eraseTouched()
                 }
                 if grab == .ignored { return }
                 let at = toBoard(g.location)
@@ -1117,10 +1136,13 @@ struct WhiteboardCanvas: View {
     }
 
     /// The strokes the swipe touched come off the board, in one change and
-    /// one Undo step.
+    /// one Undo step. Called whenever the swipe stops
+    /// (finger lifted, a second finger, the drag cancelled, another tool,
+    /// the app leaving the screen); a second call does nothing.
     func eraseTouched() {
         guard !erasing.isEmpty else { return }
         let hit = erasing
+        erasing = []
         change { d in for id in hit { Edits.eraseStroke(&d, board: boardId, stroke: id) } }
     }
 

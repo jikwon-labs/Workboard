@@ -537,6 +537,15 @@ pub(super) const THREAD_OPEN_BG: Color32 = Color32::from_rgba_premultiplied(0x1f
 
 /// The thread panel's width until it is dragged wider or narrower.
 const THREAD_W: f32 = 360.0;
+/// Where a thread's message is: its place in `data.channels` and in that
+/// channel's messages, checked by its id before use.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ThreadAt {
+    c: usize,
+    m: usize,
+    id: u64,
+}
+
 /// What the thread panel last showed (`motion::kept`), slid away as it closes.
 const THREAD_PANEL: &str = "thread_panel_kept";
 
@@ -1325,13 +1334,18 @@ impl App {
 
     /// Mark the replies in thread `parent` of channel `cid` read, as
     /// "Mark read" in Replies does (`replies_read`).
-    pub(super) fn mark_thread_read(&mut self, cid: u64, parent: &Message) {
+    /// `at`: where the thread's message is (`ThreadAt`).
+    pub(super) fn mark_thread_read(&mut self, cid: u64, at: ThreadAt) {
+        let Some(parent) = self.thread_message(at) else {
+            return;
+        };
+        let (pid, n) = (parent.id, parent.replies.len());
         // asked for on every frame the thread shows: nothing to do until a
         // reply comes or one is marked unread again
         let mark = (
             cid,
-            parent.id,
-            parent.replies.len(),
+            pid,
+            n,
             self.data.extra.replies_read.len(),
             self.data_gen.get(),
         );
@@ -1359,8 +1373,8 @@ impl App {
         self.data.extra.replies_read.extend(want);
         self.chat.thread_marked = Some((
             cid,
-            parent.id,
-            parent.replies.len(),
+            pid,
+            n,
             self.data.extra.replies_read.len(),
             self.data_gen.get(),
         ));
@@ -3195,17 +3209,17 @@ impl App {
             .thread_open
             .filter(|_| self.chat.thread_window.is_none() && self.chat.profile.is_none())
         {
+            // (where it is, not a copy of it and its replies)
             let found = at.iter().find_map(|&(c, m)| {
                 let ch = self.data.channels.get(c)?;
-                let m = ch.messages.get(m)?;
-                (m.id == tid).then(|| (ch.id, m.clone()))
+                (ch.messages.get(m)?.id == tid).then_some((ch.id, ThreadAt { c, m, id: tid }))
             });
             if let Some((pc, parent)) = found {
                 // the replies on screen are read: they leave Replies' Unread
                 // and the Inbox badge (not while the window is behind
                 // another app, as for the channel)
                 if !self.notify_rt.away {
-                    self.mark_thread_read(pc, &parent);
+                    self.mark_thread_read(pc, parent);
                 }
                 // wider by dragging its left edge; the conversation keeps room.
                 // In a small window it narrows to leave the conversation 340
@@ -3254,7 +3268,7 @@ impl App {
                             ui.allocate_rect(over, Sense::click());
                             frame.show(&mut inner, |ui| {
                                 ui.set_min_size(over.size() - vec2(28.0, 20.0));
-                                self.thread_body(ui, cid, &channel, tid, &parent, false, &mut acts);
+                                self.thread_body(ui, cid, &channel, tid, parent, false, &mut acts);
                             });
                         });
                     thread_rect = Some(over);
@@ -3270,7 +3284,7 @@ impl App {
                             crate::motion::kept(ui, egui::Id::new(THREAD_PANEL), |ui| {
                                 panel.frame(frame).show_inside(ui, |ui| {
                                     self.thread_body(
-                                        ui, cid, &channel, tid, &parent, false, &mut acts,
+                                        ui, cid, &channel, tid, parent, false, &mut acts,
                                     );
                                 })
                             })
@@ -3568,10 +3582,7 @@ impl App {
                         // picture that came in, a new width): it is
                         // measured again once it comes into sight
                         let h_id = egui::Id::new(("msg_h", cid, mid));
-                        let busy = self.chat.jump_to == Some(mid)
-                            || self.chat.flash.is_some_and(|(c, f, _)| c == cid && f == mid)
-                            || self.chat.delete == Some(mid)
-                            || matches!(&self.chat.edit, Some((c, id, _)) if *c == cid && *id == mid);
+                        let busy = self.message_busy(cid, mid);
                         // still read out (and found) by its text (worked out
                         // only for the accessibility tree: there can be
                         // thousands of these rows)
@@ -3787,15 +3798,52 @@ impl App {
     }
 
     /// The thread's message in conversation `cid` or a copy of it: (the
-    /// copy it is in, the message).
-    fn thread_parent(&self, cid: u64, tid: u64) -> Option<(u64, Message)> {
+    /// copy it is in, where the message is).
+    fn thread_parent(&self, cid: u64, tid: u64) -> Option<(u64, ThreadAt)> {
         let c = self.data.channels.iter().find(|c| c.id == cid)?;
         self.conversation(c).iter().find_map(|d| {
-            d.messages
-                .iter()
-                .find(|m| m.id == tid)
-                .map(|m| (d.id, m.clone()))
+            let m = d.messages.iter().position(|m| m.id == tid)?;
+            let c = self.data.channels.iter().position(|x| x.id == d.id)?;
+            Some((d.id, ThreadAt { c, m, id: tid }))
         })
+    }
+
+    /// A copy of the thread's message at `at` without its replies (they
+    /// aren't copied only to be dropped).
+    fn copy_without_replies(&mut self, at: ThreadAt) -> Option<Message> {
+        let m = self
+            .data
+            .channels
+            .get_mut(at.c)?
+            .messages
+            .get_mut(at.m)
+            .filter(|m| m.id == at.id)?;
+        let replies = std::mem::take(&mut m.replies);
+        let copy = m.clone();
+        m.replies = replies;
+        Some(copy)
+    }
+
+    /// Message `mid` of conversation `cid` is being gone to, lit, deleted
+    /// or changed: its row is drawn even out of sight.
+    fn message_busy(&self, cid: u64, mid: u64) -> bool {
+        self.chat.jump_to == Some(mid)
+            || self
+                .chat
+                .flash
+                .is_some_and(|(c, f, _)| c == cid && f == mid)
+            || self.chat.delete == Some(mid)
+            || matches!(&self.chat.edit, Some((c, id, _)) if *c == cid && *id == mid)
+    }
+
+    /// The thread's message at `at`, if it is still there.
+    fn thread_message(&self, at: ThreadAt) -> Option<&Message> {
+        self.data
+            .channels
+            .get(at.c)?
+            .messages
+            .get(at.m)
+            .filter(|m| m.id == at.id)
     }
 
     /// The thread: its header, the message and replies, the reply box. In
@@ -3807,11 +3855,17 @@ impl App {
         cid: u64,
         channel: &Channel,
         tid: u64,
-        parent: &Message,
+        at: ThreadAt,
         in_window: bool,
         acts: &mut Vec<ChatAction>,
     ) {
         let t = self.t();
+        // the message itself copied without its replies (they're copied
+        // one at a time, only those in sight)
+        let Some(parent) = self.copy_without_replies(at) else {
+            return;
+        };
+        let replies = self.thread_message(at).map_or(0, |m| m.replies.len());
         let row = ui.horizontal(|ui| {
             let title = ui.label(RichText::new(tr("Thread")).size(15.0).strong());
             let place = ui.label(RichText::new(self.channel_label(channel)).color(t.text3));
@@ -3838,7 +3892,7 @@ impl App {
                         acts.push(ChatAction::ThreadWindow { ch: cid, at });
                     }
                 }
-                if self.ai_offered() && !parent.replies.is_empty() {
+                if self.ai_offered() && replies > 0 {
                     let b = icon_button_ex(
                         ui,
                         &t,
@@ -3920,19 +3974,20 @@ impl App {
                 76.0
             })
         .max(composer_seen(ui, ("thread_composer_h", tid)));
+        let mut rows = crate::widgets::LazyRows::new(ui.ctx());
         let list = egui::ScrollArea::vertical()
             .id_salt("thread_scroll")
             .max_height(ui.available_height() - composer_h)
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                self.message_row(ui, cid, parent, false, acts);
+                self.message_row(ui, cid, &parent, false, acts);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(if parent.replies.len() == 1 {
+                        RichText::new(if replies == 1 {
                             tr("1 reply").to_string()
                         } else {
-                            trf!("{} replies", parent.replies.len())
+                            trf!("{} replies", replies)
                         })
                         .small()
                         .color(t.text3),
@@ -3941,13 +3996,45 @@ impl App {
                     ui.painter()
                         .hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, t.border));
                 });
-                for r in &parent.replies {
-                    self.message_row(ui, cid, r, false, acts);
+                // replies out of sight only hold their place (as the
+                // conversation's messages, see LazyRows)
+                for i in 0..replies {
+                    let Some((rid, busy)) = self
+                        .thread_message(at)
+                        .and_then(|m| m.replies.get(i))
+                        .map(|r| (r.id, self.message_busy(cid, r.id)))
+                    else {
+                        break;
+                    };
+                    let h_id = egui::Id::new(("reply_h", tid, rid));
+                    if !busy
+                        && rows.skip(ui, h_id, || {
+                            self.thread_message(at)
+                                .and_then(|m| m.replies.get(i))
+                                .map(|r| self.shown_text(&r.text).r.text.clone())
+                                .unwrap_or_default()
+                        })
+                    {
+                        continue;
+                    }
+                    // (looked up again: a row drawn before may have changed them)
+                    let Some(r) = self
+                        .thread_message(at)
+                        .and_then(|m| m.replies.get(i))
+                        .filter(|r| r.id == rid)
+                        .cloned()
+                    else {
+                        break;
+                    };
+                    let top = ui.cursor().top();
+                    self.message_row(ui, cid, &r, false, acts);
+                    rows.measured(ui, h_id, top);
                 }
                 if std::mem::take(&mut self.chat.thread.to_bottom) {
                     ui.scroll_to_cursor(Some(Align::BOTTOM));
                 }
             });
+        rows.keep_in_place(ui.ctx(), &list);
         crate::widgets::redo_when_stuck_list_changes(ui.ctx(), &list);
         let composer_top = ui.cursor().top();
         if let Some((text, files)) = self.composer(ui, tr("Reply..."), true) {
@@ -4056,14 +4143,14 @@ impl App {
                         .frame(frame);
                     crate::widgets::window_inside(win, ctx, &frame).show(ctx, |ui| {
                         ui.set_min_height(560.0f32.min(room.y));
-                        self.thread_body(ui, cid, &channel, tid, &parent, true, &mut acts);
+                        self.thread_body(ui, cid, &channel, tid, parent, true, &mut acts);
                     });
                     closed = self.escape_closes_thread(ctx, false);
                     return;
                 }
                 super::ime::fix_window_input(&mut self.chat.thread_ime, ctx);
                 let win = egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-                    self.thread_body(ui, cid, &channel, tid, &parent, true, &mut acts);
+                    self.thread_body(ui, cid, &channel, tid, parent, true, &mut acts);
                 });
                 if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
                     drop_hint(ctx, &t, win.response.rect, tr("Drop files to reply"));
@@ -4089,7 +4176,7 @@ impl App {
         );
         self.chat.thread_window_focused = focused;
         if focused || !self.notify_rt.away {
-            self.mark_thread_read(pc, &parent);
+            self.mark_thread_read(pc, parent);
         }
         if closed {
             acts.push(ChatAction::CloseThread);

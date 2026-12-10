@@ -3805,6 +3805,50 @@ fn general_with_thread(authors: &[u64]) -> (Ui1, u64) {
 }
 
 #[test]
+fn a_long_thread_draws_only_the_replies_in_sight() {
+    let (mut h, cid) = general_with_thread(&[2; 40]);
+    h.click("40 replies");
+    h.settle();
+    assert_eq!(h.app.chat.thread_open, Some(9001));
+    // down at the newest; the oldest far above is named but not painted
+    assert!(!h.painted_text("answer 39").is_empty());
+    assert!(h.painted_text("answer 0").is_empty());
+    assert!(h.has("answer 0"), "still found by its text");
+    // a new reply shows at the bottom
+    let c = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    let p = c.messages.iter_mut().find(|m| m.id == 9001).unwrap();
+    let mut r = p.replies[39].clone();
+    r.id = 9500;
+    r.text = "one more answer".into();
+    r.ts += 1;
+    p.replies.push(r);
+    h.app.dirty = true;
+    h.settle();
+    assert!(h.has("41 replies"));
+    assert!(!h.painted_text("one more answer").is_empty());
+    // a reply changed out of sight shows as it is when scrolled to
+    let c = h
+        .app
+        .data
+        .channels
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .unwrap();
+    let p = c.messages.iter_mut().find(|m| m.id == 9001).unwrap();
+    p.replies[0].text = "answer zero, changed".into();
+    h.app.dirty = true;
+    h.settle();
+    h.scroll_into_view("answer zero, changed");
+    assert!(!h.painted_text("answer zero, changed").is_empty());
+}
+
+#[test]
 fn opening_a_thread_marks_its_replies_read() {
     let (mut h, cid) = general_with_thread(&[2, 3]);
     assert_eq!(h.app.unread_replies(), 2);

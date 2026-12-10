@@ -21,7 +21,9 @@ final class SidebarAppsUITests: WorkboardUITestCase {
         type(a.textFields["mcpKeyName"], name)
         a.buttons["mcpCreateKey"].tap()
         XCTAssertTrue(a.staticTexts["mcpNewKey"].waitForExistence(timeout: 10))
-        a.buttons["mcpHideKey"].tap()
+        let done = a.buttons["mcpHideKey"]
+        XCTAssertTrue(reveal(done, in: a))
+        done.tap()
         a.navigationBars.buttons.element(boundBy: 0).tap()
         a.buttons["Cancel"].firstMatch.tap()
         // the key is one of the apps now

@@ -20,11 +20,16 @@ final class McpKeysUITests: WorkboardUITestCase {
         XCTAssertTrue(key.label.hasPrefix("wbm_"), key.label)
         XCTAssertFalse(a.keyboards.firstMatch.exists, "the keyboard goes away")
         XCTAssertTrue(a.buttons["mcpCopyCommand"].exists)
-        XCTAssertTrue(a.buttons["mcpCopyCodex"].exists)
         shot(a, "mcp-new-key")
         a.buttons["mcpCopyKey"].tap()
         XCTAssertTrue(a.staticTexts["mcpCopied"].waitForExistence(timeout: 5))
-        a.buttons["mcpHideKey"].tap()
+        // the Codex settings and Done sit under the Claude Code line
+        let codex = a.buttons["mcpCopyCodex"]
+        XCTAssertTrue(reveal(codex, in: a))
+        shot(a, "mcp-codex-settings")
+        let done = a.buttons["mcpHideKey"]
+        XCTAssertTrue(reveal(done, in: a))
+        done.tap()
         XCTAssertFalse(key.waitForExistence(timeout: 1), "hidden after Done")
         // the list sits under the new key's box: down to it
         let row = a.descendants(matching: .any)["mcpKey-Claude Code"]

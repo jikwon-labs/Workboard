@@ -18,6 +18,7 @@ use crate::sync::{self, SharedCfg};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 mod dialogs;
+mod folder_io;
 mod forms;
 mod known;
 mod merged_part;
@@ -191,6 +192,9 @@ pub(super) fn new_password_problem(password: &str, repeat: &str) -> Option<Strin
 pub struct SyncRt {
     last_poll: f64,
     seen: Vec<(PathBuf, SystemTime)>,
+    /// Teammates' copies that changed in the shared folder, being read
+    /// (folder_io.rs).
+    folder_read: Option<std::sync::mpsc::Receiver<Vec<serde_json::Value>>>,
     last_write: f64,
     pub(super) pending: bool,
     /// Changes not stamped yet (`stamp_now`), and when the last of them was

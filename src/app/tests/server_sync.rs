@@ -2900,3 +2900,60 @@ fn a_restart_asks_the_server_for_only_what_changed_since_the_saved_copy() {
     drop(b);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// In a shared folder, my copy is written and teammates' copies are read
+/// off the screen's thread, and only the copies that changed since they
+/// were last read are read again: a teammate's change still arrives with
+/// the frames, and what I change still reaches them.
+#[test]
+fn a_shared_folder_is_read_and_written_off_the_screens_thread() {
+    let dir = temp_home("share-bg");
+    let folder = dir.to_str().unwrap().to_string();
+    let mut a = app();
+    a.share_here(&folder).unwrap();
+    let mut b = App::build(None, Some(blank_as("Theirs", 1, "B")));
+    b.join_shared(&folder).unwrap();
+    b.become_member(None, "Bora", "bora@team.kr");
+    let ctx = egui::Context::default();
+    let mut t = 10.0;
+    // frames of `x` until `cond`, a few seconds apart
+    let mut frames = |x: &mut App, cond: &dyn Fn(&App) -> bool| {
+        for _ in 0..200 {
+            t += 3.0;
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(t),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+            x.sync_tick(&ctx);
+            if cond(x) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("timed out");
+    };
+    // Bora's change, written as her frames go
+    let t0 = b.data.tasks[0].id;
+    b.data.tasks[0].name = "Renamed by Bora".into();
+    b.data_changed();
+    b.sync_mark_change();
+    frames(&mut b, &|b| !b.sync_rt.pending);
+    // reaches me as my frames go
+    frames(&mut a, &|a| {
+        a.task(t0).is_some_and(|x| x.name == "Renamed by Bora")
+    });
+    // and mine reaches her
+    let t1 = a.data.tasks[1].id;
+    a.data.tasks[1].name = "Renamed by me".into();
+    a.data_changed();
+    a.sync_mark_change();
+    frames(&mut a, &|a| !a.sync_rt.pending);
+    frames(&mut b, &|b| {
+        b.task(t1).is_some_and(|x| x.name == "Renamed by me")
+    });
+    a.finish_folder_write();
+    let _ = std::fs::remove_dir_all(&dir);
+}

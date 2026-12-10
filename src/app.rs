@@ -6826,6 +6826,7 @@ impl App {
         if self.data.extra.shared.is_some() {
             self.sync_note_change();
             self.write_shared();
+            self.finish_folder_write();
         }
     }
 }

@@ -227,11 +227,8 @@ impl App {
             }
             None => self.data_value(),
         };
-        if sync::write_mine(Path::new(&cfg.folder), &cfg.device, &v, APP_VERSION).is_err() {
-            self.toast(tr(
-                "Couldn't write to the shared folder. Is it still there?",
-            ));
-        }
+        // written off the screen's thread (a failure is told next frame)
+        folder_io::write(&cfg.folder, &cfg.device, v);
         self.sync_rt.pending = false;
     }
 
@@ -250,12 +247,34 @@ impl App {
         if cfg.server.is_some() {
             return self.net_tick(None);
         }
+        // (what this computer wrote is there first)
+        folder_io::flush();
         let files = sync::other_files(Path::new(&cfg.folder), &cfg.device);
         self.sync_rt.seen = files.clone();
         let others: Vec<serde_json::Value> = files
             .iter()
             .filter_map(|(p, _)| sync::read_json(p))
             .collect();
+        self.take_folder_copies(others)
+    }
+
+    /// Quitting: our copy handed to the shared folder is written first.
+    pub(crate) fn finish_folder_write(&self) {
+        if self
+            .data
+            .extra
+            .shared
+            .as_ref()
+            .is_some_and(|c| c.server.is_none())
+        {
+            folder_io::flush();
+        }
+    }
+
+    /// Teammates' copies read from the shared folder, merged in (all of
+    /// them or only the ones changed since the last were: merging one
+    /// again changes nothing). True when something new arrived.
+    fn take_folder_copies(&mut self, others: Vec<serde_json::Value>) -> bool {
         if !self.sync_rt.told_old_app {
             if let Some(v) = others.iter().find_map(|o| sync::older_app(o, APP_VERSION)) {
                 self.sync_rt.told_old_app = true;
@@ -557,17 +576,45 @@ impl App {
             self.sync_rt.last_write = now;
             self.write_shared();
         }
-        if now - self.sync_rt.last_poll >= POLL_SECS {
+        if folder_io::failed() {
+            self.toast(tr(
+                "Couldn't write to the shared folder. Is it still there?",
+            ));
+        }
+        // teammates' copies read meanwhile
+        let read = self.sync_rt.folder_read.as_ref().map(|r| r.try_recv());
+        match read {
+            Some(Ok(others)) => {
+                self.sync_rt.folder_read = None;
+                self.take_folder_copies(others);
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.sync_rt.folder_read = None;
+            }
+            _ => {}
+        }
+        if self.sync_rt.folder_read.is_none() && now - self.sync_rt.last_poll >= POLL_SECS {
             self.sync_rt.last_poll = now;
-            let cfg = self.data.extra.shared.clone().unwrap();
             let files = sync::other_files(Path::new(&cfg.folder), &cfg.device);
             if files != self.sync_rt.seen {
-                self.sync_pull();
+                // only the copies changed since they were last read, off
+                // the screen's thread
+                let changed: Vec<PathBuf> = files
+                    .iter()
+                    .filter(|f| !self.sync_rt.seen.contains(f))
+                    .map(|(p, _)| p.clone())
+                    .collect();
+                self.sync_rt.seen = files;
+                if !changed.is_empty() {
+                    self.sync_rt.folder_read = Some(folder_io::read(changed, ctx.clone()));
+                }
             }
         }
     }
 
     fn new_cfg(folder: &str) -> SharedCfg {
+        // (a copy on its way there is there first)
+        folder_io::flush();
         // pick an id tag nobody in the folder uses yet
         let used: Vec<u16> = sync::other_files(Path::new(folder), "")
             .iter()
@@ -603,6 +650,8 @@ impl App {
         self.data.extra.sync = Default::default();
         self.sync_note_change();
         self.write_shared();
+        // there for the next computer to join from right away
+        folder_io::flush();
         self.save_local();
         self.sync_rt = SyncRt::default();
         self.share_cached_files();
@@ -613,6 +662,8 @@ impl App {
     /// workspace, so the one you had stays in the workspace menu.
     pub(crate) fn join_shared(&mut self, folder: &str) -> Result<(), String> {
         let folder = folder.trim();
+        // (a copy on its way there is there first)
+        folder_io::flush();
         let files = sync::other_files(Path::new(folder), "");
         let newest = files
             .iter()

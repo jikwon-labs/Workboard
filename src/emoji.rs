@@ -32,49 +32,165 @@ fn cache(ctx: &Context) -> Cache {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(id).clone())
 }
 
+/// What the pass found in each galley on screen, by the galley's address.
+/// egui hands out the same `Arc<Galley>` for the same text frame after
+/// frame, so text seen before is not scanned glyph by glyph again, and a
+/// galley with its emoji glyphs hidden is made once instead of copied every
+/// frame. A galley not on screen in a pass is let go at its end.
+#[derive(Default)]
+struct Galleys {
+    seen: HashMap<usize, Seen>,
+}
+
+struct Seen {
+    /// kept, so its address isn't another galley's while it's here
+    galley: Arc<Galley>,
+    hits: Vec<Hit>,
+    /// the copy with these glyphs hidden (row, glyphs)
+    hidden: Option<(Vec<(usize, std::ops::Range<usize>)>, Arc<Galley>)>,
+    /// on screen this pass
+    used: bool,
+}
+
+type SharedGalleys = Arc<Mutex<Galleys>>;
+
+fn galleys(ctx: &Context) -> SharedGalleys {
+    let id = egui::Id::new("color-emoji-galleys");
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<SharedGalleys>(id).clone())
+}
+
+fn key(galley: &Arc<Galley>) -> usize {
+    Arc::as_ptr(galley) as usize
+}
+
+impl Galleys {
+    /// The emoji in this galley, scanned only the first time it's seen.
+    fn hits(&mut self, galley: &Arc<Galley>) -> &[Hit] {
+        let s = self.seen.entry(key(galley)).or_insert_with(|| Seen {
+            galley: galley.clone(),
+            hits: find(galley),
+            hidden: None,
+            used: false,
+        });
+        s.used = true;
+        &s.hits
+    }
+
+    /// Hides the emoji glyphs of every text shape in `shape` and puts the
+    /// color pictures over them.
+    fn rewrite(&mut self, shape: &mut Shape, ppp: f32, cache: &HashMap<(String, u32), Picture>) {
+        match shape {
+            Shape::Vec(v) => v.iter_mut().for_each(|s| self.rewrite(s, ppp, cache)),
+            Shape::Text(ts) if ts.angle == 0.0 && ts.opacity_factor > 0.0 => {
+                let Some(seen) = self
+                    .seen
+                    .get_mut(&key(&ts.galley))
+                    .filter(|s| Arc::ptr_eq(&s.galley, &ts.galley))
+                else {
+                    return;
+                };
+                if seen.hits.is_empty() {
+                    return;
+                }
+                let mut pictures = Vec::new();
+                let mut hidden = Vec::new();
+                for hit in &seen.hits {
+                    let Some(Some((tex, [w, h]))) =
+                        cache.get(&(hit.text.clone(), bucket(hit.side * ppp)))
+                    else {
+                        continue; // no color picture: the glyph stays
+                    };
+                    let alpha = text_alpha(ts, hit);
+                    if alpha == 0 {
+                        continue; // see-through text (spacers) stays see-through
+                    }
+                    // the picture keeps its shape and fits in a square of `side`
+                    let k = hit.side / (*w).max(*h) as f32;
+                    let size = vec2(*w as f32 * k, *h as f32 * k);
+                    let rect = Rect::from_center_size(hit.center, size).translate(ts.pos.to_vec2());
+                    let tint = Color32::WHITE
+                        .gamma_multiply(alpha as f32 / 255.0 * ts.opacity_factor.min(1.0));
+                    pictures.push(Shape::image(
+                        tex.id(),
+                        rect,
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        tint,
+                    ));
+                    hidden.push((hit.row, hit.glyphs.clone()));
+                }
+                if pictures.is_empty() {
+                    return;
+                }
+                ts.galley = match &seen.hidden {
+                    Some((was, g)) if *was == hidden => g.clone(),
+                    _ => {
+                        let mut g = (*ts.galley).clone();
+                        hide_glyphs(&mut g, &hidden);
+                        let g = Arc::new(g);
+                        seen.hidden = Some((hidden, g.clone()));
+                        g
+                    }
+                };
+                let text = std::mem::replace(shape, Shape::Noop);
+                pictures.insert(0, text);
+                *shape = Shape::Vec(pictures);
+            }
+            _ => {}
+        }
+    }
+
+    /// Lets go of the galleys not on screen this pass.
+    fn end_pass(&mut self) {
+        self.seen.retain(|_, s| std::mem::take(&mut s.used));
+    }
+}
+
 fn paint(ctx: &Context) {
     let ppp = ctx.pixels_per_point();
+    let galleys = galleys(ctx);
+    let mut galleys = galleys.lock().unwrap();
     // which emoji are on screen this pass, at which picture size
     let mut want = HashSet::new();
     ctx.graphics_mut(|g| {
         for list in g.all_lists_mut() {
             for cs in list.shapes_mut().iter() {
                 visit(&cs.shape, &mut |ts| {
-                    for hit in find(&ts.galley) {
-                        want.insert((hit.text, bucket(hit.side * ppp)));
+                    for hit in galleys.hits(&ts.galley) {
+                        want.insert((hit.text.clone(), bucket(hit.side * ppp)));
                     }
                 });
             }
         }
     });
-    if want.is_empty() {
-        return;
-    }
-    let cache = cache(ctx);
-    let missing: Vec<_> = {
-        let c = cache.lock().unwrap();
-        want.iter()
-            .filter(|k| !c.contains_key(*k))
-            .cloned()
-            .collect()
-    };
-    for (text, px) in missing {
-        let pic = crate::os::render_emoji(&text, px).map(|img| {
-            let size = img.size;
-            let tex = ctx.load_texture(format!("emoji {text} {px}"), img, TextureOptions::LINEAR);
-            (tex, size)
-        });
-        cache.lock().unwrap().insert((text, px), pic);
-    }
-    let c = cache.lock().unwrap();
-    ctx.graphics_mut(|g| {
-        for list in g.all_lists_mut() {
-            let shapes = list.shapes_mut();
-            for cs in shapes.iter_mut() {
-                rewrite(&mut cs.shape, ppp, &c);
-            }
+    if !want.is_empty() {
+        let cache = cache(ctx);
+        let missing: Vec<_> = {
+            let c = cache.lock().unwrap();
+            want.iter()
+                .filter(|k| !c.contains_key(*k))
+                .cloned()
+                .collect()
+        };
+        for (text, px) in missing {
+            let pic = crate::os::render_emoji(&text, px).map(|img| {
+                let size = img.size;
+                let tex =
+                    ctx.load_texture(format!("emoji {text} {px}"), img, TextureOptions::LINEAR);
+                (tex, size)
+            });
+            cache.lock().unwrap().insert((text, px), pic);
         }
-    });
+        let c = cache.lock().unwrap();
+        ctx.graphics_mut(|g| {
+            for list in g.all_lists_mut() {
+                let shapes = list.shapes_mut();
+                for cs in shapes.iter_mut() {
+                    galleys.rewrite(&mut cs.shape, ppp, &c);
+                }
+            }
+        });
+    }
+    galleys.end_pass();
 }
 
 /// Calls `f` for every text shape in `shape`, also inside groups.
@@ -82,54 +198,6 @@ fn visit(shape: &Shape, f: &mut impl FnMut(&TextShape)) {
     match shape {
         Shape::Text(ts) if ts.angle == 0.0 && ts.opacity_factor > 0.0 => f(ts),
         Shape::Vec(v) => v.iter().for_each(|s| visit(s, f)),
-        _ => {}
-    }
-}
-
-/// Hides the emoji glyphs of every text shape in `shape` and puts the color
-/// pictures over them.
-fn rewrite(shape: &mut Shape, ppp: f32, cache: &HashMap<(String, u32), Picture>) {
-    match shape {
-        Shape::Vec(v) => v.iter_mut().for_each(|s| rewrite(s, ppp, cache)),
-        Shape::Text(ts) if ts.angle == 0.0 && ts.opacity_factor > 0.0 => {
-            let hits = find(&ts.galley);
-            if hits.is_empty() {
-                return;
-            }
-            let mut pictures = Vec::new();
-            let mut hidden = Vec::new();
-            for hit in hits {
-                let Some(Some((tex, [w, h]))) =
-                    cache.get(&(hit.text.clone(), bucket(hit.side * ppp)))
-                else {
-                    continue; // no color picture: the glyph stays
-                };
-                let alpha = text_alpha(ts, &hit);
-                if alpha == 0 {
-                    continue; // see-through text (spacers) stays see-through
-                }
-                // the picture keeps its shape and fits in a square of `side`
-                let k = hit.side / (*w).max(*h) as f32;
-                let size = vec2(*w as f32 * k, *h as f32 * k);
-                let rect = Rect::from_center_size(hit.center, size).translate(ts.pos.to_vec2());
-                let tint = Color32::WHITE
-                    .gamma_multiply(alpha as f32 / 255.0 * ts.opacity_factor.min(1.0));
-                pictures.push(Shape::image(
-                    tex.id(),
-                    rect,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    tint,
-                ));
-                hidden.push((hit.row, hit.glyphs));
-            }
-            if pictures.is_empty() {
-                return;
-            }
-            hide_glyphs(Arc::make_mut(&mut ts.galley), &hidden);
-            let text = std::mem::replace(shape, Shape::Noop);
-            pictures.insert(0, text);
-            *shape = Shape::Vec(pictures);
-        }
         _ => {}
     }
 }
@@ -406,6 +474,68 @@ mod tests {
         assert!(!EMOJI_PRESENTATION
             .iter()
             .any(|&(a, b)| b > 0x2B55 && a < 0x1F004));
+    }
+
+    /// A galley with an emoji is scanned once, its glyph hidden in a copy
+    /// made once and handed out again the next pass; the original is left
+    /// alone, and the copy goes once the text is off screen.
+    #[test]
+    fn a_galley_with_emoji_is_hidden_once_and_reused() {
+        let ctx = Context::default();
+        let mut laid = None;
+        let _ = ctx.run(Default::default(), |ctx| {
+            laid = Some(ctx.fonts(|f| {
+                f.layout_no_wrap(
+                    "hi \u{1F44D}".into(),
+                    egui::FontId::proportional(14.0),
+                    Color32::BLACK,
+                )
+            }));
+        });
+        let galley = laid.unwrap();
+        let tex = ctx.load_texture(
+            "test emoji",
+            egui::ColorImage::new([4, 4], Color32::RED),
+            Default::default(),
+        );
+        let mut g = Galleys::default();
+        assert_eq!(g.hits(&galley).len(), 1);
+        let hit = &g.seen[&key(&galley)].hits[0];
+        let mut cache = HashMap::new();
+        cache.insert((hit.text.clone(), bucket(hit.side)), Some((tex, [4, 4])));
+        let shape = || {
+            Shape::Text(TextShape::new(
+                pos2(0.0, 0.0),
+                galley.clone(),
+                Color32::BLACK,
+            ))
+        };
+        let drawn = |s: &Shape| match s {
+            Shape::Vec(v) => match &v[0] {
+                Shape::Text(t) => (t.galley.clone(), v.len()),
+                _ => panic!("the text first"),
+            },
+            _ => panic!("the picture not put over it"),
+        };
+        let mut a = shape();
+        g.rewrite(&mut a, 1.0, &cache);
+        let (first, n) = drawn(&a);
+        assert_eq!(n, 2, "the text and one picture");
+        assert!(!Arc::ptr_eq(&first, &galley), "a copy");
+        assert_ne!(
+            first.rows[0].visuals.mesh.vertices, galley.rows[0].visuals.mesh.vertices,
+            "its emoji glyph hidden, the original's not"
+        );
+        g.end_pass();
+
+        assert_eq!(g.hits(&galley).len(), 1);
+        let mut b = shape();
+        g.rewrite(&mut b, 1.0, &cache);
+        assert!(Arc::ptr_eq(&drawn(&b).0, &first), "the same copy again");
+        g.end_pass();
+        // a pass without it
+        g.end_pass();
+        assert!(g.seen.is_empty(), "let go");
     }
 
     #[test]

@@ -368,9 +368,9 @@ struct ConversationView: View {
             .onAppear { nav.find = (c.id, { finding = finding ?? "" }) }
             .onDisappear { if nav.find?.channel == c.id { nav.find = nil } }
             .onChange(of: finding) {
-                // what's typed changed: to the match it was at, else the newest
-                let hs = finding.map { ConversationFind.hits($0, in: all, members: v.members, me: me, botName: v.botName) } ?? []
-                goToMatch(ConversationFind.current(hs, was: findAt), hs)
+                // what's typed changed: to the match it was at, else the
+                // newest (found above for the words now, not searched again)
+                goToMatch(ConversationFind.current(hits, was: findAt), hits)
             }
             .onAppear {
                 readLine = c.firstUnread(me: me)

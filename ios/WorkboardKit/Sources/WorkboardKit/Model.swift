@@ -689,7 +689,9 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
     /// Messages from others after `ts`: those that came in below where the
     /// list is scrolled to, for the "N new messages" note.
     public func newer(than ts: Int64, me: UInt64) -> Int {
-        messages.filter { $0.author != me && !$0.imported && $0.ts > ts }.count
+        // counted without making a list of them (asked on every redraw
+        // while scrolled up)
+        messages.reduce(0) { $0 + ($1.author != me && !$1.imported && $1.ts > ts ? 1 : 0) }
     }
 }
 

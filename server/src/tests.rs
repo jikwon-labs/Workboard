@@ -644,6 +644,51 @@ fn webhooks_stay_out_of_conversations_their_setter_cant_see() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A reply also sent to the channel is new twice (the reply and the
+/// channel's copy of it): its outgoing webhook hears of it once.
+#[test]
+fn a_reply_also_sent_to_the_channel_goes_to_a_webhook_once() {
+    let home = std::env::temp_dir().join(format!("wb-hooktwin-{:x}", wb_sync::random_u64()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut saved = Saved::default();
+    saved.roles.insert(1, Role::Owner);
+    let noted = Arc::new(NotedPosts::default());
+    let hub = Arc::new(Hub {
+        poster: noted.clone(),
+        ..test_hub(&home, Some(hook_workspace()), saved)
+    });
+    hub.add_hook(1, out_hook(10, "https://ok.example/general"))
+        .unwrap();
+    hub.hooks_out(vec![
+        (
+            10,
+            json!({"id": 501, "author": 3, "text": "the reply", "ts": 1}),
+        ),
+        (
+            10,
+            json!({"id": 502, "author": 3, "text": "the reply", "ts": 1, "thread_of": 500, "copy_of": 501}),
+        ),
+        (
+            10,
+            json!({"id": 503, "author": 3, "text": "after", "ts": 2}),
+        ),
+    ]);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while noted.0.lock().unwrap().len() < 2 && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    let ids: Vec<Value> = noted
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, b)| b["message_id"].clone())
+        .collect();
+    assert_eq!(ids, [json!(501), json!(503)]);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// What someone set up as an admin stops when they stop being one, and
 /// what acts for them stops when their access is removed: webhooks, slash
 /// commands, GitHub subscriptions and (on removal) scheduled messages.

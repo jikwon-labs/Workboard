@@ -407,6 +407,11 @@ impl Hub {
             if m.get("bot").is_some_and(|b| !b.is_null()) {
                 continue;
             }
+            // nor the channel's copy of a reply ("Also send to the
+            // channel"): the reply itself goes, once
+            if m.get("thread_of").is_some_and(|t| !t.is_null()) {
+                continue;
+            }
             let text = wb_sync::json::text_field(&m, "text");
             for h in hooks.iter().filter(|h| h.channel == ch) {
                 if !h.trigger.is_empty() && !text.trim_start().starts_with(&h.trigger) {

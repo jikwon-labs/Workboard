@@ -219,7 +219,9 @@ struct WhiteboardCanvas: View {
     @State private var linking: (from: CGPoint, to: CGPoint)?
     /// The eraser's last spot in a swipe (nil before its first).
     @State private var erasedFrom: CGPoint?
-    @State private var swipeErased = false
+    /// The strokes the eraser's swipe has touched: hidden at once, taken
+    /// off the board in one change when the finger lifts.
+    @State private var erasing: Set<UInt64> = []
     /// Two fingers: the view when they came down.
     @State private var pinchStart: (offset: CGSize, zoom: CGFloat, centre: CGPoint, distance: CGFloat)?
 
@@ -357,43 +359,28 @@ struct WhiteboardCanvas: View {
     // MARK: drawing
 
     func canvas(_ board: WhiteboardView?) -> some View {
-        Canvas { ctx, size in
-            dots(ctx, size)
-            var c = ctx
-            c.translateBy(x: offset.width, y: offset.height)
-            c.scaleBy(x: zoom, y: zoom)
-            let p = BoardPainter(ctx: c, dark: scheme == .dark)
-            let shapes = shownShapes(board)
-            for l in shownLines(board) { p.line(l, shapes, picked: pick.lines.contains(l.id)) }
-            for sh in shapes { p.shape(sh) }
-            for s in board?.strokes ?? [] { p.stroke(s.points, s.color, s.width) }
-            p.stroke(drawing, color, penWidth)
-            if let (a, b) = linking {
-                c.stroke(p.polyline([a, b]), with: .color(Color(rgb: color)), style: StrokeStyle(lineWidth: 2 / zoom, dash: [6 / zoom, 4 / zoom]))
+        ZStack(alignment: .topLeading) {
+            // what is on the board, drawn again only when it (or the view
+            // of it) changes, not with each move of the pen
+            BoardLayer(strokes: board?.strokes ?? [], shapes: shownShapes(board), lines: shownLines(board), pickedLines: pick.lines,
+                       erasing: erasing, offset: offset, zoom: zoom, dark: scheme == .dark)
+                .equatable()
+            // the stroke being drawn and the line being dragged
+            Canvas { ctx, _ in
+                var c = ctx
+                c.translateBy(x: offset.width, y: offset.height)
+                c.scaleBy(x: zoom, y: zoom)
+                let p = BoardPainter(ctx: c, dark: scheme == .dark)
+                p.stroke(drawing, color, penWidth)
+                if let (a, b) = linking {
+                    c.stroke(p.polyline([a, b]), with: .color(Color(rgb: color)), style: StrokeStyle(lineWidth: 2 / zoom, dash: [6 / zoom, 4 / zoom]))
+                }
             }
         }
         .accessibilityElement()
         .accessibilityLabel("Whiteboard canvas")
         .accessibilityValue("\(board?.shapes.count ?? 0) shapes, \(board?.lines.count ?? 0) lines")
         .accessibilityIdentifier("boardCanvas")
-    }
-
-    /// The Mac's dot grid, moving and zooming with the board.
-    func dots(_ ctx: GraphicsContext, _ size: CGSize) {
-        let step = 24 * zoom
-        guard step >= 6 else { return }
-        func first(_ o: CGFloat) -> CGFloat { o - (o / step).rounded(.down) * step }
-        var path = Path()
-        var y = first(offset.height)
-        while y < size.height {
-            var x = first(offset.width)
-            while x < size.width {
-                path.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
-                x += step
-            }
-            y += step
-        }
-        ctx.fill(path, with: .color(Color(.separator).opacity(0.6)))
     }
 
     func notes(_ board: WhiteboardView?) -> some View {
@@ -634,14 +621,13 @@ struct WhiteboardCanvas: View {
 
     // MARK: changing the board
 
-    /// Changes the board and keeps the step for Undo; `merge` joins it to
-    /// the last one (an eraser swipe).
+    /// Changes the board and keeps the step for Undo.
     @discardableResult
-    func change(merge: Bool = false, _ f: (inout JSON) -> Void) -> Bool {
+    func change(_ f: (inout JSON) -> Void) -> Bool {
         let before = client.data.flatMap { WhiteboardView.json($0, boardId) }
         guard client.edit({ d, _ in f(&d) }) else { return false }
         let after = client.data.flatMap { WhiteboardView.json($0, boardId) }
-        BoardHistory.shared.steps.record(boardId, BoardUndo.diff(before: before, after: after), merge: merge)
+        BoardHistory.shared.steps.record(boardId, BoardUndo.diff(before: before, after: after), merge: false)
         return true
     }
 
@@ -873,7 +859,7 @@ struct WhiteboardCanvas: View {
                 defer {
                     grab = nil
                     erasedFrom = nil
-                    swipeErased = false
+                    erasing = []
                 }
                 if grab == .ignored { return }
                 let at = toBoard(g.location)
@@ -892,6 +878,7 @@ struct WhiteboardCanvas: View {
                         change { Edits.addStroke(&$0, board: boardId, points: pts, color: c, width: w) }
                     }
                 case .eraser:
+                    eraseTouched()
                     if let note { edit(note) }
                 case .note:
                     if let note {
@@ -1121,14 +1108,20 @@ struct WhiteboardCanvas: View {
         }
     }
 
-    /// The eraser's swipe from `a` to `b` takes the strokes it touches, all
-    /// in one Undo step.
+    /// The eraser's swipe from `a` to `b` touches these strokes: they go
+    /// from sight now, and off the board when the finger lifts.
     func erase(from a: CGPoint, to p: CGPoint, _ b: WhiteboardView) {
-        let hit = b.strokes.filter { WhiteboardShapes.strokeHit($0.points, a, p, reach: $0.width + 14 / zoom) }.map(\.id)
-        guard !hit.isEmpty else { return }
-        if change(merge: swipeErased, { d in for id in hit { Edits.eraseStroke(&d, board: boardId, stroke: id) } }) {
-            swipeErased = true
+        for s in b.strokes where !erasing.contains(s.id) && WhiteboardShapes.strokeHit(s.points, a, p, reach: s.width + 14 / zoom) {
+            erasing.insert(s.id)
         }
+    }
+
+    /// The strokes the swipe touched come off the board, in one change and
+    /// one Undo step.
+    func eraseTouched() {
+        guard !erasing.isEmpty else { return }
+        let hit = erasing
+        change { d in for id in hit { Edits.eraseStroke(&d, board: boardId, stroke: id) } }
     }
 
     /// The Line tool's drag: from the shape (and table row) it starts on to
@@ -1148,5 +1141,51 @@ struct WhiteboardCanvas: View {
 
     func lineNear(_ b: WhiteboardView, _ q: CGPoint) -> BoardLine? {
         b.lines.last { WhiteboardShapes.distance(q, to: WhiteboardShapes.linePath($0, b.shapes)) < 14 / zoom }
+    }
+}
+
+/// What is on a whiteboard (the grid, lines, shapes and strokes), drawn on
+/// a layer of its own: compared by what it shows, so the stroke being drawn
+/// over it doesn't draw every stroke again with each move of the pen.
+struct BoardLayer: View, Equatable {
+    let strokes: [StrokeView]
+    let shapes: [BoardShape]
+    let lines: [BoardLine]
+    let pickedLines: [UInt64]
+    /// Strokes an eraser swipe is taking (not drawn).
+    let erasing: Set<UInt64>
+    let offset: CGSize
+    let zoom: CGFloat
+    let dark: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            dots(ctx, size)
+            var c = ctx
+            c.translateBy(x: offset.width, y: offset.height)
+            c.scaleBy(x: zoom, y: zoom)
+            let p = BoardPainter(ctx: c, dark: dark)
+            for l in lines { p.line(l, shapes, picked: pickedLines.contains(l.id)) }
+            for sh in shapes { p.shape(sh) }
+            for s in strokes where !erasing.contains(s.id) { p.stroke(s.points, s.color, s.width) }
+        }
+    }
+
+    /// The Mac's dot grid, moving and zooming with the board.
+    func dots(_ ctx: GraphicsContext, _ size: CGSize) {
+        let step = 24 * zoom
+        guard step >= 6 else { return }
+        func first(_ o: CGFloat) -> CGFloat { o - (o / step).rounded(.down) * step }
+        var path = Path()
+        var y = first(offset.height)
+        while y < size.height {
+            var x = first(offset.width)
+            while x < size.width {
+                path.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
+                x += step
+            }
+            y += step
+        }
+        ctx.fill(path, with: .color(Color(.separator).opacity(0.6)))
     }
 }

@@ -1793,6 +1793,71 @@ fn a_view_only_space_keeps_its_lists_where_they_are() {
     assert!(!h.has("Task statuses"), "the space's own: Full only");
 }
 
+/// On a team server a plain member's Personal List takes no task of the
+/// team's, which admins would no longer see (the server puts it back,
+/// `keep_visible`): a task's Move to... leaves it out, and a move made
+/// some other way stays where it was and says why.
+/// A task already there moves freely; an admin moves the team's task
+/// there, and so does anyone without a team server.
+#[test]
+fn the_teams_tasks_stay_out_of_a_plain_members_personal_list() {
+    let mut h = Ui1::new();
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    let personal = h.app.create_personal_list();
+    let team = list_id(&h, "Marketing");
+    h.settle();
+    let tid = task_named(&h, "Set up analytics dashboard").id;
+    let from = task_named(&h, "Set up analytics dashboard").list_id;
+    let place = "Personal / Personal List";
+    let open_move = |h: &mut Ui1| {
+        h.right_click("Task Set up analytics dashboard", 60.0);
+        h.click("Move to...");
+        assert!(matches!(h.app.modal, Some(Modal::MoveTasks { .. })));
+    };
+    open_move(&mut h);
+    assert!(h.has("Team Space / Projects / Marketing"));
+    assert!(!h.has(place), "not offered");
+    h.key(egui::Key::Escape);
+    h.app.move_tasks(&[tid], personal);
+    assert_eq!(task_named(&h, "Set up analytics dashboard").list_id, from);
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Only owners and admins can move the team's work into a Personal space.")
+    );
+    // an admin moves it there, and back out
+    h.app.sync_rt.role = Some(wb_net::Role::Admin);
+    h.settle();
+    open_move(&mut h);
+    h.click(place);
+    assert_eq!(
+        task_named(&h, "Set up analytics dashboard").list_id,
+        personal
+    );
+    // there, a plain member moves it on
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    h.app.loc = Location::List(personal);
+    h.settle();
+    open_move(&mut h);
+    h.click("Team Space / Projects / Marketing");
+    assert_eq!(task_named(&h, "Set up analytics dashboard").list_id, team);
+    // without a team server it goes in too
+    h.app.data.extra.shared = None;
+    h.app.loc = Location::List(team);
+    h.settle();
+    open_move(&mut h);
+    h.click(place);
+    assert_eq!(
+        task_named(&h, "Set up analytics dashboard").list_id,
+        personal
+    );
+}
+
 /// On a team server as a plain member, with the space of `list` shared
 /// with me to view only.
 fn view_only_space(h: &mut Ui1, list: u64) -> u64 {

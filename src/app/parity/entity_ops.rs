@@ -374,7 +374,19 @@ impl App {
         focus_once(ui, &r);
         ui.add_space(4.0);
         let q = query.to_lowercase();
-        let paths = self.all_list_paths();
+        // only Lists they may move to (refused_move, sharing.rs)
+        let froms: Vec<Option<u64>> = here
+            .iter()
+            .map(|l| self.data.space_of_list(*l).map(|s| s.id))
+            .collect();
+        let paths: Vec<(u64, String)> = self
+            .all_list_paths()
+            .into_iter()
+            .filter(|(l, _)| {
+                let to = self.data.space_of_list(*l).map(|s| s.id);
+                here.contains(l) || froms.iter().all(|f| self.refused_move(*f, to).is_none())
+            })
+            .collect();
         // only where the tasks already are: say there is nowhere else yet
         if paths
             .iter()

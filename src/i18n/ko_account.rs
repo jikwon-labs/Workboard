@@ -188,6 +188,7 @@ pub const T: &[(&str, &str)] = &[
     ("You can only view this space.", "이 스페이스는 보기만 할 수 있습니다."),
     ("You can only view and comment in this space.", "이 스페이스에서는 보기와 댓글만 할 수 있습니다."),
     ("Only people with Full access can change the space itself.", "스페이스 자체는 전체 권한이 있는 사람만 바꿀 수 있습니다."),
+    ("Only owners and admins can move the team's work into a Personal space.", "팀의 항목을 개인 스페이스로 옮기는 건 소유자와 관리자만 할 수 있습니다."),
     ("View only", "보기 전용"),
     ("This space is shared with you to read. Ask someone with Full access for more.", "읽기용으로 공유받은 스페이스입니다. 더 필요하면 전체 권한이 있는 사람에게 요청하세요."),
     ("Can comment", "댓글 가능"),

@@ -21,6 +21,10 @@ pub(super) fn level_label(l: Level) -> &'static str {
     }
 }
 
+/// What a refused move into my Personal space says (`refused_move`).
+const PERSONAL_ONLY: &str =
+    "Only owners and admins can move the team's work into a Personal space.";
+
 /// What a refused edit says at level `l` (View or Comment).
 fn refused_why(l: Level) -> &'static str {
     match l {
@@ -162,12 +166,25 @@ impl App {
 
     /// Why a List, folder or task in space `from` can't be moved into space
     /// `to` (None: not in a space), or None when it can: that takes Edit in
-    /// both. The sidebar's drag and drop and the Move menus ask this before
-    /// moving anything (the server would put it back).
+    /// both. And a plain member on a team server can't move the team's
+    /// things into their Personal space, where admins would no longer see
+    /// them (the server's `keep_visible`): their tasks above all, as Lists
+    /// and folders never get offered a Personal space. The sidebar's drag
+    /// and drop and the Move menus ask this before moving anything (the
+    /// server would put it back).
     pub(super) fn refused_move(&self, from: Option<u64>, to: Option<u64>) -> Option<&'static str> {
         let level = |s: Option<u64>| s.map_or(Level::Full, |s| self.space_level(s));
         let l = level(from).min(level(to));
-        (l < Level::Edit).then(|| refused_why(l))
+        if l < Level::Edit {
+            return Some(refused_why(l));
+        }
+        let personal = |s: Option<u64>| {
+            s.and_then(|s| self.data.spaces.iter().find(|x| x.id == s))
+                .is_some_and(|s| s.private_owner.is_some())
+        };
+        let manages = self.sync_rt.role.is_some_and(|r| r.manages());
+        (self.sharing_enforced() && !manages && personal(to) && !personal(from))
+            .then_some(PERSONAL_ONLY)
     }
 
     /// Why the List or folder `loc` can't be changed (renamed, coloured,

@@ -187,6 +187,15 @@ impl App {
             .then_some(PERSONAL_ONLY)
     }
 
+    /// Whether a dashboard made by `owner` may be put in a Personal space
+    /// (its Space menu): on a team server a plain member puts there only
+    /// dashboards they made; anyone else's would leave the team's sight,
+    /// and the server puts it back (`keep_visible`).
+    pub(super) fn dashboard_may_go_personal(&self, owner: u64) -> bool {
+        let manages = self.sync_rt.role.is_some_and(|r| r.manages());
+        !self.sharing_enforced() || manages || (owner != 0 && owner == self.data.me)
+    }
+
     /// Why the List or folder `loc` can't be changed (renamed, coloured,
     /// duplicated, archived), or None: that takes Edit in its space.
     pub(super) fn refused_inside(&self, loc: Location) -> Option<&'static str> {

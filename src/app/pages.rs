@@ -746,10 +746,20 @@ impl App {
                                 self.sweep.card_rename = None;
                             }
                             if let Some(di) = di {
+                                let personal_ok = self.dashboard_may_go_personal(
+                                    self.data.extra.dashboards[di].owner,
+                                );
                                 let spaces: Vec<(u64, String)> = self
                                     .data
                                     .spaces
                                     .iter()
+                                    // a Personal space only where the server
+                                    // keeps it there (or where it already is)
+                                    .filter(|s| {
+                                        s.private_owner.is_none()
+                                            || personal_ok
+                                            || Some(s.id) == self.data.extra.dashboards[di].space
+                                    })
                                     .map(|s| (s.id, s.name.clone()))
                                     .collect();
                                 let cur_space = self.data.extra.dashboards[di]
@@ -759,7 +769,7 @@ impl App {
                                     .unwrap_or_else(|| tr("All Spaces").into());
                                 let mut sp = self.data.extra.dashboards[di].space;
                                 crate::widgets::wrap_unless_room(ui, combo_w);
-                                egui::ComboBox::from_id_salt("dash_space")
+                                let r = egui::ComboBox::from_id_salt("dash_space")
                                     .selected_text(cur_space)
                                     .show_ui(ui, |ui| {
                                         ui.selectable_value(&mut sp, None, tr("All Spaces"));
@@ -767,6 +777,7 @@ impl App {
                                             ui.selectable_value(&mut sp, Some(*id), n);
                                         }
                                     });
+                                name_it(&r.response, "Dashboard space");
                                 if sp != self.data.extra.dashboards[di].space {
                                     self.data.extra.dashboards[di].space = sp;
                                     self.dirty = true;

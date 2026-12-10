@@ -2285,3 +2285,53 @@ fn timesheet_looks_the_same_without_the_accessibility_tree() {
         assert_eq!(seen, without.texts_in(screen, Seen::Visible), "scroll {i}");
     }
 }
+
+/// On a team server a plain member's Personal space isn't offered in the
+/// Space menu of a dashboard someone else made (the server would put it
+/// back, `keep_visible`); their own dashboard goes there, and an admin
+/// puts anyone's there.
+#[test]
+fn a_teammates_dashboard_isnt_offered_a_plain_members_personal_space() {
+    let mut h = Ui1::new();
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.sync_rt.role = Some(wb_net::Role::Member);
+    h.app.create_personal_list();
+    let personal = h
+        .app
+        .data
+        .spaces
+        .iter()
+        .find(|s| s.private_owner.is_some())
+        .map(|s| s.name.clone())
+        .unwrap();
+    h.app.section = Section::Dashboards;
+    h.app.new_dashboard("Team board");
+    h.settle();
+    let did = h.app.dash_open.unwrap();
+    let me = h.app.data.me;
+    let set_owner = |h: &mut Ui1, o: u64| {
+        let d = h.app.data.extra.dashboards.iter_mut().find(|d| d.id == did);
+        d.unwrap().owner = o;
+        h.settle();
+    };
+    let offered = |h: &mut Ui1| {
+        h.click("Dashboard space");
+        let has = h.has(&personal);
+        h.key(egui::Key::Escape);
+        h.settle();
+        has
+    };
+    set_owner(&mut h, me + 100);
+    assert!(!offered(&mut h), "someone else's: not offered");
+    set_owner(&mut h, me);
+    assert!(offered(&mut h), "my own: offered");
+    set_owner(&mut h, me + 100);
+    h.app.sync_rt.role = Some(wb_net::Role::Admin);
+    h.settle();
+    assert!(offered(&mut h), "an admin puts anyone's there");
+}

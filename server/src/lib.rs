@@ -202,6 +202,13 @@ struct Inner {
     /// what the pushes merged since the last revision changed in the
     /// team's copy, while they can tell (`MergedSince`)
     merged: Option<MergedSince>,
+    /// resume.json may be on disk, saying this run's number and the
+    /// revision the copy on disk is of. The next revision takes it away
+    /// before anyone gets that revision (`Hub::next_revision`): a run that
+    /// ends without saving (a panic, a power cut) then starts a new run,
+    /// instead of numbering its revisions again from the saved one with
+    /// different contents under the same numbers apps already have.
+    resume_on_disk: bool,
 }
 
 /// What the pushes merged into the team's copy since a revision changed
@@ -857,12 +864,22 @@ struct Resumed {
     rev: u64,
     /// member -> what their copies of it left out (`left_out`)
     left_out: std::collections::HashMap<u64, Arc<Vec<u64>>>,
+    /// device -> the member it was signed in as then: a device signed in
+    /// as someone else since had another person's copy
+    devices: std::collections::HashMap<String, u64>,
 }
 
 impl Resumed {
-    /// What `canon`, the copy of `rev`, left out for each of `members`,
-    /// with `managers` the owners and admins then.
-    fn of(canon: &Value, rev: u64, members: &[u64], managers: &[u64]) -> Resumed {
+    /// What `canon`, the copy of `rev`, left out for each member that
+    /// `devices` (device -> member) were signed in as, with `managers` the
+    /// owners and admins then.
+    fn of(
+        canon: &Value,
+        rev: u64,
+        devices: std::collections::HashMap<String, u64>,
+        managers: &[u64],
+    ) -> Resumed {
+        let members: std::collections::BTreeSet<u64> = devices.values().copied().collect();
         // (worked out once for everyone who sees the same)
         let mut made: std::collections::HashMap<Vec<u64>, Arc<Vec<u64>>> = Default::default();
         let left_out = members
@@ -876,7 +893,11 @@ impl Resumed {
                 (*m, gone)
             })
             .collect();
-        Resumed { rev, left_out }
+        Resumed {
+            rev,
+            left_out,
+            devices,
+        }
     }
 }
 
@@ -926,10 +947,12 @@ impl Hub {
         let canon = canon.map(Arc::new);
         let resumed = match (&resume, &canon) {
             (Some(r), Some(c)) => {
-                let members: std::collections::BTreeSet<u64> =
-                    saved.devices.values().map(|d| d.member).collect();
-                let members: Vec<u64> = members.into_iter().collect();
-                Some(Resumed::of(c, rev, &members, &r.managers))
+                let devices = saved
+                    .devices
+                    .iter()
+                    .map(|(d, rec)| (d.clone(), rec.member))
+                    .collect();
+                Some(Resumed::of(c, rev, devices, &r.managers))
             }
             _ => None,
         };
@@ -949,6 +972,7 @@ impl Hub {
                 },
             );
         }
+        let resume_on_disk = text.is_some();
         drop(text);
         let ai = ai::read_key(&home).map(|key| match &options.ai {
             Some(s) => s.clone(),
@@ -979,6 +1003,7 @@ impl Hub {
                 link_fails: (0, 0),
                 backed_up: None,
                 graves_pruned: 0,
+                resume_on_disk,
             }),
             // what the apps have of the copy now, so the first change after
             // starting goes out as a change too, not as the whole copy
@@ -1154,7 +1179,13 @@ impl Hub {
         // files are (and taken away before the copy is replaced)
         let mut resume = None;
         if let Some((Some(c), due, rev, managers)) = canon {
-            let _ = std::fs::remove_file(self.home.join(RESUME_FILE));
+            {
+                let mut g = self.state();
+                if g.resume_on_disk {
+                    remove_resume(&self.home);
+                    g.resume_on_disk = false;
+                }
+            }
             let text = serde_json::to_string(&*c).unwrap_or_default();
             drop(c);
             if write(WORKSPACE_FILE, &text) {
@@ -1181,7 +1212,14 @@ impl Hub {
             }
         }
         if let Some(r) = resume {
-            write_resume(&self.home, &r);
+            // only while no later revision went out since the copy was
+            // taken (that one took resume.json away, or found it gone):
+            // the lock keeps the next one from going out meanwhile
+            let mut g = self.state();
+            if g.saved.rev == r.rev && !*self.closed.borrow() {
+                write_resume(&self.home, &r);
+                g.resume_on_disk = true;
+            }
         }
         if let Some(mine) = mine {
             if !write(MINE_FILE, &mine_file_json(&mine)) {
@@ -1243,6 +1281,9 @@ impl Hub {
             // not connected in this run: the copy this run started from, as
             // the earlier run sent it, when it had that
             let r = self.resumed.as_ref().filter(|r| r.rev == rev)?;
+            if r.devices.get(device) != Some(&member) {
+                return None;
+            }
             return r.left_out.get(&member).cloned();
         };
         let s = s.locked();
@@ -1355,6 +1396,14 @@ impl Hub {
     /// The team's copy changed: its next revision, whose update is made by
     /// `Order::send` (with `order` taken before `g` is let go).
     fn next_revision(&self, g: &mut Inner, whole: bool) -> NewRevision {
+        // resume.json says the copy on disk is the last revision: gone
+        // before anyone gets this one, so a run that ends before saving it
+        // starts a new run (once each time the copy is saved, not for every
+        // revision)
+        if g.resume_on_disk {
+            remove_resume(&self.home);
+            g.resume_on_disk = false;
+        }
         g.saved.rev += 1;
         // the copies written out are of the last revision
         *self.snapshots.locked() = Snapshots::default();

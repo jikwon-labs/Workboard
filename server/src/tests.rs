@@ -1158,6 +1158,7 @@ pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
             backed_up: None,
             graves_pruned: 0,
             merged: None,
+            resume_on_disk: false,
         }),
         updates: broadcast::channel(64).0,
         kicks: broadcast::channel(16).0,
@@ -1269,6 +1270,7 @@ fn wrong_tries_are_forgotten_and_never_pile_up() {
         backed_up: None,
         graves_pruned: 0,
         merged: None,
+        resume_on_disk: false,
     };
     let now = now_ms();
     // old tries no longer count and go
@@ -3767,6 +3769,100 @@ fn a_restarted_server_goes_on_from_the_copy_it_wrote() {
     std::fs::write(home.join(STATE_FILE), serde_json::to_string(&s).unwrap()).unwrap();
     let hub = open_hub(&home);
     assert_ne!(hub.epoch, epoch);
+    drop(hub);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A run that ends without saving (a panic, a power cut) after it gave out
+/// revisions past the saved one: the next run numbers its revisions again
+/// from the saved copy, with other contents, so it must be a new run, or an
+/// app that had the lost revisions would be caught up from the wrong copy.
+#[test]
+fn a_server_that_stopped_without_saving_starts_a_new_run() {
+    let home = crate::testing::temp_home("resume-unclean");
+    let canon = json!({
+        "workspace": "Team",
+        "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+        "channels": [
+            {"id": 10, "name": "general", "kind": "Channel", "members": [],
+             "messages": [{"id": 11, "author": 1, "text": "hi", "ts": 1}]}
+        ],
+        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1, "11": 1}}}
+    });
+    let mut saved = Saved::default();
+    saved.rev = 5;
+    saved.roles.insert(1, Role::Owner);
+    for (dev, member) in [("ann-mac", 1), ("bo-mac", 2)] {
+        saved.devices.insert(
+            dev.into(),
+            Device {
+                tag: member as u16,
+                member,
+                token: hash_token(dev),
+                created: 0,
+            },
+        );
+    }
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(WORKSPACE_FILE), canon.to_string()).unwrap();
+    std::fs::write(
+        home.join(STATE_FILE),
+        serde_json::to_string(&saved).unwrap(),
+    )
+    .unwrap();
+    let say = |hub: &Arc<Hub>, id: u64, text: &str| {
+        let mut meta = wb_sync::SyncMeta {
+            v: wb_sync::META_V,
+            ..Default::default()
+        };
+        meta.stamps.insert(id, 2_000_000_000_000 + id as i64);
+        hub.push(
+            1,
+            "ann-mac",
+            json!({"channels": [{"id": 10, "name": "general", "kind": "Channel", "members": [],
+                    "messages": [{"id": id, "author": 1, "text": text, "ts": 2}]}],
+                   "extra": {"sync": meta}}),
+        )
+    };
+
+    let hub = open_hub(&home);
+    let epoch = hub.epoch;
+    assert!(home.join(RESUME_FILE).exists());
+    // revision 6 goes out (Bo's app takes it); resume.json goes first
+    say(&hub, 12, "lost");
+    assert_eq!(hub.state().saved.rev, 6);
+    assert!(!home.join(RESUME_FILE).exists());
+    // and the run ends without saving it
+    drop(hub);
+    let hub = open_hub(&home);
+    assert_ne!(hub.epoch, epoch, "a run that lost revision 6 goes on");
+    assert_eq!(hub.state().saved.rev, 5);
+    // and no app catches up into it, not even from the saved revision
+    // (its own revision 6 will be another copy than the one Bo had)
+    assert!(hub.seen_at("bo-mac", 2, 6).is_none());
+    assert!(hub.seen_at("bo-mac", 2, 5).is_none());
+    let epoch = hub.epoch;
+
+    // saved, then stopped: the same run goes on from the saved revision
+    say(&hub, 13, "kept");
+    assert!(!home.join(RESUME_FILE).exists());
+    hub.flush();
+    assert!(home.join(RESUME_FILE).exists());
+    // the next revision takes it away again (the one after finds it gone),
+    // and the next save puts it back
+    say(&hub, 14, "two");
+    assert!(!home.join(RESUME_FILE).exists());
+    assert!(!hub.state().resume_on_disk);
+    say(&hub, 15, "three");
+    hub.flush();
+    drop(hub);
+    let hub = open_hub(&home);
+    assert_eq!(hub.epoch, epoch);
+    assert_eq!(hub.state().saved.rev, 8);
+    assert!(hub.seen_at("bo-mac", 2, 8).is_some());
+    // but not for a device that was someone else's: it had their copy
+    assert!(hub.seen_at("ann-mac", 2, 8).is_none());
+    assert!(hub.seen_at("ann-mac", 1, 8).is_some());
     drop(hub);
     let _ = std::fs::remove_dir_all(&home);
 }

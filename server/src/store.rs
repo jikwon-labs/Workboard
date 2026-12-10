@@ -146,6 +146,20 @@ pub(crate) fn write_resume(home: &Path, r: &Resume) {
     }
 }
 
+/// Take resume.json away, lasting across a power cut (see `Inner::resume_on_disk`).
+pub(crate) fn remove_resume(home: &Path) {
+    let path = home.join(RESUME_FILE);
+    match std::fs::remove_file(&path) {
+        Ok(()) => sync_folder(&path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            eprintln!("couldn't remove {}: {}", RESUME_FILE, e);
+            // a copy no run can go on from, then
+            let _ = write_atomic(&path, "{}");
+        }
+    }
+}
+
 /// workspace.json as written, and the copy in it (None: there is none).
 pub(crate) fn read_workspace(home: &Path) -> std::io::Result<(Option<String>, Option<Value>)> {
     let path = home.join(WORKSPACE_FILE);

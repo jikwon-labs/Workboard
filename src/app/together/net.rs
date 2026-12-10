@@ -607,6 +607,9 @@ impl App {
         }
         #[cfg(test)]
         super::WHOLE_WELCOMES.with(|c| c.set(c.get() + snapshot.is_some() as usize));
+        if snapshot.is_some() {
+            self.forget_known();
+        }
         let changed = match snapshot.or(part) {
             Some(s) => self.merge_in(&[s], hidden),
             None => false,

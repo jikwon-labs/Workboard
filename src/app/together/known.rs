@@ -11,6 +11,14 @@
 // kept under it. A file and a copy whose numbers differ (one saved without
 // the other) aren't used: the whole workspace comes as before. One that is
 // older than the file is fine: the server sends again what came since.
+//
+// It is kept for the person signed in (`Data::me`): what the server sent is
+// what that person may see, so signed in as someone else (or signing in
+// again, which may be as someone else) it isn't used. And it stands for one
+// run of the server: once the whole workspace comes instead (a new run, or
+// the server didn't take it), the number is let go and the file emptied
+// until the next keeping, so a copy kept from an earlier run is never asked
+// for again, even when the app stops before the workspace is saved.
 
 use super::*;
 
@@ -23,6 +31,9 @@ struct Kept {
     number: u64,
     addr: String,
     tag: u16,
+    /// who was signed in (None in files from before it was kept: not used)
+    #[serde(default)]
+    member: Option<u64>,
     known: wb_net::Known,
 }
 
@@ -71,6 +82,7 @@ impl App {
             number,
             addr,
             tag,
+            member: Some(self.data.me),
             known,
         };
         Data::write_beside(
@@ -86,13 +98,33 @@ impl App {
     pub(in crate::app) fn saved_known(&self) -> Option<wb_net::Known> {
         let number = self.data.extra.server_known?;
         let cfg = self.data.extra.shared.as_ref()?;
-        if !self.persist || self.sync_rt.joining.is_some() {
+        if !self.persist || self.sync_rt.joining.is_some() || self.sync_rt.resign.is_some() {
             return None;
         }
         let bytes = std::fs::read(Data::known_path(&self.ws_file)).ok()?;
         let kept: Kept = serde_json::from_slice(&bytes).ok()?;
-        (kept.number == number && Some(&kept.addr) == cfg.server.as_ref() && kept.tag == cfg.tag)
-            .then_some(kept.known)
+        (kept.number == number
+            && Some(&kept.addr) == cfg.server.as_ref()
+            && kept.tag == cfg.tag
+            && kept.member == Some(self.data.me))
+        .then_some(kept.known)
+    }
+
+    /// The whole workspace came from the server: what was kept is of
+    /// another run or wasn't taken, and isn't asked for again (see the
+    /// top). The file is emptied after any keeping still being written.
+    pub(super) fn forget_known(&mut self) {
+        if self.data.extra.server_known.take().is_none() {
+            return;
+        }
+        self.sync_rt.known_kept = 0;
+        if self.persist {
+            Data::write_beside(
+                Data::known_path(&self.ws_file),
+                Box::new(|| Some(b"{}".to_vec())),
+            );
+        }
+        self.save_soon();
     }
 }
 

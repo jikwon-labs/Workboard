@@ -2872,6 +2872,26 @@ fn a_restart_asks_the_server_for_only_what_changed_since_the_saved_copy() {
     b.data.extra.shared.as_mut().unwrap().tag ^= 1;
     assert!(b.saved_known().is_none(), "another workspace's");
     b.data.extra.shared.as_mut().unwrap().tag ^= 1;
+    // nor for someone else signed in, or signing in again
+    let me = b.data.me;
+    b.data.me ^= 1;
+    assert!(b.saved_known().is_none(), "another person's");
+    b.data.me = me;
+    b.sync_rt.resign = Some(together::How::Invite {
+        code: "ABC".into(),
+        email: String::new(),
+        password: String::new(),
+    });
+    assert!(b.saved_known().is_none(), "signing in again");
+    b.sync_rt.resign = None;
+    // nor one kept before it said who
+    let good = std::fs::read(&kept).unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    old.as_object_mut().unwrap().remove("member");
+    std::fs::write(&kept, old.to_string()).unwrap();
+    assert!(b.saved_known().is_none(), "kept without who");
+    std::fs::write(&kept, &good).unwrap();
+    assert!(b.saved_known().is_some());
     let ws_file = b.ws_file.clone();
     drop(b);
     // meanwhile the owner renames a task
@@ -2897,6 +2917,39 @@ fn a_restart_asks_the_server_for_only_what_changed_since_the_saved_copy() {
             .is_some_and(|x| x.name == "Renamed while B was away")
     });
     assert_eq!(whole(), before, "only what changed came");
+    let number_of = |k: &std::path::Path| {
+        std::fs::read(k)
+            .ok()
+            .and_then(|k| serde_json::from_slice::<serde_json::Value>(&k).ok())
+            .and_then(|k| k["number"].as_u64())
+    };
+    net_until(&mut b, "what B keeps is written", |b| {
+        b.data.extra.server_known.is_some() && number_of(&kept) == b.data.extra.server_known
+    });
+    b.save_now();
+    drop(b);
+
+    // kept from another run of the server (one that stopped without
+    // saving, say): the whole workspace comes, and what was kept is let go
+    // at once, so it is never asked for again, even if the app stops
+    // before the workspace is saved
+    let number = Data::load_file(&ws_file).unwrap().extra.server_known;
+    assert!(number.is_some());
+    let mut other: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    assert_eq!(other["number"].as_u64(), number);
+    let epoch = other["known"]["epoch"].as_u64().unwrap();
+    other["known"]["epoch"] = serde_json::json!(epoch ^ 1);
+    std::fs::write(&kept, other.to_string()).unwrap();
+    let before = whole();
+    let mut b = restart();
+    assert!(b.saved_known().is_some());
+    net_until(&mut b, "the whole workspace comes", |_| whole() > before);
+    assert_ne!(b.data.extra.server_known, number);
+    // (the file is emptied off the screen's thread, after any keeping)
+    net_until(&mut b, "the kept copy is let go", |_| {
+        number_of(&kept) != number
+    });
     drop(b);
     let _ = std::fs::remove_dir_all(&home);
 }

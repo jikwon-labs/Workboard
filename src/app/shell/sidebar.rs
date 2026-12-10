@@ -885,7 +885,14 @@ impl App {
                     room,
                 );
                 // the other person writing: moving dots right after their name
-                if let Some(c) = self.data.channels.iter().find(|c| c.id == id) {
+                // (their name measured only then)
+                if let Some(c) = self
+                    .data
+                    .channels
+                    .iter()
+                    .find(|c| c.id == id)
+                    .filter(|c| self.typing_in_dm(c))
+                {
                     let (_, font) = Ink::chat(unread, false).look(ui.ctx(), &t, sel);
                     let name_w = ui
                         .painter()

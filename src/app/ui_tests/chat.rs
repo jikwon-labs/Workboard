@@ -2526,6 +2526,42 @@ fn in_a_direct_message_the_other_person_typing_shows_under_the_box_and_as_dots_i
         "the line sits under the message box, seen when the sidebar is hidden too"
     );
     assert_eq!(h.rect("Message composer"), box_at);
+    // the dots keep moving, but wake the window only a few times a second
+    h.frame(vec![]);
+    assert!(
+        h.repaint_delay > std::time::Duration::ZERO
+            && h.repaint_delay <= std::time::Duration::from_millis(126),
+        "the next step of the dots is asked for: {:?}",
+        h.repaint_delay
+    );
+    let step = |h: &Ui1| -> Vec<egui::Pos2> {
+        let mut at = vec![];
+        each_shape(&h.shapes, |s, _| {
+            if let egui::Shape::Circle(c) = s {
+                if c.radius == 2.2 && row.contains(c.center) {
+                    at.push(c.center);
+                }
+            }
+        });
+        at
+    };
+    let mut last = step(&h);
+    assert_eq!(last.len(), 3, "three dots after their name");
+    // a second of frames 1/20 s apart: the dots step about 8 times
+    let mut moves = 0;
+    for _ in 0..20 {
+        h.frame(vec![]);
+        let now = step(&h);
+        if now != last {
+            moves += 1;
+        }
+        last = now;
+    }
+    assert!(
+        (6..=9).contains(&moves),
+        "stepped {} times in a second",
+        moves
+    );
 
     // nothing heard for a few seconds: gone
     for t in h.app.sync_rt.typing.iter_mut() {

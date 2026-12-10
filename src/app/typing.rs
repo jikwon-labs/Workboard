@@ -18,6 +18,9 @@ pub(super) const TYPING_EVERY: Duration = Duration::from_secs(3);
 /// more than TYPING_EVERY, so steady typing shows without a gap).
 pub(super) const TYPING_SHOWS: Duration = Duration::from_secs(5);
 
+/// How many times a second the sidebar's typing dots move.
+const DOTS_FPS: f64 = 8.0;
+
 /// Someone the server said is typing in a conversation.
 #[derive(Clone, Debug)]
 pub struct Typist {
@@ -144,6 +147,12 @@ impl App {
         }
     }
 
+    /// Whether the other person of direct message `c` is writing (the dots
+    /// of `typing_dots` show).
+    pub(super) fn typing_in_dm(&self, c: &Channel) -> bool {
+        !self.sync_rt.typing.is_empty() && !self.typing_where(c, None).is_empty()
+    }
+
     /// Three dots going up and down in `r` while the other person of the
     /// direct message `c` writes: drawn after their name in the sidebar's
     /// Direct Messages (the line under the message box shows as well).
@@ -153,7 +162,12 @@ impl App {
         };
         let t = self.t();
         let resp = ui.interact(r, ui.id().with(("typing_dots", c.id)), Sense::hover());
-        let time = ui.input(|i| i.time) as f32;
+        // the dots step DOTS_FPS times a second, not on every frame: each
+        // step wakes the whole window, and the dots read as moving at this
+        // pace as well
+        let now = ui.input(|i| i.time);
+        let step = (now * DOTS_FPS).floor();
+        let time = (step / DOTS_FPS) as f32;
         for k in 0..3 {
             let phase = time * 6.0 - k as f32 * 0.9;
             let lift = phase.sin().max(0.0) * 3.0;
@@ -161,9 +175,9 @@ impl App {
             ui.painter().circle_filled(p, 2.2, t.text2);
         }
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &line));
-        // 20 frames a second: the dots move less than a point between them
+        let next = (step + 1.0) / DOTS_FPS - now;
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(50));
+            .request_repaint_after(std::time::Duration::from_secs_f64(next.max(0.001)));
     }
 
     /// Draw the typing line (a row kept the same height whether or not

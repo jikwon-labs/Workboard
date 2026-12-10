@@ -189,6 +189,9 @@ pub struct SyncRt {
     /// workspace (just stamped, or merged): with no change since, a merge
     /// has nothing to stamp first (`maybe_unstamped`).
     pub(super) stamped_gen: Option<u64>,
+    /// What the last stamp read of each top-level item, so the next one
+    /// fingerprints only the items changed since (`sync::stamp_cached`).
+    pub(super) stamp_cache: Option<sync::StampCache>,
     /// The server connection, while this workspace uses a server.
     pub(super) net: Option<wb_net::Client>,
     /// The team's copy this workspace's watcher had when it was opened

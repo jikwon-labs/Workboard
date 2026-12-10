@@ -329,11 +329,18 @@ pub fn stamp(data: &Value, meta: &mut SyncMeta, now: i64) -> bool {
     }
     meta.hashes = cur;
     meta.field_hashes = parts;
-    // shared settings: a changed one gets a new stamp; one seen for the first
-    // time keeps none, so it wins only once someone changes it. An entry of
-    // a shared map that is new since the last save was just set (but on a
-    // copy never stamped before, like a setting, it keeps none), and one
-    // gone since was just taken away.
+    let values_changed = stamp_values(data, meta, now, &mut noted);
+    noted || meta.v != v_before || values_changed
+}
+
+/// The shared settings and shared map entries of a copy being stamped
+/// (`stamp`): a changed one gets a new stamp; one seen for the first time
+/// keeps none, so it wins only once someone changes it. An entry of a
+/// shared map that is new since the last save was just set (but on a copy
+/// never stamped before, like a setting, it keeps none), and one gone since
+/// was just taken away. Sets `noted` when a stamp was given; true when the
+/// fingerprints of the settings changed.
+pub(crate) fn stamp_values(data: &Value, meta: &mut SyncMeta, now: i64, noted: &mut bool) -> bool {
     let vh = value_hashes(data);
     let stamped_before = SHARED_VALUES
         .iter()
@@ -341,7 +348,7 @@ pub fn stamp(data: &Value, meta: &mut SyncMeta, now: i64) -> bool {
     let mut bump = |values: &mut BTreeMap<String, i64>, part: &str| {
         let next = values.get(part).map_or(now, |s| now.max(s + 1));
         values.insert(part.to_string(), next);
-        noted = true;
+        *noted = true;
     };
     for (part, h) in &vh {
         let changed = match meta.value_hashes.get(part) {
@@ -364,7 +371,7 @@ pub fn stamp(data: &Value, meta: &mut SyncMeta, now: i64) -> bool {
     let value_hashes_before = meta.value_hashes.clone();
     meta.value_hashes.retain(|p, _| map_entry(p).is_none());
     meta.value_hashes.extend(vh);
-    noted || meta.v != v_before || meta.value_hashes != value_hashes_before
+    meta.value_hashes != value_hashes_before
 }
 
 /// `stamp`, and also whether `meta`'s fingerprints are then exactly what

@@ -43,6 +43,7 @@ mod merge;
 mod meta;
 pub mod mine;
 mod stamp;
+mod stamp_cache;
 mod visibility;
 
 pub use copies::*;
@@ -52,6 +53,7 @@ pub use ids::*;
 pub use merge::*;
 pub use meta::*;
 pub use stamp::*;
+pub use stamp_cache::*;
 pub use visibility::*;
 
 use json::*;

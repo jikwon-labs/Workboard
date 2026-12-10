@@ -3339,3 +3339,152 @@ fn part_stamp_reads_when_a_copy_set_each_part() {
     assert_eq!(part_stamp(&m, 11, item, "reactions/🎉/3"), Some(100));
     assert_eq!(part_stamp(&m, 11, item, "poll"), None);
 }
+
+/// A copy without its bookkeeping, and the bookkeeping: as the app keeps
+/// them apart.
+fn apart(v: &Value) -> (Value, SyncMeta) {
+    let mut bare = v.clone();
+    let meta = meta_of(&bare);
+    if let Some(e) = bare.get_mut("extra").and_then(|e| e.as_object_mut()) {
+        e.remove("sync");
+    }
+    (bare, meta)
+}
+
+/// Stamping with a cache (`stamp_cached`: only the top-level items whose
+/// JSON changed since the last stamp are fingerprinted) gives exactly what
+/// stamping the whole copy gives, bookkeeping and answer, over random edits
+/// of every kind, merges in between (the cache told what they merged), ids
+/// there twice, and bookkeeping changed by other code without telling the
+/// cache (which it notices).
+#[test]
+fn stamping_part_of_a_copy_is_the_same_as_stamping_all_of_it() {
+    let parts_before = stamp_cache::PARTS.with(|p| p.get());
+    let mut stamps = 0;
+    for seed in 1..=40u64 {
+        let mut r = Rng(seed.wrapping_mul(0x8CB92BA72F3D8DD7) | 1);
+        let mut id = 30_000;
+        let mut start = rich_workspace(&mut r);
+        let mut m = SyncMeta::default();
+        stamp(&start, &mut m, 1);
+        json::set_meta(&mut start, &m);
+        let mut devs = vec![start.clone(), start.clone(), start];
+        // copy 0 stamps with a cache, checked against stamping all of it
+        let mut cache: Option<StampCache> = None;
+        let check = |dev: &mut Value, cache: &mut Option<StampCache>, now: i64, at: &str| {
+            let (bare, mut whole) = apart(dev);
+            let mut part = whole.clone();
+            let a = stamp_checked(&bare, &mut whole, now);
+            let b = stamp_cached_checked(&bare, &mut part, now, cache);
+            assert_eq!(a, b, "{at}");
+            assert_eq!(whole, part, "{at}");
+            json::set_meta(dev, &whole);
+        };
+        for step in 0..60i64 {
+            let now = 100 + step * 10;
+            let at = format!("seed {seed} step {step}");
+            let d = r.n(3);
+            if r.n(5) < 3 {
+                for _ in 0..1 + r.n(3) {
+                    rich_edit(&mut r, &mut devs[d], &mut id);
+                }
+                if d == 0 {
+                    check(&mut devs[0], &mut cache, now, &at);
+                    stamps += 1;
+                } else {
+                    let mut m = meta_of(&devs[d]);
+                    stamp(&devs[d], &mut m, now);
+                    json::set_meta(&mut devs[d], &m);
+                }
+                continue;
+            }
+            if d != 0 {
+                let o = (d + 1 + r.n(2)) % 3;
+                let p = shareable(&devs[o]);
+                merge(&mut devs[d], &[p]);
+                continue;
+            }
+            // a merge into copy 0, as the app makes it: changes not stamped
+            // yet first, then the team's copy or part of it, and the cache
+            // told what was merged
+            let o = 1 + r.n(2);
+            let other = if r.n(2) == 0 {
+                shareable(&devs[o])
+            } else {
+                match delta(&Summary::of(&devs[0]), &devs[o]) {
+                    Some(p) => p,
+                    None => continue,
+                }
+            };
+            let (mut bare, mut meta) = apart(&devs[0]);
+            let was = bare.clone();
+            let (_, touched) = merge_apart_noting(&mut bare, &mut meta, &[other], true);
+            match (cache.as_mut(), touched) {
+                (Some(c), Some(t)) => c.merged(&t, &meta),
+                _ => cache = None,
+            }
+            // sometimes the bookkeeping is changed by something else
+            if r.n(6) == 0 {
+                stale_bookkeeping(&mut r, &mut bare, &mut meta);
+            }
+            // or a top-level item the merge changed put back as it was
+            if r.n(3) == 0 {
+                for path in ["tasks", "channels", "docs"] {
+                    for (i, x) in array_at(&bare, path).to_vec().into_iter().enumerate() {
+                        let old = array_at(&was, path)
+                            .iter()
+                            .find(|o| id_of(o).is_some() && id_of(o) == id_of(&x));
+                        if let Some(old) = old.filter(|o| **o != x) {
+                            bare[path][i] = old.clone();
+                            break;
+                        }
+                    }
+                }
+            }
+            json::set_meta(&mut bare, &meta);
+            devs[0] = bare;
+            // and edited and stamped right after
+            if r.n(2) == 0 {
+                rich_edit(&mut r, &mut devs[0], &mut id);
+            }
+            check(
+                &mut devs[0],
+                &mut cache,
+                now + 5,
+                &format!("{at} after a merge"),
+            );
+            stamps += 1;
+        }
+    }
+    let parts = stamp_cache::PARTS.with(|p| p.get()) - parts_before;
+    // most stamps took the quick way
+    assert!(parts * 2 > stamps, "{parts} of {stamps}");
+}
+
+/// A teammate's rename merged in, then renamed back here to just what it
+/// was at the last stamp: the item's JSON is what the cache remembers, but
+/// it changed since (the merge), so going back is stamped as an edit and
+/// wins, as stamping the whole copy would have it.
+#[test]
+fn changing_back_what_a_merge_changed_is_still_stamped() {
+    let t = |name: &str| json!({"id": 100, "list_id": 11, "name": name});
+    let mut mine = json!({"workspace": "W", "tasks": [t("Plan"), {"id": 101, "name": "Other"}]});
+    let mut meta = SyncMeta::default();
+    let mut cache = None;
+    stamp_cached(&mine, &mut meta, 10, &mut cache);
+    // a teammate renames it
+    let mut theirs = mine.clone();
+    let mut tmeta = meta.clone();
+    theirs["tasks"][0] = t("Plan B");
+    stamp(&theirs, &mut tmeta, 20);
+    json::set_meta(&mut theirs, &tmeta);
+    let (_, touched) = merge_apart_noting(&mut mine, &mut meta, &[shareable(&theirs)], true);
+    assert_eq!(mine["tasks"][0]["name"], "Plan B");
+    cache.as_mut().unwrap().merged(&touched.unwrap(), &meta);
+    // and it is renamed back here
+    mine["tasks"][0] = t("Plan");
+    let before = meta.stamps[&100];
+    assert!(stamp_cached(&mine, &mut meta, 30, &mut cache));
+    assert!(meta.stamps[&100] > before, "going back is an edit");
+    assert_eq!(meta.fields[&100].get("name"), Some(&30));
+}

@@ -1072,6 +1072,21 @@ pub fn merge_apart(
     merge_with(local, meta, others, current, true).0
 }
 
+/// `merge_apart`, and what it changed (`Touched`) when it can tell: when it
+/// merged only part of the copy (see `merge_scoped`) and gave no ids to
+/// lines of this copy that had none (which changes the items they are in,
+/// merged or not). None otherwise.
+pub fn merge_apart_noting(
+    local: &mut Value,
+    meta: &mut SyncMeta,
+    others: &[Value],
+    current: bool,
+) -> (bool, Option<Touched>) {
+    let filled = fill_activity_ids(local) | fill_board_ids(local) | fill_goal_ids(local);
+    let (changed, touched) = merge_with(local, meta, others, current && !filled, true);
+    (changed, touched.filter(|_| !filled))
+}
+
 /// `merge` for a copy whose fingerprints are thrown away right after (the
 /// server's, which `make_shareable` empties): the same copy and stamps as
 /// `merge` and then `make_shareable`, without fingerprinting the whole

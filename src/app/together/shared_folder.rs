@@ -7,11 +7,16 @@ pub(crate) use crate::model::legacy_shape;
 
 /// `App::stamp_now` for a workspace, as of `at` (milliseconds), with the
 /// workspace as JSON it read, with empty bookkeeping (`extra.sync`).
-fn stamp_data_value(data: &mut Data, at: i64) -> (bool, serde_json::Value) {
+/// `cache` is what the last stamp read (`sync::stamp_cached`).
+fn stamp_data_value(
+    data: &mut Data,
+    at: i64,
+    cache: &mut Option<sync::StampCache>,
+) -> (bool, serde_json::Value) {
     let mut meta = std::mem::take(&mut data.extra.sync);
     // stamping reads the shared items, not the bookkeeping
     let v = serde_json::to_value(&*data).unwrap_or_default();
-    let (changed, _) = crate::model::stamp_value(&mut meta, &v, at);
+    let (changed, _) = crate::model::stamp_value_cached(&mut meta, &v, at, cache);
     data.extra.sync = meta;
     (changed, v)
 }
@@ -171,7 +176,7 @@ impl App {
             .unstamped
             .take()
             .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-        let stamped = stamp_data_value(&mut self.data, at);
+        let stamped = stamp_data_value(&mut self.data, at, &mut self.sync_rt.stamp_cache);
         self.sync_rt.stamped_gen = Some(self.data_gen.get());
         stamped
     }
@@ -313,7 +318,12 @@ impl App {
             | sync::fill_goal_ids(&mut v);
         // fingerprints are as stamping just left them: the items the merge
         // leaves alone keep theirs
-        let mut changed = sync::merge_apart(&mut v, &mut meta, others, stamped && !filled);
+        let (mut changed, touched) =
+            sync::merge_apart_noting(&mut v, &mut meta, others, stamped && !filled);
+        // the top-level items the merge changed are fingerprinted again at
+        // the next stamp; without knowing which, all of them are
+        let mut stamp_cache = self.sync_rt.stamp_cache.take().filter(|_| !filled);
+        let touched = touched.filter(|_| stamp_cache.is_some());
         let on_server = self.on_server();
         let gone = if on_server {
             // the server says what our role keeps from us (spaces shared
@@ -330,6 +340,10 @@ impl App {
         changed |= !gone.is_empty();
         if !changed && !filled {
             // nothing new to show: the copy stays, with the merged bookkeeping
+            if let (Some(c), Some(t)) = (stamp_cache.as_mut(), &touched) {
+                c.merged(t, &meta);
+                self.sync_rt.stamp_cache = stamp_cache;
+            }
             self.data.extra.sync = meta;
             self.data.note_carried_slack(&slack_before);
             return false;
@@ -350,9 +364,15 @@ impl App {
                 if !gone.is_empty() {
                     self.data.extra.sync.hashes = sync::fingerprints(&mine);
                     self.data.extra.sync.field_hashes = sync::part_hashes(&mine);
-                } else if !same_but_sync(&mine, &v) {
-                    // only the items that came out differently
-                    sync::rehash_from(&mut self.data.extra.sync, &v, &mine);
+                } else {
+                    if !same_but_sync(&mine, &v) {
+                        // only the items that came out differently
+                        sync::rehash_from(&mut self.data.extra.sync, &v, &mine);
+                    }
+                    if let (Some(c), Some(t)) = (stamp_cache.as_mut(), &touched) {
+                        c.merged(t, &self.data.extra.sync);
+                        self.sync_rt.stamp_cache = stamp_cache;
+                    }
                 }
                 // the bookkeeping matches the workspace as it is now
                 self.sync_rt.stamped_gen = Some(self.data_gen.get());

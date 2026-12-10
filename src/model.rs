@@ -198,6 +198,20 @@ pub(crate) fn stamp_value(
     crate::sync::stamp_checked(v, meta, at)
 }
 
+/// `stamp_value` with what the last stamp read of the workspace
+/// (`sync::stamp_cached`): only the items changed since are fingerprinted.
+pub(crate) fn stamp_value_cached(
+    meta: &mut crate::sync::SyncMeta,
+    v: &serde_json::Value,
+    at: i64,
+    cache: &mut Option<crate::sync::StampCache>,
+) -> (bool, bool) {
+    if meta.v == 1 {
+        crate::sync::carry_hashes(meta, &legacy_shape(v), v);
+    }
+    crate::sync::stamp_cached_checked(v, meta, at, cache)
+}
+
 /// Writes workspace files off the screen's thread. Saving a large workspace
 /// (turning it into text and writing it) takes long enough to be felt when
 /// it happens on every key press, so the app hands a copy to this writer

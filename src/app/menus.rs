@@ -727,7 +727,7 @@ impl App {
     /// deleted), then the list of the others. 1–9 with the workspace key
     /// (`workspace_keys`) open them in this order.
     pub(super) fn workspace_order(&self) -> Vec<WsEntry> {
-        let mut all = Data::workspaces();
+        let mut all = workspaces_kept();
         let own = !self.persist || Data::path().is_file() || self.ws_file == "data.json";
         if own && !all.iter().any(|w| w.file == "data.json") {
             all.insert(
@@ -3003,4 +3003,31 @@ fn emails_in(s: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| s.contains('@') && s.contains('.'))
         .collect()
+}
+
+/// `Data::workspaces`, read again only when the file changes (its time
+/// or size): the Inbox and the workspace menu ask on every frame, and
+/// reading and parsing it each time showed in the frame time.
+fn workspaces_kept() -> Vec<WsEntry> {
+    type Seen = (std::path::PathBuf, Option<(std::time::SystemTime, u64)>);
+    thread_local! {
+        static KEPT: std::cell::RefCell<Option<(Seen, Vec<WsEntry>)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let path = Data::dir().join("workspaces.json");
+    let stamp = std::fs::metadata(&path)
+        .ok()
+        .and_then(|m| Some((m.modified().ok()?, m.len())));
+    let seen = (path, stamp);
+    KEPT.with(|k| {
+        if let Some((s, list)) = &*k.borrow() {
+            // (no time to go by: read every time, as before)
+            if *s == seen && seen.1.is_some() {
+                return list.clone();
+            }
+        }
+        let list = Data::workspaces();
+        *k.borrow_mut() = Some((seen, list.clone()));
+        list
+    })
 }

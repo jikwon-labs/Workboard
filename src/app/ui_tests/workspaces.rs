@@ -600,6 +600,17 @@ fn the_inbox_points_at_what_came_in_in_the_other_workspaces() {
     assert_eq!(red_badge_in(&h, "Open workspace Third"), Some("1".into()));
     // and the Dock (and the app switcher) counts them too
     assert_eq!(h.app.dock_count(), dock + 3);
+    // the list of workspaces isn't read from disk on every frame, but a
+    // change to it (a rename from another window) shows at once
+    let mut list = Data::workspaces();
+    list[1].name = "Side Business".into();
+    Data::save_workspaces(&list);
+    h.settle();
+    assert!(h.has("Open workspace Side Business"));
+    assert!(!h.has("Open workspace Side Biz"));
+    list[1].name = "Side Biz".into();
+    Data::save_workspaces(&list);
+    h.settle();
     // a row opens that workspace, which then has nothing waiting
     h.click("Open workspace Side Biz");
     h.settle();

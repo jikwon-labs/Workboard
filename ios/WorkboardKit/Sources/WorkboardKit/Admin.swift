@@ -40,8 +40,35 @@ public enum PendingAsk: Equatable, Sendable {
     case restore(name: String)
     /// The owner asked for (or set) the workspace's AI key (AI.swift).
     case aiKey
+    /// My scheduled messages asked for or changed (answer: scheduled).
+    case scheduled
+    /// Webhooks and slash commands asked for or changed (answer: integrations).
+    case integrations
+    /// My MCP keys asked for or changed (answer: mcp_keys).
+    case mcpKeys
+    /// A request the server answers only when it turns it down (a slash
+    /// command, recording a huddle, a push): a ping goes right after it,
+    /// and its pong says the request went through.
+    case quiet
+    /// A ping whose pong is still owed (it comes in turn with the answers).
+    case ping
 
-    public var isAdmin: Bool { self != .password && self != .aiKey }
+    public var isAdmin: Bool {
+        switch self {
+        case .accessList, .invite, .setRole, .revoke, .backups, .restore: return true
+        default: return false
+        }
+    }
+
+    /// Kept only so each answer and refusal is matched to its own request:
+    /// no screen waits on it, nothing is said when it is slow (`asks` and
+    /// the "didn't confirm" notes leave it out).
+    var onlyMatches: Bool {
+        switch self {
+        case .scheduled, .integrations, .mcpKeys, .quiet, .ping: return true
+        default: return false
+        }
+    }
 
     /// Asks the server answers with an access list (Hub::request answers
     /// set_role and revoke with access_for).
@@ -72,6 +99,7 @@ public enum PendingAsk: Equatable, Sendable {
         case (.backups, .backups): return true
         case let (.restore(name), .restored(n)): return name == n
         case (.aiKey, .aiKey): return true
+        case (.scheduled, .scheduled), (.integrations, .integrationList), (.mcpKeys, .mcpKeyList), (.ping, .pong): return true
         default: return false
         }
     }
@@ -79,8 +107,28 @@ public enum PendingAsk: Equatable, Sendable {
     /// Answers the server only ever sends to the one who asked.
     static func onlyAnswers(_ m: ServerMessage) -> Bool {
         switch m {
-        case .account, .invite, .backups, .restored, .aiKey: return true
+        case .account, .invite, .backups, .restored, .aiKey, .scheduled, .integrationList, .mcpKeyList, .pong: return true
         default: return false
+        }
+    }
+}
+
+extension ClientMessage {
+    /// What a request is kept as until its answer (or refusal) comes, when
+    /// the server sends one back on the connection: every request it can
+    /// turn down, so each refusal is matched to its own (`refused`), and
+    /// pings, whose pongs settle the requests answered only when turned
+    /// down. The admin requests, a password change and the AI key aren't
+    /// here: they're kept with more to them (`wait(for:)`). Nil for the
+    /// rest (no answer, or one that can't be a refusal).
+    var answeredAs: PendingAsk? {
+        switch self {
+        case .schedule, .unschedule, .scheduledList: return .scheduled
+        case .integrations, .hookAdd, .hookRemove, .commandAdd, .commandRemove: return .integrations
+        case .mcpKeys, .mcpKeyAdd, .mcpKeyRemove: return .mcpKeys
+        case .command, .callRecord, .push: return .quiet
+        case .ping: return .ping
+        default: return nil
         }
     }
 }
@@ -207,11 +255,12 @@ extension SyncClient {
     /// stay on the list, marked, because the server still answers them
     /// (one answer per request, in order); a late answer is then taken as
     /// theirs instead of a later request's. One whose answer hasn't come
-    /// even after ten times as long is forgotten.
+    /// even after ten times as long is forgotten (one kept only for
+    /// matching too, without a note).
     func expireAsks(now: Date = Date()) {
         let waited = { (a: WaitingAsk) in now.timeIntervalSince(a.sent) }
-        asked.removeAll { $0.givenUp && waited($0) >= 10 * $0.ask.patience(askTimeout) }
-        let late = asked.filter { !$0.givenUp && waited($0) >= $0.ask.patience(askTimeout) }
+        asked.removeAll { ($0.givenUp || $0.ask.onlyMatches) && waited($0) >= 10 * $0.ask.patience(askTimeout) }
+        let late = asked.filter { !$0.givenUp && !$0.ask.onlyMatches && waited($0) >= $0.ask.patience(askTimeout) }
         guard !late.isEmpty else { return }
         for i in asked.indices where late.contains(asked[i]) { asked[i].givenUp = true }
         if late.contains(where: { $0.ask == .password }), accountRequest == .sending {
@@ -250,18 +299,25 @@ extension SyncClient {
         }
     }
 
-    /// A refusal: the answer to the oldest request on the list. With none
-    /// it's a refusal of its own, shown briefly. A late refusal of a
-    /// request given up on replaces its "didn't confirm" note while nothing
-    /// newer waits; otherwise it's shown briefly, so it's never taken for a
-    /// later request's.
+    /// A refusal: the answer to the oldest request on the list (every
+    /// request the server can turn down is on it, in the order sent, and
+    /// the server answers them in that order). With none it's a refusal
+    /// of its own, shown briefly; so is the refusal of a scheduled message,
+    /// a webhook, an MCP key, a slash command or a recording. A late
+    /// refusal of a request given up on replaces its "didn't confirm" note
+    /// while nothing newer waits; otherwise it's shown briefly, so it's
+    /// never taken for a later request's.
     func refused(_ m: String) {
-        guard !asked.isEmpty else {
+        // (a ping first: what is refused was sent before it, and isn't on
+        // the list; nothing of the list is its)
+        guard let first = asked.first, first.ask != .ping else {
             notice = m
             return
         }
-        let first = asked.removeFirst()
-        if first.givenUp {
+        asked.removeFirst()
+        if first.ask.onlyMatches {
+            notice = m
+        } else if first.givenUp {
             if first.ask == .password {
                 if accountRequest == .failed(Self.passwordUnconfirmed) { accountRequest = .failed(m) } else { notice = m }
             } else if adminUnconfirmed != nil, adminPending == 0 {

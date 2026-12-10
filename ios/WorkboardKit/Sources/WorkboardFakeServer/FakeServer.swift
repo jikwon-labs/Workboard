@@ -516,9 +516,12 @@ public final class FakeServer: @unchecked Sendable {
         case .schedule, .unschedule, .scheduledList:
             // the fake server keeps no scheduled messages: an empty list
             send(.scheduled([]), to: p)
-        case .integrations, .hookAdd, .hookRemove, .commandAdd, .commandRemove, .command:
+        case .integrations, .hookAdd, .hookRemove, .commandAdd, .commandRemove:
             // nor webhooks or commands
             send(.integrationList(hooks: [], commands: []), to: p)
+        case .command:
+            // a command that ran gets no answer (the real server's run_command)
+            break
         case .mcpKeys, .mcpKeyAdd, .mcpKeyRemove:
             mcpKey(m, from: p)
         case .ai, .aiStop, .aiKeyGet, .setAiKey:

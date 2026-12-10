@@ -282,9 +282,9 @@ public final class SyncClient {
     /// so that answer can't be taken for a later request's.
     var asked: [WaitingAsk] = []
     /// The requests in `asked` still waited for (tests set it to start
-    /// from a known list).
+    /// from a known list), without those kept only for matching.
     public internal(set) var asks: [PendingAsk] {
-        get { asked.filter { !$0.givenUp }.map(\.ask) }
+        get { asked.filter { !$0.givenUp && !$0.ask.onlyMatches }.map(\.ask) }
         set { asked = newValue.map { WaitingAsk(ask: $0, sent: Date()) } }
     }
     /// Requests given up on whose answers are still owed.
@@ -798,6 +798,18 @@ public final class SyncClient {
 
     func send(_ m: ClientMessage, on ws: URLSessionWebSocketTask) {
         ws.send(.string(m.text)) { _ in }
+        track(m, on: ws)
+    }
+
+    /// Put a request whose answer or refusal comes back on this connection
+    /// on the list of those waited for (`ClientMessage.answeredAs`), so a
+    /// refusal is taken as its own and not another request's (`refused`).
+    /// One answered only when it is turned down is followed by a ping: its
+    /// pong, coming in turn, says the request went through.
+    private func track(_ m: ClientMessage, on ws: URLSessionWebSocketTask) {
+        guard ws === socket, let kind = m.answeredAs else { return }
+        asked.append(WaitingAsk(ask: kind, sent: Date()))
+        if kind == .quiet { send(.ping, on: ws) }
     }
 
     /// Said when a request that isn't safe to send twice broke on its way
@@ -830,6 +842,7 @@ public final class SyncClient {
             guard error != nil else { return }
             Task { @MainActor in self?.sendFailed(m, on: ws) }
         }
+        track(m, on: ws)
     }
 
     /// Request `m` didn't get out on connection `ws`.
@@ -1063,12 +1076,15 @@ public final class SyncClient {
         case let .calls(list):
             calls = list
         case let .integrationList(h, c):
+            settle(m)
             hooks = h.compactMap(HookItem.init)
             commands = c.compactMap(CommandItem.init)
         case let .mcpKeyList(keys, token):
+            settle(m)
             mcpKeys = keys.compactMap(McpKeyItem.init)
             if let token { mcpSecret = token }
         case let .scheduled(items):
+            settle(m)
             scheduled = items.compactMap(ScheduledItem.init).sorted { ($0.at, $0.id) < ($1.at, $1.id) }
         case let .mine(m):
             takeMine(m)
@@ -1079,7 +1095,8 @@ public final class SyncClient {
         case .ping:
             send(.pong, on: ws)
         case .pong:
-            break
+            // what was sent before its ping went through
+            settle(m)
         case let .error(code, message, channel, putBack, gone):
             if let channel {
                 // a call_join turned down (one that timed out meanwhile is

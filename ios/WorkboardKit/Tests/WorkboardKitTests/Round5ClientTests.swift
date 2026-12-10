@@ -190,6 +190,68 @@ final class Round5ClientTests: FakeServerTestCase {
         XCTAssertNil(owner.adminUnconfirmed, "not an admin request")
     }
 
+    /// A refusal carries nothing to say which request it answers, so every
+    /// request the server can turn down is kept in the order sent. One
+    /// answered only when turned down (recording a huddle, a slash command)
+    /// is followed by a ping. Its refusal is a notice, not the answer to
+    /// an invite waiting behind it, which still gets its own answer.
+    func testARefusalOfAnUntrackedKindDoesntTakeAnInvitesPlace() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make(), requireSignIn: true)
+        let url = "ws://127.0.0.1:\(try await server.start(port: 0))"
+        defer { server.stop() }
+        let owner = await signedIn(server, url, member: 1)
+        await until("lists in") { owner.scheduled != nil && owner.mcpKeys != nil }
+        // the fake server can't record: it turns this down
+        XCTAssertTrue(owner.recordHuddle(channel: 301, on: true, lang: "en"))
+        owner.createInvite(member: 2)
+        XCTAssertEqual(owner.asks, [.invite(member: 2)], "only what a screen waits on shows")
+        await until("invite made") { owner.lastInvite != nil }
+        await until("refused") { owner.notice != nil }
+        XCTAssertNil(owner.adminError, "the recording's refusal isn't the invite's")
+        XCTAssertEqual(owner.adminPending, 0)
+        XCTAssertTrue(owner.notice?.contains("recordings") == true, "\(owner.notice ?? "")")
+        await until("nothing owed") { owner.asked.isEmpty }
+
+        // a command that ran (no answer) and a refused role change after it:
+        // the refusal is the role change's
+        owner.clearNotice()
+        XCTAssertTrue(owner.runCommand("deploy", text: "", channel: 301))
+        owner.revoke(member: 1)
+        await until("refused", timeout: 4) { owner.adminError != nil || owner.notice != nil }
+        XCTAssertEqual(owner.adminError, "The owner's access can't be removed.")
+        XCTAssertNil(owner.notice)
+        await until("nothing owed") { owner.asked.isEmpty }
+    }
+
+    /// What each request is kept as: the kinds the server can turn down,
+    /// and pings for the ones it answers only then.
+    func testEveryRefusableRequestIsKept() {
+        XCTAssertEqual(ClientMessage.schedule(item: [:]).answeredAs, .scheduled)
+        XCTAssertEqual(ClientMessage.unschedule(id: 1).answeredAs, .scheduled)
+        XCTAssertEqual(ClientMessage.hookAdd(hook: [:]).answeredAs, .integrations)
+        XCTAssertEqual(ClientMessage.commandRemove(name: "x").answeredAs, .integrations)
+        XCTAssertEqual(ClientMessage.mcpKeyAdd(name: "k", write: false).answeredAs, .mcpKeys)
+        XCTAssertEqual(ClientMessage.command(channel: 1, parent: nil, name: "x", text: "").answeredAs, .quiet)
+        XCTAssertEqual(ClientMessage.callRecord(channel: 1, on: true).answeredAs, .quiet)
+        XCTAssertEqual(ClientMessage.push(data: [:]).answeredAs, .quiet)
+        XCTAssertEqual(ClientMessage.ping.answeredAs, .ping)
+        for m: ClientMessage in [.typing(channel: 1), .callIn(channel: 1), .pong, .resync, .mine(data: [:]), .aiStop(id: 1),
+                                 .createInvite(member: 2, role: .member), .setPassword(email: "a", password: "b", oldPassword: nil)] {
+            XCTAssertNil(m.answeredAs, "\(m)")
+        }
+        // a refusal with a ping first on the list isn't for anything on it
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.asked = [WaitingAsk(ask: .ping, sent: Date()), WaitingAsk(ask: .invite(member: 2), sent: Date())]
+        c.receiveForTests(.error(code: "denied", message: "No"))
+        XCTAssertEqual(c.notice, "No")
+        XCTAssertNil(c.adminError)
+        XCTAssertEqual(c.asked.count, 2)
+        // its pong settles what came before it
+        c.asked = [WaitingAsk(ask: .quiet, sent: Date()), WaitingAsk(ask: .ping, sent: Date()), WaitingAsk(ask: .invite(member: 2), sent: Date())]
+        c.receiveForTests(.pong)
+        XCTAssertEqual(c.asked.map(\.ask), [.invite(member: 2)])
+    }
+
     /// Lists say whether they answer: one sent unasked (another admin's
     /// change) never takes a request's place, and a late answer to a request
     /// given up on is taken as that request's.

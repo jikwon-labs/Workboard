@@ -2683,12 +2683,13 @@ impl App {
     /// Moves the red "New" line of the open conversation (`ChatUi::read_line`)
     /// for this frame: `at` is where its messages are, in time order.
     /// Returns the time of its newest message.
-    fn update_read_line(&mut self, ctx: &egui::Context, cid: u64, at: &[(usize, usize)]) -> i64 {
-        let first_unread = at.iter().find_map(|&(c, m)| {
-            let ch = &self.data.channels[c];
-            let msg = &ch.messages[m];
-            self.is_unread(ch, msg).then_some(msg.id)
-        });
+    fn update_read_line(
+        &mut self,
+        ctx: &egui::Context,
+        cid: u64,
+        at: &std::rc::Rc<Vec<(usize, usize)>>,
+    ) -> i64 {
+        let first_unread = self.first_unread(at);
         let newest = at
             .last()
             .map(|&(c, m)| self.data.channels[c].messages[m].ts)

@@ -6,7 +6,6 @@
 
 use super::*;
 use std::cell::{Cell, RefCell};
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 /// The read marks unread counts depend on: every channel's `last_read` and
@@ -90,6 +89,10 @@ pub(super) struct Kept {
     /// The open conversation's messages in time order: (key, the copies'
     /// places in `data.channels`, (copy, message) places).
     order: RefCell<Option<(nav::InboxKey, Vec<usize>, Rc<Vec<(usize, usize)>>)>>,
+    /// The open conversation's first unread message (`App::first_unread`):
+    /// (its messages in order, the read marks, the message).
+    #[allow(clippy::type_complexity)]
+    first_unread: RefCell<Option<(Rc<Vec<(usize, usize)>>, SeenKey, Option<u64>)>>,
     /// The open conversation's messages its find box and panel let through:
     /// (key, conversation, what's in the find box, panel, places).
     #[allow(clippy::type_complexity)]
@@ -159,6 +162,34 @@ impl Kept {
     }
 }
 
+/// Mixes the bits of `x` well (splitmix64's finish).
+fn mix(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+/// A number that changes when any read mark does: every channel's
+/// `last_read` (in order) and each channel's ids kept as seen (in any
+/// order: the map's order isn't fixed), with who I am.
+pub(super) fn read_marks_key(d: &Data) -> u64 {
+    let mut h = mix(d.me ^ 0x5eed);
+    for c in &d.channels {
+        h = mix(h ^ c.id).wrapping_add(c.last_read as u64);
+    }
+    let mut seen = 0u64;
+    for (id, s) in &d.extra.chat_seen {
+        let (mut sum, mut xor) = (0u64, 0u64);
+        for &m in &s.ids {
+            sum = sum.wrapping_add(m.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            xor ^= m;
+        }
+        let one = mix(mix(mix(*id) ^ s.floor as u64) ^ sum) ^ mix(xor ^ s.ids.len() as u64);
+        seen = seen.wrapping_add(one);
+    }
+    mix(h ^ seen)
+}
+
 /// Members of a direct message, sorted, as `chat::dm_people` has them.
 fn people(c: &Channel) -> Vec<u64> {
     let mut v = c.members.clone();
@@ -168,7 +199,11 @@ fn people(c: &Channel) -> Vec<u64> {
 }
 
 impl App {
-    fn seen_key(&self) -> SeenKey {
+    /// The read marks as one number, worked out once a pass: cheaply (no
+    /// copy or sort of the marks, no slow hash), as it is asked for on
+    /// every frame and the marks change from many places (reading here,
+    /// marks taken in from the team).
+    pub(super) fn seen_key(&self) -> SeenKey {
         let pass = self.kept.pass();
         let gen = self.data_gen.get();
         if let (Some(p), Some((kp, kg, k))) = (pass, self.kept.seen.get()) {
@@ -176,17 +211,7 @@ impl App {
                 return k;
             }
         }
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        for c in &self.data.channels {
-            (c.id, c.last_read).hash(&mut h);
-        }
-        let mut seen: Vec<_> = self.data.extra.chat_seen.iter().collect();
-        seen.sort_unstable_by_key(|(id, _)| **id);
-        for (id, s) in seen {
-            (id, s.floor, &s.ids).hash(&mut h);
-        }
-        self.data.me.hash(&mut h);
-        let k = SeenKey(h.finish());
+        let k = SeenKey(read_marks_key(&self.data));
         if let Some(p) = pass {
             self.kept.seen.set(Some((p, gen, k)));
         }
@@ -416,6 +441,25 @@ impl App {
         at
     }
 
+    /// The first unread message among `at` (the open conversation's
+    /// messages in order, from `message_order`), kept until they or the
+    /// read marks change: the red line looks for it on every frame.
+    pub(super) fn first_unread(&self, at: &Rc<Vec<(usize, usize)>>) -> Option<u64> {
+        let seen = self.seen_key();
+        if let Some((a, s, first)) = &*self.kept.first_unread.borrow() {
+            if Rc::ptr_eq(a, at) && *s == seen {
+                return *first;
+            }
+        }
+        let first = at.iter().find_map(|&(c, m)| {
+            let ch = &self.data.channels[c];
+            let msg = &ch.messages[m];
+            self.is_unread(ch, msg).then_some(msg.id)
+        });
+        *self.kept.first_unread.borrow_mut() = Some((at.clone(), seen, first));
+        first
+    }
+
     /// The search palette's results (`search_rows`) and how many archived
     /// matches it leaves out (`archived_matches`), worked out again only
     /// when the query, its kind or the workspace change: the palette asks
@@ -501,3 +545,42 @@ pub(super) const GROUPS_KEPT: usize = 2;
 
 /// How many of `App::filtered`'s answers are kept.
 pub(super) const FILTERED_KEPT: usize = 4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_read_marks_key_follows_every_read_mark() {
+        let mut d = Data::seed();
+        let c = d.channels[0].id;
+        d.extra
+            .chat_seen
+            .insert(c, SeenIds::of([(1, 10), (2, 20)].into_iter()));
+        let k = read_marks_key(&d);
+        assert_eq!(
+            read_marks_key(&d.clone()),
+            k,
+            "the same marks, the same key"
+        );
+        let mut e = d.clone();
+        e.channels[0].last_read += 1;
+        assert_ne!(read_marks_key(&e), k, "a channel read further");
+        let mut e = d.clone();
+        e.extra
+            .chat_seen
+            .insert(c, SeenIds::of([(1, 10), (2, 20), (3, 30)].into_iter()));
+        assert_ne!(read_marks_key(&e), k, "one more message seen");
+        let mut e = d.clone();
+        e.extra
+            .chat_seen
+            .insert(c, SeenIds::of([(1, 10), (4, 20)].into_iter()));
+        assert_ne!(read_marks_key(&e), k, "another message seen in its place");
+        let mut e = d.clone();
+        e.extra.chat_seen.remove(&c);
+        assert_ne!(read_marks_key(&e), k, "the seen messages forgotten");
+        let mut e = d.clone();
+        e.me += 1;
+        assert_ne!(read_marks_key(&e), k, "someone else signed in");
+    }
+}

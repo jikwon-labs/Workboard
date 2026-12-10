@@ -42,6 +42,9 @@ pub(crate) const PERSONAL_EXTRA: &[&str] = &[
     "slack_carried",
     // the last reading state agreed with this person's other devices (mine.rs)
     "mine_sync",
+    // which saved copy of what the server sent this computer goes with
+    // its file
+    "server_known",
 ];
 
 /// The copy other people get: personal notes, reminders, settings and

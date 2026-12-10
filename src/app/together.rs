@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 mod dialogs;
 mod forms;
+mod known;
 mod merged_part;
 mod mine;
 #[cfg(test)]
@@ -28,6 +29,9 @@ thread_local! {
     /// Tests: compare each such merge with reading all of the workspace
     /// (off in benchmarks).
     pub(crate) static CHECK_PARTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Tests: welcomes that brought the whole workspace (not only what
+    /// changed since the copy this computer had).
+    pub(crate) static WHOLE_WELCOMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 mod net;
 mod phone;
@@ -206,6 +210,15 @@ pub struct SyncRt {
     /// The team's copy this workspace's watcher had when it was opened
     /// (watch.rs): the first connection asks for only what changed since.
     pub(super) resume: Option<wb_net::Known>,
+    /// Welcomes and updates of this connection taken in (`keep_known`).
+    pub(super) taken: u64,
+    /// One of them couldn't be taken in: what the server sent isn't kept
+    /// for the next start while this connection lasts.
+    pub(super) taken_bad: bool,
+    /// When the server's copy was last asked for to keep, and how many
+    /// welcomes and updates had been taken in when it was last kept.
+    pub(super) known_asked: Option<std::time::Instant>,
+    pub(super) known_kept: u64,
     pub(super) net_status: Option<NetStatus>,
     pub(super) joining: Option<Joining>,
     /// This computer's role on the server, once signed in.

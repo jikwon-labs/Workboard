@@ -270,13 +270,21 @@ enum Cmd {
     Stop,
     /// The server sent something on the connection of this bell (bell.rs).
     Readable(u64),
+    /// The app has taken in this many welcomes and updates: what the server
+    /// has sent, if that is all of them (`Client::known`).
+    Known(u64),
 }
 
 /// The app's connection. Dropping it closes the connection and ends the thread.
 pub struct Client {
     tx: Sender<Cmd>,
     rx: Receiver<Event>,
+    /// the answer to `known`, until taken
+    known: Arc<std::sync::Mutex<Option<(u64, Known)>>>,
 }
+
+/// Where the connection leaves the answer to `Client::known`.
+type KnownSlot = Arc<std::sync::Mutex<Option<(u64, Known)>>>;
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -303,15 +311,35 @@ impl Client {
         let rung = crate::away::ring_me(Box::new(move || {
             away_ring.send(Cmd::Readable(u64::MAX)).is_ok()
         }));
+        let slot = KnownSlot::default();
+        let answer = slot.clone();
         std::thread::Builder::new()
             .name("workboard-net".into())
             .spawn(move || {
                 // (the bell goes with the thread)
                 let _rung = rung;
-                run(addr, sign_in, known, crx, ring, etx, wake)
+                run(addr, sign_in, known, crx, ring, etx, wake, answer)
             })
             .expect("start network thread");
-        Client { tx, rx }
+        Client {
+            tx,
+            rx,
+            known: slot,
+        }
+    }
+
+    /// Ask for the team's copy as the server has sent it, to keep for the
+    /// next run (`take_known`): answered only when connected and when
+    /// `seen`, the welcomes and updates the app has taken in, is all of
+    /// them. One the app couldn't take in must not be counted.
+    pub fn known(&self, seen: u64) {
+        let _ = self.tx.send(Cmd::Known(seen));
+    }
+
+    /// The answer to `known`, once it came: how many welcomes and updates
+    /// it goes with, and the copy.
+    pub fn take_known(&self) -> Option<(u64, Known)> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Send our whole shared copy (sent once connected if not yet).
@@ -340,10 +368,17 @@ impl Drop for Client {
 struct Line {
     tx: Sender<Event>,
     wake: Wake,
+    /// welcomes and updates told the app so far (`Client::known`)
+    told: std::cell::Cell<u64>,
+    /// where the answer to `Client::known` goes
+    known: KnownSlot,
 }
 
 impl Line {
     fn emit(&self, e: Event) -> bool {
+        if matches!(e, Event::Welcome { .. } | Event::Update { .. }) {
+            self.told.set(self.told.get() + 1);
+        }
         let ok = self.tx.send(e).is_ok();
         (self.wake)();
         ok
@@ -522,6 +557,8 @@ fn wait_until(
             }
             // the bell of a connection that is over
             Ok(Cmd::Readable(_)) => {}
+            // asked again once connected
+            Ok(Cmd::Known(_)) => {}
             Ok(Cmd::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return false,
             Err(mpsc::RecvTimeoutError::Timeout) => return true,
         }
@@ -537,6 +574,7 @@ pub(crate) enum End {
     Gone(String),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     addr: String,
     mut sign_in: SignIn,
@@ -545,8 +583,14 @@ fn run(
     ring: Sender<Cmd>,
     etx: Sender<Event>,
     wake: Wake,
+    answer: KnownSlot,
 ) {
-    let line = Line { tx: etx, wake };
+    let line = Line {
+        tx: etx,
+        wake,
+        told: Default::default(),
+        known: answer,
+    };
     let mut pending: Option<Value> = None;
     let mut queued: Vec<Msg> = vec![];
     let mut tries: u64 = 0;
@@ -723,6 +767,15 @@ fn session_on(
                 }
                 // an old bell's, or rung twice
                 Cmd::Readable(_) => {}
+                Cmd::Known(seen) => {
+                    if seen == line.told.get() {
+                        if let Some(known) = st.known_here() {
+                            *line.known.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some((seen, known));
+                            (line.wake)();
+                        }
+                    }
+                }
             }
         }
         if stopping && !st.welcomed {
@@ -831,6 +884,7 @@ struct Synced {
 /// The team's copy as a server had sent it when a connection ended: a
 /// reconnect to the same run of it asks for only what changed since.
 /// A following watcher leaves one with its copy (`Client::resume`).
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Known {
     pub(crate) epoch: u64,
     pub(crate) rev: u64,
@@ -855,7 +909,8 @@ impl Known {
 
 impl Synced {
     /// What this connection leaves for the next (`Known`): nothing before a
-    /// welcome from a server that tells its run, or without deltas.
+    /// welcome from a server that tells its run, or without deltas, or
+    /// while a revision is missing (`server` is None then).
     fn known_now(&mut self) -> Option<Known> {
         if !self.welcomed {
             return self.known.take();
@@ -864,6 +919,18 @@ impl Synced {
             epoch: self.epoch?,
             rev: self.rev,
             server: self.server.take().filter(|_| self.deltas)?,
+        })
+    }
+
+    /// `known_now` without ending the connection: a copy of it.
+    fn known_here(&self) -> Option<Known> {
+        if !self.welcomed || !self.deltas {
+            return None;
+        }
+        Some(Known {
+            epoch: self.epoch?,
+            rev: self.rev,
+            server: self.server.clone()?,
         })
     }
 

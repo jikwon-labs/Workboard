@@ -1145,6 +1145,11 @@ pub struct Extra {
     /// made here is told from one made there. Only on this computer.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub mine_sync: serde_json::Value,
+    /// The team's copy as the server had sent it when this file was saved
+    /// is kept beside it under this number (`App::keep_known`): the next
+    /// start asks for only what changed since. Only on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_known: Option<u64>,
 }
 
 impl Default for Extra {
@@ -1211,6 +1216,7 @@ impl Default for Extra {
             slack_carried: vec![],
             slack_map: Default::default(),
             mine_sync: serde_json::Value::Null,
+            server_known: None,
         }
     }
 }

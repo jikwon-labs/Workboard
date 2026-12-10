@@ -216,7 +216,11 @@ impl App {
             (self.sync_rt.calls, self.sync_rt.call_told) = (None, None);
             // a workspace just opened with its watcher's copy (watch.rs):
             // only what changed since that copy comes (not when joining)
-            let resume = self.sync_rt.resume.take();
+            // or with what the server had sent when the workspace was last
+            // saved (known.rs)
+            let resume = self.sync_rt.resume.take().or_else(|| self.saved_known());
+            (self.sync_rt.taken, self.sync_rt.taken_bad) = (0, false);
+            (self.sync_rt.known_asked, self.sync_rt.known_kept) = (None, 0);
             self.sync_rt.net = Some(match resume {
                 Some(k) if self.sync_rt.joining.is_none() => {
                     wb_net::Client::resume(&addr, sign_in, k, wake)
@@ -231,6 +235,7 @@ impl App {
             .map(|n| n.events())
             .unwrap_or_default();
         let changed = self.take_net_events(events);
+        self.ask_known();
         self.call_in_tick();
         changed
     }
@@ -252,6 +257,7 @@ impl App {
                 NetEvent::Update { data, hidden, .. } => {
                     updates.push(data);
                     hidden_now = hidden;
+                    self.sync_rt.taken += 1;
                     continue;
                 }
                 e => e,
@@ -293,6 +299,7 @@ impl App {
                     part,
                     ..
                 } => {
+                    self.sync_rt.taken += 1;
                     if let Some(t) = token {
                         let (addr, device) = match (&self.sync_rt.joining, &self.data.extra.shared)
                         {
@@ -300,7 +307,11 @@ impl App {
                             (None, Some(c)) => {
                                 (c.server.clone().unwrap_or_default(), c.device.clone())
                             }
-                            _ => continue,
+                            _ => {
+                                // (not taken in)
+                                self.sync_rt.taken_bad = true;
+                                continue;
+                            }
                         };
                         save_token(&addr, &device, &t);
                     }
@@ -594,6 +605,8 @@ impl App {
             self.data.me = member;
             self.save_local();
         }
+        #[cfg(test)]
+        super::WHOLE_WELCOMES.with(|c| c.set(c.get() + snapshot.is_some() as usize));
         let changed = match snapshot.or(part) {
             Some(s) => self.merge_in(&[s], hidden),
             None => false,

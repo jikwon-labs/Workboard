@@ -2838,3 +2838,65 @@ fn a_merge_reads_in_and_the_next_stamp_fingerprints_only_what_changed() {
         assert!(a.sync_rt.stamp_cache.is_some());
     }
 }
+
+/// What the server had sent is kept beside the saved workspace (known.rs):
+/// after a restart the connection asks for only what changed since, and a
+/// teammate's change made meanwhile still comes. What is kept beside a
+/// file with another number, or for another workspace, isn't used.
+#[test]
+fn a_restart_asks_the_server_for_only_what_changed_since_the_saved_copy() {
+    let _home = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = temp_home("home-known");
+    std::fs::create_dir_all(&home).unwrap();
+    super::point_home(&home);
+    let ServerTeam {
+        server,
+        mut a,
+        mut b,
+    } = ServerTeam::start();
+    b.persist = true;
+    b.data.extra.demo_removed = true;
+    // (what joining brought isn't kept: B starts again first)
+    b.sync_rt.net = None;
+    let kept = Data::known_path(&b.ws_file);
+    net_until(&mut b, "B keeps what the server sent", |b| {
+        b.data.extra.server_known.is_some() && kept.is_file()
+    });
+    b.save_now();
+    // kept only for this file, this server and this workspace on it
+    assert!(b.saved_known().is_some());
+    let number = b.data.extra.server_known;
+    b.data.extra.server_known = number.map(|n| n ^ 1);
+    assert!(b.saved_known().is_none(), "another file's");
+    b.data.extra.server_known = number;
+    b.data.extra.shared.as_mut().unwrap().tag ^= 1;
+    assert!(b.saved_known().is_none(), "another workspace's");
+    b.data.extra.shared.as_mut().unwrap().tag ^= 1;
+    let ws_file = b.ws_file.clone();
+    drop(b);
+    // meanwhile the owner renames a task
+    let t = a.data.tasks[0].id;
+    a.data.tasks[0].name = "Renamed while B was away".into();
+    a.sync_note_change();
+    a.write_shared();
+    let saved = server.home.join(workboard_server::WORKSPACE_FILE);
+    net_until(&mut a, "the server has the rename", |_| {
+        std::fs::read_to_string(&saved).is_ok_and(|s| s.contains("Renamed while B was away"))
+    });
+    let restart = || {
+        let mut b = App::build(None, Some(Data::load_file(&ws_file).unwrap()));
+        b.persist = true;
+        b.ws_file = ws_file.clone();
+        b
+    };
+    let whole = || super::super::together::WHOLE_WELCOMES.with(|c| c.get());
+    let before = whole();
+    let mut b = restart();
+    net_until(&mut b, "B catches up", |b| {
+        b.task(t)
+            .is_some_and(|x| x.name == "Renamed while B was away")
+    });
+    assert_eq!(whole(), before, "only what changed came");
+    drop(b);
+    let _ = std::fs::remove_dir_all(&home);
+}

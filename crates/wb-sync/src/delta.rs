@@ -4,8 +4,10 @@ use super::*;
 
 /// What one side of a server connection knows the other has of the shared
 /// workspace: each item's fingerprint and bookkeeping, deletes, restores
-/// and shared settings. `delta` sends only what differs from it.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// and shared settings. `delta` sends only what differs from it. Kept on
+/// this computer between runs (written as JSON), never sent.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Summary {
     hashes: BTreeMap<u64, u64>,
     stamps: BTreeMap<u64, i64>,

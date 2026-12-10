@@ -439,6 +439,9 @@ impl App {
                 // stays as it was, and so does its bookkeeping (its
                 // fingerprints worked out again from it)
                 self.data.extra.sync = kept;
+                // what the server sent isn't all here: not kept for the
+                // next start (known.rs)
+                self.sync_rt.taken_bad = true;
                 if stamped {
                     let v = self.data_value_bare();
                     self.data.extra.sync.hashes = sync::fingerprints(&v);
@@ -652,6 +655,8 @@ impl App {
         d.extra.closed_dms.clear();
         // what my other devices agreed on was about the workspace left
         d.extra.mine_sync = serde_json::Value::Null;
+        // what the server had sent was the workspace left's
+        d.extra.server_known = None;
         // Slack matches this computer carried belong to the workspace left;
         // the team's own carried ones (no stamp) count as carried here
         d.extra.slack_carried.clear();

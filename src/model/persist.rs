@@ -445,6 +445,49 @@ impl Data {
 
     /// Where `save_file(file)` writes ("data.json" is the first workspace's
     /// own place, which `WORKBOARD_HOME` can move).
+    /// Where what the server had sent is kept for a workspace file
+    /// (`App::keep_known`): beside it.
+    pub fn known_path(file: &str) -> PathBuf {
+        let mut p = Self::file_path(file).into_os_string();
+        p.push(".known");
+        PathBuf::from(p)
+    }
+
+    /// Writes what `make` gives to `p` whole (beside it first, then moved
+    /// over it), on a thread of its own, in the order asked. Nothing is
+    /// written when `make` gives nothing.
+    pub fn write_beside(p: PathBuf, make: Box<dyn FnOnce() -> Option<Vec<u8>> + Send>) {
+        type Job = (PathBuf, Box<dyn FnOnce() -> Option<Vec<u8>> + Send>);
+        static TX: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> =
+            std::sync::OnceLock::new();
+        let tx = TX.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<Job>();
+            let _ = std::thread::Builder::new()
+                .name("workboard-beside".into())
+                .spawn(move || {
+                    for (p, make) in rx {
+                        let Some(bytes) = make() else { continue };
+                        let tmp = p.with_extension("known.tmp");
+                        let wrote = (|| -> std::io::Result<()> {
+                            use std::io::Write;
+                            if let Some(dir) = p.parent() {
+                                std::fs::create_dir_all(dir)?;
+                            }
+                            let mut f = std::fs::File::create(&tmp)?;
+                            f.write_all(&bytes)?;
+                            f.sync_all()?;
+                            std::fs::rename(&tmp, &p)
+                        })();
+                        if wrote.is_err() {
+                            let _ = std::fs::remove_file(&tmp);
+                        }
+                    }
+                });
+            std::sync::Mutex::new(tx)
+        });
+        let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send((p, make));
+    }
+
     pub fn file_path(file: &str) -> PathBuf {
         if file == "data.json" {
             Self::path()

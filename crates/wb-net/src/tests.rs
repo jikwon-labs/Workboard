@@ -1370,3 +1370,86 @@ fn a_connections_away_bell_goes_with_it() {
     t.join().unwrap();
     assert!(!crate::away::ringing(id));
 }
+
+/// The team's copy as the server sent it is given to keep (`Client::known`,
+/// `take_known`) only when the app has taken in every welcome and update so far, and not
+/// while a revision is missing (a change came after one that never did,
+/// and the whole copy is asked for).
+#[test]
+fn what_the_server_sent_is_given_only_when_all_of_it_was_taken_in() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<Msg>();
+    std::thread::spawn(move || {
+        let Ok((sock, _)) = listener.accept() else {
+            return;
+        };
+        let mut ws = tungstenite::accept(sock).unwrap();
+        // the hello
+        while !matches!(ws.read(), Ok(tungstenite::Message::Text(_))) {}
+        let copy = json!({"tasks": [{"id": 1, "name": "a"}]});
+        let _ = ws.send(tungstenite::Message::text(
+            welcome(Some(copy), 7, Some(42)).to_json(),
+        ));
+        // then what the test says, staying connected
+        while let Ok(m) = go_rx.recv() {
+            let _ = ws.send(tungstenite::Message::text(m.to_json()));
+        }
+    });
+    let client = Client::start(
+        &format!("ws://127.0.0.1:{}", port),
+        SignIn {
+            device: "d".into(),
+            ..Default::default()
+        },
+        std::sync::Arc::new(|| {}),
+    );
+    let next = |want: &dyn Fn(&Event) -> bool| -> Event {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            assert!(std::time::Instant::now() < deadline);
+            if let Some(e) = client.events().into_iter().find(|e| want(e)) {
+                return e;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let quiet = || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        client.take_known().is_none()
+    };
+    let answer = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            assert!(std::time::Instant::now() < deadline);
+            if let Some(k) = client.take_known() {
+                return k;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    next(&|e| matches!(e, Event::Welcome { .. }));
+    // the welcome not taken in yet: nothing
+    client.known(0);
+    assert!(quiet());
+    client.known(1);
+    let (seen, known) = answer();
+    assert_eq!(seen, 1);
+    assert_eq!(known.rev(), 7);
+    // a change that follows on
+    let change = |rev, base| Msg::Delta {
+        data: json!({"tasks": [{"id": 1, "name": format!("r{rev}")}]}),
+        rev,
+        base,
+        hidden: vec![],
+    };
+    go_tx.send(change(8, 7)).unwrap();
+    next(&|e| matches!(e, Event::Update { .. }));
+    client.known(2);
+    assert_eq!(answer().1.rev(), 8);
+    // one after a revision that never came
+    go_tx.send(change(11, 10)).unwrap();
+    next(&|e| matches!(e, Event::Update { .. }));
+    client.known(3);
+    assert!(quiet(), "revisions 9 and 10 are missing");
+}

@@ -63,6 +63,34 @@ final class OfflineServerTests: FakeServerTestCase {
         await until("key gone on the server", timeout: 8) { c.mcpKeys?.isEmpty == true }
     }
 
+    /// After a reconnect the copy goes up before the requests that waited,
+    /// as wb-net's client sends it: a conversation made offline is on the
+    /// server before a message scheduled in it, which the server would
+    /// otherwise turn down (and the message would be lost).
+    func testTheCopyGoesUpBeforeRequestsThatWaited() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make())
+        let url = "ws://127.0.0.1:\(try await server.start(port: 0))"
+        defer { server.stop() }
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.maxRetryDelay = 0.3
+        c.setMe(1)
+        c.setServer(url)
+        await until("connected", timeout: 8) { c.state.isConnected && c.canEdit }
+        server.goOffline(for: 30)
+        await until("offline", timeout: 8) { if case .waiting = c.state { return true } else { return false } }
+        let ch = c.newId()
+        XCTAssertTrue(c.edit { d, me in Edits.createChannel(&d, name: "made-offline", isPrivate: true, me: me, id: ch, ts: nowTs()) })
+        XCTAssertTrue(c.schedule(channel: ch, text: "tomorrow", at: nowTs() + 3600))
+        server.goOnline()
+        await until("the schedule went", timeout: 8) { server.requestsTaken.contains { if case .schedule = $0 { return true } else { return false } } }
+        let log = server.arrivals
+        let since = Array(log[(log.lastIndex(of: "hello") ?? 0)...])
+        guard let push = since.firstIndex(of: "push"), let schedule = since.firstIndex(of: "schedule") else {
+            return XCTFail("both went: \(since)")
+        }
+        XCTAssertLessThan(push, schedule, "the copy first: \(since)")
+    }
+
     /// A request cut off on its way goes again when twice does no harm;
     /// otherwise the person is told it may not have reached the server.
     func testABrokenSendIsRepeatedOnlyWhenTwiceDoesNoHarm() {

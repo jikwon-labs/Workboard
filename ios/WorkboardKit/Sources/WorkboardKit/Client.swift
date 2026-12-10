@@ -973,15 +973,17 @@ public final class SyncClient {
                 for old in settings.pushUnregister where ServerAddress.same(old, settings.server) { finishUnregister(old) }
             }
             sendPushToken(on: ws)
+            // after (re)connecting our copy goes up (only what the server
+            // doesn't have, when it takes deltas), before the requests that
+            // waited: a conversation made offline is on the server before a
+            // scheduled message or a slash command for it (wb-net does the same)
+            if data != nil { pushNow() }
             // before the lists, so their answers include what waited
             flushQueued(on: ws)
             send(.scheduledList, on: ws)
             send(.integrations, on: ws)
             send(.mcpKeys, on: ws)
             flushReuploads()
-            // after (re)connecting our copy goes up (only what the server
-            // doesn't have, when it takes deltas)
-            if data != nil { pushNow() }
         case let .update(snapshot, rev, hidden):
             self.rev = rev
             if serverDeltas {

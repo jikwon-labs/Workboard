@@ -94,9 +94,13 @@ public final class FakeServer: @unchecked Sendable {
     public var minesTaken: [(device: String, data: JSON)] { queue.sync { mineLog } }
     public func forgetMinesTaken() { queue.sync { mineLog = [] } }
     var requestLog: [ClientMessage] = []
+    /// What came, in order, by type ("hello", "push", "schedule"...):
+    /// tests see what goes first after a reconnect.
+    var arrivalLog: [String] = []
     /// Tests: every request someone made that came in after a welcome
     /// (ClientMessage.waitsForConnection), in order.
     public var requestsTaken: [ClientMessage] { queue.sync { requestLog } }
+    public var arrivals: [String] { queue.sync { arrivalLog } }
     /// Each member's MCP keys (server/src/mcp.rs; nothing answers at /mcp here).
     public var mcpKeys: [UInt64: [McpKeyItem]] = [:]
     var nextMcpKey: UInt64 = 1
@@ -463,10 +467,12 @@ public final class FakeServer: @unchecked Sendable {
                 drop(p)
                 return
             }
+            arrivalLog.append("hello")
             hello(h, from: p)
             return
         }
         if m.waitsForConnection { requestLog.append(m) }
+        arrivalLog.append(m.json["type"]?.string ?? "?")
         switch m {
         case .hello:
             break

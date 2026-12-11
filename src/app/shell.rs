@@ -137,6 +137,26 @@ fn paint_key_hint(p: &egui::Painter, ibox: Rect, n: usize) {
     );
 }
 
+/// A rail item's name under its icon. The bar is narrow, so a long name
+/// (Whiteboards, Dashboards, or a long translation) is drawn smaller until it
+/// fits, and cut with an ellipsis only if it still does not fit at 9 points;
+/// the full name is in the item's tip.
+fn paint_rail_label(p: &egui::Painter, at: Pos2, max_w: f32, text: &str, color: Color32) {
+    let fits = |size: f32| {
+        p.layout_no_wrap(text.to_string(), FontId::proportional(size), color)
+            .size()
+            .x
+            <= max_w
+    };
+    let size = [11.0, 10.5, 10.0, 9.5, 9.0]
+        .into_iter()
+        .find(|&s| fits(s))
+        .unwrap_or(9.0);
+    let font = FontId::proportional(size);
+    let shown = fit_text(p, text, &font, max_w);
+    p.text(at, Align2::CENTER_CENTER, shown, font, color);
+}
+
 /// The line icon of an item the rail can hold.
 pub(super) fn rail_icon(label: &str) -> Icon {
     match label {
@@ -797,6 +817,8 @@ impl App {
                     p.add(egui::Shape::mesh(mesh));
                 }
                 let cx = rect.center().x;
+                // room for an item's name: the bar less a point each side
+                let label_w = rect.width() - 2.0;
                 let white = Color32::WHITE;
                 // bottom group: Invite (every 56 px), only for whoever may
                 // invite; Labs, Upgrade and Install removed at the person's
@@ -1051,18 +1073,7 @@ impl App {
                     line_icon(&p, rail_icon(label), ibox.center(), white);
                     let pressed = next_key(&p, ibox);
                     let shown = tr(label);
-                    let short = if temp.is_some() && shown.chars().count() > 8 {
-                        format!("{}..", shown.chars().take(7).collect::<String>())
-                    } else {
-                        shown.to_string()
-                    };
-                    p.text(
-                        pos2(cx, ibox.bottom() + 10.0),
-                        Align2::CENTER_CENTER,
-                        short,
-                        FontId::proportional(11.0),
-                        white,
-                    );
+                    paint_rail_label(&p, pos2(cx, ibox.bottom() + 10.0), label_w, shown, white);
                     let unread = match sec {
                         Some(Section::Home) => home_n,
                         Some(Section::Chat) => chat_n,
@@ -1110,11 +1121,11 @@ impl App {
                     p.rect_filled(ibox, 8.0, fill);
                 }
                 line_icon(&p, Icon::More, ibox.center(), white);
-                p.text(
+                paint_rail_label(
+                    &p,
                     pos2(cx, ibox.bottom() + 10.0),
-                    Align2::CENTER_CENTER,
+                    label_w,
                     tr("More"),
-                    FontId::proportional(11.0),
                     white,
                 );
                 if chat_n > 0 && hidden.iter().any(|l| l == "Chat") {
@@ -1159,11 +1170,11 @@ impl App {
                             white,
                         );
                     }
-                    p.text(
+                    paint_rail_label(
+                        &p,
                         pos2(cx, ibox.bottom() + 10.0),
-                        Align2::CENTER_CENTER,
+                        label_w,
                         tr(label),
-                        FontId::proportional(11.0),
                         white,
                     );
                     rail_tip(&resp, rect, ibox, tr(label));

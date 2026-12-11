@@ -1158,6 +1158,48 @@ fn home_moved_into_more_still_opens_from_there() {
     assert_eq!(h.app.section, Section::Home);
 }
 
+/// Every name under a rail icon fits the bar: "Whiteboards" was cut at
+/// both sides, and an app opened from More showed "Whiteboa..".
+#[test]
+fn rail_names_fit_the_bar() {
+    let mut h = Ui1::sized(1280.0, 900.0);
+    h.app.data.extra.rail_items = ["Planner", "Dashboards", "Whiteboards", "Timesheets"]
+        .map(String::from)
+        .to_vec();
+    h.settle();
+    // one opened from More sits in the bar for now
+    h.click("Rail More");
+    h.click("Docs");
+    h.settle();
+    let mut names = vec![];
+    for item in [
+        "Rail Planner",
+        "Rail Dashboards",
+        "Rail Whiteboards",
+        "Rail Timesheets",
+        "Rail Docs",
+        "Rail More",
+    ] {
+        let hit = h.rect(item);
+        let texts = h.texts_in(hit, Seen::Touching);
+        assert!(!texts.is_empty(), "{item} has a name");
+        for (text, r) in texts {
+            assert!(
+                r.left() >= hit.left() && r.right() <= hit.right(),
+                "{item}: {text:?} ({r:?}) is wider than the bar ({hit:?})"
+            );
+            names.push(text);
+        }
+    }
+    for full in ["Dashboards", "Whiteboards", "Timesheets", "Docs"] {
+        assert!(
+            names.iter().any(|n| n == full),
+            "{full} shown whole: {names:?}"
+        );
+    }
+    assert!(h.cut_texts(h.rect("Rail Whiteboards")).is_empty());
+}
+
 #[test]
 fn the_ai_page_closes_with_its_button_or_escape() {
     let mut h = Ui1::new();

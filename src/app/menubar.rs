@@ -3,7 +3,8 @@
 // again only when something it comes from changed, and handed over only
 // when the result did. Picks in its menu come back here: the Inbox and a
 // task open through the same path as a workboard:// link, mute and leave
-// do what the huddle's buttons do, and Quit asks first as Cmd+Q does.
+// do what the huddle's buttons do, Settings opens My settings as Cmd+,
+// does, and Quit asks first as Cmd+Q does.
 // Hidden with "Show Workboard in the menu bar" (Settings > Notifications),
 // kept on this computer.
 
@@ -132,6 +133,7 @@ impl App {
             Pick::OpenTask(id) => self.link_pending = Some(task_link(id)),
             Pick::SetMuted(m) => self.set_huddle_muted(m),
             Pick::LeaveHuddle => self.leave_huddle(),
+            Pick::OpenSettings => self.open_settings("My settings"),
             Pick::OpenApp => {}
             Pick::Quit => self.menubar.quit = true,
         }

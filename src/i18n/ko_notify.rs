@@ -122,6 +122,7 @@ pub const T: &[(&str, &str)] = &[
     ("No tasks due today", "오늘 마감인 작업 없음"),
     ("{} more\u{2026}", "{}개 더\u{2026}"),
     ("Leave huddle", "허들 나가기"),
+    ("Settings\u{2026}", "설정\u{2026}"),
     ("Open Workboard", "Workboard 열기"),
     ("Quit Workboard", "Workboard 종료"),
     ("Show Workboard in the menu bar", "메뉴 막대에 Workboard 보기"),

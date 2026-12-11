@@ -1,6 +1,7 @@
 // The Mac's menu bar icon (an NSStatusItem): the app's mark with the unread
 // count beside it, and a menu with the Inbox, my tasks due today and
-// overdue, the huddle I'm in (mute, leave), Open Workboard and Quit, like a
+// overdue, the huddle I'm in (mute, leave), Settings, Open Workboard and
+// Quit, like a
 // Live Activity on the iPhone. The app works out what it shows (`Menu`,
 // src/app/menubar.rs) and hands it over only when it changed; a pick in the
 // menu waits here (`take_picked`) until the app's next frame, which it
@@ -44,6 +45,7 @@ pub enum Pick {
     OpenTask(u64),
     SetMuted(bool),
     LeaveHuddle,
+    OpenSettings,
     OpenApp,
     Quit,
 }
@@ -129,6 +131,7 @@ pub fn rows(m: &Menu) -> Vec<Row> {
         out.push(Row::Item(tr("Leave huddle").into(), Pick::LeaveHuddle));
     }
     out.push(Row::Separator);
+    out.push(Row::Item(tr("Settings\u{2026}").into(), Pick::OpenSettings));
     out.push(Row::Item(tr("Open Workboard").into(), Pick::OpenApp));
     out.push(Row::Item(tr("Quit Workboard").into(), Pick::Quit));
     out
@@ -431,6 +434,11 @@ mod tests {
             .iter()
             .any(|x| matches!(x, Row::Item(_, Pick::LeaveHuddle))));
         let n = r.len();
+        assert_eq!(
+            r[n - 3],
+            Row::Item("Settings\u{2026}".into(), Pick::OpenSettings)
+        );
+        assert!(Pick::OpenSettings.brings_forward());
         assert_eq!(r[n - 2], Row::Item("Open Workboard".into(), Pick::OpenApp));
         assert_eq!(r[n - 1], Row::Item("Quit Workboard".into(), Pick::Quit));
     }

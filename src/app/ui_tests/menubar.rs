@@ -97,6 +97,19 @@ fn the_huddle_shows_in_the_menu_and_mutes_and_leaves_from_it() {
 }
 
 #[test]
+fn settings_in_the_menu_opens_my_settings_like_cmd_comma() {
+    let mut h = Ui1::new();
+    h.click("Inbox");
+    h.app.menubar_pick(Pick::OpenSettings, None);
+    h.settle();
+    assert_eq!(h.app.section, Section::Settings);
+    assert_eq!(
+        h.app.settings_tab,
+        crate::app::settings::SettingsTab::MySettings
+    );
+}
+
+#[test]
 fn quit_in_the_menu_asks_first_like_cmd_q() {
     let mut h = Ui1::new();
     h.app.menubar_pick(Pick::Quit, None);

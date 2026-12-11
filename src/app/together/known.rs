@@ -24,6 +24,8 @@ use super::*;
 
 /// How often what the server sent is kept while changes come.
 const KEEP_SECS: u64 = 60;
+/// How soon an ask that wasn't answered is made again.
+const RETRY_SECS: u64 = 2;
 
 /// What is kept beside a workspace file.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -43,22 +45,37 @@ impl App {
     /// and keep its answer.
     pub(super) fn ask_known(&mut self) {
         if let Some((seen, known)) = self.sync_rt.net.as_ref().and_then(|n| n.take_known()) {
+            self.sync_rt.known_open = None;
             self.keep_known(seen, known);
         }
         let rt = &self.sync_rt;
+        let waiting = match rt.known_open {
+            // asked and not answered: the connection answers only when the
+            // count is all it has told, and an update may have been on its
+            // way; so asked again once more has been taken in, or after
+            // RETRY_SECS, not a KEEP_SECS later
+            Some(seen) => {
+                seen == rt.taken
+                    && rt
+                        .known_asked
+                        .is_some_and(|t| t.elapsed().as_secs() < RETRY_SECS)
+            }
+            None => rt
+                .known_asked
+                .is_some_and(|t| t.elapsed().as_secs() < KEEP_SECS),
+        };
         if !self.persist
             || rt.joining.is_some()
             || rt.taken_bad
             || rt.taken == rt.known_kept
-            || rt
-                .known_asked
-                .is_some_and(|t| t.elapsed().as_secs() < KEEP_SECS)
+            || waiting
         {
             return;
         }
         let Some(net) = &rt.net else { return };
         net.known(rt.taken);
         self.sync_rt.known_asked = Some(std::time::Instant::now());
+        self.sync_rt.known_open = Some(self.sync_rt.taken);
     }
 
     /// The connection said what the server had sent when `seen` welcomes

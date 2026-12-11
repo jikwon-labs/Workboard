@@ -221,6 +221,7 @@ impl App {
             let resume = self.sync_rt.resume.take().or_else(|| self.saved_known());
             (self.sync_rt.taken, self.sync_rt.taken_bad) = (0, false);
             (self.sync_rt.known_asked, self.sync_rt.known_kept) = (None, 0);
+            self.sync_rt.known_open = None;
             self.sync_rt.net = Some(match resume {
                 Some(k) if self.sync_rt.joining.is_none() => {
                     wb_net::Client::resume(&addr, sign_in, k, wake)

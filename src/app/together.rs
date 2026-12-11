@@ -223,6 +223,9 @@ pub struct SyncRt {
     /// welcomes and updates had been taken in when it was last kept.
     pub(super) known_asked: Option<std::time::Instant>,
     pub(super) known_kept: u64,
+    /// the count of welcomes and updates last asked about, while its answer
+    /// hasn't come (known.rs)
+    pub(super) known_open: Option<u64>,
     pub(super) net_status: Option<NetStatus>,
     pub(super) joining: Option<Joining>,
     /// This computer's role on the server, once signed in.

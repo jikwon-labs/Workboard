@@ -1320,6 +1320,8 @@ impl App {
                 views: vec![],
                 versions: vec![],
                 ai: String::new(),
+                comments: vec![],
+                reactions: vec![],
                 folder: None,
                 rank: None,
                 parent: None,

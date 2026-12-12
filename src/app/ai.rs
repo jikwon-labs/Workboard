@@ -990,6 +990,8 @@ impl App {
                 views: vec![],
                 versions: vec![],
                 ai: "chat".into(),
+                comments: vec![],
+                reactions: vec![],
                 folder: None,
                 rank: None,
                 parent: None,

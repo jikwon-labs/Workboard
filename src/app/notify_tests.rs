@@ -256,6 +256,99 @@ fn a_reply_to_my_whiteboard_comment_is_announced_and_opens_it() {
     assert_eq!(kinds(&a), vec![Kind::Reply, Kind::Reply]);
 }
 
+/// A teammate's comment on the text of my doc is announced, lands in the
+/// Inbox and opens the doc with the comment; a reply under a comment I
+/// wrote on someone else's doc reaches me too, and the comments setting
+/// turns both off.
+#[test]
+fn a_comment_on_my_doc_is_announced_and_opens_it() {
+    let mut a = app();
+    let me = a.data.me;
+    a.new_doc(None);
+    let mine = a.doc_open.unwrap();
+    a.new_doc(None);
+    let theirs = a.doc_open.unwrap();
+    for d in a.data.docs.iter_mut() {
+        if d.id == mine {
+            d.title = "Roadmap".into();
+            d.body = "Q3 goals".into();
+        }
+        if d.id == theirs {
+            d.owner = 3;
+        }
+    }
+    a.notify_scan();
+    a.notify_rt.sent.clear();
+    let add = |a: &mut App, doc: u64, author: u64, reply_to: Option<u64>, text: &str| {
+        let id = a.data.new_id();
+        let d = a.data.docs.iter_mut().find(|d| d.id == doc).unwrap();
+        d.comments.push(crate::model::DocComment {
+            id,
+            author,
+            quote: if reply_to.is_none() {
+                "Q3".into()
+            } else {
+                String::new()
+            },
+            text: text.into(),
+            ts: now_ts(),
+            reply_to,
+            ..Default::default()
+        });
+        a.data_changed();
+        id
+    };
+    let badge = a.inbox_badge();
+    // on someone else's doc, by someone else: not for me
+    let other = add(&mut a, theirs, 2, None, "Not mine");
+    let c = add(&mut a, mine, 2, None, "Is Q3 too soon?");
+    a.section = Section::People;
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Comment]);
+    let n = &a.notify_rt.sent[0];
+    assert_eq!(n.target, format!("doc:{}:{}", mine, c));
+    assert!(n.title.contains("commented on Roadmap"), "{}", n.title);
+    let key = crate::app::nav::doc_comment_key(mine, c);
+    let row = a
+        .inbox_items()
+        .iter()
+        .find(|i| i.key == key)
+        .cloned()
+        .expect("an Inbox row");
+    assert_eq!(row.tab, InboxTab::Primary);
+    assert_eq!(a.inbox_badge(), badge + 1);
+    // the notice opens the doc with the comment, and that reads it
+    a.open_target(&n.target.clone());
+    assert_eq!(a.section, Section::Docs);
+    assert_eq!(a.doc_open, Some(mine));
+    assert_eq!(a.doc_talk.open, Some((mine, c)));
+    assert!(a.data.extra.replies_read.contains(&key));
+    assert_eq!(a.inbox_badge(), badge);
+    // a reply under my comment on their doc reaches me
+    let my = add(&mut a, theirs, me, Some(other), "Me neither");
+    let _ = my;
+    add(&mut a, theirs, 3, Some(other), "Fixed it");
+    a.section = Section::People;
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Comment, Kind::Comment]);
+    assert!(
+        a.notify_rt.sent[1]
+            .title
+            .contains("replied to a comment on"),
+        "{}",
+        a.notify_rt.sent[1].title
+    );
+    assert_eq!(
+        a.notify_rt.sent[1].target,
+        format!("doc:{}:{}", theirs, other)
+    );
+    // with comments turned off, none
+    a.data.extra.notify.comments = false;
+    add(&mut a, mine, 2, Some(c), "Any news?");
+    a.notify_scan();
+    assert_eq!(a.notify_rt.sent.len(), 2);
+}
+
 /// A huddle started where I already am on my phone (the server's list of
 /// huddles says so) doesn't ring the Mac; one elsewhere still does.
 #[test]

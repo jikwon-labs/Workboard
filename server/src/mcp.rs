@@ -418,7 +418,7 @@ pub fn tool_list(write: bool) -> Vec<Value> {
         tool("list_docs", "Docs (and their sub pages), newest change first.", json!({
             "space_id": id("Only docs in this space"),
         }), &[], true),
-        tool("get_doc", "One doc: its title and whole text (Markdown-like), where it is and its sub pages. A link to a task reads [task:<id> Its name]; get_task takes that id.", json!({
+        tool("get_doc", "One doc: its title and whole text (Markdown-like), where it is, its sub pages, comments on its text (with replies) and emoji reactions. A link to a task reads [task:<id> Its name]; get_task takes that id.", json!({
             "doc_id": id("The doc"),
         }), &["doc_id"], true),
         tool("read_messages", "A conversation's messages, oldest first (the newest ones unless before_id is given), or one thread with its replies. Attached files are listed by name, kind and size.", json!({
@@ -1496,6 +1496,51 @@ fn get_doc(v: &View, args: &Value) -> Result<Value, String> {
         .collect();
     if !subs.is_empty() {
         o["sub_pages"] = json!(subs);
+    }
+    // comments on stretches of its text, with the replies under each
+    // (DocComment in src/model/doc_comments.rs)
+    let comments = array_at(d, "comments");
+    let said = |c: &Value| {
+        json!({
+            "by": v.name(u64_field(c, "author").unwrap_or(0)),
+            "when": when(c["ts"].as_i64().unwrap_or(0)),
+            "text": text_field(c, "text"),
+        })
+    };
+    let threads: Vec<Value> = comments
+        .iter()
+        .filter(|c| u64_field(c, "reply_to").is_none())
+        .map(|c| {
+            let cid = u64_field(c, "id");
+            let mut t = said(c);
+            t["on_text"] = json!(text_field(c, "quote"));
+            let replies: Vec<Value> = comments
+                .iter()
+                .filter(|r| cid.is_some() && u64_field(r, "reply_to") == cid)
+                .map(said)
+                .collect();
+            if !replies.is_empty() {
+                t["replies"] = json!(replies);
+            }
+            t
+        })
+        .collect();
+    if !threads.is_empty() {
+        o["comments"] = json!(threads);
+    }
+    let reactions: Vec<Value> = array_at(d, "reactions")
+        .iter()
+        .map(|r| {
+            let who: Vec<String> = array_at(r, "users")
+                .iter()
+                .filter_map(Value::as_u64)
+                .map(|u| v.name(u))
+                .collect();
+            json!({"emoji": text_field(r, "emoji"), "by": who})
+        })
+        .collect();
+    if !reactions.is_empty() {
+        o["reactions"] = json!(reactions);
     }
     Ok(o)
 }
@@ -3137,7 +3182,10 @@ mod tests {
             &mut d,
             "docs",
             json!({"id": 40, "title": "# Interview questions", "updated": 1,
-            "body": "See [task:30] and [task:31], [task:999], [task:abc] and [task:30"}),
+            "body": "See [task:30] and [task:31], [task:999], [task:abc] and [task:30",
+            "comments": [{"id": 42, "author": 1, "quote": "See", "text": "Why?", "ts": 1},
+                         {"id": 43, "author": 1, "text": "Because", "ts": 2, "reply_to": 42}],
+            "reactions": [{"emoji": "x", "users": [1]}]}),
         );
         push(
             &mut d,
@@ -3153,6 +3201,11 @@ mod tests {
             "See [task:30 Write the (draft)] and [task:31], [task:999], [task:abc] and [task:30"
         );
         assert_eq!(doc["sub_pages"][0]["title"], "Sub");
+        assert_eq!(doc["comments"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["comments"][0]["on_text"], "See");
+        assert_eq!(doc["comments"][0]["text"], "Why?");
+        assert_eq!(doc["comments"][0]["replies"][0]["text"], "Because");
+        assert_eq!(doc["reactions"][0]["emoji"], "x");
         let docs = list_docs(&v, &json!({})).unwrap();
         assert!(docs["docs"]
             .as_array()

@@ -792,6 +792,8 @@ pub enum Kind {
     Goal,
     /// a reply under my whiteboard comment, or one I replied to
     BoardReply,
+    /// a comment on my doc's text, or a reply under a doc comment I'm in
+    DocComment,
 }
 
 impl Kind {
@@ -809,6 +811,7 @@ impl Kind {
             Kind::Form => "form",
             Kind::Goal => "goal",
             Kind::BoardReply => "board_reply",
+            Kind::DocComment => "doc_comment",
         }
     }
 }
@@ -1423,6 +1426,8 @@ fn kind_wanted(kind: Kind, p: &wb_net::PushPrefs) -> bool {
         // told with thread replies, by the same choice; an app from before
         // the other kinds were pushed doesn't know what to open
         Kind::BoardReply => p.replies && p.assigned.is_some(),
+        // told with comments on my tasks, by the same choice
+        Kind::DocComment => on(p.comments),
     }
 }
 

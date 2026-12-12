@@ -452,6 +452,13 @@ pub struct Doc {
     /// team server). Empty for docs people wrote; once set it stays.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ai: String,
+    /// Comments on stretches of its text and the replies under them
+    /// (doc_comments.rs), each an item with its own id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<DocComment>,
+    /// Emoji reactions to the doc, left with the button under its title.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<Reaction>,
 }
 
 /// One person's recent opens of a doc (see `Doc::views`).

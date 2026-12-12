@@ -32,6 +32,8 @@ pub struct Scope {
     pub goals: bool,
     /// whiteboards the change has (their comments' replies can be news)
     pub boards: HashSet<u64>,
+    /// docs the change has (their comments can be news)
+    pub docs: HashSet<u64>,
 }
 
 /// What `copy` (a change an app pushed) can bring news to.
@@ -51,6 +53,7 @@ pub fn scope_of(copy: &Value) -> Scope {
         members: copy.get("members").is_some_and(Value::is_array),
         goals: wb_sync::json::get_path(copy, "extra.goals").is_some_and(Value::is_array),
         boards: ids("extra.whiteboards"),
+        docs: ids("docs"),
     }
 }
 
@@ -88,6 +91,12 @@ enum Atom<'a> {
         comment: &'a Value,
         reply: &'a Value,
     },
+    /// A comment on a doc's text, or a reply under one (DocComment in
+    /// src/model/doc_comments.rs).
+    DocComment {
+        doc: &'a Value,
+        c: &'a Value,
+    },
 }
 
 impl Atom<'_> {
@@ -124,6 +133,11 @@ impl Atom<'_> {
                 "wbreply:{}:{}",
                 u64_field(board, "id").unwrap_or(0),
                 u64_field(reply, "id").unwrap_or(0)
+            ),
+            Atom::DocComment { doc, c } => format!(
+                "doccomment:{}:{}",
+                u64_field(doc, "id").unwrap_or(0),
+                u64_field(c, "id").unwrap_or(0)
             ),
         }
     }
@@ -191,6 +205,14 @@ fn walk<'a>(canon: &'a Value, scope: &Scope, f: &mut dyn FnMut(Atom<'a>)) {
                     reply: r,
                 });
             }
+        }
+    }
+    for d in array_at(canon, "docs") {
+        if !u64_field(d, "id").is_some_and(|i| scope.docs.contains(&i)) {
+            continue;
+        }
+        for c in array_at(d, "comments") {
+            f(Atom::DocComment { doc: d, c });
         }
     }
     if scope.goals {
@@ -640,6 +662,65 @@ pub fn notes(
                         [&[&text], &[&text]],
                     );
                     push(m, Kind::BoardReply, 0, format!("wb:{}:{}", bid, cid), w);
+                }
+            }
+            Atom::DocComment { doc, c } => {
+                let author = u64_field(c, "author").unwrap_or(0);
+                let ts = c.get("ts").and_then(Value::as_i64).unwrap_or(0);
+                if !fresh(ts) {
+                    continue;
+                }
+                let did = u64_field(doc, "id").unwrap_or(0);
+                let cid = u64_field(c, "id").unwrap_or(0);
+                let root = u64_field(c, "reply_to");
+                // the doc's owner; for a reply also the comment's writer
+                // and whoever replied under it before
+                let mut to: Vec<u64> = u64_field(doc, "owner").into_iter().collect();
+                if let Some(r) = root {
+                    let comments = array_at(doc, "comments");
+                    let order = |x: &Value| {
+                        (
+                            x.get("ts").and_then(Value::as_i64).unwrap_or(0),
+                            u64_field(x, "id").unwrap_or(0),
+                        )
+                    };
+                    for x in comments {
+                        let earlier = u64_field(x, "reply_to") == Some(r) && order(x) < order(c);
+                        if u64_field(x, "id") == Some(r) || earlier {
+                            to.extend(u64_field(x, "author"));
+                        }
+                    }
+                }
+                to.sort_unstable();
+                to.dedup();
+                let title = text_field(doc, "title").trim().to_string();
+                let who = people.who(author);
+                let text = cut(&text_field(c, "text"), 140);
+                let line = if root.is_some() {
+                    "{} replied to a comment on {}"
+                } else {
+                    "{} commented on {}"
+                };
+                for m in to {
+                    if m == author || !can_see(m, did) {
+                        continue;
+                    }
+                    let shown = |l: Lang| {
+                        if title.is_empty() {
+                            notice::tr(l, "Untitled").to_string()
+                        } else {
+                            title.clone()
+                        }
+                    };
+                    let (en, ko) = (shown(Lang::En), shown(Lang::Ko));
+                    let w = words(
+                        line,
+                        [&[&who[0], &en], &[&who[1], &ko]],
+                        "{}",
+                        [&[&text], &[&text]],
+                    );
+                    let target = format!("doc:{}:{}", did, root.unwrap_or(cid));
+                    push(m, Kind::DocComment, 0, target, w);
                 }
             }
         }
@@ -1165,6 +1246,57 @@ mod tests {
         // the one already there is not news again
         assert!(notes.iter().all(|n| n.target == "wb:90:91"));
         assert_eq!(notes.len(), 2);
+    }
+
+    #[test]
+    fn a_doc_comment_tells_the_docs_owner_and_a_reply_the_thread() {
+        let scope = Scope {
+            docs: [80].into(),
+            ..Default::default()
+        };
+        let doc = |comments: Value| {
+            json!([{"id": 80, "owner": 1, "title": "Plan", "body": "the plan",
+                    "created": 0, "updated": 0, "comments": comments}])
+        };
+        let first = json!({"id": 81, "author": 2, "quote": "plan", "at": 4,
+                           "text": "Is this right?", "ts": NOW - 5});
+        let mut c = team();
+        c["docs"] = doc(json!([]));
+        let before = keys(&c, &scope);
+        c["docs"] = doc(json!([first.clone()]));
+        let got = notes(&c, &before, &scope, &[2], &owner_manages, NOW);
+        // Alex owns the doc; Bo wrote the comment
+        assert_eq!(
+            told(&got, 1, "ko"),
+            vec![(
+                "Bo Lee님이 Plan에 댓글을 남겼습니다".into(),
+                "Is this right?".into(),
+                "doc:80:81".into()
+            )]
+        );
+        assert!(told(&got, 2, "en").is_empty());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, Kind::DocComment);
+        // the comments choice turns it off
+        let mut p = everything("en");
+        p.comments = Some(false);
+        assert!(device_payload(&got[0], &p, NOW).is_none());
+        assert!(device_payload(&got[0], &everything("en"), NOW).is_some());
+        // Cy replies: Alex (the owner) and Bo (the comment's writer) hear
+        let before = keys(&c, &scope);
+        c["docs"] = doc(json!([first,
+            {"id": 82, "author": 3, "text": "Yes", "ts": NOW - 2, "reply_to": 81}]));
+        let got = notes(&c, &before, &scope, &[3], &owner_manages, NOW);
+        assert_eq!(
+            told(&got, 2, "en"),
+            vec![(
+                "Cy Park replied to a comment on Plan".into(),
+                "Yes".into(),
+                "doc:80:81".into()
+            )]
+        );
+        assert_eq!(told(&got, 1, "en").len(), 1);
+        assert_eq!(got.len(), 2);
     }
 
     #[test]

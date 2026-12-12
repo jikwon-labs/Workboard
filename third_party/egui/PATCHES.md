@@ -58,5 +58,10 @@ the egui contributors) so text boxes edit like the Mac. Used through
   iOS), so the app shows the tree to VoiceOver itself (`src/os.rs`
   `follow_screen_reader`).
 
+- `src/text_selection/label_text_selection.rs`:
+  `LabelSelectionState::selection_ends`, the label and character at each end
+  of the selection, so a doc read as many labels (`src/app/docs.rs`) knows
+  which stretch of its text was dragged over for a comment.
+
 When egui is upgraded, check whether upstream already does these, carry over
 what it does not, and update this file.

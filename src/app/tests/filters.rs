@@ -727,6 +727,8 @@ fn search_leaves_out_archived_lists_and_other_peoples_private_docs() {
             views: vec![],
             versions: vec![],
             ai: String::new(),
+            comments: vec![],
+            reactions: vec![],
             folder: None,
             rank: None,
             parent: None,

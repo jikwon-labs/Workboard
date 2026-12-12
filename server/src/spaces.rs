@@ -1685,6 +1685,16 @@ pub fn guard(
                 && u64_field(a, "author") == Some(member)
         };
         let own_view = move |v: &Value| reads && u64_field(v, "member") == Some(member);
+        // a comment on a doc's text, or a reply under one (DocComment in
+        // src/model/doc_comments.rs): theirs to add and delete
+        let own_doc_item = move |v: &Value| {
+            own_view(v)
+                || (comments
+                    && u64_field(v, "author") == Some(member)
+                    && v.get("text").is_some_and(Value::is_string)
+                    && v.get("ts").is_some()
+                    && v.get("comment").is_none())
+        };
         cx.mine = if reads {
             own_items(canon, member, &in_lists, &team_docs)
         } else {
@@ -1706,7 +1716,7 @@ pub fn guard(
             "docs",
             &|x| canon_has(x, &team_docs),
             &|x| canon_has(x, &their_docs),
-            Some(&own_view),
+            Some(&own_doc_item),
             &[],
         );
         cx.guard_items(

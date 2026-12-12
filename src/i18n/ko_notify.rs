@@ -127,4 +127,5 @@ pub const T: &[(&str, &str)] = &[
     ("Quit Workboard", "Workboard 종료"),
     ("Show Workboard in the menu bar", "메뉴 막대에 Workboard 보기"),
     ("Unread count, tasks due today and the huddle you're in", "읽지 않은 수, 오늘 마감인 작업, 참여 중인 허들"),
+    ("{} replied to a comment on {}", "{}님이 {}의 댓글에 답글을 남겼습니다"),
 ];

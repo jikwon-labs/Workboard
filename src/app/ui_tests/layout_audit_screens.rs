@@ -256,6 +256,8 @@ fn ai_artifacts(a: &mut App) {
             views: vec![],
             versions: vec![],
             ai: ai.into(),
+            comments: vec![],
+            reactions: vec![],
             folder: None,
             rank: None,
             parent: None,

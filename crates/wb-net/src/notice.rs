@@ -51,6 +51,11 @@ pub const KO: &[(&str, &str)] = &[
     ),
     ("Untitled whiteboard", "제목 없는 화이트보드"),
     (
+        "{} replied to a comment on {}",
+        "{}님이 {}의 댓글에 답글을 남겼습니다",
+    ),
+    ("Untitled", "제목 없음"),
+    (
         "{} said \"{}\" in {}",
         "{}님의 메시지에 \"{}\" 가 있습니다 ({})",
     ),

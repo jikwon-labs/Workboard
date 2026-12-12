@@ -6573,6 +6573,60 @@ fn a_comment_member_comments_but_changes_nothing_else() {
     server.stop();
 }
 
+/// Bo may comment in Plans: on a doc's text he adds his comment and a
+/// reply under Ann's, and deletes his own, but Ann's comment, the doc's
+/// text and its reactions stay hers.
+#[test]
+fn a_comment_member_comments_on_a_doc_but_changes_nothing_else() {
+    let home = TempHome::new("sharedoccomment");
+    let server = Server::start_at(&home, 0);
+    let mut ws = plans_workspace("comment");
+    ws["docs"][0]["comments"] =
+        json!([{"id": 9100, "author": 1, "quote": "plans", "text": "Ann's note", "ts": 1}]);
+    let (mut a, mut b, _c) = ann_bo_cy(server.port, ws);
+    let item = |d: &Value, id: u64| -> Option<Value> {
+        find(d, "docs", 90)?["comments"]
+            .as_array()?
+            .iter()
+            .find(|x| x["id"] == id)
+            .cloned()
+    };
+    b.change(|d| {
+        let c = find_mut(d, "docs", 90)["comments"].as_array_mut().unwrap();
+        c.push(json!({"id": 9101, "author": 2, "quote": "pla", "text": "Bo's", "ts": 5}));
+        c.push(json!({"id": 9102, "author": 2, "text": "Agreed", "ts": 6, "reply_to": 9100}));
+    });
+    a.wait("Bo's comment and reply at Ann", |d| {
+        item(d, 9101).is_some() && item(d, 9102).is_some()
+    });
+    round_trip(&mut b, &mut a, "after the comments", 3030);
+    b.pump();
+    assert!(b.put_back.is_empty(), "comments are fine: {:?}", b.put_back);
+    b.change(|d| {
+        find_mut(d, "docs", 90)["comments"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|x| x["id"] != 9101);
+    });
+    a.wait("the delete at Ann", |d| item(d, 9101).is_none());
+    // the text, Ann's comment and reactions stay the team's
+    b.change(|d| {
+        let doc = find_mut(d, "docs", 90);
+        doc["body"] = json!("Bo's plans");
+        doc["reactions"] = json!([{"emoji": "x", "users": [2]}]);
+        doc["comments"][0]["text"] = json!("Bo rewrote Ann");
+    });
+    b.until("Bo is told", |b| !b.put_back.is_empty());
+    b.wait("Bo's copy is the team's again", |d| {
+        find(d, "docs", 90).is_some_and(|x| x["body"] == "plans" && x.get("reactions").is_none())
+            && item(d, 9100).is_some_and(|c| c["text"] == "Ann's note")
+    });
+    round_trip(&mut b, &mut a, "after the rewrite", 3031);
+    assert_eq!(find(&a.data, "docs", 90).unwrap()["body"], "plans");
+    assert!(item(&a.data, 9102).is_some());
+    server.stop();
+}
+
 /// Bo may edit in Plans: tasks yes, but the space's settings, who it's
 /// shared with and deleting it need Full (or an owner or admin). Once Ann
 /// gives him Full, he shares it with Cy.

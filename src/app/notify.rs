@@ -478,7 +478,7 @@ impl App {
                     let _ = write!(kb, "task:{}:{}", it.key, it.text);
                     &kb
                 }
-                InboxSrc::Chat { .. } | InboxSrc::Board { .. } => &it.key,
+                InboxSrc::Chat { .. } | InboxSrc::Board { .. } | InboxSrc::Doc { .. } => &it.key,
             };
             if !wants(&keys, skip, key) {
                 continue;
@@ -487,6 +487,7 @@ impl App {
             let target = match it.src {
                 InboxSrc::Task(id) => format!("task:{}", id),
                 InboxSrc::Board { board, comment, .. } => format!("wb:{}:{}", board, comment),
+                InboxSrc::Doc { doc, comment, .. } => format!("doc:{}:{}", doc, comment),
                 InboxSrc::Chat { ch, thread, .. } => {
                     if self.data.channels.iter().any(|c| {
                         c.id == ch
@@ -510,7 +511,21 @@ impl App {
                 _ => None,
             };
             let mine = every_task || task.is_some_and(|t| self.my_task(t));
-            let (kind, title, body) = if it.mention {
+            let (kind, title, body) = if let InboxSrc::Doc { comment, item, .. } = it.src {
+                // told with comments on my tasks, by the same choice
+                if !n.comments {
+                    continue;
+                }
+                (
+                    Kind::Comment,
+                    if comment == item {
+                        trf!("{} commented on {}", who, it.title)
+                    } else {
+                        trf!("{} replied to a comment on {}", who, it.title)
+                    },
+                    cut(&it.text, 140),
+                )
+            } else if it.mention {
                 if !n.mentions {
                     continue;
                 }
@@ -994,6 +1009,7 @@ impl App {
             ("task", Some(id)) if self.task(id).is_some() => self.actions.push(Action::Open(id)),
             ("chat", Some(ch)) => self.open_chat_at(ch, b),
             ("wb", Some(board)) => self.open_board_comment(board, b.unwrap_or(0)),
+            ("doc", Some(doc)) => self.open_doc_comment(doc, b.unwrap_or(0)),
             ("meeting", Some(id)) => {
                 self.section = Section::Meetings;
                 self.meeting_open = Some(id);

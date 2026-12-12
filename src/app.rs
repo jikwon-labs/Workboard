@@ -23,6 +23,7 @@ mod chat_gallery;
 mod chatfmt;
 mod comments;
 mod delete_ws;
+mod doc_comments;
 mod doc_versions;
 mod docs;
 #[cfg(test)]
@@ -854,6 +855,8 @@ pub struct App {
     /// The doc (its top page) `doc_preview` was chosen for: opening another
     /// doc starts it in View again (docs.rs `doc_body`).
     doc_mode_for: Option<u64>,
+    /// Comments on the open doc's text being written or read (doc_comments.rs).
+    doc_talk: doc_comments::DocTalk,
     settings_tab: settings::SettingsTab,
     settings_state: Option<Modal>,
     /// The List's view settings shown now: grouping, sorting, columns and
@@ -1632,6 +1635,7 @@ impl App {
             personal_saved: None,
             timeline: Default::default(),
             doc_preview: false,
+            doc_talk: Default::default(),
             doc_mode_for: None,
             settings_tab: Default::default(),
             settings_state: None,
@@ -7071,6 +7075,7 @@ fn reply_key(src: nav::InboxSrc, ts: i64, author: u64) -> String {
         nav::InboxSrc::Task(id) => format!("{}:{}:{}", id, ts, author),
         nav::InboxSrc::Chat { ch, msg, .. } => format!("chat:{}:{}", ch, msg),
         nav::InboxSrc::Board { board, reply, .. } => nav::board_reply_key(board, reply),
+        nav::InboxSrc::Doc { doc, item, .. } => nav::doc_comment_key(doc, item),
     }
 }
 

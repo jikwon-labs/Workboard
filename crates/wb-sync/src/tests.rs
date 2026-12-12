@@ -902,6 +902,52 @@ fn whiteboard_comment_replies_and_reactions_from_two_people_are_both_kept() {
 }
 
 #[test]
+fn doc_comments_and_reactions_from_two_people_are_both_kept() {
+    let mut ma = SyncMeta::default();
+    let mut a = ws(json!([]), json!([]), &ma);
+    a["docs"] = json!([{"id": 70, "owner": 1, "title": "Plan", "body": "the plan",
+        "created": 0, "updated": 0,
+        "comments": [{"id": 71, "author": 1, "quote": "plan", "at": 4, "text": "Look", "ts": 5}]}]);
+    save(&mut a, &mut ma, 10);
+    let (mut b, mut mb) = (a.clone(), ma.clone());
+    // A comments and reacts; B replies, comments and reacts with the same emoji
+    let da = &mut a["docs"][0];
+    da["comments"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": 72, "author": 1, "quote": "the", "text": "Mine", "ts": 6}));
+    da["reactions"] = json!([{"emoji": "x", "users": [1]}]);
+    save(&mut a, &mut ma, 20);
+    let db = &mut b["docs"][0];
+    db["comments"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": 73, "author": 2, "text": "Agreed", "ts": 7, "reply_to": 71}));
+    db["reactions"] = json!([{"emoji": "x", "users": [2]}]);
+    save(&mut b, &mut mb, 30);
+    swap(&mut a, &mut b);
+    for v in [&a, &b] {
+        let d = &v["docs"][0];
+        let mut ids: Vec<u64> = d["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_u64().unwrap())
+            .collect();
+        ids.sort();
+        assert_eq!(ids, vec![71, 72, 73], "{}", d);
+        let mut users: Vec<u64> = d["reactions"][0]["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u.as_u64().unwrap())
+            .collect();
+        users.sort();
+        assert_eq!(users, vec![1, 2], "{}", d);
+    }
+}
+
+#[test]
 fn touching_a_field_by_hand_wins_for_that_field_only() {
     let mut ma = SyncMeta::default();
     let mut a = ws(json!([]), json!([]), &ma);

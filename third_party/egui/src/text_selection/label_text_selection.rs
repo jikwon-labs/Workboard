@@ -235,6 +235,19 @@ impl LabelSelectionState {
         self.selection = None;
     }
 
+    /// Workboard patch: the two ends of the selection, each as the label it
+    /// is in and the character index in that label's text: (where the drag
+    /// started, where it is now). Lets a page made of many labels work out
+    /// which of its own text was selected.
+    pub fn selection_ends(&self) -> Option<((Id, usize), (Id, usize))> {
+        self.selection.map(|s| {
+            (
+                (s.secondary.widget_id, s.secondary.ccursor.index),
+                (s.primary.widget_id, s.primary.ccursor.index),
+            )
+        })
+    }
+
     fn copy_text(&mut self, new_galley_rect: Rect, galley: &Galley, cursor_range: &CursorRange) {
         let new_text = selected_text(galley, cursor_range);
         if new_text.is_empty() {

@@ -524,6 +524,8 @@ fn docs_delete_keeps_sub_pages_and_restore_brings_them_back() {
         views: vec![],
         versions: vec![],
         ai: String::new(),
+        comments: vec![],
+        reactions: vec![],
         folder: None,
         rank: None,
         parent: Some(424242),

@@ -167,6 +167,13 @@ pub(super) enum InboxSrc {
         comment: u64,
         reply: u64,
     },
+    /// A comment on a doc's text (`comment` is `item`) or a reply under one
+    /// (doc_comments.rs).
+    Doc {
+        doc: u64,
+        comment: u64,
+        item: u64,
+    },
 }
 
 /// A tab of the Inbox page, and the tab an Inbox row is on.
@@ -233,6 +240,8 @@ pub(super) struct InboxKey {
     settings: [bool; 4],
     /// Replies under whiteboard comments.
     board_replies: usize,
+    /// Comments and replies on docs' text, and who owns those docs.
+    doc_comments: usize,
 }
 
 /// The Inbox rows and the Replies count, with what they were built from.
@@ -309,6 +318,12 @@ impl App {
                 .iter()
                 .flat_map(|w| &w.comments)
                 .map(|c| c.replies.len())
+                .sum(),
+            doc_comments: d
+                .docs
+                .iter()
+                .filter(|x| !x.comments.is_empty())
+                .map(|x| x.comments.len() + (x.owner as usize & 0xffff) * 7919)
                 .sum(),
         };
         // the deep counts, kept for the rest of the key (only inside a pass:
@@ -569,6 +584,55 @@ impl App {
                 }
             }
         }
+        // comments on the text of a doc I own, and replies under a doc
+        // comment I wrote or replied to before
+        for d in &self.data.docs {
+            if d.comments.is_empty() {
+                continue;
+            }
+            let title = if d.title.trim().is_empty() {
+                tr("Untitled").to_string()
+            } else {
+                d.title.clone()
+            };
+            let order = |c: &crate::model::DocComment| (c.ts, c.id);
+            for c in &d.comments {
+                if c.author == me {
+                    continue;
+                }
+                let root = c.reply_to.unwrap_or(c.id);
+                let for_me = d.owner == me
+                    || c.reply_to.is_some_and(|r| {
+                        d.comments.iter().any(|x| {
+                            x.author == me
+                                && (x.id == r || (x.reply_to == Some(r) && order(x) < order(c)))
+                        })
+                    });
+                if !for_me {
+                    continue;
+                }
+                let key = doc_comment_key(d.id, c.id);
+                let tab = tab_of(&key, n.comments);
+                out.push(InboxItem {
+                    key,
+                    ts: c.ts,
+                    author: c.author,
+                    title: title.clone(),
+                    text: c.text.clone(),
+                    src: InboxSrc::Doc {
+                        doc: d.id,
+                        comment: root,
+                        item: c.id,
+                    },
+                    comment: true,
+                    mention: false,
+                    assigned: false,
+                    reply: false,
+                    tab,
+                    imported: false,
+                });
+            }
+        }
         out
     }
 
@@ -626,7 +690,7 @@ impl App {
         // comments show no formatting, so they keep theirs)
         let text = match src {
             InboxSrc::Chat { .. } => super::chatfmt::plain(text),
-            InboxSrc::Task(_) | InboxSrc::Board { .. } => text.to_string(),
+            InboxSrc::Task(_) | InboxSrc::Board { .. } | InboxSrc::Doc { .. } => text.to_string(),
         };
         // one line under the title: a text written on several lines runs on
         let text = text
@@ -642,6 +706,10 @@ impl App {
             } if !mention => trf!("{} replied: {}", who, text),
             InboxSrc::Chat { .. } => trf!("{} mentioned you: {}", who, text),
             InboxSrc::Board { .. } => trf!("{} replied to your comment: {}", who, text),
+            InboxSrc::Doc { comment, item, .. } if comment != item => {
+                trf!("{} replied: {}", who, text)
+            }
+            InboxSrc::Doc { .. } => trf!("{} commented: {}", who, text),
             InboxSrc::Task(_) if comment => trf!("{} commented: {}", who, text),
             InboxSrc::Task(_) => crate::i18n::history_line(&who, text),
         }
@@ -653,6 +721,7 @@ impl App {
             InboxSrc::Task(id) => self.actions.push(Action::Open(id)),
             InboxSrc::Chat { ch, thread, .. } => self.open_chat_at(ch, thread),
             InboxSrc::Board { board, comment, .. } => self.open_board_comment(board, comment),
+            InboxSrc::Doc { doc, comment, .. } => self.open_doc_comment(doc, comment),
         }
     }
 
@@ -1098,4 +1167,10 @@ impl App {
 /// The Inbox key (and read mark) of a reply under a whiteboard comment.
 pub(super) fn board_reply_key(board: u64, reply: u64) -> String {
     format!("wb:{}:{}", board, reply)
+}
+
+/// The Inbox key of a comment (or reply) on a doc's text, and what marks it
+/// read (`Extra::replies_read`), as the iPhone app has it.
+pub(super) fn doc_comment_key(doc: u64, comment: u64) -> String {
+    format!("doccomment:{}:{}", doc, comment)
 }

@@ -191,6 +191,8 @@ impl App {
             views: vec![],
             versions: vec![],
             ai: String::new(),
+            comments: vec![],
+            reactions: vec![],
             folder: None,
             rank: None,
             parent: Some(parent),
@@ -374,6 +376,13 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(side, 24))
                     .show(ui, |ui| self.doc_page(ui, page, jump));
             });
+        // the comment being written or read, at the page's top right
+        if let Some(idx) = self
+            .doc_open
+            .and_then(|d| self.data.docs.iter().position(|x| x.id == d))
+        {
+            self.doc_talk_card(ui, main, idx);
+        }
     }
 
     /// The Pages panel down the left: the doc and its pages, and the open
@@ -532,6 +541,7 @@ impl App {
                         self.doc_preview = true;
                     }
                     self.level_note(ui, &t, level);
+                    self.doc_comments_button(ui, idx);
                     ui.separator();
                     if !self.doc_preview {
                         for (short, label) in [
@@ -828,6 +838,8 @@ impl App {
             // worked out from tasks and chat stays (`doc_dirty`)
             self.doc_dirty = true;
         }
+        // emoji reactions to the doc, and a button to add one
+        self.doc_reactions_row(ui, idx);
         if self.data.docs[idx].parent.is_none() {
             ui.add_enabled_ui(can_edit, |ui| self.doc_tags_row(ui, idx));
         }
@@ -881,6 +893,8 @@ impl App {
             });
             g
         };
+        // the commented stretches are painted behind the text (doc_marks)
+        let back = ui.painter().add(egui::Shape::Noop);
         let out = egui::TextEdit::multiline(&mut d.body)
             .id(body_id)
             .frame(false)
@@ -952,6 +966,24 @@ impl App {
         if let Some((a, b)) = cursor_now {
             keep_cursor(ui, body_id, &d.body, out.response.has_focus(), a, b);
         }
+        // comments: their stretches, a click on one, Comment beside a selection
+        let sel = cursor_now
+            .filter(|_| out.response.has_focus())
+            .map(|(a, b)| (a.min(b), a.max(b)));
+        let click = if out.response.clicked() {
+            ui.input(|i| i.pointer.interact_pos())
+        } else {
+            None
+        };
+        let (galley, gpos) = (out.galley.clone(), out.galley_pos);
+        self.doc_marks(
+            ui,
+            idx,
+            back,
+            &|a, b| super::doc_comments::range_rects(&galley, gpos, 0, a, b),
+            sel,
+            click,
+        );
         if self.doc_slash_menu(ui, page, &out) {
             return;
         }
@@ -1157,7 +1189,30 @@ impl App {
         // shared with me to view or comment: the boxes don't tick (one
         // ticked here only came back unticked from the server)
         let can_edit = self.doc_level(self.data.docs[idx].id) >= crate::sync::Level::Edit;
+        // the commented stretches are painted behind the text, found by the
+        // labels it was drawn as (doc_comments.rs)
+        let back = ui.painter().add(egui::Shape::Noop);
+        md_runs_start();
         let clicks = draw_markdown(ui, &t, &body, jump, Some(&task_name), can_edit);
+        let runs = md_runs_take();
+        let sel = super::doc_comments::runs_selection(ui.ctx(), &runs);
+        let clip = ui.clip_rect();
+        let click = ui
+            .input(|i| {
+                i.pointer
+                    .primary_clicked()
+                    .then(|| i.pointer.interact_pos())
+                    .flatten()
+            })
+            .filter(|p| clip.contains(*p));
+        self.doc_marks(
+            ui,
+            idx,
+            back,
+            &|a, b| super::doc_comments::runs_rects(&runs, a, b),
+            sel,
+            click,
+        );
         let d = &mut self.data.docs[idx];
         if can_edit && apply_checks(&mut d.body, &clicks) {
             d.updated = now_ts();
@@ -1291,7 +1346,7 @@ pub(super) fn draw_markdown(
                     .inner_margin(egui::Margin::symmetric(8, 2))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(line).monospace());
+                        md_label(ui, RichText::new(line).monospace(), Some(start));
                     });
                 drawn = Some(r.response.rect);
             }
@@ -1383,7 +1438,7 @@ pub(super) fn draw_markdown(
                     while !s.is_empty() {
                         if let (Some(i), Some(task_name)) = (s.find("[task:"), task_name) {
                             if let Some(j) = s[i..].find(']') {
-                                inline(ui, &s[..i], size, strong);
+                                inline(ui, &s[..i], size, strong, (line, start));
                                 let id: u64 = s[i + 6..i + j].parse().unwrap_or(0);
                                 let name = task_name(id);
                                 if ui
@@ -1396,7 +1451,7 @@ pub(super) fn draw_markdown(
                                 continue;
                             }
                         }
-                        inline(ui, s, size, strong);
+                        inline(ui, s, size, strong, (line, start));
                         break;
                     }
                 });
@@ -1452,9 +1507,85 @@ pub(super) fn set_cursor(ctx: &egui::Context, id: egui::Id, c: usize) {
     ctx.memory_mut(|m| m.request_focus(id));
 }
 
-/// Text with its inline styles and clickable links (read view).
-fn inline(ui: &mut Ui, s: &str, size: f32, strong: bool) {
+/// One run of text drawn as a label while a doc is read: the label, the
+/// character of the body its text starts at, and where its text was laid
+/// out. A comment's stretch is found on screen by them, and a selection
+/// across the labels in the body (doc_comments.rs).
+#[derive(Clone)]
+pub(super) struct MdRun {
+    pub id: egui::Id,
+    pub start: usize,
+    pub pos: egui::Pos2,
+    pub galley: std::sync::Arc<egui::Galley>,
+}
+
+thread_local! {
+    /// The runs `md_label` drew while a doc page is read (`render_markdown`
+    /// collects them; elsewhere it is None and nothing is kept).
+    static MD_RUNS: std::cell::RefCell<Option<Vec<MdRun>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A label of read Markdown whose text starts at character `start` of the
+/// body. While a doc page collects its runs it is drawn as `egui::Label`
+/// does, and kept as an `MdRun`.
+fn md_label(ui: &mut Ui, text: RichText, start: Option<usize>) {
+    let collecting = MD_RUNS.with(|r| r.borrow().is_some());
+    let Some(start) = start.filter(|_| collecting) else {
+        ui.label(text);
+        return;
+    };
+    let (pos, galley, response) = egui::Label::new(text).layout_in_ui(ui);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), galley.text())
+    });
+    if ui.is_rect_visible(response.rect) {
+        let color = ui.style().visuals.text_color();
+        if ui.style().interaction.selectable_labels {
+            egui::text_selection::LabelSelectionState::label_text_selection(
+                ui,
+                &response,
+                pos,
+                galley.clone(),
+                color,
+                Stroke::NONE,
+            );
+        } else {
+            ui.painter().galley(pos, galley.clone(), color);
+        }
+    }
+    MD_RUNS.with(|r| {
+        if let Some(v) = r.borrow_mut().as_mut() {
+            v.push(MdRun {
+                id: response.id,
+                start,
+                pos,
+                galley,
+            });
+        }
+    });
+}
+
+/// Starts keeping the runs `md_label` draws.
+pub(super) fn md_runs_start() {
+    MD_RUNS.with(|r| *r.borrow_mut() = Some(vec![]));
+}
+
+/// The runs drawn since `md_runs_start`, and no more kept.
+pub(super) fn md_runs_take() -> Vec<MdRun> {
+    MD_RUNS.with(|r| r.borrow_mut().take()).unwrap_or_default()
+}
+
+/// Text with its inline styles and clickable links (read view). `at`: the
+/// line `s` is part of and the character of the body the line starts at.
+fn inline(ui: &mut Ui, s: &str, size: f32, strong: bool, at: (&str, usize)) {
     let runs = inline_spans(s);
+    // the character of the body a run (a part of the line) starts at
+    let (line, line_start) = at;
+    let start_of = |text: &str| {
+        let off = (text.as_ptr() as usize).checked_sub(line.as_ptr() as usize);
+        off.filter(|o| *o <= line.len() && line.is_char_boundary(*o))
+            .map(|o| line_start + line[..o].chars().count())
+    };
     for (i, (span, text)) in runs.iter().enumerate() {
         let mut r = RichText::new(*text).size(size);
         if strong {
@@ -1462,21 +1593,11 @@ fn inline(ui: &mut Ui, s: &str, size: f32, strong: bool) {
         }
         match span {
             Span::Marker => {}
-            Span::Text => {
-                ui.label(r);
-            }
-            Span::Bold => {
-                ui.label(r.strong());
-            }
-            Span::Italic => {
-                ui.label(r.italics());
-            }
-            Span::Strike => {
-                ui.label(r.strikethrough());
-            }
-            Span::Code => {
-                ui.label(r.code());
-            }
+            Span::Text => md_label(ui, r, start_of(text)),
+            Span::Bold => md_label(ui, r.strong(), start_of(text)),
+            Span::Italic => md_label(ui, r.italics(), start_of(text)),
+            Span::Strike => md_label(ui, r.strikethrough(), start_of(text)),
+            Span::Code => md_label(ui, r.code(), start_of(text)),
             Span::Link => {
                 // the url is in the marker run after the text: "](url)"
                 let url = runs

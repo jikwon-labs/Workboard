@@ -320,3 +320,28 @@ fn doc_comment_screenshots() {
         crate::i18n::set_lang(crate::i18n::Lang::En);
     }
 }
+
+/// A duplicate starts with no comments or reactions: theirs were about the
+/// original, and their ids are the original's.
+#[test]
+fn a_duplicate_has_no_comments_or_reactions() {
+    let mut h = Ui1::new();
+    let id = read_doc(&mut h, "Copy me");
+    let d = h.app.data.docs.iter_mut().find(|d| d.id == id).unwrap();
+    d.comments.push(DocComment {
+        id: 7201,
+        author: 2,
+        quote: "Copy".into(),
+        text: "Hm".into(),
+        ts: now_ts(),
+        ..Default::default()
+    });
+    d.reactions = vec![crate::model::Reaction {
+        emoji: "x".into(),
+        users: vec![2],
+    }];
+    let copy = h.app.duplicate_doc(id).unwrap();
+    let c = doc(&h, copy);
+    assert!(c.comments.is_empty() && c.reactions.is_empty());
+    assert_eq!(doc(&h, id).comments.len(), 1);
+}

@@ -2251,6 +2251,10 @@ impl App {
                 d.views.clear();
                 // and with no history of its own (the versions' ids are the original's)
                 d.versions.clear();
+                // nor the original's comments and reactions (their ids are
+                // the original's, and they were about that doc)
+                d.comments.clear();
+                d.reactions.clear();
                 d
             })
             .collect();

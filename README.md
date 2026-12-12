@@ -1,5 +1,7 @@
 # Workboard
 
+![A List in Workboard: tasks grouped by status, with assignees, due dates and priorities](docs/readme/list-view.png)
+
 A desktop work hub for small teams: spaces, lists and tasks (list, board,
 calendar, Gantt, timeline and table views), chat channels and direct messages, docs,
 whiteboards, forms, goals, dashboards, timesheets, meetings, reminders and
@@ -25,6 +27,52 @@ The interface is in English or Korean (Settings > Language; by default it
 follows the system). Notifications for messages, mentions, assignments,
 due tasks and meetings show as banners and a Dock badge (Settings >
 Notifications).
+
+On the Mac, the installed app also reaches outside its window: a menu bar
+icon with the unread count, tasks due today and the huddle you are in;
+Spotlight finds tasks, docs, channels and whiteboards; widgets on the
+desktop and in Notification Center; Shortcuts actions; a keyboard shortcut
+that adds a task from any app; and Share from other apps sends links, text
+and files to Workboard.
+
+## Screens
+
+These were taken in a sample workspace: the team, tasks, messages and
+documents in them are made up.
+
+**Board, Calendar and Gantt views** of the same List (Timeline and Table
+are views of it too):
+
+![Board view](docs/readme/board-view.png)
+
+![Calendar view](docs/readme/calendar-view.png)
+
+![Gantt view](docs/readme/gantt-view.png)
+
+**A task**, with its fields, description, subtasks and comments:
+
+![Task window](docs/readme/task.png)
+
+**Chat**: a channel with an attached picture, reactions, a thread and a
+mention:
+
+![Chat channel](docs/readme/chat.png)
+
+**Docs**, with pages and the headings of the page open:
+
+![Docs](docs/readme/docs.png)
+
+**Whiteboards**, with sticky notes, shapes and connectors:
+
+![Whiteboard](docs/readme/whiteboard.png)
+
+**Dashboards**: the built-in Workspace overview:
+
+![Dashboard](docs/readme/dashboard.png)
+
+**Settings**:
+
+![Settings](docs/readme/settings.png)
 
 ## Tech stack
 
@@ -66,8 +114,8 @@ Workspace menu > Work together offers two ways:
     the code also sets their password.
   - **QR code**: on a computer that is signed in, Work together > Sign in on
     your phone shows a QR code. The iPhone app scans it and is signed in as
-    the same person, without a password. Six letters and digits under it can
-    be typed instead; the code works once, for 5 minutes.
+    the same person, without a password. Show code gives six letters and
+    digits to type instead; the code works once, for 5 minutes.
   - **Email and password**: signs in on another computer or phone without a
     new code. "Forgot password?" mails a reset code. When the account is in
     several workspaces on that server, you choose which to open.
@@ -107,6 +155,10 @@ Mac: `docs/testing.md`.
 - `docs/ios-design.md`: the iPhone app's design, build and tests
 - `docs/ipad.md`: the desktop app on iPad (Workboard Desk)
 - `docs/mcp.md`: connecting Claude Code or Codex to a workspace over MCP
+- `docs/github.md`: posting GitHub pull requests and issues in channels
+  that subscribe to a repository
+- `docs/cloudflare-tunnel.md`: reaching the team server through Cloudflare
+  Tunnel
 - `deploy/README.md`: running the server on the Mac mini (auto start, power,
   voice, email, push, admin commands, checking after a restart)
 - `docs/release/README.md`: building, notarizing and publishing app updates

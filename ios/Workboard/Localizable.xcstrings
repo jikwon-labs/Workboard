@@ -281,6 +281,16 @@
         }
       }
     },
+    "%@ replied to a comment on %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 님이 %2$@의 댓글에 답글을 남겼습니다"
+          }
+        }
+      }
+    },
     "%@ replied to your comment on %@": {
       "localizations": {
         "ko": {
@@ -440,6 +450,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 내보내기 파일에 채널 %lld개, 메시지 %lld개가 있습니다."
+          }
+        }
+      }
+    },
+    "%lld comments": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "댓글 %lld개"
           }
         }
       }
@@ -791,6 +811,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "+ 태그"
+          }
+        }
+      }
+    },
+    ", yours": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", 내 반응"
           }
         }
       }
@@ -4059,6 +4089,16 @@
         }
       }
     },
+    "Delete reply": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답글 삭제"
+          }
+        }
+      }
+    },
     "Delete row": {
       "extractionState": "manual",
       "localizations": {
@@ -5836,6 +5876,16 @@
         }
       }
     },
+    "No comments yet": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 댓글이 없습니다"
+          }
+        }
+      }
+    },
     "Only pictures and PDFs can go on a whiteboard.": {
       "extractionState": "manual",
       "localizations": {
@@ -5864,6 +5914,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Workboard 에서 오늘 마감인 내 작업을 엽니다."
+          }
+        }
+      }
+    },
+    "Or long-press the text. Choose Comment in the menu of what you select.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "또는 글을 길게 누르세요. 선택한 부분의 메뉴에서 댓글을 고르면 됩니다."
           }
         }
       }
@@ -8016,6 +8076,26 @@
         }
       }
     },
+    "Select text to comment": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "글을 선택해 댓글 달기"
+          }
+        }
+      }
+    },
+    "Select the text to comment on, then choose Comment.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "댓글을 달 부분을 선택한 뒤 댓글을 고르세요."
+          }
+        }
+      }
+    },
     "Set priority to %@": {
       "localizations": {
         "ko": {
@@ -8557,6 +8637,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이 서버에는 아직 워크스페이스가 없습니다. 먼저 Mac 의 Workboard 에서 설정하세요(워크스페이스를 올리고 나를 주인으로 만듭니다). 그다음 거기서 초대 코드를 만들거나 비밀번호를 정하고 여기서 로그인하세요."
+          }
+        }
+      }
+    },
+    "This text is no longer in the doc": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 글은 문서에서 사라졌습니다"
           }
         }
       }

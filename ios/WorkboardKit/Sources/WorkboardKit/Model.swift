@@ -417,9 +417,17 @@ public struct DocView: Identifiable, Hashable, Sendable {
     public let meetingNote: Bool
     public let wiki: Bool
     public let opens: [Int64]
+    /// Comments on stretches of its text and the replies under them, and
+    /// emoji reactions to the doc (DocComments.swift).
+    public let comments: [DocCommentView]
+    public let reactions: [ReactionView]
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
+        comments = (j["comments"]?.array ?? []).map(DocCommentView.init)
+        reactions = (j["reactions"]?.array ?? []).map { r in
+            ReactionView(emoji: r["emoji"]?.string ?? "", users: (r["users"]?.array ?? []).compactMap(\.uint))
+        }
         tags = (j["tags"]?.array ?? []).compactMap(\.string)
         meetingNote = j["meeting_note"]?.bool ?? false
         wiki = j["wiki"]?.bool ?? false

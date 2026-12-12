@@ -156,6 +156,7 @@ struct WorkboardApp: App {
             case .task(let id): nv.open(task: id)
             case .goal(let id): nv.open(goal: id)
             case .board(let b, let c): nv.open(board: b, comment: c)
+            case .doc(let d, let c): nv.open(doc: d, comment: c)
             // people joining: no screen of its own here, so the app opens where it was
             case .people, .none: break
             }
@@ -349,6 +350,18 @@ final class Nav {
         path = Nav.path(to: .whiteboard(board))
     }
 
+    /// A comment on a doc's text to open once its doc shows (a
+    /// notification or Inbox row): DocDetailView opens its card, scrolls to
+    /// its stretch and clears this.
+    var docComment: DocCommentLink?
+
+    /// Open a doc with one of its comments (a comment's notification).
+    func open(doc: UInt64, comment: UInt64) {
+        showSettings = false
+        docComment = DocCommentLink(doc: doc, comment: comment)
+        path = Nav.path(to: .doc(doc))
+    }
+
     /// Open a task from a reminder.
     func open(task: UInt64) {
         showSettings = false
@@ -410,6 +423,12 @@ final class BackgroundTask: @unchecked Sendable {
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
     }
+}
+
+/// A comment on a doc's text, to open from a notification or the Inbox.
+struct DocCommentLink: Hashable {
+    let doc: UInt64
+    let comment: UInt64
 }
 
 /// A comment on a whiteboard, to open from a notification or the Inbox.

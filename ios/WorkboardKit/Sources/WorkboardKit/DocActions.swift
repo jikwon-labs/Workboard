@@ -92,6 +92,10 @@ extension Edits {
             // Mac leaves both out when empty
             d["views"] = nil
             d["versions"] = nil
+            // nor the original's comments (their ids are the original's)
+            // and reactions
+            d["comments"] = nil
+            d["reactions"] = nil
             return d
         }
         let at = docs.firstIndex { $0["id"]?.uint == doc }.map { $0 + 1 } ?? docs.count

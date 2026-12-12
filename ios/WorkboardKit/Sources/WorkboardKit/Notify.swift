@@ -248,12 +248,14 @@ public struct NotifyPrefs: Codable, Equatable, Sendable {
 
 /// One thing to tell the person about.
 public struct Note: Equatable, Sendable {
-    public enum Kind: Sendable { case direct, channel, huddle, reaction, mention, keyword, reply, boardReply, assigned, comment, taskChange, form, member }
+    public enum Kind: Sendable { case direct, channel, huddle, reaction, mention, keyword, reply, boardReply, docComment, docReply, assigned, comment, taskChange, form, member }
     public enum Target: Equatable, Sendable {
         case channel(UInt64, thread: UInt64?)
         case task(UInt64)
         /// a whiteboard with one of its comments open
         case board(UInt64, comment: UInt64)
+        /// a doc with one of its comments open (the comment on the text)
+        case doc(UInt64, comment: UInt64)
         case people
     }
 
@@ -449,12 +451,22 @@ public enum Notify {
             case .board(let b, let c):
                 key = it.key
                 target = .board(b, comment: c)
+            case .doc(let d, let c):
+                key = it.key
+                target = .doc(d, comment: c)
             }
             let mine = everyTask || (task.map { Inbox.watches($0, me: me) } ?? false)
             var note: Note
             if it.mention {
                 guard n.mentions else { continue }
                 note = Note(key: key, kind: .mention, title: "\(who(it.author)) mentioned you in \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+            } else if case .doc = it.source {
+                // by the comments choice, as comments on my tasks
+                guard n.comments else { continue }
+                let place = it.title.isEmpty ? "Untitled" : it.title
+                note = it.reply
+                    ? Note(key: key, kind: .docReply, title: "\(who(it.author)) replied to a comment on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+                    : Note(key: key, kind: .docComment, title: "\(who(it.author)) commented on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
             } else if it.reply, case .board = it.source {
                 guard n.replies else { continue }
                 let place = it.title.isEmpty ? "Untitled whiteboard" : it.title
@@ -607,7 +619,7 @@ public enum Notify {
     /// `callsNotPushed` look at it: its "channel", "id" (the message or
     /// reply), "parent" (a thread reply's), "ts" (the message's time) and
     /// "kind" (the server's: "huddle", "reaction"...), "target" (where a tap
-    /// goes: "wb:90:91" for a whiteboard comment), and when it was shown.
+    /// goes: "wb:90:91" for a whiteboard comment, "doc:40:41" for a doc's), and when it was shown.
     public struct Shown: Sendable {
         public let id: String
         public let channel: UInt64?
@@ -659,6 +671,12 @@ public enum Notify {
             if let me, case .board(let b, let c) = PushTarget(target: n.target, task: nil, channel: nil, parent: nil) {
                 return boardCommentRead(data, board: b, comment: c, me: me, read: repliesRead)
             }
+            // a comment on a doc's text or a reply under it: gone once the
+            // comment and its replies are read (its card was open), or it
+            // was deleted
+            if let me, case .doc(let d, let c) = PushTarget(target: n.target, task: nil, channel: nil, parent: nil) {
+                return docCommentRead(data, doc: d, comment: c, me: me, read: repliesRead)
+            }
             guard let ch = n.channel else { return false }
             if n.thread != nil {
                 // reading the conversation isn't reading its threads
@@ -677,6 +695,18 @@ public enum Notify {
               let c = (b["comments"]?.array ?? []).first(where: { $0["id"]?.uint == comment }) else { return true }
         return (c["replies"]?.array ?? []).allSatisfy { r in
             r["author"]?.uint == me || r["id"]?.uint.map { read.contains(Inbox.boardReplyKey(board: board, reply: $0)) } ?? true
+        }
+    }
+
+    /// Whether a doc comment and every reply under it that someone else
+    /// wrote are marked read (true too when the comment or its doc is gone).
+    static func docCommentRead(_ data: JSON, doc: UInt64, comment: UInt64, me: UInt64, read: Set<String>) -> Bool {
+        guard let d = (data["docs"]?.array ?? []).first(where: { $0["id"]?.uint == doc }) else { return true }
+        let cs = d["comments"]?.array ?? []
+        guard cs.contains(where: { $0["id"]?.uint == comment }) else { return true }
+        return cs.allSatisfy { c in
+            guard let id = c["id"]?.uint, id == comment || c["reply_to"]?.uint == comment, c["author"]?.uint != me else { return true }
+            return read.contains(DocComments.inboxKey(doc: doc, comment: id))
         }
     }
 

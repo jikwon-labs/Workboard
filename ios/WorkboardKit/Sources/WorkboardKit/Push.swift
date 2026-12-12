@@ -149,7 +149,8 @@ extension SyncClient {
 
 /// Where tapping a notification goes. The server's pushes say it in
 /// "target" ("task:12", "chat:301", "chat:301:311", "people", "goal:7",
-/// "wb:90:91" for a whiteboard's comment);
+/// "wb:90:91" for a whiteboard's comment, "doc:40:41" for a comment on a
+/// doc's text);
 /// older pushes and this app's own notifications say it with "task", or
 /// "channel" and "parent".
 public enum PushTarget: Equatable, Sendable {
@@ -158,6 +159,8 @@ public enum PushTarget: Equatable, Sendable {
     case goal(UInt64)
     /// a whiteboard with one of its comments open
     case board(UInt64, comment: UInt64)
+    /// a doc with one of its comments open (the comment on the text)
+    case doc(UInt64, comment: UInt64)
     case people
     /// Nothing to open: the app opens where it was.
     case none
@@ -172,6 +175,7 @@ public enum PushTarget: Equatable, Sendable {
         case ("chat", 2) where known: self = .chat(channel: ids[0]!, thread: ids[1])
         case ("goal", 1) where known: self = .goal(ids[0]!)
         case ("wb", 2) where known: self = .board(ids[0]!, comment: ids[1]!)
+        case ("doc", 2) where known: self = .doc(ids[0]!, comment: ids[1]!)
         case ("people", 0): self = .people
         default:
             // no target, or one this build doesn't know

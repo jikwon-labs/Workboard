@@ -15,7 +15,8 @@
 //   View     the space and everything in it stays
 //
 // Their own doc views (`views` entries with their `member`) are theirs at
-// View and Comment too. A task or doc they made, with the subtasks or sub
+// View and Comment too, and at Comment their own comments on a doc's text
+// and replies under them. A task or doc they made, with the subtasks or sub
 // pages under it, they may delete, and bring back from their Trash.
 // Every space this person has Full in, and every edit elsewhere, passes,
 // but for one thing (`keep_visible`): a plain member doesn't move the
@@ -91,10 +92,15 @@ public struct SpaceGuard: Sendable {
             }
             let ownComment = { (a: JSON) in comments && a["comment"]?.bool == true && a["author"]?.uint == me }
             let ownView = { (v: JSON) in reads && v["member"]?.uint == me }
+            // a comment on a doc's text, or a reply under one
+            // (DocComments.swift): theirs to add and delete at Comment
+            let ownDocItem = { (v: JSON) in
+                ownView(v) || (comments && v["author"]?.uint == me && v["text"]?.string != nil && v["ts"] != nil && v["comment"] == nil)
+            }
             // a task's `updated` moves with a comment: put back without a word
             if itemsRefused("tasks", old, new, inTeam: inLists, inTheirs: inLists, own: ownComment, ignore: ["updated"], mayGo: mayGo, mayReturn: mayReturn)
                 || itemsRefused("docs", old, new, inTeam: { Self.written($0).map(teamDocs.contains) ?? false },
-                                inTheirs: { Self.written($0).map(theirDocs.contains) ?? false }, own: ownView, ignore: [], mayGo: mayGo, mayReturn: mayReturn)
+                                inTheirs: { Self.written($0).map(theirDocs.contains) ?? false }, own: ownDocItem, ignore: [], mayGo: mayGo, mayReturn: mayReturn)
                 || itemsRefused("extra.dashboards", old, new, inTeam: inSpace, inTheirs: inSpace, own: nil, ignore: [], mayGo: { _ in false }, mayReturn: { _ in false })
                 || itemsRefused("extra.forms", old, new, inTeam: inLists, inTheirs: inLists, own: nil, ignore: [], mayGo: { _ in false }, mayReturn: { _ in false }) {
                 return why

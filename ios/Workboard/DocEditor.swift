@@ -4,6 +4,11 @@
 // the keyboard. "/" at the start of a line opens the Mac's "/" menu under
 // the cursor. The text stays Markdown, like the Mac
 // (WorkboardKit/DocFormat.swift, DocTable.swift).
+//
+// The stretches the doc's comments are on show highlighted and underlined;
+// a tap on one opens its comment, and Comment in the menu of a selection
+// starts a new one. Read-only, it is where a doc's text is selected to
+// comment on while reading (DocCommentViews.swift).
 
 import SwiftUI
 import UIKit
@@ -27,6 +32,17 @@ struct DocEditor: UIViewRepresentable {
     /// The bar's Link task: asked for a task, then given what puts its
     /// "[task:ID]" mark where the cursor was (nil: no button).
     var onLinkTask: ((@escaping (UInt64) -> Void) -> Void)?
+    /// Only to read and select (no keyboard, no formatting bar).
+    var readOnly = false
+    /// The doc's comments: the stretches they are on are highlighted.
+    var comments: [DocCommentView] = []
+    /// Comment, in the menu of a selection (nil: not offered): the text
+    /// selected and where it starts, in Unicode scalars.
+    var onComment: ((String, Int) -> Void)?
+    /// A highlighted stretch tapped: its comment.
+    var onOpenComment: ((UInt64) -> Void)?
+    /// A comment's stretch to scroll into view (a new value scrolls again).
+    var reveal: DocCommentReveal?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -38,12 +54,21 @@ struct DocEditor: UIViewRepresentable {
         tv.adjustsFontForContentSizeCategory = true
         tv.textContainerInset = UIEdgeInsets(top: 8, left: 15, bottom: 24, right: 15)
         tv.keyboardDismissMode = .interactive
-        tv.accessibilityIdentifier = "docEditor"
+        tv.accessibilityIdentifier = readOnly ? "docReader" : "docEditor"
+        if readOnly {
+            tv.isEditable = false
+            tv.isSelectable = true
+        }
+        // a tap on a comment's stretch opens it (the text view's own taps go on)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        tv.addGestureRecognizer(tap)
         // Markdown's "---" (a divider, a table's line under its header)
         // stays three hyphens: iOS 27 made a table put in by "/" Table into
         // "| — | — |", and the table then no longer opened to save
         tv.smartDashesType = .no
-        tv.inputAccessoryView = context.coordinator.makeBar()
+        if !readOnly { tv.inputAccessoryView = context.coordinator.makeBar() }
         // the Mac's hint on an empty page
         let hint = UILabel()
         hint.text = String(localized: "Start writing, or type '/' for commands")
@@ -70,6 +95,7 @@ struct DocEditor: UIViewRepresentable {
             offer.trailingAnchor.constraint(lessThanOrEqualTo: hint.trailingAnchor),
         ])
         tv.text = text
+        context.coordinator.painted = comments
         context.coordinator.restyle(tv)
         return tv
     }
@@ -81,7 +107,15 @@ struct DocEditor: UIViewRepresentable {
         context.coordinator.subPageButton?.isHidden = onSubPage == nil
         if tv.text != text && tv.markedTextRange == nil {
             tv.text = text
+            context.coordinator.painted = comments
             context.coordinator.restyle(tv)
+        } else if context.coordinator.painted != comments && tv.markedTextRange == nil {
+            context.coordinator.painted = comments
+            context.coordinator.paintMarks(tv)
+        }
+        if let reveal, reveal != context.coordinator.revealed {
+            context.coordinator.revealed = reveal
+            DispatchQueue.main.async { context.coordinator.show(reveal.id, in: tv) }
         }
         if focus {
             DispatchQueue.main.async {
@@ -93,8 +127,11 @@ struct DocEditor: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: DocEditor
+        /// The comments last drawn, and the last stretch scrolled to.
+        var painted: [DocCommentView] = []
+        var revealed: DocCommentReveal?
         weak var textView: UITextView?
         weak var aiButton: UIButton?
         weak var taskButton: UIButton?
@@ -255,7 +292,7 @@ struct DocEditor: UIViewRepresentable {
         /// says so when nothing matches; it goes when the cursor leaves.
         func updateSlash(_ tv: UITextView) {
             let sel = tv.selectedRange
-            guard tv.isFirstResponder, sel.length == 0, let s = DocFormat.slash(in: tv.text, cursor: sel.location) else { return hideSlash() }
+            guard !parent.readOnly, tv.isFirstResponder, sel.length == 0, let s = DocFormat.slash(in: tv.text, cursor: sel.location) else { return hideSlash() }
             let choices = DocFormat.slashChoices(s.query) { NSLocalizedString($0.label, comment: "") }
             // (nothing matching says so, as on the Mac)
             slashAt = s.at
@@ -410,8 +447,8 @@ struct DocEditor: UIViewRepresentable {
             textView = tv
             parent.text = tv.text
             let empty = tv.textStorage.length == 0
-            hint?.isHidden = !empty
-            offer?.isHidden = !empty
+            hint?.isHidden = !empty || parent.readOnly
+            offer?.isHidden = !empty || parent.readOnly
             // restyling while Korean is being composed would cut the syllable
             if tv.markedTextRange == nil { restyle(tv, changed: true) } else { stale = true }
             updateSlash(tv)
@@ -498,8 +535,79 @@ struct DocEditor: UIViewRepresentable {
             storage.endEditing()
             tv.typingAttributes = typingLook(tv)
             let empty = storage.length == 0
-            hint?.isHidden = !empty
-            offer?.isHidden = !empty
+            hint?.isHidden = !empty || parent.readOnly
+            offer?.isHidden = !empty || parent.readOnly
+            paintMarks(tv)
+        }
+
+        // MARK: comments
+
+        /// Marks a comment's stretch in the text (its id).
+        static let markKey = NSAttributedString.Key("wbDocCommentMark")
+        /// The light yellow under a comment's stretch.
+        static let markColor = UIColor.systemYellow.withAlphaComponent(0.3)
+
+        /// Draws the comments' stretches, found again in the text as it is
+        /// now (DocComments.anchor): the lines of the ones drawn before are
+        /// drawn plain again first.
+        func paintMarks(_ tv: UITextView) {
+            let storage = tv.textStorage
+            let ns = storage.string as NSString
+            var old: [NSRange] = []
+            storage.enumerateAttribute(Self.markKey, in: NSRange(location: 0, length: storage.length)) { v, r, _ in
+                if v != nil { old.append(r) }
+            }
+            let new = DocComments.marksUTF16(storage.string, parent.comments)
+            guard !old.isEmpty || !new.isEmpty else { return }
+            storage.beginEditing()
+            for r in old {
+                let lines = DocFormat.lineRange(ns, r)
+                Self.style(storage, in: lines, inCode: DocFormat.inCodeBlock(ns, at: lines.location))
+            }
+            for m in new where NSMaxRange(m.range) <= storage.length {
+                storage.addAttributes([
+                    .backgroundColor: Self.markColor,
+                    .underlineStyle: NSUnderlineStyle.single.rawValue,
+                    .underlineColor: UIColor.systemOrange,
+                    Self.markKey: NSNumber(value: m.id),
+                ], range: m.range)
+            }
+            storage.endEditing()
+        }
+
+        /// Scrolls comment `id`'s stretch into view.
+        func show(_ id: UInt64, in tv: UITextView) {
+            guard let m = DocComments.marksUTF16(tv.text, parent.comments).first(where: { $0.id == id }) else { return }
+            tv.scrollRangeToVisible(m.range)
+        }
+
+        /// A tap on a comment's stretch opens it.
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let tv = g.view as? UITextView, let open = parent.onOpenComment else { return }
+            let p = g.location(in: tv)
+            guard let pos = tv.closestPosition(to: p) else { return }
+            let i = tv.offset(from: tv.beginningOfDocument, to: pos)
+            let storage = tv.textStorage
+            for idx in [i, i - 1] where idx >= 0 && idx < storage.length {
+                guard let id = storage.attribute(Self.markKey, at: idx, effectiveRange: nil) as? NSNumber,
+                      let a = tv.position(from: tv.beginningOfDocument, offset: idx), let b = tv.position(from: a, offset: 1),
+                      let r = tv.textRange(from: a, to: b) else { continue }
+                // on the letters, not past the end of their line
+                if tv.firstRect(for: r).insetBy(dx: -6, dy: -4).contains(p) {
+                    open(id.uint64Value)
+                    return
+                }
+            }
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        /// Comment first in the menu of a selection.
+        func textView(_ tv: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard let onComment = parent.onComment, let q = DocComments.quote(tv.text, utf16: range) else { return nil }
+            let comment = UIAction(title: String(localized: "Comment"), image: UIImage(systemName: "text.bubble")) { _ in onComment(q.quote, q.at) }
+            comment.accessibilityIdentifier = "docCommentAction"
+            return UIMenu(children: [comment] + suggestedActions)
         }
 
         /// What a letter typed at the cursor looks like: bold between the
@@ -577,6 +685,13 @@ struct DocEditor: UIViewRepresentable {
             return UIFont(descriptor: d, size: f.pointSize)
         }
     }
+}
+
+/// A comment's stretch to scroll to in a DocEditor; `seq` tells two asks
+/// for the same comment apart.
+struct DocCommentReveal: Equatable {
+    let id: UInt64
+    let seq: Int
 }
 
 /// The "/" menu: a small card under the cursor listing the blocks to put

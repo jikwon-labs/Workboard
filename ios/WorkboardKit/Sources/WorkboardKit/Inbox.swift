@@ -1,8 +1,10 @@
 // The Inbox, worked out from the workspace the way the Mac app does
 // (inbox_items in src/app/nav.rs): comments on tasks I'm assigned to or
 // made, @mentions of me in task comments and chat, tasks assigned to me, and
-// chat replies in threads I started or wrote in, and replies under my
-// whiteboard comments or ones I replied to. My own actions are left
+// chat replies in threads I started or wrote in, replies under my
+// whiteboard comments or ones I replied to, and comments on my docs' text
+// with the replies to them (and replies under a doc comment I wrote or
+// replied to). My own actions are left
 // out. Rows go to Primary, Other, Later or Cleared; Later and Cleared are
 // my own (`extra.inbox_later`, `extra.inbox_cleared`, never shared with the
 // team), kept in step with my other devices (Mine.swift) and keyed like the
@@ -17,6 +19,10 @@ public struct InboxItem: Identifiable, Hashable, Sendable {
         /// a reply under a whiteboard comment (its title is "" for a board
         /// without a name)
         case board(UInt64, comment: UInt64)
+        /// a comment on a doc's text, or a reply under one: the doc and the
+        /// comment on the text (a reply's `reply_to`). Its title is "" for
+        /// a doc without one.
+        case doc(UInt64, comment: UInt64)
     }
 
     public enum Tab: Int, CaseIterable, Sendable {
@@ -38,6 +44,8 @@ public struct InboxItem: Identifiable, Hashable, Sendable {
     public var id: String { key }
     /// A reply under a whiteboard comment.
     public var isBoard: Bool { if case .board = source { return true } else { return false } }
+    /// A comment or reply on a doc's text.
+    public var isDoc: Bool { if case .doc = source { return true } else { return false } }
 }
 
 public enum Inbox {
@@ -70,6 +78,8 @@ public enum Inbox {
         let later: JSON?
         let notify: JSON?
         let boards: JSON?
+        /// Each doc's id, owner, title and comments.
+        let docs: [[JSON?]]
         /// Each conversation's id, kind, members, privacy, name and messages.
         let channels: [[JSON?]]
 
@@ -80,6 +90,7 @@ public enum Inbox {
             later = data.at("extra.inbox_later")
             notify = data.at("extra.notify")
             boards = data.at("extra.whiteboards")
+            docs = (data["docs"]?.array ?? []).map { d in [d["id"], d["owner"], d["title"], d["comments"]] }
             channels = (data["channels"]?.array ?? []).map { c in
                 [c["id"], c["kind"], c["members"], c["private"], c["name"], c["messages"]]
             }
@@ -177,6 +188,30 @@ public enum Inbox {
                 }
             }
         }
+        // comments on my docs' text, and replies for me under doc comments
+        // (Primary as comments on my tasks are)
+        for d in data["docs"]?.array ?? [] {
+            guard let did = d["id"]?.uint, let cs = d["comments"]?.array, !cs.isEmpty else { continue }
+            let all = cs.map(DocCommentView.init)
+            let ownDoc = d["owner"]?.uint == me
+            let title = d["title"]?.string ?? ""
+            let roots = Dictionary(all.filter { $0.replyTo == nil }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for c in all where c.author != me {
+                let forMe: Bool
+                if let r = c.replyTo {
+                    // the doc is mine, or I wrote the comment, or a reply under it before this one
+                    forMe = ownDoc || roots[r]?.author == me
+                        || all.contains { $0.replyTo == r && $0.author == me && ($0.ts, $0.id) < (c.ts, c.id) }
+                } else {
+                    forMe = ownDoc
+                }
+                guard forMe else { continue }
+                let key = DocComments.inboxKey(doc: did, comment: c.id)
+                out.append(InboxItem(key: key, ts: c.ts, author: c.author, title: title, text: c.text,
+                                     source: .doc(did, comment: c.replyTo ?? c.id), comment: true, mention: false, assigned: false,
+                                     reply: c.replyTo != nil, tab: tab(key, primary: commentsOn)))
+            }
+        }
         return out.sorted { $0.ts > $1.ts }
     }
 
@@ -191,6 +226,8 @@ public enum Inbox {
         case .task where item.comment: return "\(author) commented: \(item.text)"
         case .task: return "\(author) \(item.text)"
         case .board: return "\(author) replied to your comment: \(item.text)"
+        case .doc where item.reply: return "\(author) replied: \(item.text)"
+        case .doc: return "\(author) commented: \(item.text)"
         }
     }
 

@@ -184,12 +184,24 @@ struct DocDetailView: View {
     @State private var jumpTo: Int?
     /// The words in the text being written, as last counted.
     @State private var words: Int?
+    /// The comment card open at the top (DocCommentViews.swift).
+    @State private var card: DocCard?
+    /// Reading in the read-only text, to select some of it to comment on.
+    @State private var selecting = false
+    /// The list of the doc's comments, while it shows.
+    @State private var showComments = false
+    /// A comment's stretch for the editor or the selectable text to scroll to.
+    @State private var reveal: DocCommentReveal?
+    @Environment(\.openURL) private var openURL
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         if let d = client.view.docs.first(where: { $0.id == docId }) {
             // shared with me to view or comment: read it, and delete it when I made it
             let level = client.level(ofDoc: d.id)
             let can = client.canEdit && level >= .edit
+            // shared with me to comment: comments on the text, but no reactions
+            let canComment = client.canEdit && level >= .comment
             Group {
                 if editing {
                     VStack(spacing: 0) {
@@ -234,13 +246,33 @@ struct DocDetailView: View {
                                 save(d)
                                 addPage(d)
                             }
-                        } : nil, onLinkTask: can ? { put in linkTask = LinkTaskRequest(put: put) } : nil)
+                        } : nil, onLinkTask: can ? { put in linkTask = LinkTaskRequest(put: put) } : nil,
+                        comments: d.comments, onComment: canComment ? { q, at in card = .new(quote: q, at: at) } : nil,
+                        onOpenComment: { card = .comment($0) }, reveal: reveal)
+                    }
+                } else if selecting {
+                    // the text as the editor shows it, to select some of it
+                    // and choose Comment
+                    VStack(spacing: 0) {
+                        Text("Select the text to comment on, then choose Comment.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 8)
+                            .background(Color(.secondarySystemBackground))
+                            .accessibilityIdentifier("docSelectHint")
+                        DocEditor(text: .constant(d.body), focus: .constant(false), readOnly: true, comments: d.comments,
+                                  onComment: canComment ? { q, at in card = .new(quote: q, at: at) } : nil,
+                                  onOpenComment: { card = .comment($0) }, reveal: reveal)
                     }
                 } else {
                     ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(d.title.isEmpty ? String(localized: "Untitled") : d.title).font(.title2.bold())
+                            // emoji reactions to the doc (DocCommentViews.swift)
+                            DocReactionsRow(doc: d, can: can)
                             DocMetaLine(doc: d, level: level)
                             DocTagsRow(doc: d, can: can)
                             if d.body.isEmpty {
@@ -251,9 +283,21 @@ struct DocDetailView: View {
                                              // (the doc as it is when ticked: the body is
                                              // compared by its text alone)
                                              onToggle: can ? { line in toggle(docId, line: line) } : nil,
-                                             onTable: can ? { tableEdit = TableEdit(block: $0, inEditor: false) } : nil)
+                                             onTable: can ? { tableEdit = TableEdit(block: $0, inEditor: false) } : nil,
+                                             // the comments' stretches, highlighted; a tap opens one
+                                             marks: DocComments.marks(d.body, d.comments))
                                     .equatable()
-                                    .textSelection(.enabled)
+                                    .environment(\.openURL, OpenURLAction { url in
+                                        if url.scheme == "wbdoccomment", let id = url.host.flatMap({ UInt64($0) }) {
+                                            card = .comment(id)
+                                        } else {
+                                            openURL(url)
+                                        }
+                                        return .handled
+                                    })
+                                    // a long press switches to text that selects, to comment
+                                    // on some of it (without Comment, the text copies)
+                                    .modifier(DocBodyPress(comment: canComment) { selecting = true })
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     // read as one text, like the plain body was
                                     .accessibilityElement(children: .ignore)
@@ -289,6 +333,23 @@ struct DocDetailView: View {
                     }
                 }
             }
+            // the comment card, over the top of the doc
+            .overlay(alignment: sizeClass == .regular ? .topTrailing : .top) {
+                if card != nil {
+                    DocCommentCard(doc: d, text: editing ? draft : d.body, canComment: canComment, card: $card)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: card)
+            // a notification or Inbox row of a comment opens its card at its stretch
+            .onChange(of: nav.docComment, initial: true) { showAskedComment(d) }
+            .sheet(isPresented: $showComments) {
+                DocCommentsSheet(docId: d.id, text: editing ? draft : d.body, canComment: canComment,
+                                 select: editing || selecting ? nil : { selecting = true }) { id in
+                    card = .comment(id)
+                    scrollToComment(id, in: d)
+                }
+            }
             // writing or reading, the others see I'm on the page
             .hereEnter(.doc(d.id))
             .onAppear {
@@ -321,7 +382,12 @@ struct DocDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(editing)
             .toolbar {
-                if editing {
+                if selecting && !editing {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { selecting = false }
+                            .accessibilityIdentifier("docSelectDone")
+                    }
+                } else if editing {
                     CancelButton { editing = false }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") { save(d) }
@@ -347,6 +413,26 @@ struct DocDetailView: View {
                             .accessibilityIdentifier("docAIMenu")
                         }
                     }
+                    // the doc's comments, with how many
+                    ToolbarItem(placement: .topBarTrailing) {
+                        let n = DocComments.threads(d.comments).count
+                        Button { showComments = true } label: {
+                            Image(systemName: n > 0 ? "text.bubble.fill" : "text.bubble")
+                                .overlay(alignment: .topTrailing) {
+                                    if n > 0 {
+                                        Text(verbatim: "\(min(n, 99))")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 3)
+                                            .frame(minWidth: 14, minHeight: 14)
+                                            .background(Capsule().fill(Color.orange))
+                                            .offset(x: 8, y: -6)
+                                    }
+                                }
+                        }
+                        .accessibilityLabel(n == 1 ? "1 comment" : "\(n) comments")
+                        .accessibilityIdentifier("docCommentsButton")
+                    }
                     if level >= .edit {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("Edit") {
@@ -354,6 +440,7 @@ struct DocDetailView: View {
                                 draft = d.body
                                 editing = true
                                 bodyFocused = true
+                                selecting = false
                             }
                             .disabled(!can)
                             .accessibilityIdentifier("docEdit")
@@ -438,6 +525,27 @@ struct DocDetailView: View {
         } else {
             EmptyNote(title: "This doc is gone", systemImage: "doc.text")
         }
+    }
+
+    /// The comment a notification or Inbox row asked for (Nav.docComment):
+    /// its card opens and its stretch scrolls into view.
+    func showAskedComment(_ d: DocView) {
+        guard let ask = nav.docComment, ask.doc == docId else { return }
+        nav.docComment = nil
+        card = .comment(ask.comment)
+        // once the doc is laid out
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { scrollToComment(ask.comment, in: d) }
+    }
+
+    /// Scrolls comment `id`'s stretch into view: in the editor or the
+    /// selectable text, or to its line while reading.
+    func scrollToComment(_ id: UInt64, in d: DocView) {
+        if editing || selecting {
+            reveal = DocCommentReveal(id: id, seq: (reveal?.seq ?? 0) + 1)
+            return
+        }
+        guard let m = DocComments.marks(d.body, d.comments).first(where: { $0.id == id }) else { return }
+        jumpTo = MarkdownBody.row(d.body, scalar: m.range.lowerBound)
     }
 
     /// Puts the AI's writing in the text being edited, in place of what it
@@ -640,7 +748,9 @@ struct DocVersionDetail: View {
 /// checkboxes, quotes, code blocks, tables and inline bold, italics, code
 /// and links (links to docs, tasks and whiteboards, and "[task:ID]" marks,
 /// read as their names). With `onToggle`, a checkbox ticks (its line, from
-/// 0); with `onTable`, a table opens to edit.
+/// 0); with `onTable`, a table opens to edit. The stretches of `marks`
+/// (comments on the text) show highlighted and underlined, as links
+/// "wbdoccomment://<id>" that open the comment (DocCommentViews.swift).
 ///
 /// Compared by its text (and whether it ticks and edits): a change elsewhere
 /// in the workspace doesn't draw a long doc again. Its lines are worked out
@@ -649,12 +759,13 @@ struct MarkdownBody: View, Equatable {
     let text: String
     var onToggle: ((Int) -> Void)?
     var onTable: ((DocTable.Block) -> Void)?
+    var marks: [DocCommentMark] = []
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.linkTitle) private var linkTitle
     @Environment(SyncClient.self) private var client
 
     static func == (a: MarkdownBody, b: MarkdownBody) -> Bool {
-        a.text == b.text && (a.onToggle == nil) == (b.onToggle == nil) && (a.onTable == nil) == (b.onTable == nil)
+        a.text == b.text && (a.onToggle == nil) == (b.onToggle == nil) && (a.onTable == nil) == (b.onTable == nil) && a.marks == b.marks
     }
 
     enum Line: Hashable {
@@ -715,24 +826,33 @@ struct MarkdownBody: View, Equatable {
         return out
     }
 
-    /// One line's marks in the font of `style`, italics leaning in Korean too.
-    func inline(_ s: String, _ style: UIFont.TextStyle = .body, bold: Bool = false) -> Text {
-        let a = MarkdownCache.shared.inline(s)
+    /// One line's marks in the font of `style`, italics leaning in Korean
+    /// too, and the comments' stretches in it (`lit`: in Unicode scalars of
+    /// `s`) highlighted.
+    /// `tone`: the color the line's words are drawn in, which the
+    /// stretches keep (they are links, which would take the tint).
+    func inline(_ s: String, _ style: UIFont.TextStyle = .body, bold: Bool = false, lit: [DocCommentMark] = [], tone: Color = .primary) -> Text {
+        let a = lit.isEmpty ? MarkdownCache.shared.inline(s) : Self.highlight(MarkdownCache.shared.inline(Self.marked(s, lit)), lit, tone: tone)
         let named = DocLinks.named(a, title: linkTitle, mark: { client.taskMarkTitle($0) })
         return Text(Slant.italics(named, style: style, bold: bold, size: typeSize))
     }
 
     var body: some View {
+        let starts = marks.isEmpty ? [] : MarkdownCache.shared.lineStarts(text)
         LazyVStack(alignment: .leading, spacing: 6) {
             // each row known by its line, so "On this page" can scroll to
             // a heading not laid out yet
             ForEach(lines, id: \.anchor) { row in
+                // the comments' stretches in this line's words
+                let words = { (s: String, style: UIFont.TextStyle, bold: Bool, tone: Color) in
+                    self.inline(s, style, bold: bold, lit: lit(s, line: row.at, starts: starts), tone: tone)
+                }
                 switch row.line {
                 case .heading(let n, let s):
-                    inline(s, n == 1 ? .title2 : n == 2 ? .title3 : .headline, bold: n < 3)
+                    words(s, n == 1 ? .title2 : n == 2 ? .title3 : .headline, n < 3, .primary)
                         .font(n == 1 ? .title2.bold() : n == 2 ? .title3.bold() : .headline).padding(.top, 4)
-                case .bullet(let s): HStack(alignment: .firstTextBaseline, spacing: 8) { Text("\u{2022}"); inline(s) }
-                case .number(let n, let s): HStack(alignment: .firstTextBaseline, spacing: 6) { Text("\(n).").monospacedDigit(); inline(s) }
+                case .bullet(let s): HStack(alignment: .firstTextBaseline, spacing: 8) { Text("\u{2022}"); words(s, .body, false, .primary) }
+                case .number(let n, let s): HStack(alignment: .firstTextBaseline, spacing: 6) { Text("\(n).").monospacedDigit(); words(s, .body, false, .primary) }
                 case .check(let on, let s):
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         let box = Image(systemName: on ? "checkmark.square.fill" : "square").foregroundStyle(on ? Color.green : Color.secondary)
@@ -744,10 +864,10 @@ struct MarkdownBody: View, Equatable {
                         } else {
                             box
                         }
-                        inline(s).strikethrough(on).foregroundStyle(on ? .secondary : .primary)
+                        words(s, .body, false, on ? .secondary : .primary).strikethrough(on).foregroundStyle(on ? .secondary : .primary)
                     }
                 case .quote(let s):
-                    inline(s).foregroundStyle(.secondary).padding(.leading, 10)
+                    words(s, .body, false, .secondary).foregroundStyle(.secondary).padding(.leading, 10)
                         .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.4)).frame(width: 3) }
                 case .code(let s):
                     Text(s).font(.system(.footnote, design: .monospaced)).padding(8).frame(maxWidth: .infinity, alignment: .leading)
@@ -767,10 +887,114 @@ struct MarkdownBody: View, Equatable {
                         DocTableView(block: b, inline: { inline($0, .subheadline) })
                     }
                 case .rule: Divider()
-                case .text(let s): inline(s)
+                case .text(let s): words(s, .body, false, .primary)
                 case .blank: Color.clear.frame(height: 4)
                 }
             }
+        }
+    }
+}
+
+extension MarkdownBody {
+    /// The comments' stretches within a row's words `s` (from line `line`
+    /// of the text, which starts at `starts[line]`), in scalars of `s`.
+    func lit(_ s: String, line: Int, starts: [Int]) -> [DocCommentMark] {
+        guard !marks.isEmpty, starts.indices.contains(line) else { return [] }
+        let raw = MarkdownCache.shared.rawLine(text, line)
+        let from = starts[line] + Self.wordsStart(raw, s)
+        let to = from + s.unicodeScalars.count
+        return marks.compactMap { m in
+            let lo = max(m.range.lowerBound, from), hi = min(m.range.upperBound, to)
+            return lo < hi ? DocCommentMark(id: m.id, range: (lo - from)..<(hi - from)) : nil
+        }
+    }
+
+    /// Where a row's words `s` start in its line `raw` (parse keeps the
+    /// trimmed line's end, past its leading blanks and its mark).
+    static func wordsStart(_ raw: String, _ s: String) -> Int {
+        if s == raw { return 0 }
+        let lead = raw.unicodeScalars.prefix { CharacterSet.whitespaces.contains($0) }.count
+        let t = raw.trimmingCharacters(in: .whitespaces)
+        return max(0, lead + t.unicodeScalars.count - s.unicodeScalars.count)
+    }
+
+    /// Markdown marks: a stretch never starts or ends between two of them
+    /// (inside "**"), or the bold would no longer read as bold.
+    static let markChars: Set<Unicode.Scalar> = ["*", "_", "~", "`"]
+
+    /// `s` with a private-use scalar where each stretch starts
+    /// (U+F0000 + its index) and ends (U+100000 + its index), so the
+    /// stretches are still found once its Markdown is read.
+    static func marked(_ s: String, _ lit: [DocCommentMark]) -> String {
+        let sc = Array(s.unicodeScalars)
+        var starts: [Int: [Int]] = [:], ends: [Int: [Int]] = [:]
+        for (k, m) in lit.enumerated() {
+            var lo = min(m.range.lowerBound, sc.count), hi = min(m.range.upperBound, sc.count)
+            while lo > 0 && lo < sc.count && markChars.contains(sc[lo - 1]) && markChars.contains(sc[lo]) { lo -= 1 }
+            while hi > 0 && hi < sc.count && markChars.contains(sc[hi - 1]) && markChars.contains(sc[hi]) { hi += 1 }
+            starts[lo, default: []].append(k)
+            ends[hi, default: []].append(k)
+        }
+        var out = String.UnicodeScalarView()
+        for i in 0...sc.count {
+            for k in ends[i] ?? [] { out.append(Unicode.Scalar(0x100000 + UInt32(k))!) }
+            for k in starts[i] ?? [] { out.append(Unicode.Scalar(0xF0000 + UInt32(k))!) }
+            if i < sc.count { out.append(sc[i]) }
+        }
+        return String(out)
+    }
+
+    /// The light yellow under a comment's stretch.
+    static let markColor = Color.yellow.opacity(0.3)
+
+    /// Takes the scalars `marked` put in out of the Markdown read from it,
+    /// with the stretches between them highlighted, underlined and made
+    /// links to their comments.
+    static func highlight(_ read: AttributedString, _ lit: [DocCommentMark], tone: Color = .primary) -> AttributedString {
+        var a = read
+        func find(_ value: UInt32) -> AttributedString.Index? {
+            let v = a.unicodeScalars
+            return v.indices.first { v[$0].value == value }
+        }
+        for (k, m) in lit.enumerated() {
+            guard let s = find(0xF0000 + UInt32(k)), let e = find(0x100000 + UInt32(k)), s < e else { continue }
+            let r = a.unicodeScalars.index(after: s)..<e
+            guard !r.isEmpty else { continue }
+            a[r].swiftUI.backgroundColor = markColor
+            a[r].swiftUI.underlineStyle = Text.LineStyle(pattern: .solid, color: .orange)
+            a[r].link = URL(string: "wbdoccomment://\(m.id)")
+            // the words keep their line's color, not the links' tint
+            a[r].swiftUI.foregroundColor = tone
+        }
+        // the scalars put in go
+        while let i = a.unicodeScalars.indices.first(where: { a.unicodeScalars[$0].value >= 0xF0000 }) {
+            a.removeSubrange(i..<a.unicodeScalars.index(after: i))
+        }
+        return a
+    }
+}
+
+extension MarkdownBody {
+    /// The line of the row that shows scalar `at` of `text` (what "On this
+    /// page" scrolls to: a code block or a table is one row).
+    static func row(_ text: String, scalar at: Int) -> Int {
+        let line = text.unicodeScalars.prefix(at).reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
+        let rows = MarkdownCache.shared.lines(text) { Self.parse($0).map { Row(at: $0.at, line: $0.line) } }
+        return rows.last { $0.at <= line }?.at ?? 0
+    }
+}
+
+/// A long press on a doc's text: with `comment`, it switches to text that
+/// selects (to comment on); without, the text selects to copy as before.
+struct DocBodyPress: ViewModifier {
+    let comment: Bool
+    let press: () -> Void
+
+    func body(content: Content) -> some View {
+        if comment {
+            content.onLongPressGesture(minimumDuration: 0.4, perform: press)
+        } else {
+            content.textSelection(.enabled)
         }
     }
 }
@@ -789,6 +1013,30 @@ final class MarkdownCache {
         parsed.insert((text, l), at: 0)
         if parsed.count > 4 { parsed.removeLast() }
         return l
+    }
+
+    /// Where each of the text's lines starts, in Unicode scalars, and its
+    /// lines (for the comments' stretches), for the last text asked.
+    private var starts: (text: String, starts: [Int], lines: [String])?
+
+    func lineStarts(_ text: String) -> [Int] {
+        if let s = starts, s.text == text { return s.starts }
+        let lines = text.components(separatedBy: "\n")
+        var at = 0
+        var out: [Int] = []
+        for l in lines {
+            out.append(at)
+            at += l.unicodeScalars.count + 1
+        }
+        starts = (text, out, lines)
+        return out
+    }
+
+    /// Line `i` of `text` as it is written.
+    func rawLine(_ text: String, _ i: Int) -> String {
+        _ = lineStarts(text)
+        guard let s = starts, s.lines.indices.contains(i) else { return "" }
+        return s.lines[i]
     }
 
     /// A line's inline Markdown (bold, italics, code, links).

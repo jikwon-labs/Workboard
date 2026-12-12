@@ -329,6 +329,7 @@ final class Notifier {
         case .channel(let c, _): return nav.currentChannel == c
         case .task(let id): return nav.currentTask == id
         case .board(let b, _): return nav.path.last == .whiteboard(b)
+        case .doc(let d, _): return nav.path.last == .doc(d)
         case .people: return false
         }
     }
@@ -368,6 +369,12 @@ final class Notifier {
         case .boardReply:
             let board = n.subject.isEmpty ? String(localized: "Untitled whiteboard") : n.subject
             return String(localized: "\(n.who) replied to your comment on \(board)")
+        case .docComment:
+            let doc = n.subject.isEmpty ? String(localized: "Untitled") : n.subject
+            return String(localized: "\(n.who) commented on \(doc)")
+        case .docReply:
+            let doc = n.subject.isEmpty ? String(localized: "Untitled") : n.subject
+            return String(localized: "\(n.who) replied to a comment on \(doc)")
         case .assigned: return String(localized: "\(n.who) assigned you a task")
         case .comment: return String(localized: "\(n.who) commented on \(n.subject)")
         case .taskChange: return n.title
@@ -405,6 +412,7 @@ final class Notifier {
             if let ts = n.ts { info["ts"] = ts }
         case .task(let id): info["task"] = id
         case .board(let b, let c): info["target"] = "wb:\(b):\(c)"
+        case .doc(let d, let c): info["target"] = DocComments.target(doc: d, root: c)
         case .people: break
         }
         post(key: n.key, title: title(n), body: body(n), info: info, thread: n.target, from: sender(n, view: view, workspace: workspace))

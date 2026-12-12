@@ -105,6 +105,8 @@ struct InboxScreen: View {
                 // a whiteboard reply opens its comment on the board
                 .simultaneousGesture(TapGesture().onEnded {
                     if case .board(let b, let c) = item.source { nav.boardComment = BoardCommentLink(board: b, comment: c) }
+                    // a doc comment opens its card on the doc
+                    if case .doc(let d, let c) = item.source { nav.docComment = DocCommentLink(doc: d, comment: c) }
                 })
                 .swipeActions(edge: .trailing) {
                     if tab == .cleared || tab == .later {
@@ -126,6 +128,7 @@ struct InboxScreen: View {
         case .chat(let ch, _, let thread?): return .thread(channel: ch, message: thread)
         case .chat(let ch, _, nil): return .channel(ch)
         case .board(let b, _): return .whiteboard(b)
+        case .doc(let d, _): return .doc(d)
         }
     }
 
@@ -147,6 +150,8 @@ private struct InboxRow: View {
         case .task where item.comment: return String(localized: "\(who) commented: \(item.text)")
         case .task: return History.line(who: who, text: item.text)
         case .board: return String(localized: "\(who) replied to your comment: \(item.text)")
+        case .doc where item.reply: return String(localized: "\(who) replied: \(item.text)")
+        case .doc: return String(localized: "\(who) commented: \(item.text)")
         }
     }
 
@@ -159,7 +164,8 @@ private struct InboxRow: View {
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text(item.title.isEmpty && item.isBoard ? String(localized: "Untitled whiteboard") : item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(item.title.isEmpty && item.isBoard ? String(localized: "Untitled whiteboard")
+                        : item.title.isEmpty && item.isDoc ? String(localized: "Untitled") : item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Spacer()
                     Text(Fmt.relative(item.ts)).font(.caption2).foregroundStyle(.tertiary)
                 }

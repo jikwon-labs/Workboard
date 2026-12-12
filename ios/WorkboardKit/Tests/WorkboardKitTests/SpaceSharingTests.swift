@@ -150,6 +150,26 @@ final class SpaceSharingTests: XCTestCase {
             GuardCase(name: "comment delete someone's comment", member: 3, refused: true) { d, _ in comment(&d, task: 212, author: 2) { $0 = nil } },
             GuardCase(name: "comment delete own task", member: 3, refused: false) { d, _ in Edits.deleteTask(&d, task: 212) },
             GuardCase(name: "comment new task", member: 3, refused: true) { d, me in Edits.addTask(&d, list: 112, name: "Mine", assignees: [], me: me, id: 9006, ts: ts) },
+            // comments on a doc's text (DocComments.swift): their own only, and no reactions
+            GuardCase(name: "comment doc comment", member: 3, refused: false) { d, me in
+                Edits.addDocComment(&d, doc: 401, id: 9020, me: me, quote: "Goals", at: 0, text: "Which ones?", ts: ts)
+            },
+            GuardCase(name: "comment doc reply", member: 3, refused: false,
+                      before: { d in Edits.addDocComment(&d, doc: 401, id: 9021, me: 1, quote: "Goals", at: 0, text: "Read this", ts: ts) }) { d, me in
+                Edits.replyToDocComment(&d, doc: 401, comment: 9021, id: 9022, me: me, text: "Done", ts: ts)
+            },
+            GuardCase(name: "comment delete own doc comment", member: 3, refused: false,
+                      before: { d in Edits.addDocComment(&d, doc: 401, id: 9023, me: 3, quote: "Goals", at: 0, text: "Mine", ts: ts) }) { d, me in
+                Edits.deleteDocComment(&d, doc: 401, comment: 9023, me: me)
+            },
+            GuardCase(name: "comment delete someone's doc comment", member: 3, refused: true,
+                      before: { d in Edits.addDocComment(&d, doc: 401, id: 9024, me: 1, quote: "Goals", at: 0, text: "Theirs", ts: ts) }) { d, _ in
+                Edits.deleteDocComment(&d, doc: 401, comment: 9024, me: 1)
+            },
+            GuardCase(name: "comment doc reaction", member: 3, refused: true) { d, me in Edits.toggleDocReaction(&d, doc: 401, emoji: "\u{1F44D}", me: me) },
+            GuardCase(name: "view doc comment", member: 2, refused: true) { d, me in
+                Edits.addDocComment(&d, doc: 401, id: 9025, me: me, quote: "Goals", at: 0, text: "Which ones?", ts: ts)
+            },
             // Edit (Kim, 4)
             GuardCase(name: "edit rename task", member: 4, refused: false) { d, me in Edits.rename(&d, task: 201, to: "New", me: me, ts: ts) },
             GuardCase(name: "edit new task", member: 4, refused: false) { d, me in Edits.addTask(&d, list: 120, name: "Mine", assignees: [], me: me, id: 9007, ts: ts) },

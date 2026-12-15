@@ -1104,3 +1104,79 @@ fn mute_camera_and_screen_still_work_after_a_full_reconnect() {
         t.other().is_some_and(|p| !p.camera) && !t.pictures.contains_key("1-rc")
     });
 }
+
+/// A way to livekit at `to` that takes `late` longer than the direct one:
+/// what the call says to the server is passed on that much later.
+fn slow_way(to: u16, late: Duration) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let pass = |mut from: std::net::TcpStream, mut to: std::net::TcpStream, late: Duration| {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 16 * 1024];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                std::thread::sleep(late);
+                if to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            let _ = to.shutdown(std::net::Shutdown::Both);
+        });
+    };
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let Ok(server) = std::net::TcpStream::connect(("127.0.0.1", to)) else {
+                return;
+            };
+            pass(
+                client.try_clone().unwrap(),
+                server.try_clone().unwrap(),
+                late,
+            );
+            pass(server, client, Duration::ZERO);
+        }
+    });
+    port
+}
+
+// Leaving while still joining wasn't taken in until the join was done: the
+// call left then came into the huddle after all, and put out the new one
+// ("You joined this huddle on another device").
+#[test]
+fn leaving_while_joining_and_joining_again_at_once_stays_in() {
+    let Some(bin) = livekit_bin() else {
+        eprintln!("skipped: livekit-server isn't installed (brew install livekit)");
+        return;
+    };
+    let lk = start_livekit(&bin, "testkey", SECRET).expect("start livekit-server");
+    let mut bo = Talker::new(direct_token(lk.port, "2-mac", "Bo"), 660.0);
+    bo.until("Bo joined", |t| t.joined);
+    // the first join reaches the server later than the second
+    let slow = slow_way(lk.port, Duration::from_millis(700));
+    let gone = Talker::new(direct_token(slow, "1-mac", "Ann"), 440.0);
+    std::thread::sleep(Duration::from_millis(150));
+    drop(gone);
+    let mut ann = Talker::new(direct_token(lk.port, "1-mac", "Ann"), 440.0);
+    ann.until("Ann joined again", |t| t.joined && t.other().is_some());
+    // (fails with "left the call" when put out)
+    ann.throughout("Ann stays in", 4, |t| t.other().is_some());
+}
+
+// What is asked while joining still happens once joined.
+#[test]
+fn a_mute_asked_while_joining_is_kept() {
+    let Some(bin) = livekit_bin() else {
+        eprintln!("skipped: livekit-server isn't installed (brew install livekit)");
+        return;
+    };
+    let lk = start_livekit(&bin, "testkey", SECRET).expect("start livekit-server");
+    let mut bo = Talker::new(direct_token(lk.port, "2-mac", "Bo"), 660.0);
+    bo.until("Bo joined", |t| t.joined);
+    let mut ann = Talker::new(direct_token(lk.port, "1-mac", "Ann"), 440.0);
+    ann.call.set_muted(true);
+    ann.call.raise_hand(true);
+    ann.until("Ann joined, muted", |t| {
+        t.joined && t.people.iter().any(|p| p.me && p.muted && p.hand)
+    });
+    bo.until("Bo sees Ann muted", |t| t.other().is_some_and(|p| p.muted));
+}

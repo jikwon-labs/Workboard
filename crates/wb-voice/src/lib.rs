@@ -317,11 +317,59 @@ impl Pacer {
 }
 
 /// A call in progress. Dropping it leaves the call.
+/// Set when a call's thread has ended: its connection and devices are gone.
+#[derive(Default)]
+struct Ended(Mutex<bool>, std::sync::Condvar);
+
+impl Ended {
+    fn set(&self) {
+        *self.0.lock().unwrap() = true;
+        self.1.notify_all();
+    }
+
+    /// Wait until it's set, at most `for_up_to`.
+    fn wait(&self, for_up_to: Duration) {
+        let g = self.0.lock().unwrap();
+        drop(self.1.wait_timeout_while(g, for_up_to, |done| !*done));
+    }
+}
+
+/// Sets it however the thread ends.
+struct EndedOnDrop(Arc<Ended>);
+
+impl Drop for EndedOnDrop {
+    fn drop(&mut self) {
+        self.0.set();
+    }
+}
+
+/// Calls told to leave whose threads may still be running.
+static LEAVING: Mutex<Vec<Arc<Ended>>> = Mutex::new(Vec::new());
+
+/// How long a new call waits for the ones just left.
+const LEAVE_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a call left while joining may still take to finish joining, so
+/// it can leave properly instead of just disappearing.
+const JOIN_GRACE: Duration = Duration::from_secs(2);
+
+/// Wait until the calls that were left have ended. The server lets a person
+/// be in a huddle once per device: a call still joining or leaving would put
+/// this new one out ("You joined this huddle on another device").
+fn wait_for_left_calls() {
+    let left = LEAVING.lock().unwrap().clone();
+    let until = std::time::Instant::now() + LEAVE_WAIT;
+    for c in left {
+        c.wait(until.saturating_duration_since(std::time::Instant::now()));
+    }
+}
+
 pub struct Call {
     tx: tokio::sync::mpsc::UnboundedSender<Cmd>,
     rx: Receiver<Event>,
     pictures: Pictures,
     seen: Mutex<HashMap<String, u64>>,
+    ended: Arc<Ended>,
 }
 
 impl Call {
@@ -331,9 +379,13 @@ impl Call {
         let (etx, rx) = mpsc::channel();
         let pictures: Pictures = Default::default();
         let pics = pictures.clone();
+        let ended = Arc::new(Ended::default());
+        let on_end = EndedOnDrop(ended.clone());
         std::thread::Builder::new()
             .name("workboard-voice".into())
             .spawn(move || {
+                let _on_end = on_end;
+                wait_for_left_calls();
                 let rt = match tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(2)
                     .enable_all()
@@ -357,6 +409,7 @@ impl Call {
             rx,
             pictures,
             seen: Default::default(),
+            ended,
         }
     }
 
@@ -445,6 +498,12 @@ impl Call {
     }
 
     pub fn leave(&self) {
+        let mut leaving = LEAVING.lock().unwrap();
+        leaving.retain(|c| !*c.0.lock().unwrap());
+        if !leaving.iter().any(|c| Arc::ptr_eq(c, &self.ended)) {
+            leaving.push(self.ended.clone());
+        }
+        drop(leaving);
         let _ = self.tx.send(Cmd::Leave);
     }
 
@@ -464,7 +523,7 @@ impl Call {
 
 impl Drop for Call {
     fn drop(&mut self) {
-        let _ = self.tx.send(Cmd::Leave);
+        self.leave();
     }
 }
 
@@ -699,65 +758,6 @@ fn people(
     out
 }
 
-/// The microphones and speakers (made-up ones when a tone stands in for
-/// the microphone).
-fn devices(platform: Option<&PlatformAudio>) -> Event {
-    match platform {
-        Some(p) => Event::Devices {
-            mics: p
-                .recording_devices()
-                .map(|d| Device {
-                    id: d.id.as_str().to_string(),
-                    name: d.name,
-                })
-                .collect(),
-            speakers: p
-                .playout_devices()
-                .map(|d| Device {
-                    id: d.id.as_str().to_string(),
-                    name: d.name,
-                })
-                .collect(),
-        },
-        None => Event::Devices {
-            mics: vec![Device {
-                id: "test-mic".into(),
-                name: "Test microphone".into(),
-            }],
-            speakers: vec![Device {
-                id: "test-speakers".into(),
-                name: "Test speakers".into(),
-            }],
-        },
-    }
-}
-
-/// Which feed may show your own picture under a key (your camera, your
-/// screen): only the newest. A feed's thread ends a little after it is
-/// dropped, and its last word is "no picture"; without this, a camera or
-/// screen that was switched could take the new one's picture away (a still
-/// screen doesn't show a new one for a long time), or a stopped one put a
-/// picture back.
-#[derive(Clone, Default)]
-struct Own(Arc<std::sync::atomic::AtomicU64>);
-
-impl Own {
-    /// Where a new feed's own pictures go (Some: a picture, None: no more);
-    /// the feeds before it can't show anything any more.
-    fn preview(
-        &self,
-        key: &str,
-        pictures: &Pictures,
-        pacer: &Arc<Pacer>,
-        wake: &Wake,
-    ) -> impl Fn(Option<Picture>) + Send + 'static {
-        let mine = self.0.fetch_add(1, Ordering::SeqCst) + 1;
-        let (now, key, pics) = (self.0.clone(), key.to_string(), pictures.clone());
-        let (pacer, wake) = (pacer.clone(), wake.clone());
-        move |pic| {
-            // checked under the pictures lock, as `clear` changes it
-            let mut g = pics.lock().unwrap();
-            if now.load(Ordering::SeqCst) != mine {
 /// On the Mac, WebRTC's microphone goes silent for the rest of the call when
 /// its sample rate changes, as a Bluetooth headset's does when a call starts:
 /// it has to be started again. (Other systems weren't seen doing this.)
@@ -827,6 +827,65 @@ fn restart_mic(p: &PlatformAudio, picked: Option<&RecordingDeviceId>) {
     }
 }
 
+/// The microphones and speakers (made-up ones when a tone stands in for
+/// the microphone).
+fn devices(platform: Option<&PlatformAudio>) -> Event {
+    match platform {
+        Some(p) => Event::Devices {
+            mics: p
+                .recording_devices()
+                .map(|d| Device {
+                    id: d.id.as_str().to_string(),
+                    name: d.name,
+                })
+                .collect(),
+            speakers: p
+                .playout_devices()
+                .map(|d| Device {
+                    id: d.id.as_str().to_string(),
+                    name: d.name,
+                })
+                .collect(),
+        },
+        None => Event::Devices {
+            mics: vec![Device {
+                id: "test-mic".into(),
+                name: "Test microphone".into(),
+            }],
+            speakers: vec![Device {
+                id: "test-speakers".into(),
+                name: "Test speakers".into(),
+            }],
+        },
+    }
+}
+
+/// Which feed may show your own picture under a key (your camera, your
+/// screen): only the newest. A feed's thread ends a little after it is
+/// dropped, and its last word is "no picture"; without this, a camera or
+/// screen that was switched could take the new one's picture away (a still
+/// screen doesn't show a new one for a long time), or a stopped one put a
+/// picture back.
+#[derive(Clone, Default)]
+struct Own(Arc<std::sync::atomic::AtomicU64>);
+
+impl Own {
+    /// Where a new feed's own pictures go (Some: a picture, None: no more);
+    /// the feeds before it can't show anything any more.
+    fn preview(
+        &self,
+        key: &str,
+        pictures: &Pictures,
+        pacer: &Arc<Pacer>,
+        wake: &Wake,
+    ) -> impl Fn(Option<Picture>) + Send + 'static {
+        let mine = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let (now, key, pics) = (self.0.clone(), key.to_string(), pictures.clone());
+        let (pacer, wake) = (pacer.clone(), wake.clone());
+        move |pic| {
+            // checked under the pictures lock, as `clear` changes it
+            let mut g = pics.lock().unwrap();
+            if now.load(Ordering::SeqCst) != mine {
                 return;
             }
             match pic {
@@ -887,6 +946,36 @@ fn start_camera(
     )
 }
 
+/// Wait for `work`, a step of joining, while taking in what the app asks:
+/// Leave ends it (the step gets `grace` to finish, so what it did can be
+/// undone), anything else is kept in `asked` for after joining.
+async fn unless_left<T>(
+    work: impl std::future::Future<Output = T>,
+    crx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>,
+    asked: &mut std::collections::VecDeque<Cmd>,
+    grace: Duration,
+) -> Step<T> {
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            done = &mut work => return Step::Done(done),
+            cmd = crx.recv() => match cmd {
+                Some(Cmd::Leave) | None => {
+                    return Step::Left(tokio::time::timeout(grace, work).await.ok());
+                }
+                Some(cmd) => asked.push_back(cmd),
+            },
+        }
+    }
+}
+
+/// How a step of joining ended (`unless_left`).
+enum Step<T> {
+    Done(T),
+    /// Told to leave meanwhile; what the step gave, if it finished in time.
+    Left(Option<T>),
+}
+
 async fn run(
     join: Join,
     audio: Audio,
@@ -915,10 +1004,20 @@ async fn run(
     let mut options = RoomOptions::default();
     options.adaptive_stream = true;
     options.dynacast = true;
-    let (room, mut events) = match Room::connect(&join.url, &join.token, options).await {
-        Ok(x) => x,
-        Err(e) => return Some(format!("Couldn't join the call: {}", e)),
-    };
+    // what the app asked while joining
+    let mut asked_early = std::collections::VecDeque::new();
+    let connect = Room::connect(&join.url, &join.token, options);
+    let (room, mut events) =
+        match unless_left(connect, &mut crx, &mut asked_early, JOIN_GRACE).await {
+            Step::Done(Ok(x)) => x,
+            Step::Done(Err(e)) => return Some(format!("Couldn't join the call: {}", e)),
+            Step::Left(joined) => {
+                if let Some(Ok((room, _))) = joined {
+                    let _ = room.close().await;
+                }
+                return None;
+            }
+        };
     let source = match (&platform, audio) {
         (Some(p), _) => p.rtc_source(),
         (None, Audio::Tone(hz)) => {
@@ -929,23 +1028,26 @@ async fn run(
         (None, Audio::Platform) => unreachable!(),
     };
     let track = LocalAudioTrack::create_audio_track("microphone", source);
-    let mut publication = match room
-        .local_participant()
-        .publish_track(
-            LocalTrack::Audio(track),
-            TrackPublishOptions {
-                source: TrackSource::Microphone,
-                ..Default::default()
-            },
-        )
-        .await
-    {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = room.close().await;
-            return Some(format!("Couldn't send your audio: {}", e));
-        }
-    };
+    let me = room.local_participant();
+    let publish = me.publish_track(
+        LocalTrack::Audio(track),
+        TrackPublishOptions {
+            source: TrackSource::Microphone,
+            ..Default::default()
+        },
+    );
+    let mut publication =
+        match unless_left(publish, &mut crx, &mut asked_early, Duration::ZERO).await {
+            Step::Done(Ok(p)) => p,
+            Step::Done(Err(e)) => {
+                let _ = room.close().await;
+                return Some(format!("Couldn't send your audio: {}", e));
+            }
+            Step::Left(_) => {
+                let _ = room.close().await;
+                return None;
+            }
+        };
     emit(Event::Joined {
         started_ms: Some(room.creation_time()).filter(|t| *t > 0),
     });
@@ -978,6 +1080,10 @@ async fn run(
     let mut watchers: Watchers = HashMap::new();
     let mut last_people: Vec<Person> = vec![];
     let mut tick = tokio::time::interval(Duration::from_millis(200));
+    // the microphone picked (None: the system's), and whether it still works
+    let mut mic_id: Option<RecordingDeviceId> = None;
+    let mut mic_watch = MicWatch::default();
+    let mut mic_check = tokio::time::interval(MIC_CHECK);
     let why = loop {
         tokio::select! {
             ev = events.recv() => match ev {
@@ -1086,10 +1192,6 @@ async fn run(
             } => match cmd {
                 Some(Cmd::Mute(m)) => {
                     muted = m;
-    // the microphone picked (None: the system's), and whether it still works
-    let mut mic_id: Option<RecordingDeviceId> = None;
-    let mut mic_watch = MicWatch::default();
-    let mut mic_check = tokio::time::interval(MIC_CHECK);
                     if m { publication.mute() } else { publication.unmute() }
                 }
                 Some(Cmd::Deafen(d)) => {
@@ -1138,7 +1240,10 @@ async fn run(
                 }
                 Some(Cmd::Mic(id)) => {
                     if let Some(p) = &platform {
-                        if let Err(e) = p.switch_recording_device(&RecordingDeviceId::from_unchecked_guid(&id)) {
+                        let id = RecordingDeviceId::from_unchecked_guid(&id);
+                        let switched = p.switch_recording_device(&id);
+                        mic_id = Some(id);
+                        if let Err(e) = switched {
                             emit(Event::DeviceTrouble(format!("Couldn't switch the microphone: {}", e)));
                         }
                     }
@@ -1200,6 +1305,13 @@ async fn run(
                     return None;
                 }
             },
+            _ = mic_check.tick(), if WATCH_MIC && platform.is_some() => {
+                if let (Some(p), Some(sent)) = (&platform, captured(&publication).await) {
+                    if mic_watch.stopped(sent) {
+                        restart_mic(p, mic_id.as_ref());
+                    }
+                }
+            }
             _ = tick.tick() => {
                 // a screen share that ended by itself: take it down
                 if screen.as_ref().is_some_and(|(_, f)| f.stopped()) {
@@ -1295,6 +1407,27 @@ mod tests {
         assert_eq!(shown(), None);
     }
 
+    // a Bluetooth headset changing its sample rate left the microphone
+    // silent for the rest of the call
+    #[test]
+    fn a_microphone_that_stops_is_started_again() {
+        let mut w = MicWatch::default();
+        // giving sound: left alone
+        for i in 1..10 {
+            assert!(!w.stopped(i as f64 * 0.5));
+        }
+        // no more sound: started again at the second look
+        assert!(!w.stopped(4.5));
+        assert!(w.stopped(4.5));
+        // it helped: the next time is as quick
+        assert!(!w.stopped(5.0));
+        assert!(!w.stopped(5.0));
+        assert!(w.stopped(5.0));
+        // it didn't help (no microphone at all): less and less often
+        let tries: Vec<usize> = (1..=60).filter(|_| w.stopped(5.0)).collect();
+        assert_eq!(tries, [4, 12, 28, 60]);
+    }
+
     #[test]
     fn pictures_arriving_together_wake_the_window_once() {
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1305,13 +1438,6 @@ mod tests {
                 n2.fetch_add(1, Ordering::SeqCst);
             }),
             rt.handle().clone(),
-            _ = mic_check.tick(), if WATCH_MIC && platform.is_some() => {
-                if let (Some(p), Some(sent)) = (&platform, captured(&publication).await) {
-                    if mic_watch.stopped(sent) {
-                        restart_mic(p, mic_id.as_ref());
-                    }
-                }
-            }
         );
         let woke = || n.load(Ordering::SeqCst);
         // the first wakes at once; more within the gap make one more, at its end
@@ -1345,24 +1471,3 @@ mod tests {
         assert_eq!(woke(), 7);
     }
 }
-    // a Bluetooth headset changing its sample rate left the microphone
-    // silent for the rest of the call
-    #[test]
-    fn a_microphone_that_stops_is_started_again() {
-        let mut w = MicWatch::default();
-        // giving sound: left alone
-        for i in 1..10 {
-            assert!(!w.stopped(i as f64 * 0.5));
-        }
-        // no more sound: started again at the second look
-        assert!(!w.stopped(4.5));
-        assert!(w.stopped(4.5));
-        // it helped: the next time is as quick
-        assert!(!w.stopped(5.0));
-        assert!(!w.stopped(5.0));
-        assert!(w.stopped(5.0));
-        // it didn't help (no microphone at all): less and less often
-        let tries: Vec<usize> = (1..=60).filter(|_| w.stopped(5.0)).collect();
-        assert_eq!(tries, [4, 12, 28, 60]);
-    }
-

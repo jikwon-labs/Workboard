@@ -966,11 +966,11 @@ fn on_server_msg(
     st: &mut Synced,
 ) -> Result<(), End> {
     let emit = |e: Event| -> Result<(), End> {
-        if line.emit(e) {
-            Ok(())
-        } else {
-            Err(End::Stop)
-        }
+        // an app that let go of the connection doesn't hear it, but this goes
+        // on: its Stop is waiting behind the last changes, which are sent
+        // first (ending here lost what was written right before logging out)
+        line.emit(e);
+        Ok(())
     };
     match m {
         Some(Msg::Welcome {

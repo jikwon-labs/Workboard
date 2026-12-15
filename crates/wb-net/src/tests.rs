@@ -1457,3 +1457,56 @@ fn what_the_server_sent_is_given_only_when_all_of_it_was_taken_in() {
     client.known(3);
     assert!(quiet(), "revisions 9 and 10 are missing");
 }
+
+/// Logging out right after writing while the server is sending: a message
+/// that comes as the app lets go of the connection doesn't end it before
+/// what the app wrote last is sent.
+#[test]
+fn what_was_written_last_is_sent_though_the_server_is_talking() {
+    use std::time::{Duration, Instant};
+    const ROUNDS: usize = 20;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for sock in listener.incoming().take(ROUNDS) {
+            let mut ws = tungstenite::accept(sock.unwrap()).unwrap();
+            let _ = ws.read(); // the hello
+            let mut say = |m: Msg| ws.send(tungstenite::Message::text(m.to_json()));
+            let _ = say(welcome(None, 1, None));
+            for _ in 0..500 {
+                let _ = say(Msg::AiOff);
+            }
+            let mut pushed = false;
+            while let Ok(m) = ws.read() {
+                if let tungstenite::Message::Text(t) = m {
+                    pushed |= matches!(Msg::parse(t.as_str()), Some(Msg::Push { .. }));
+                }
+            }
+            let _ = tx.send(pushed);
+        }
+    });
+    let mut lost = 0;
+    for _ in 0..ROUNDS {
+        let client = Client::start(
+            &format!("ws://127.0.0.1:{}", port),
+            SignIn::default(),
+            std::sync::Arc::new(|| {}),
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !client
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::Status(Status::Connected)))
+        {
+            assert!(Instant::now() < deadline, "never welcomed");
+            std::thread::yield_now();
+        }
+        client.push(serde_json::json!({ "last": "words" }));
+        drop(client);
+        if !rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            lost += 1;
+        }
+    }
+    assert_eq!(lost, 0, "of {ROUNDS}");
+}

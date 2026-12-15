@@ -31,6 +31,7 @@ mod away;
 mod bell;
 mod client;
 mod conn;
+pub mod crash;
 mod http;
 pub mod notice;
 mod protocol;
@@ -39,6 +40,7 @@ pub use addr::*;
 pub use away::{is_away, set_away};
 pub use client::*;
 pub use conn::{trust_certificate, Conn};
+pub use crash::{CrashGroup, CrashReport};
 pub use http::{
     create_workspace, delete_workspace, download, download_update, forgot_password,
     list_workspaces, name_ok, remote_size, sha256_file, update_text, upload, Auth, FileError,

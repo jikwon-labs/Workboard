@@ -306,6 +306,47 @@ fn home_list(a: &mut App) {
 pub(super) fn extra_screens(_h: &Ui1) -> Vec<(String, Go)> {
     let mut v: Vec<(String, Go)> = vec![];
     let mut x = |name: &str, go: Go| v.push((name.to_string(), go));
+    x(
+        "settings crashes open",
+        Box::new(|h| {
+            let a = &mut h.app;
+            on_server(a);
+            a.sync_rt.role = Some(wb_net::Role::Owner);
+            a.sync_rt.net_status = Some(wb_net::Status::Connected);
+            let one = |id: &str, platform: &str, reason: &str, count| wb_net::CrashGroup {
+                id: id.into(),
+                platform: platform.into(),
+                version: "0.1.51".into(),
+                os: "macOS 27.2.1".into(),
+                device: "Mac17,9".into(),
+                survived: platform == "windows",
+                reason: reason.into(),
+                place: "src/app/chat.rs:1204:17".into(),
+                count,
+                people: 2,
+                first: (now_ts() - 400_000) * 1000,
+                last: (now_ts() - 4_000) * 1000,
+            };
+            a.sync_rt.crashes = Some(vec![
+                one("a", "macos", "called `Option::unwrap()` on a `None` value", 3),
+                one("b", "windows", "range end index 1204 out of range for slice of length 1200 while drawing the messages of a conversation", 12),
+                one("c", "ios", "EXC_BREAKPOINT (SIGTRAP)", 1),
+                one("d", "server", "attempt to subtract with overflow", 1),
+            ]);
+            let stack = (1..30)
+                .map(|i| format!("Workboard +{:#x} _RNvMNtCs9JcOaJzxdR_6wb_net5crashNtB2_11CrashReport8of_panic_and_a_long_name\n", i * 4660))
+                .collect();
+            a.sync_rt.crash_open = Some((
+                "a".into(),
+                Some(vec![wb_net::CrashReport {
+                    stack,
+                    ..Default::default()
+                }]),
+            ));
+            a.open_settings("Crashes");
+            h.settle();
+        }),
+    );
     let app = |f: fn(&mut App)| -> Go { Box::new(move |h: &mut Ui1| f(&mut h.app)) };
 
     // --- menus forced open

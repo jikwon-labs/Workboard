@@ -14,6 +14,7 @@ pub enum SettingsTab {
     Spaces,
     Trash,
     Ai,
+    Crashes,
     Apps,
     CustomFields,
     TagManager,
@@ -29,12 +30,13 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 17] = [
+    pub const ALL: [SettingsTab; 18] = [
         SettingsTab::General,
         SettingsTab::People,
         SettingsTab::Spaces,
         SettingsTab::Trash,
         SettingsTab::Ai,
+        SettingsTab::Crashes,
         SettingsTab::Apps,
         SettingsTab::CustomFields,
         SettingsTab::TagManager,
@@ -58,6 +60,7 @@ impl SettingsTab {
             SettingsTab::Spaces => "Spaces",
             SettingsTab::Trash => "Trash",
             SettingsTab::Ai => "AI",
+            SettingsTab::Crashes => "Crashes",
             SettingsTab::Apps => "Apps",
             SettingsTab::CustomFields => "Custom fields",
             SettingsTab::TagManager => "Tag manager",
@@ -77,7 +80,7 @@ impl SettingsTab {
     fn group(self) -> &'static str {
         use SettingsTab::*;
         match self {
-            General | People | Spaces | Trash | Ai => "Admin",
+            General | People | Spaces | Trash | Ai | Crashes => "Admin",
             Apps | CustomFields | TagManager | Templates | Automations | WorkTogether => "Features",
             MySettings | Notifications | Mcp | Themes | Language | KeyboardShortcuts => "Personal",
         }
@@ -94,7 +97,7 @@ impl SettingsTab {
         use SettingsTab::*;
         matches!(
             self,
-            General | Apps | CustomFields | TagManager | Automations
+            General | Crashes | Apps | CustomFields | TagManager | Automations
         )
     }
 }
@@ -228,6 +231,13 @@ impl App {
                 self.ai_key_settings(&mut bui);
                 return;
             }
+            "Crashes" => {
+                egui::ScrollArea::vertical()
+                    .id_salt("settings_crashes")
+                    .auto_shrink([false, false])
+                    .show(&mut bui, |ui| self.crash_settings(ui));
+                return;
+            }
             "MCP connections" => {
                 egui::ScrollArea::vertical()
                     .id_salt("settings_mcp")
@@ -309,6 +319,11 @@ impl App {
                     } else if resp.hovered() {
                         nui.painter().rect_filled(r, 6.0, t.hover);
                     }
+                    // how many there are to look at
+                    let count = (tab == SettingsTab::Crashes)
+                        .then(|| self.sync_rt.crashes.as_ref().map_or(0, |c| c.len()))
+                        .filter(|n| *n > 0);
+                    let count_w = if count.is_some() { 30.0 } else { 0.0 };
                     paint_fit(
                         nui,
                         r.left_center() + vec2(10.0, 0.0),
@@ -316,8 +331,17 @@ impl App {
                         tr(label),
                         FontId::proportional(13.5),
                         if sel { t.selected_text } else { t.text },
-                        w - 14.0,
+                        w - 14.0 - count_w,
                     );
+                    if let Some(n) = count {
+                        nui.painter().text(
+                            r.right_center() - vec2(10.0, 0.0),
+                            Align2::RIGHT_CENTER,
+                            n,
+                            FontId::proportional(12.0),
+                            t.text3,
+                        );
+                    }
                     if resp.clicked() && !sel {
                         self.settings_tab = tab;
                         self.settings_state = None;

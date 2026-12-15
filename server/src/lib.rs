@@ -142,6 +142,7 @@ pub const MAX_HELLO: usize = 64 << 10;
 mod admin;
 mod auth;
 mod canon;
+pub mod crash;
 mod curl;
 pub mod hooks;
 mod jobs;
@@ -753,6 +754,8 @@ fn welcome_json(
 
 struct Hub {
     home: PathBuf,
+    /// the apps' crash reports (crash.rs); held while their files change
+    crashes: Mutex<crash::Crashes>,
     /// The server folder; the same as `home` for the first workspace. Setup
     /// files (mail.json, apns.json, livekit.json) missing from `home` come from here.
     root: PathBuf,
@@ -980,6 +983,7 @@ impl Hub {
         });
         Ok(Hub {
             home,
+            crashes: Mutex::new(Default::default()),
             root,
             id,
             persistence: Mutex::new(()),
@@ -1272,6 +1276,7 @@ impl Hub {
         if !gone.is_empty() {
             eprintln!("deleted {} file(s) no message names anymore", gone.len());
         }
+        self.tidy_crashes();
     }
 
     /// What the copy of revision `rev` the last connection of `device` sent

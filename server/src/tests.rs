@@ -1140,6 +1140,7 @@ fn github_subscriptions_get_the_defaults_and_turn_features_on_and_off() {
 pub(crate) fn test_hub(home: &Path, canon: Option<Value>, saved: Saved) -> Hub {
     Hub {
         home: home.to_path_buf(),
+        crashes: Default::default(),
         root: home.to_path_buf(),
         id: None,
         persistence: Mutex::new(()),

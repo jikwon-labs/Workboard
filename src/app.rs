@@ -22,6 +22,7 @@ mod chat;
 mod chat_gallery;
 mod chatfmt;
 mod comments;
+mod crashes;
 mod delete_ws;
 mod doc_comments;
 mod doc_versions;
@@ -739,6 +740,9 @@ pub struct App {
     notepad_open: bool,
     toast: Option<(String, i64)>,
     sync_rt: together::SyncRt,
+    /// Where this app's crash reports wait for the server (None: tests and
+    /// screenshots, which have none; crashes.rs).
+    crash_dir: Option<PathBuf>,
     /// who else is on the page, their pointers and bubbles (live.rs)
     live: live::Live,
     /// the AI tools' requests and the AI page's conversation (ai.rs)
@@ -1324,6 +1328,10 @@ impl App {
         crate::notifier::attach(cc);
         crate::os::attach_window(cc);
         crate::spotlight::listen();
+        #[cfg(target_os = "macos")]
+        if screenshot.is_none() {
+            crate::crashlog::read_system_soon();
+        }
         Self::build(screenshot, None)
     }
 
@@ -1540,6 +1548,7 @@ impl App {
                 None
             },
             sync_rt: Default::default(),
+            crash_dir: persist.then(crate::crashlog::dir),
             live: Default::default(),
             ai: Default::default(),
             making_ws: None,
@@ -6499,6 +6508,13 @@ impl App {
             if req.exists() {
                 let _ = std::fs::remove_file(&req);
                 pressed = true;
+            }
+            // and a `crash-request` file crashes it, to see its report
+            // reach Settings > Crashes
+            let req = Data::dir().join("crash-request");
+            if req.exists() {
+                let _ = std::fs::remove_file(&req);
+                panic!("crash-request in {}", Data::dir().display());
             }
         }
         if pressed && !self.shots.snap_pending {

@@ -482,6 +482,14 @@ async fn off_thread<T: Send + 'static>(
         .unwrap_or_else(|_| Err(PROBLEM.into()))
 }
 
+/// What an owner or admin hears of the crashes, or why not.
+fn crash_list(crashes: Result<Vec<wb_net::CrashGroup>, String>) -> String {
+    match crashes {
+        Ok(crashes) => Msg::CrashList { crashes }.to_json(),
+        Err(why) => denied(&why),
+    }
+}
+
 /// A connection whose hello signed in.
 struct SignedIn {
     device: String,
@@ -796,6 +804,33 @@ impl Conn {
                 }
                 .to_json(),
             ),
+            Some(Msg::Crash { report }) => {
+                let (hub2, id) = (hub.clone(), report.id.clone());
+                // kept, or never will be (too many today): the app lets go of it
+                match off_thread(move || Ok(hub2.keep_crash(member, report))).await {
+                    Ok(()) => Some(Msg::CrashKept { id }.to_json()),
+                    Err(_) => None,
+                }
+            }
+            Some(Msg::Crashes) => {
+                let hub = hub.clone();
+                Some(crash_list(off_thread(move || hub.crash_list(member)).await))
+            }
+            Some(Msg::CrashRemove { id }) => {
+                let hub = hub.clone();
+                Some(crash_list(
+                    off_thread(move || hub.crash_remove(member, &id)).await,
+                ))
+            }
+            Some(Msg::CrashGet { id }) => {
+                let (hub, asked) = (hub.clone(), id.clone());
+                Some(
+                    match off_thread(move || hub.crash_detail(member, &asked)).await {
+                        Ok(reports) => Msg::CrashDetail { id, reports }.to_json(),
+                        Err(why) => denied(&why),
+                    },
+                )
+            }
             Some(Msg::HookAdd { hook }) => {
                 Some(self.integrations_after(hub, member, hub.add_hook(member, hook)))
             }

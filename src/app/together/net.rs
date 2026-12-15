@@ -182,6 +182,10 @@ impl App {
     /// Returns true when the team's changes came in.
     pub(crate) fn net_tick(&mut self, ctx: Option<&egui::Context>) -> bool {
         self.listing_tick();
+        // one that came while connected (an error the app lived through)
+        if self.crash_dir.is_some() && self.connected() && crate::crashlog::take_new() {
+            self.send_crashes();
+        }
         if self.sync_rt.net.is_none() {
             let (addr, mut sign_in) = if let Some(j) = &self.sync_rt.joining {
                 (j.addr.clone(), j.how.sign_in(&j.device, self.data.me))
@@ -350,6 +354,8 @@ impl App {
                         net.send(wb_net::Msg::McpKeys);
                         net.send(wb_net::Msg::GithubGet);
                     }
+                    self.send_crashes();
+                    self.ask_crashes();
                 }
                 NetEvent::Update { .. } => unreachable!("taken in above"),
                 NetEvent::Invite {
@@ -443,6 +449,9 @@ impl App {
                         self.sync_rt.mcp_secret = token;
                     }
                 }
+                NetEvent::CrashKept(id) => self.crash_kept(&id),
+                NetEvent::Crashes(list) => self.crashes_came(list),
+                NetEvent::CrashDetail { id, reports } => self.crash_detail_came(&id, reports),
                 NetEvent::AiReady(model) => self.ai_ready_now(model),
                 NetEvent::AiOff => self.ai_off_now(),
                 NetEvent::AiKey(hint) => self.ai_key_came(hint),

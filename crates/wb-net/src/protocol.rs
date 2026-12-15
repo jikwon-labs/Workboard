@@ -809,6 +809,36 @@ pub enum Msg {
     GithubDisconnect {
         id: u64,
     },
+    /// A crash this app had (crash.rs), sent after every welcome until the
+    /// server says it has it (`crash_kept`). Servers from before crash
+    /// reports ignore it, so it waits on the computer for a newer one.
+    Crash {
+        report: crate::CrashReport,
+    },
+    CrashKept {
+        id: String,
+    },
+    /// Owner or admin: the crashes the workspace's apps had, please
+    /// (answered with `crash_list`).
+    Crashes,
+    /// The crashes, the latest first.
+    CrashList {
+        crashes: Vec<crate::CrashGroup>,
+    },
+    /// Owner or admin: the latest reports of crash `id`, with their stacks
+    /// (answered with `crash_detail`).
+    CrashGet {
+        id: String,
+    },
+    CrashDetail {
+        id: String,
+        reports: Vec<crate::CrashReport>,
+    },
+    /// Owner or admin: crash `id` is fixed, take it off the list (answered
+    /// with `crash_list`). It comes back if it happens again.
+    CrashRemove {
+        id: String,
+    },
     /// The asker's MCP keys, newest first.
     McpKeyList {
         keys: Vec<McpKeyInfo>,
@@ -1137,6 +1167,9 @@ impl Msg {
                 | Msg::Integrations
                 | Msg::McpKeys
                 | Msg::GithubGet
+                | Msg::Crash { .. }
+                | Msg::Crashes
+                | Msg::CrashGet { .. }
                 | Msg::Ai { .. }
                 | Msg::AiStop { .. }
         )

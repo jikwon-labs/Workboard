@@ -273,6 +273,13 @@ pub struct SyncRt {
     /// The MCP key Turn off was pressed on (id, name): "Key turned off"
     /// shows once the server's list comes back without it.
     pub(super) mcp_turning_off: Option<(u64, String)>,
+    /// The crashes the workspace's apps had (owners and admins; None until
+    /// the server answered; older servers don't; crashes.rs).
+    pub(super) crashes: Option<Vec<wb_net::CrashGroup>>,
+    /// When the Crashes page last asked for them.
+    pub(super) crashes_asked: Option<std::time::Instant>,
+    /// The crash opened on that page, and its reports once they came.
+    pub(super) crash_open: Option<(String, Option<Vec<wb_net::CrashReport>>)>,
     /// My scheduled messages the server keeps (None until it answered).
     pub(super) scheduled: Option<Vec<wb_net::ScheduledMsg>>,
     /// The owner's view of the server's backups (None until asked for).

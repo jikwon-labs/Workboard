@@ -65,6 +65,8 @@ struct App {
     integrations: Option<(Vec<wb_net::HookInfo>, Vec<wb_net::CommandInfo>)>,
     /// my MCP keys and the secret of the one just made, from the last answer
     mcp: Option<(Vec<wb_net::McpKeyInfo>, Option<String>)>,
+    crashes: Option<Vec<wb_net::CrashGroup>>,
+    crash_reports: Option<Vec<wb_net::CrashReport>>,
     /// GitHub as the workspace has it, from the last `github` answer
     github: Option<wb_net::GithubInfo>,
     /// the GitHub sign-in page from the last `github_link`
@@ -189,6 +191,8 @@ impl App {
             scheduled: None,
             integrations: None,
             mcp: None,
+            crashes: None,
+            crash_reports: None,
             github: None,
             github_link: None,
             email: None,
@@ -385,6 +389,9 @@ impl App {
                     self.integrations = Some((hooks, commands))
                 }
                 Event::McpKeys { keys, token } => self.mcp = Some((keys, token)),
+                Event::CrashKept(id) => self.heard.push(format!("crash kept {}", id)),
+                Event::Crashes(list) => self.crashes = Some(list),
+                Event::CrashDetail { reports, .. } => self.crash_reports = Some(reports),
                 Event::Github(info) => self.github = Some(info),
                 Event::GithubLink(url) => self.github_link = Some(url),
                 Event::AiReady(model) => self.ai_model = Some(model),
@@ -9812,4 +9819,105 @@ fn perf_five_apps_hear_each_change_in_a_big_workspace() {
         ms(at(1.0))
     );
     server.stop();
+}
+
+/// A crash an app had reaches the owner's list when the app next connects:
+/// once however often it is sent, counted with its like, with the stack for
+/// who looks, kept over a restart, and gone when marked fixed. Members
+/// can't see or clear the list.
+#[test]
+fn crashes_reach_the_owner_and_only_the_owner() {
+    let home = TempHome::new("crashes");
+    let server = Server::start_at(&home, 0);
+    let port = server.port;
+    let mut a = App::connect(port, Some(workspace()));
+    a.wait("A's copy on the server", |_| true);
+    a.until("A is the owner", |a| a.role == Some(Role::Owner));
+    let code = a.invite(2, Role::Member);
+    let mut b = App::join(port, &code);
+    b.until("B is in", |b| b.role == Some(Role::Member));
+
+    let report = |id: &str, index: u32| wb_net::CrashReport {
+        id: id.into(),
+        platform: "windows".into(),
+        version: "0.1.51".into(),
+        os: "Windows 11 (26100)".into(),
+        device: "x86_64".into(),
+        reason: format!("index out of bounds: the len is 3 but the index is {index}"),
+        place: "src/app/chat.rs:10:5".into(),
+        stack: "workboard.exe +0x1234\n".into(),
+        at: now(),
+        ..Default::default()
+    };
+    for (id, index) in [("one", 5), ("one", 5), ("two", 12)] {
+        b.client.send(Msg::Crash {
+            report: report(id, index),
+        });
+    }
+    b.until("each is answered, the second time too", |b| {
+        let kept = |id: &str| b.heard.iter().filter(|h| h.ends_with(id)).count();
+        kept("crash kept one") == 2 && kept("crash kept two") == 1
+    });
+    for m in [
+        Msg::Crashes,
+        Msg::CrashGet { id: "x".into() },
+        Msg::CrashRemove { id: "x".into() },
+    ] {
+        b.denied.clear();
+        b.client.send(m);
+        b.until("a member is turned down", |b| !b.denied.is_empty());
+    }
+    assert!(b.crashes.is_none() && b.crash_reports.is_none());
+
+    a.client.send(Msg::Crashes);
+    a.until("the owner's list", |a| a.crashes.is_some());
+    let list = a.crashes.take().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!((list[0].count, list[0].people), (2, 1));
+    assert_eq!(list[0].version, "0.1.51");
+    let id = list[0].id.clone();
+    a.client.send(Msg::CrashGet { id: id.clone() });
+    a.until("its reports", |a| a.crash_reports.is_some());
+    let reports = a.crash_reports.take().unwrap();
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0].stack, "workboard.exe +0x1234\n");
+
+    // the server stopped on an error of its own meanwhile: its report is
+    // left in the folder and listed after the restart, with the app's
+    let token = a.token.clone();
+    let device = a.device.clone();
+    drop((a, b, server));
+    std::fs::create_dir_all(home.join("crashes/own")).unwrap();
+    let own = wb_net::CrashReport {
+        id: "srv".into(),
+        platform: "server".into(),
+        reason: "attempt to subtract with overflow".into(),
+        at: now(),
+        ..Default::default()
+    };
+    std::fs::write(
+        home.join("crashes/own/srv.json"),
+        serde_json::to_string(&own).unwrap(),
+    )
+    .unwrap();
+    let server = Server::start_at(&home, 0);
+    let mut a = App::start(
+        server.port,
+        Value::Null,
+        SignIn {
+            device,
+            token,
+            ..Default::default()
+        },
+    );
+    a.until("A is back", |a| a.role == Some(Role::Owner));
+    a.client.send(Msg::Crashes);
+    a.until("both", |a| a.crashes.as_ref().is_some_and(|c| c.len() == 2));
+    assert_eq!(a.crashes.as_ref().unwrap()[0].platform, "server");
+    a.client.send(Msg::CrashRemove { id });
+    a.until("the app's is fixed", |a| {
+        a.crashes
+            .as_ref()
+            .is_some_and(|c| c.len() == 1 && c[0].platform == "server")
+    });
 }

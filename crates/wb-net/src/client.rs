@@ -128,6 +128,15 @@ pub enum Event {
         keys: Vec<McpKeyInfo>,
         token: Option<String>,
     },
+    /// The server has the crash report with this id (`Msg::CrashKept`).
+    CrashKept(String),
+    /// The crashes the workspace's apps had (`Msg::CrashList`).
+    Crashes(Vec<crate::CrashGroup>),
+    /// The latest reports of crash `id` (`Msg::CrashDetail`).
+    CrashDetail {
+        id: String,
+        reports: Vec<crate::CrashReport>,
+    },
     /// The server can ask an AI, with this model (`Msg::AiReady`).
     AiReady(String),
     /// The AI was turned off (`Msg::AiOff`).
@@ -1121,6 +1130,9 @@ fn on_server_msg(
         Some(Msg::McpKeyList { keys, token }) => emit(Event::McpKeys { keys, token }),
         Some(Msg::Github { info }) => emit(Event::Github(info)),
         Some(Msg::GithubLink { url }) => emit(Event::GithubLink(url)),
+        Some(Msg::CrashKept { id }) => emit(Event::CrashKept(id)),
+        Some(Msg::CrashList { crashes }) => emit(Event::Crashes(crashes)),
+        Some(Msg::CrashDetail { id, reports }) => emit(Event::CrashDetail { id, reports }),
         Some(Msg::AiReady { model }) => emit(Event::AiReady(model)),
         Some(Msg::AiOff) => emit(Event::AiOff),
         Some(Msg::AiKey { hint }) => emit(Event::AiKey(hint)),

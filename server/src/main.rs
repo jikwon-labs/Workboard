@@ -176,8 +176,13 @@ fn serve(bind: Option<String>, port: u16, home: PathBuf) {
     // again: carrying on could leave the workspace's lock poisoned, and
     // every later request would fail until someone restarted it by hand
     let report = std::panic::take_hook();
+    // read now: the hook should find the machine's name ready
+    wb_net::crash::machine();
+    let crashed_in = home.clone();
     std::panic::set_hook(Box::new(move |info| {
         report(info);
+        // for the owner's crash list (Settings > Crashes)
+        workboard_server::crash::note_panic(&crashed_in, info);
         eprintln!("workboard-server: stopping after a panic (launchd starts it again)");
         std::process::exit(101);
     }));

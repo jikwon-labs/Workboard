@@ -3,6 +3,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod crashlog;
 mod emoji;
 mod filters;
 mod find_flash;
@@ -120,9 +121,9 @@ fn main() -> eframe::Result<()> {
             .unwrap_or(eframe::wgpu::PowerPreference::LowPower);
         options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(setup);
     }
-    // Windows has no console to print an error on: say it in a message box
-    #[cfg(windows)]
-    startup::watch_panics(shot);
+    // keep a report of every panic for the team server; Windows, with no
+    // console to print it on, also says it in a message box
+    crashlog::watch(shot);
     #[cfg(target_os = "macos")]
     if shot {
         options.event_loop_builder = Some(Box::new(|b| {

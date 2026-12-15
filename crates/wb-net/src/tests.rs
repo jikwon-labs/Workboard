@@ -535,6 +535,10 @@ fn requests_wait_while_reconnecting_but_pings_and_pushes_do_not() {
         Msg::Integrations,
         Msg::McpKeys,
         Msg::GithubGet,
+        Msg::Crash {
+            report: Default::default(),
+        },
+        Msg::Crashes,
         Msg::AiStop { id: 1 },
         Msg::Pong,
     ] {

@@ -8,19 +8,16 @@ use crate::i18n::tr;
 
 const LOG: &str = "startup-error.log";
 
-/// Windows: report a panic on the main thread in a message box (other
-/// threads only write the log). `quiet` (screenshots) only writes the log.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn watch_panics(quiet: bool) {
-    let default = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        default(info);
-        let text = info.to_string();
-        let log = save(&text);
-        if !quiet && std::thread::current().name() == Some("main") {
-            show(tr("Workboard stopped because of an error."), &text, log);
-        }
-    }));
+/// Windows: a panic (crashlog.rs noted it already). One on the main thread
+/// is said in a message box (other threads only write the log). `quiet`
+/// (screenshots) only writes the log.
+#[cfg(windows)]
+pub fn panicked(info: &std::panic::PanicHookInfo<'_>, quiet: bool) {
+    let text = info.to_string();
+    let log = save(&text);
+    if !quiet && std::thread::current().name() == Some("main") {
+        show(tr("Workboard stopped because of an error."), &text, log);
+    }
 }
 
 /// The window couldn't be opened: say why instead of ending silently.

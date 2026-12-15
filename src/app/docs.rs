@@ -353,6 +353,11 @@ impl App {
             .id_salt(("doc_scroll", self.data.docs[idx].id))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // a scroll area draws a little past its edges: the text
+                // scrolled up showed over the line above the page
+                let mut inside = ui.clip_rect();
+                inside.min.y = inside.min.y.max(r.top() + 1.0);
+                ui.set_clip_rect(inside);
                 // pointers go by the page's top left corner, wherever it
                 // is scrolled to (live.rs)
                 let origin = ui.max_rect().min;

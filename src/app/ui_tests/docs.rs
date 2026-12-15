@@ -1499,3 +1499,56 @@ fn a_long_doc_title_wraps() {
         "Enter finishes the title"
     );
 }
+
+/// A page scrolled up goes under the line below its tool bar, in View and in
+/// Edit: its text showed a few points over the line.
+#[test]
+fn a_scrolled_docs_text_stays_under_the_line_over_it() {
+    for edit in [false, true] {
+        let mut h = Ui1::new();
+        let id = h.new_doc_focused();
+        let d = h.app.data.docs.iter_mut().find(|d| d.id == id).unwrap();
+        d.body = (0..200).map(|i| format!("scrolled line {i}\n")).collect();
+        h.app.doc_preview = !edit;
+        h.settle();
+        let bar = h.rect("View");
+        let mut line: Option<f32> = None;
+        each_shape(&h.shapes, |s, _| {
+            if let egui::Shape::LineSegment { points: [a, b], .. } = s {
+                if a.y == b.y && a.y > bar.bottom() && a.x < bar.left() && b.x > bar.right() {
+                    line = Some(line.map_or(a.y, |l| l.min(a.y)));
+                }
+            }
+        });
+        let line = line.expect("the line under the tool bar");
+        let mid = pos2(bar.center().x + 100.0, line + 200.0);
+        h.hover(mid);
+        h.frame(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -605.0),
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        for _ in 0..30 {
+            h.frame(vec![]);
+        }
+        let mut past = 0;
+        each_shape(&h.shapes, |s, clip| {
+            if let egui::Shape::Text(ts) = s {
+                if ts.galley.job.text.starts_with("scrolled line") {
+                    if ts.pos.y < line {
+                        past += 1;
+                    }
+                    assert!(
+                        clip.top() >= line,
+                        "edit {edit}: text shows from {} over the line at {line}",
+                        clip.top()
+                    );
+                }
+            }
+        });
+        assert!(
+            past > 0,
+            "edit {edit}: some of it is scrolled under the line"
+        );
+    }
+}

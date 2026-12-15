@@ -202,6 +202,8 @@ pub const T: &[(&str, &str)] = &[
     ("Start writing, or type '/' for commands", "입력을 시작하거나 '/'를 눌러 명령을 사용하세요"),
     ("Start writing", "쓰기 시작"),
     ("All comments on this page", "이 페이지의 모든 댓글"),
+    ("Edit comment", "댓글 수정"),
+    ("Edit reply", "답장 수정"),
     ("The commented text was removed", "댓글을 단 글이 지워졌습니다"),
     ("No comments yet. Select some text and choose Comment.", "아직 댓글이 없습니다. 글을 드래그해 선택하고 댓글을 누르세요."),
     ("Add new", "새로 추가"),

@@ -4,7 +4,9 @@
 // Dragging over some of the text, in View or Edit, offers Comment beside it.
 // The card it opens sits at the top right of the page; once the comment is
 // posted the stretch shows highlighted and underlined, and a click on it
-// opens its card again, with the replies under it and a box to reply. The
+// opens its card again, with the replies under it and a box to reply. What I
+// wrote I can change there. A click outside the card closes it; what was typed
+// and not sent is there again when it is next opened. The
 // doc's owner hears of a new comment (nav.rs `build_inbox_items`, and the
 // team server's push in server/src/news.rs). Under the title, a row of the
 // doc's reactions with a button to add one.
@@ -42,6 +44,46 @@ pub(crate) struct DocTalk {
     pub focus: bool,
     /// The open comment's stretch still has to be scrolled into view.
     pub reveal: bool,
+    /// The comment or reply of mine being changed, and its new text.
+    pub edit: Option<(u64, String)>,
+    /// What `text` was typed for: the doc.
+    pub text_of: Option<u64>,
+    /// What `reply` and `edit` were typed on: (doc, comment).
+    pub reply_of: Option<(u64, u64)>,
+    /// The click of this frame opened what the card shows: it is no click
+    /// outside it.
+    pub opened: bool,
+}
+
+impl DocTalk {
+    /// Opens comment `cid` of doc `did`, with the reply or change being
+    /// typed on it when that is where it was left.
+    fn show(&mut self, did: u64, cid: u64) {
+        self.open = Some((did, cid));
+        self.draft = None;
+        self.list = None;
+        if self.reply_of != self.open {
+            self.reply.clear();
+            self.edit = None;
+            self.reply_of = self.open;
+        }
+    }
+
+    /// Closes the card; what was being typed stays for the next time.
+    fn close(&mut self) {
+        self.open = None;
+        self.draft = None;
+        self.list = None;
+        self.card = None;
+    }
+
+    /// Closes the card and lets go of what was being typed.
+    fn discard(&mut self) {
+        self.close();
+        self.text.clear();
+        self.reply.clear();
+        self.edit = None;
+    }
 }
 
 /// What the card asks for.
@@ -52,6 +94,10 @@ enum DocAct {
     Post,
     Reply,
     Delete(u64),
+    /// Change this comment or reply of mine.
+    Edit(u64),
+    SaveEdit,
+    CancelEdit,
 }
 
 /// The highlight behind a commented stretch, and the line under it.
@@ -177,6 +223,35 @@ fn talk_box(ui: &mut Ui, text: &mut String, id: egui::Id, hint: &str, name: &str
         && !text.trim().is_empty()
 }
 
+/// The box a comment or reply of mine is changed in, in its text's place.
+fn edit_box(ui: &mut Ui, t: &Theme, talk: &mut DocTalk, acts: &mut Vec<DocAct>) {
+    let Some((id, text)) = &mut talk.edit else {
+        return;
+    };
+    let box_id = egui::Id::new(("doc_comment_edit", *id));
+    if std::mem::take(&mut talk.focus) {
+        // the cursor after what it says
+        super::docs::set_cursor(ui.ctx(), box_id, text.chars().count());
+    }
+    if talk_box(ui, text, box_id, tr("Edit comment"), "Edit doc comment") {
+        acts.push(DocAct::SaveEdit);
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let ready = !text.trim().is_empty();
+        let save = ui.add_enabled(ready, crate::widgets::primary_btn(t, tr("Save")));
+        name_it(&save, "Save doc comment");
+        if save.clicked() {
+            acts.push(DocAct::SaveEdit);
+        }
+        let cancel = crate::widgets::secondary_button(ui, tr("Cancel"));
+        name_it(&cancel, "Cancel editing");
+        if cancel.clicked() {
+            acts.push(DocAct::CancelEdit);
+        }
+    });
+}
+
 impl App {
     /// The doc's reactions under its title: each emoji with how many left
     /// it (mine lit, a click takes mine back or adds it), then a button to
@@ -265,6 +340,7 @@ impl App {
             .on_hover_text(tr("All comments on this page"));
         if b.clicked() {
             let talk = &mut self.doc_talk;
+            talk.opened = true;
             if on {
                 talk.list = None;
             } else {
@@ -343,10 +419,8 @@ impl App {
         let on_card = |p: Pos2| talk.card.is_some_and(|c| c.contains(p));
         if let (Some(id), Some(p)) = (hit, click) {
             if !on_card(p) {
-                talk.open = Some((did, id));
-                talk.draft = None;
-                talk.list = None;
-                talk.reply.clear();
+                talk.show(did, id);
+                talk.opened = true;
                 self.doc_read_thread(did, id);
             }
         }
@@ -405,8 +479,12 @@ impl App {
             talk.bubble = None;
             talk.open = None;
             talk.list = None;
-            talk.text.clear();
+            if talk.text_of != Some(did) {
+                talk.text.clear();
+                talk.text_of = Some(did);
+            }
             talk.focus = true;
+            talk.opened = true;
             let ctx = ui.ctx();
             let mut st = egui::text_selection::LabelSelectionState::load(ctx);
             st.clear_selection();
@@ -447,10 +525,22 @@ impl App {
             return;
         }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            talk.open = None;
-            talk.draft = None;
-            talk.list = None;
-            talk.card = None;
+            // out of changing a comment first, then the card closes
+            if talk.open.is_none() || talk.edit.take().is_none() {
+                talk.discard();
+                return;
+            }
+        }
+        // a click outside it closes it (not the one that opened it)
+        let opened = std::mem::take(&mut talk.opened);
+        let outside = talk.card.is_some_and(|card| {
+            ui.input(|i| {
+                i.pointer.primary_clicked()
+                    && i.pointer.interact_pos().is_some_and(|p| !card.contains(p))
+            })
+        });
+        if outside && !opened {
+            talk.close();
             return;
         }
         let level = self.doc_level(did);
@@ -540,16 +630,40 @@ impl App {
                         return;
                     };
                     let may_delete = |x: &DocComment| x.author == me || doc.owner == me;
+                    let may_edit = |x: &DocComment| x.author == me && can_comment;
+                    let when = |x: &DocComment| {
+                        let ago = fmt_ago(x.ts);
+                        if x.edited.is_some() {
+                            format!("{} {}", ago, tr("(edited)"))
+                        } else {
+                            ago
+                        }
+                    };
+                    let replies = doc.comment_replies(c.id);
+                    // the one being changed was deleted elsewhere, or is
+                    // not mine to change any more
+                    if talk.edit.as_ref().is_some_and(|(id, _)| {
+                        !std::iter::once(&c)
+                            .chain(&replies)
+                            .any(|x| x.id == *id && may_edit(x))
+                    }) {
+                        talk.edit = None;
+                    }
                     ui.horizontal(|ui| {
                         face(ui, &t, data.member(c.author), 12.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.label(
-                                RichText::new(name(c.author))
-                                    .font(crate::app::bold_font(ui.ctx(), 13.0))
-                                    .color(t.text),
+                            // the buttons on the right keep their room
+                            ui.set_max_width((ui.available_width() - 136.0).max(60.0));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(name(c.author))
+                                        .font(crate::app::bold_font(ui.ctx(), 13.0))
+                                        .color(t.text),
+                                )
+                                .truncate(),
                             );
-                            ui.label(RichText::new(fmt_ago(c.ts)).size(11.0).color(t.text3));
+                            ui.label(RichText::new(when(c)).size(11.0).color(t.text3));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let x = icon_button(ui, &t, Icon::Close, "", "Close comment", false)
@@ -565,6 +679,13 @@ impl App {
                                     acts.push(DocAct::Delete(c.id));
                                 }
                             }
+                            if may_edit(c) {
+                                let e = icon_button(ui, &t, Icon::Edit, "", "Edit comment", false)
+                                    .on_hover_text(tr("Edit comment"));
+                                if e.clicked() {
+                                    acts.push(DocAct::Edit(c.id));
+                                }
+                            }
                             let all = icon_button(ui, &t, Icon::List, "", "All comments", false)
                                 .on_hover_text(tr("All comments on this page"));
                             if all.clicked() {
@@ -576,10 +697,14 @@ impl App {
                     let anchored = doc_anchor(&doc.body, &c.quote, c.at).is_some();
                     quote_block(ui, anchored.then_some(c.quote.as_str()));
                     ui.add_space(6.0);
-                    ui.add(
-                        egui::Label::new(RichText::new(&c.text).size(14.0).color(t.text)).wrap(),
-                    );
-                    let replies = doc.comment_replies(c.id);
+                    if talk.edit.as_ref().is_some_and(|e| e.0 == c.id) {
+                        edit_box(ui, &t, talk, &mut acts);
+                    } else {
+                        ui.add(
+                            egui::Label::new(RichText::new(&c.text).size(14.0).color(t.text))
+                                .wrap(),
+                        );
+                    }
                     if !replies.is_empty() {
                         ui.add_space(6.0);
                         ui.separator();
@@ -595,9 +720,7 @@ impl App {
                                                 .font(crate::app::bold_font(ui.ctx(), 12.0))
                                                 .color(t.text),
                                         );
-                                        ui.label(
-                                            RichText::new(fmt_ago(r.ts)).size(11.0).color(t.text3),
-                                        );
+                                        ui.label(RichText::new(when(r)).size(11.0).color(t.text3));
                                         if may_delete(r) {
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
@@ -614,21 +737,41 @@ impl App {
                                                     if d.clicked() {
                                                         acts.push(DocAct::Delete(r.id));
                                                     }
+                                                    if !may_edit(r) {
+                                                        return;
+                                                    }
+                                                    let e = icon_button(
+                                                        ui,
+                                                        &t,
+                                                        Icon::Edit,
+                                                        "",
+                                                        &format!("Edit reply {}", i + 1),
+                                                        false,
+                                                    )
+                                                    .on_hover_text(tr("Edit reply"));
+                                                    if e.clicked() {
+                                                        acts.push(DocAct::Edit(r.id));
+                                                    }
                                                 },
                                             );
                                         }
                                     });
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&r.text).size(13.0).color(t.text),
-                                        )
-                                        .wrap(),
-                                    );
+                                    if talk.edit.as_ref().is_some_and(|e| e.0 == r.id) {
+                                        edit_box(ui, &t, talk, &mut acts);
+                                    } else {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&r.text).size(13.0).color(t.text),
+                                            )
+                                            .wrap(),
+                                        );
+                                    }
                                     ui.add_space(4.0);
                                 }
                             });
                     }
-                    if can_comment {
+                    // (no second box while one of them is being changed)
+                    if can_comment && talk.edit.is_none() {
                         ui.add_space(4.0);
                         ui.separator();
                         let reply_id = egui::Id::new(("doc_comment_reply", did, c.id));
@@ -758,12 +901,8 @@ impl App {
         for act in acts {
             match act {
                 DocAct::Open(id) => {
-                    let talk = &mut self.doc_talk;
-                    talk.open = Some((did, id));
-                    talk.list = None;
-                    talk.draft = None;
-                    talk.reply.clear();
-                    talk.reveal = true;
+                    self.doc_talk.show(did, id);
+                    self.doc_talk.reveal = true;
                     self.doc_read_thread(did, id);
                 }
                 DocAct::List => {
@@ -771,13 +910,7 @@ impl App {
                     talk.list = Some(did);
                     talk.open = None;
                 }
-                DocAct::Close => {
-                    let talk = &mut self.doc_talk;
-                    talk.open = None;
-                    talk.draft = None;
-                    talk.list = None;
-                    talk.card = None;
-                }
+                DocAct::Close => self.doc_talk.discard(),
                 DocAct::Post => {
                     let Some((_, a, b)) = self.doc_talk.draft.filter(|d| d.0 == did) else {
                         continue;
@@ -802,13 +935,12 @@ impl App {
                         text,
                         ts: now_ts(),
                         reply_to: None,
+                        edited: None,
                     });
                     let talk = &mut self.doc_talk;
-                    talk.draft = None;
                     talk.text.clear();
                     // it opens, so the replies are there
-                    talk.open = Some((did, id));
-                    talk.reply.clear();
+                    talk.show(did, id);
                     self.dirty = true;
                 }
                 DocAct::Reply => {
@@ -832,6 +964,30 @@ impl App {
                     });
                     self.doc_talk.reply.clear();
                     self.dirty = true;
+                }
+                DocAct::Edit(id) => {
+                    let c = self.data.docs[idx].comments.iter().find(|c| c.id == id);
+                    if let Some(c) = c.filter(|c| c.author == me) {
+                        self.doc_talk.edit = Some((id, c.text.clone()));
+                        self.doc_talk.focus = true;
+                    }
+                }
+                DocAct::CancelEdit => self.doc_talk.edit = None,
+                DocAct::SaveEdit => {
+                    let Some((id, text)) = self.doc_talk.edit.take() else {
+                        continue;
+                    };
+                    let text = text.trim();
+                    let doc = &mut self.data.docs[idx];
+                    let c = doc.comments.iter_mut().find(|c| c.id == id);
+                    // only my own, and only when it says something else now
+                    if let Some(c) =
+                        c.filter(|c| c.author == me && !text.is_empty() && c.text != text)
+                    {
+                        c.text = text.to_string();
+                        c.edited = Some(now_ts());
+                        self.dirty = true;
+                    }
                 }
                 DocAct::Delete(id) => {
                     let doc = &mut self.data.docs[idx];
@@ -890,11 +1046,9 @@ impl App {
         self.doc_open = Some(did);
         if let Some(root) = root {
             let talk = &mut self.doc_talk;
-            talk.open = Some((did, root));
-            talk.draft = None;
-            talk.list = None;
-            talk.reply.clear();
+            talk.show(did, root);
             talk.reveal = true;
+            talk.opened = true;
             self.doc_read_thread(did, root);
         }
     }

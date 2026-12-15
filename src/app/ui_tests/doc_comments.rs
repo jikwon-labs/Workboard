@@ -156,6 +156,7 @@ fn replies_and_deleting_on_the_comment_card() {
         text: "Is that enough?".into(),
         ts: now_ts() - 60,
         reply_to: None,
+        ..Default::default()
     });
     h.settle();
     let stretch = highlights(&h, false);
@@ -193,6 +194,7 @@ fn a_comment_whose_text_is_gone_stays_in_the_list() {
         text: "Remove this?".into(),
         ts: now_ts(),
         reply_to: None,
+        ..Default::default()
     });
     h.settle();
     assert!(highlights(&h, false).is_empty());
@@ -276,6 +278,7 @@ fn doc_comment_screenshots() {
             text: "Which tool do we use for this?".into(),
             ts: now_ts() - 3600,
             reply_to: None,
+            ..Default::default()
         });
         d.comments.push(DocComment {
             id: 7102,
@@ -344,4 +347,130 @@ fn a_duplicate_has_no_comments_or_reactions() {
     let c = doc(&h, copy);
     assert!(c.comments.is_empty() && c.reactions.is_empty());
     assert_eq!(doc(&h, id).comments.len(), 1);
+}
+
+/// A comment of mine on "10k", with someone's reply and one of mine, open.
+fn open_thread(h: &mut Ui1) -> u64 {
+    let id = read_doc(h, "Budget is 10k\n\nAnd a line to click on");
+    let me = h.app.data.me;
+    let d = h.app.data.docs.iter_mut().find(|d| d.id == id).unwrap();
+    for (cid, author, text, reply_to) in [
+        (7001, me, "Is that enough?", None),
+        (7002, 2, "I think so", Some(7001)),
+        (7003, me, "Fine then", Some(7001)),
+    ] {
+        d.comments.push(DocComment {
+            id: cid,
+            author,
+            quote: if reply_to.is_none() { "10k" } else { "" }.into(),
+            at: 10,
+            text: text.into(),
+            ts: now_ts() - 60,
+            reply_to,
+            ..Default::default()
+        });
+    }
+    h.settle();
+    let stretch = highlights(h, false);
+    h.click_at(stretch[0].center());
+    h.settle();
+    assert_eq!(h.app.doc_talk.open, Some((id, 7001)));
+    id
+}
+
+fn said(h: &Ui1, id: u64, cid: u64) -> (String, bool) {
+    let c = doc(h, id).comments.iter().find(|c| c.id == cid).unwrap();
+    (c.text.clone(), c.edited.is_some())
+}
+
+/// My comment and my reply can be changed on the card; someone else's
+/// can't. Escape leaves one as it was, with the card still open.
+#[test]
+fn my_comment_and_reply_can_be_changed() {
+    let mut h = Ui1::new();
+    let id = open_thread(&mut h);
+    h.click("Edit comment");
+    assert!(h.has("Edit doc comment"));
+    h.type_text(" Or 12k?");
+    h.click("Save doc comment");
+    assert_eq!(
+        said(&h, id, 7001),
+        ("Is that enough? Or 12k?".into(), true),
+        "typed after what it said"
+    );
+    assert!(!h.has("Edit doc comment"));
+    assert!(h.texts().iter().any(|t| t.ends_with("(edited)")));
+    assert_eq!(
+        doc(&h, id).comments[0].ts,
+        doc(&h, id).comments[1].ts,
+        "when it was written stays"
+    );
+
+    // the replies: mine only (the second), and Enter saves
+    assert!(!h.has("Edit reply 1"), "not someone else's");
+    h.click("Edit reply 2");
+    h.type_text("!");
+    h.key(egui::Key::Enter);
+    h.settle();
+    assert_eq!(said(&h, id, 7003), ("Fine then!".into(), true));
+    assert_eq!(said(&h, id, 7002), ("I think so".into(), false));
+
+    h.click("Edit comment");
+    h.type_text(" no");
+    h.key(egui::Key::Escape);
+    h.settle();
+    assert_eq!(said(&h, id, 7001).0, "Is that enough? Or 12k?");
+    assert_eq!(h.app.doc_talk.open, Some((id, 7001)), "the card stays");
+    assert!(!h.has("Edit doc comment"));
+    // saved as it was: not "edited"
+    h.click("Edit comment");
+    h.click("Cancel editing");
+    assert!(!h.has("Edit doc comment"));
+    h.key(egui::Key::Escape);
+    assert_eq!(h.app.doc_talk.open, None);
+}
+
+/// A click outside the card closes it; one inside it, or on another
+/// comment's stretch, doesn't. A reply not sent is there again after.
+#[test]
+fn a_click_outside_the_comment_card_closes_it() {
+    let mut h = Ui1::new();
+    let id = open_thread(&mut h);
+    h.click("Reply to doc comment");
+    h.type_text("Half a rep");
+    assert_eq!(h.app.doc_talk.open, Some((id, 7001)), "a click inside");
+    let line = h.painted_text("And a line to click on")[0].0;
+    h.click_at(line.center());
+    h.settle();
+    assert_eq!(h.app.doc_talk.open, None, "closed");
+    assert!(!h.has("Reply to doc comment"));
+    assert_eq!(doc(&h, id).comments.len(), 3, "nothing was sent");
+
+    // on its stretch: open again, and open still after another click there
+    let stretch = highlights(&h, false)[0].center();
+    h.click_at(stretch);
+    h.settle();
+    assert_eq!(h.app.doc_talk.open, Some((id, 7001)));
+    assert_eq!(h.app.doc_talk.reply, "Half a rep");
+    h.click_at(stretch);
+    h.settle();
+    assert_eq!(h.app.doc_talk.open, Some((id, 7001)));
+
+    // the list of comments too: its button opens and closes it, and a
+    // click on the page closes it
+    h.click("Doc comments");
+    h.settle();
+    assert_eq!(h.app.doc_talk.list, Some(id));
+    h.click_at(line.center());
+    h.settle();
+    assert_eq!(h.app.doc_talk.list, None);
+
+    // in Edit, with the click on the text
+    h.click("Edit");
+    h.click("Doc comments");
+    assert_eq!(h.app.doc_talk.list, Some(id));
+    let title = h.rect("Doc title");
+    h.click_at(title.left_center() + vec2(20.0, 0.0));
+    h.settle();
+    assert_eq!(h.app.doc_talk.list, None);
 }

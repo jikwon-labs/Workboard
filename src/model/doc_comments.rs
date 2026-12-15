@@ -36,6 +36,9 @@ pub struct DocComment {
     /// The comment this one answers; None for a comment on the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<u64>,
+    /// When its writer last changed its text (seconds); None if never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<i64>,
 }
 
 fn is_zero_usize(n: &usize) -> bool {

@@ -103,6 +103,8 @@ public final class FakeServer: @unchecked Sendable {
     public var arrivals: [String] { queue.sync { arrivalLog } }
     /// Each member's MCP keys (server/src/mcp.rs; nothing answers at /mcp here).
     public var mcpKeys: [UInt64: [McpKeyItem]] = [:]
+    /// The crash reports apps sent, the oldest first (crashes(_:from:)).
+    public var crashReports: [CrashReport] = []
     var nextMcpKey: UInt64 = 1
     /// The workspace's AI (FakeServer+AI.swift).
     var aiFake = FakeAI()
@@ -550,6 +552,8 @@ public final class FakeServer: @unchecked Sendable {
             break
         case .mcpKeys, .mcpKeyAdd, .mcpKeyRemove:
             mcpKey(m, from: p)
+        case .crash, .crashes, .crashGet, .crashRemove:
+            crash(m, from: p)
         case .ai, .aiStop, .aiKeyGet, .setAiKey:
             aiMessage(m, from: p)
         case .createInvite, .setRole, .revoke, .accessList, .backupList, .restore:
@@ -895,6 +899,41 @@ public final class FakeServer: @unchecked Sendable {
     func send(_ m: ServerMessage, to p: Peer) {
         if p.held != nil { return p.held!.append(m) }
         frame(p, opcode: 0x1, Data(m.text.utf8))
+    }
+}
+
+extension FakeServer {
+    /// Crash reports, as the real server keeps them (server/src/crash.rs):
+    /// each once, listed with its like for owners and admins.
+    func crash(_ m: ClientMessage, from p: Peer) {
+        func group(_ r: CrashReport) -> String { r.platform + r.place + r.reason }
+        if case let .crash(report) = m {
+            let r = CrashReport(report)
+            if !crashReports.contains(where: { $0.id == r.id }) { crashReports.append(r) }
+            log("crash \(r.id): \(r.reason)")
+            return send(.crashKept(id: r.id), to: p)
+        }
+        // (without sign-in everyone may, as in the app)
+        guard !requireSignIn || roleOf(p.member ?? 0).manages else {
+            return send(.error(code: ServerErrorCode.denied.rawValue, message: "Only owners and admins can see crashes."), to: p)
+        }
+        if case let .crashGet(id) = m {
+            let of = crashReports.filter { group($0) == id }.suffix(3).reversed()
+            return send(.crashDetail(id: id, reports: of.map(\.json)), to: p)
+        }
+        if case let .crashRemove(id) = m { crashReports.removeAll { group($0) == id } }
+        let list = Dictionary(grouping: crashReports, by: group).map { id, all -> JSON in
+            let last = all.max { $0.at < $1.at }!
+            var j = last.json
+            j["id"] = .string(id)
+            j["stack"] = nil
+            j["count"] = .int(Int64(all.count))
+            j["people"] = 1
+            j["first"] = .int(all.map(\.at).min()!)
+            j["last"] = .int(last.at)
+            return j
+        }
+        send(.crashList(crashes: list.sorted { ($0["last"]?.int ?? 0) > ($1["last"]?.int ?? 0) }), to: p)
     }
 }
 

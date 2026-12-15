@@ -178,6 +178,14 @@ public enum ClientMessage: Equatable, Sendable {
     case commandAdd(command: JSON)
     case commandRemove(name: String)
     case command(channel: UInt64, parent: UInt64?, name: String, text: String)
+    /// A crash this app had (Crashes.swift), sent after every welcome until
+    /// the server says it has it (crash_kept).
+    case crash(report: JSON)
+    /// Owner or admin: everyone's crashes, the latest reports of one, and
+    /// taking one off the list.
+    case crashes
+    case crashGet(id: String)
+    case crashRemove(id: String)
     /// My MCP keys (wb_net::McpKeyInfo), making one, turning one off (McpKeys.swift).
     case mcpKeys
     case mcpKeyAdd(name: String, write: Bool)
@@ -265,6 +273,10 @@ public enum ClientMessage: Equatable, Sendable {
             var o: [String: JSON] = ["type": "command", "channel": .id(channel), "name": .string(name), "text": .string(text)]
             if let parent { o["parent"] = .id(parent) }
             return .object(o)
+        case let .crash(report): return ["type": "crash", "report": report]
+        case .crashes: return ["type": "crashes"]
+        case let .crashGet(id): return ["type": "crash_get", "id": .string(id)]
+        case let .crashRemove(id): return ["type": "crash_remove", "id": .string(id)]
         case .mcpKeys: return ["type": "mcp_keys"]
         case let .mcpKeyAdd(name, write):
             return ["type": "mcp_key_add", "name": .string(name), "write": .bool(write)]
@@ -342,6 +354,10 @@ public enum ClientMessage: Equatable, Sendable {
         case "command_add": self = .commandAdd(command: j["command"] ?? .null)
         case "command_remove": self = .commandRemove(name: j["name"]?.string ?? "")
         case "command": self = .command(channel: j["channel"]?.uint ?? 0, parent: j["parent"]?.uint, name: j["name"]?.string ?? "", text: j["text"]?.string ?? "")
+        case "crash": self = .crash(report: j["report"] ?? .null)
+        case "crashes": self = .crashes
+        case "crash_get": self = .crashGet(id: j["id"]?.string ?? "")
+        case "crash_remove": self = .crashRemove(id: j["id"]?.string ?? "")
         case "mcp_keys": self = .mcpKeys
         case "mcp_key_add": self = .mcpKeyAdd(name: j["name"]?.string ?? "", write: j["write"]?.bool ?? false)
         case "mcp_key_remove": self = .mcpKeyRemove(id: j["id"]?.uint ?? 0)
@@ -374,7 +390,7 @@ extension ClientMessage {
     public var waitsForConnection: Bool {
         switch self {
         case .hello, .push, .resync, .ping, .pong, .pushToken, .typing, .here, .callIn, .mine,
-             .scheduledList, .integrations, .mcpKeys, .ai, .aiStop:
+             .scheduledList, .integrations, .mcpKeys, .crash, .crashes, .crashGet, .ai, .aiStop:
             return false
         default:
             return true
@@ -482,6 +498,12 @@ public enum ServerMessage: Equatable, Sendable {
     /// My MCP keys, newest first, and the secret of one just made (the only
     /// time it is shown).
     case mcpKeyList(keys: [JSON], token: String?)
+    /// The server has the crash report with this id.
+    case crashKept(id: String)
+    /// Everyone's crashes (owners and admins), the latest first, and the
+    /// latest reports of one.
+    case crashList(crashes: [JSON])
+    case crashDetail(id: String, reports: [JSON])
     /// The workspace has an AI (its owner set a key), answering with `model`.
     case aiReady(model: String)
     /// The owner removed the workspace's AI key: no AI tools until ai_ready.
@@ -565,6 +587,9 @@ public enum ServerMessage: Equatable, Sendable {
             var o: [String: JSON] = ["type": "mcp_key_list", "keys": .array(keys)]
             if let token { o["token"] = .string(token) }
             return .object(o)
+        case let .crashKept(id): return ["type": "crash_kept", "id": .string(id)]
+        case let .crashList(crashes): return ["type": "crash_list", "crashes": .array(crashes)]
+        case let .crashDetail(id, reports): return ["type": "crash_detail", "id": .string(id), "reports": .array(reports)]
         case let .aiReady(model): return ["type": "ai_ready", "model": .string(model)]
         case .aiOff: return ["type": "ai_off"]
         case let .aiKey(hint):
@@ -658,6 +683,9 @@ public enum ServerMessage: Equatable, Sendable {
             self = .integrationList(hooks: j["hooks"]?.array ?? [], commands: j["commands"]?.array ?? [])
         case "mcp_key_list":
             self = .mcpKeyList(keys: j["keys"]?.array ?? [], token: j["token"]?.string)
+        case "crash_kept": self = .crashKept(id: j["id"]?.string ?? "")
+        case "crash_list": self = .crashList(crashes: j["crashes"]?.array ?? [])
+        case "crash_detail": self = .crashDetail(id: j["id"]?.string ?? "", reports: j["reports"]?.array ?? [])
         case "ai_ready": self = .aiReady(model: j["model"]?.string ?? "")
         case "ai_off": self = .aiOff
         case "ai_key": self = .aiKey(hint: j["hint"]?.string)

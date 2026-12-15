@@ -127,16 +127,17 @@ p, li { margin: 4px 0; }
 </style></head><body><main>
 <div class="card" lang="ko">
 <h1>Workboard 개인정보 처리방침</h1>
-<p class="muted">시행일: 2026년 11월 19일</p>
+<p class="muted">시행일: 2026년 12월 15일</p>
 <p>Workboard 는 팀이 직접 운영하는 서버에서 작업, 채팅, 문서, 통화를 함께 쓰는 앱입니다. 이 방침은 Mac 앱과 iPhone 앱에 똑같이 적용됩니다.</p>
 <h2>모으는 정보</h2>
 <ul>
 <li>계정: 이메일 주소와 비밀번호. 비밀번호는 원문을 저장하지 않고 PBKDF2 로 바꾼 값만 저장합니다.</li>
 <li>팀에서 입력한 내용: 이름, 작업, 채팅 메시지, 문서, 올린 사진·영상·파일.</li>
 <li>기기 정보: 로그인을 유지하는 기기 토큰, 알림을 보내기 위한 Apple 푸시 토큰.</li>
+<li>오류 기록: 앱이 오류로 꺼졌을 때의 오류 내용과 위치, 앱 버전, 운영체제 버전, 기기 모델, 시각. 메시지·작업·문서 내용은 넣지 않습니다.</li>
 </ul>
 <h2>쓰는 곳</h2>
-<p>모은 정보는 팀원끼리 내용을 동기화하고, 로그인과 비밀번호 재설정을 처리하고, 알림을 보내는 데만 씁니다. 광고, 분석, 추적에는 쓰지 않고 판매하지 않습니다.</p>
+<p>모은 정보는 팀원끼리 내용을 동기화하고, 로그인과 비밀번호 재설정을 처리하고, 알림을 보내고, 오류를 찾아 고치는 데만 씁니다. 광고, 분석, 추적에는 쓰지 않고 판매하지 않습니다.</p>
 <h2>저장 위치와 다른 회사</h2>
 <ul>
 <li>데이터는 팀이 운영하는 서버에 저장되고 Cloudflare 를 거쳐 암호화된 연결로 오갑니다.</li>
@@ -144,22 +145,23 @@ p, li { margin: 4px 0; }
 <li>알림은 Apple 푸시 서비스(APNs)로, 초대·비밀번호 재설정 메일은 팀이 정한 메일 서비스로 보냅니다.</li>
 </ul>
 <h2>보관과 삭제</h2>
-<p>정보는 팀이 서비스를 쓰는 동안 보관하고, 복구용 백업은 최대 30일 보관합니다. 계정이나 내용을 지우고 싶으면 팀 관리자(초대한 사람)에게 요청하면 접근을 끊고 지웁니다.</p>
+<p>정보는 팀이 서비스를 쓰는 동안 보관하고, 복구용 백업은 최대 30일, 오류 기록은 마지막으로 발생한 뒤 90일까지 보관합니다. 계정이나 내용을 지우고 싶으면 팀 관리자(초대한 사람)에게 요청하면 접근을 끊고 지웁니다.</p>
 <h2>문의</h2>
 <p>개인정보에 관한 문의는 소속 팀의 Workboard 관리자에게 하거나, App Store 에 적힌 개발자 연락처로 보내 주세요.</p>
 </div>
 <div class="card" lang="en">
 <h1>Workboard Privacy Policy</h1>
-<p class="muted">Effective November 19, 2026</p>
+<p class="muted">Effective December 15, 2026</p>
 <p>Workboard is a work app (tasks, chat, documents, calls) that a team runs on its own server. This policy covers the Mac and iPhone apps.</p>
 <h2>What we collect</h2>
 <ul>
 <li>Account: email address and password. Passwords are never stored as typed, only as a PBKDF2 hash.</li>
 <li>What your team enters: names, tasks, chat messages, documents, and uploaded pictures, videos and files.</li>
 <li>Device data: a device token that keeps you signed in, and an Apple push token for notifications.</li>
+<li>Crash reports: when the app stops because of an error, what the error was and where, the app's version, the system's version, the device model and the time. Messages, tasks and documents are not part of them.</li>
 </ul>
 <h2>How it is used</h2>
-<p>Only to sync your team's work, sign you in, reset passwords and send notifications. Nothing is used for ads, analytics or tracking, and nothing is sold.</p>
+<p>Only to sync your team's work, sign you in, reset passwords, send notifications, and find and fix errors. Nothing is used for ads, analytics or tracking, and nothing is sold.</p>
 <h2>Where it goes</h2>
 <ul>
 <li>Data is stored on the server your team runs and travels over encrypted connections through Cloudflare.</li>
@@ -167,7 +169,7 @@ p, li { margin: 4px 0; }
 <li>Notifications go through Apple Push Notification service; invite and password-reset mails go through the team's mail provider.</li>
 </ul>
 <h2>Keeping and deleting</h2>
-<p>Data is kept while your team uses the service; recovery backups are kept for up to 30 days. To have your account or content removed, ask your team's administrator (the person who invited you).</p>
+<p>Data is kept while your team uses the service; recovery backups are kept for up to 30 days, and crash reports for 90 days after the crash last happened. To have your account or content removed, ask your team's administrator (the person who invited you).</p>
 <h2>Contact</h2>
 <p>Ask your team's Workboard administrator, or write to the developer contact shown on the App Store.</p>
 </div>

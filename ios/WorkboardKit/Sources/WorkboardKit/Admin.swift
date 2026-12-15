@@ -46,6 +46,10 @@ public enum PendingAsk: Equatable, Sendable {
     case integrations
     /// My MCP keys asked for or changed (answer: mcp_keys).
     case mcpKeys
+    /// Everyone's crashes, or one's reports, asked for or one taken off
+    /// (answer: crash_list or crash_detail).
+    case crashes
+    case crashDetail
     /// A request the server answers only when it turns it down (a slash
     /// command, recording a huddle, a push): a ping goes right after it,
     /// and its pong says the request went through.
@@ -65,7 +69,7 @@ public enum PendingAsk: Equatable, Sendable {
     /// the "didn't confirm" notes leave it out).
     var onlyMatches: Bool {
         switch self {
-        case .scheduled, .integrations, .mcpKeys, .quiet, .ping: return true
+        case .scheduled, .integrations, .mcpKeys, .crashes, .crashDetail, .quiet, .ping: return true
         default: return false
         }
     }
@@ -100,6 +104,7 @@ public enum PendingAsk: Equatable, Sendable {
         case let (.restore(name), .restored(n)): return name == n
         case (.aiKey, .aiKey): return true
         case (.scheduled, .scheduled), (.integrations, .integrationList), (.mcpKeys, .mcpKeyList), (.ping, .pong): return true
+        case (.crashes, .crashList), (.crashDetail, .crashDetail): return true
         default: return false
         }
     }
@@ -107,7 +112,7 @@ public enum PendingAsk: Equatable, Sendable {
     /// Answers the server only ever sends to the one who asked.
     static func onlyAnswers(_ m: ServerMessage) -> Bool {
         switch m {
-        case .account, .invite, .backups, .restored, .aiKey, .scheduled, .integrationList, .mcpKeyList, .pong: return true
+        case .account, .invite, .backups, .restored, .aiKey, .scheduled, .integrationList, .mcpKeyList, .crashList, .crashDetail, .pong: return true
         default: return false
         }
     }
@@ -126,6 +131,8 @@ extension ClientMessage {
         case .schedule, .unschedule, .scheduledList: return .scheduled
         case .integrations, .hookAdd, .hookRemove, .commandAdd, .commandRemove: return .integrations
         case .mcpKeys, .mcpKeyAdd, .mcpKeyRemove: return .mcpKeys
+        case .crashes, .crashRemove: return .crashes
+        case .crashGet: return .crashDetail
         case .command, .callRecord, .push: return .quiet
         case .ping: return .ping
         default: return nil

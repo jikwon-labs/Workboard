@@ -145,6 +145,16 @@ struct SettingsView: View {
                             }
                             .accessibilityIdentifier("backupsLink")
                         }
+                        NavigationLink {
+                            CrashesView()
+                        } label: {
+                            LabeledContent {
+                                Text(client.crashes.flatMap { $0.isEmpty ? nil : "\($0.count)" } ?? "")
+                            } label: {
+                                Label("Crashes", systemImage: "exclamationmark.triangle")
+                            }
+                        }
+                        .accessibilityIdentifier("crashesLink")
                         if client.canDeleteWorkspace {
                             NavigationLink {
                                 // gone: Settings closes with it, onto the sign-in screen

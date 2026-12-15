@@ -294,6 +294,10 @@ public final class SyncClient {
     public internal(set) var mcpKeys: [McpKeyItem]?
     /// The secret of the MCP key just made, shown until dismissed.
     public var mcpSecret: String?
+    /// Everyone's crashes (owners and admins; nil until the server answered;
+    /// older servers don't), and the latest reports of those opened.
+    public internal(set) var crashes: [CrashGroup]?
+    public internal(set) var crashReports: [String: [CrashReport]] = [:]
     /// The workspace's AI: whether the server has one, requests and their
     /// answers, questions of the AI page still coming, the owner's key
     /// (see AI.swift).
@@ -671,6 +675,8 @@ public final class SyncClient {
         commands = []
         mcpKeys = nil
         mcpSecret = nil
+        crashes = nil
+        crashReports = [:]
         typists = []
         typedAt = nil
         notice = nil
@@ -1093,6 +1099,8 @@ public final class SyncClient {
             send(.scheduledList, on: ws)
             send(.integrations, on: ws)
             send(.mcpKeys, on: ws)
+            sendCrashes()
+            askCrashes()
             flushReuploads()
         case let .update(snapshot, rev, hidden):
             self.rev = rev
@@ -1141,6 +1149,14 @@ public final class SyncClient {
             settle(m)
             mcpKeys = keys.compactMap(McpKeyItem.init)
             if let token { mcpSecret = token }
+        case let .crashKept(id):
+            crashStore.sent(id)
+        case let .crashList(list):
+            settle(m)
+            crashes = list.compactMap(CrashGroup.init)
+        case let .crashDetail(id, reports):
+            settle(m)
+            crashReports[id] = reports.map(CrashReport.init)
         case let .scheduled(items):
             settle(m)
             scheduled = items.compactMap(ScheduledItem.init).sorted { ($0.at, $0.id) < ($1.at, $1.id) }

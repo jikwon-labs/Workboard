@@ -94,6 +94,7 @@
 | 앱 → 서버 | `ai_key_get` / `set_ai_key` | 오너만. `set_ai_key{key}` 는 워크스페이스의 Anthropic API 키를 넣는다("" 은 지우기). 둘 다 `ai_key{hint}` 로 답한다: 키 자체가 아니라 `sk-ant-…` 와 끝 4자리, 없으면 비움. 오너가 아니면 `denied` |
 | 앱 → 서버 | `ai` / `ai_stop` | `ai {id, ask, lang}`: 앱이 정한 번호와 할 일(`wb_net::AiAsk`: 대화·스레드 요약, 글쓰기, 하위 작업, 질문). `ai_stop {id}`: 창이 닫혀 답이 필요 없다 |
 | 서버 → 앱 | `ai_text` / `ai_done` | 답의 조각(80ms 마다 모아서)과 끝. `ai_done` 의 `error` 는 거절·실패 이유. 멈춘 요청에는 아무것도 보내지 않는다 |
+| 앱 → 서버 | `crash` / `crashes` / `crash_get` / `crash_remove` | 크래시 기록([`docs/crashes.md`](crashes.md)). `crash{report}` 는 누구나 보내고 서버가 `crash_kept{id}` 로 답한다. 나머지는 owner·admin 만이고 `crash_list` 나 `crash_detail` 로 답한다. 예전 서버는 무시한다 |
 | 앱 → 서버 | `github_get` / `github_connect` / `github_unsubscribe` / `github_disconnect` | GitHub 연동([`docs/github.md`](github.md)). `github_get` 은 누구나, 나머지는 owner·admin. 서버가 `github{info}`(설정 여부, 연결된 계정, 볼 수 있는 채널의 구독)나 `github_link{url}`(GitHub 로그인 페이지)로 답한다. `/github ...` 명령은 `command` 로 오고, 앱 언어 `lang` 을 같이 보낸다. 예전 서버는 무시한다 |
 | 양쪽 | `ping` / `pong` | 30초마다 |
 

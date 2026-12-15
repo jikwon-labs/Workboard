@@ -157,6 +157,8 @@ Mac: `docs/testing.md`.
 - `docs/mcp.md`: connecting Claude Code or Codex to a workspace over MCP
 - `docs/github.md`: posting GitHub pull requests and issues in channels
   that subscribe to a repository
+- `docs/crashes.md`: how the apps' crashes reach the team server, and reading
+  one
 - `docs/cloudflare-tunnel.md`: reaching the team server through Cloudflare
   Tunnel
 - `deploy/README.md`: running the server on the Mac mini (auto start, power,

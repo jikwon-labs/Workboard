@@ -17,6 +17,8 @@
 //                        sign-in fields (UI tests type passwords themselves)
 //   -wbAskTimeout 2      seconds to wait for the server's answer to an access
 //                        or backup request (15 by default)
+//   -wbCrash YES         a crash report waits to be sent, as if the app had
+//                        crashed before (iOS gives none in the simulator)
 //   -wbSlackZip PATH     Settings > Import from Slack reads this .zip instead
 //                        of asking for one in Files (out of a UI test's reach)
 //
@@ -57,6 +59,11 @@ struct WorkboardApp: App {
         if let me = args.string(forKey: "wbMe"), let id = UInt64(me) { c.setMe(id) }
         if let server = args.string(forKey: "wbServer") { c.setServer(server) }
         if args.double(forKey: "wbAskTimeout") > 0 { c.askTimeout = args.double(forKey: "wbAskTimeout") }
+        if args.bool(forKey: "wbCrash") {
+            c.crashStore.keep(CrashReport(id: "sample", version: "0.0.1", os: "iOS 27.1", device: "iPhone18,1",
+                                          reason: "EXC_BREAKPOINT (SIGTRAP)", place: "Workboard +0x5678",
+                                          stack: "libswiftCore.dylib +0x1234\nWorkboard +0x5678\n", at: Int64(Date().timeIntervalSince1970 * 1000)))
+        }
         _client = State(initialValue: c)
         let n = Notifier()
         _notifier = State(initialValue: n)
@@ -142,6 +149,7 @@ struct WorkboardApp: App {
         n.huddleHere = { huddle.isActive ? huddle.channel : nil }
         AppBridge.shared.ready(client: c, nav: { w.key }, calls: huddle)
         c.onUpdate = { n.scanSoon(client: c, nav: w.key) }
+        CrashWatch.shared.onNew = { c.sendCrashes() }
         // another workspace opens: the huddle in this one ends
         c.onLeavingWorkspace = { huddle.workspaceLeft() }
         n.scan(client: c, nav: w.key) // the first look only remembers what is there

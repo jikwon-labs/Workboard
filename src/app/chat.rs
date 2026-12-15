@@ -122,7 +122,7 @@ pub(super) struct FindLit {
 /// on either in both themes.
 pub(super) const FOUND_BG: Color32 = Color32::from_rgb(0xff, 0xe5, 0x6b);
 pub(super) const FOUND_AT_BG: Color32 = Color32::from_rgb(0xff, 0x96, 0x32);
-const FOUND_TEXT: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
+pub(super) const FOUND_TEXT: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
 
 /// A message with more lines than this (as laid out, a table's row as one
 /// line) shows its first `FOLD_TO` lines and "Show more" under them.
@@ -324,18 +324,21 @@ fn add_bookmark_chip(ui: &mut Ui, t: &Theme) -> egui::Response {
     resp
 }
 
-/// A conversation's find bar, at the right of the row it is in as in a web
+/// A find bar (a conversation's, a doc page's), at the right of the row it is in as in a web
 /// browser: the box, where it is among the matches ("3/10"), the arrows to
 /// the match above and the next one, and × to close it. Enter goes to the
 /// next match and Shift+Enter to the one above; Escape closes it. `count` is
 /// (the match it is at, how many) once something is typed. Gives back the
-/// step asked for (-1 up, 1 down) and whether it was closed.
-fn find_bar(
+/// step asked for (-1 up, 1 down) and whether it was closed. `hint` says
+/// what it finds in, `tip` (over the box) what can be typed.
+pub(super) fn find_bar(
     ui: &mut Ui,
     t: &Theme,
     id: egui::Id,
     q: &mut String,
     count: Option<(Option<usize>, usize)>,
+    hint: &str,
+    tip: Option<&str>,
 ) -> (Option<isize>, bool) {
     const BTN: f32 = 24.0;
     let w = (ui.available_width() - 14.0).clamp(200.0, 340.0);
@@ -426,20 +429,21 @@ fn find_bar(
         t.text3,
     );
     let field = Rect::from_x_y_ranges(bar.left() + 26.0..=right - g.size().x - 6.0, bar.y_range());
-    let r = ui
-        .put(
-            field,
-            egui::TextEdit::singleline(q)
-                .id(id)
-                .frame(false)
-                .hint_text(tr("Find in channel"))
-                .desired_width(f32::INFINITY)
-                .vertical_align(Align::Center)
-                .margin(egui::Margin::symmetric(2, 4))
-                // Enter stays in it: it goes to the next match
-                .return_key(None),
-        )
-        .on_hover_text(tr("Narrow messages with has:file, has:link or from:name"));
+    let mut r = ui.put(
+        field,
+        egui::TextEdit::singleline(q)
+            .id(id)
+            .frame(false)
+            .hint_text(hint)
+            .desired_width(f32::INFINITY)
+            .vertical_align(Align::Center)
+            .margin(egui::Margin::symmetric(2, 4))
+            // Enter stays in it: it goes to the next match
+            .return_key(None),
+    );
+    if let Some(tip) = tip {
+        r = r.on_hover_text(tip);
+    }
     // an arrow clicked: the cursor goes back in the box, so Enter goes on
     // from there (after the box, which lets go of it on a click elsewhere)
     if step.is_some() {
@@ -2491,7 +2495,15 @@ impl App {
     ) -> Option<isize> {
         let t = self.t();
         let mut q = self.channel_find.take()?;
-        let (step, close) = find_bar(ui, &t, find_id, &mut q, count);
+        let (step, close) = find_bar(
+            ui,
+            &t,
+            find_id,
+            &mut q,
+            count,
+            tr("Find in channel"),
+            Some(tr("Narrow messages with has:file, has:link or from:name")),
+        );
         if !close {
             self.channel_find = Some(q);
         }

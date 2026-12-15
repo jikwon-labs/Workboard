@@ -5116,7 +5116,7 @@ fn cmd_f_finds_in_the_open_conversation() {
     h.app.open_settings("Keyboard shortcuts");
     h.settle();
     assert!(shown(&h, &crate::os::keys("\u{2318}F")));
-    assert!(shown(&h, "Find in a conversation"));
+    assert!(shown(&h, "Find in a conversation or Doc"));
 }
 
 /// On a computer, opening a conversation puts the cursor in its message box

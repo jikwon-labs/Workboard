@@ -25,6 +25,7 @@ mod comments;
 mod crashes;
 mod delete_ws;
 mod doc_comments;
+mod doc_find;
 mod doc_versions;
 mod docs;
 #[cfg(test)]
@@ -861,6 +862,8 @@ pub struct App {
     doc_mode_for: Option<u64>,
     /// Comments on the open doc's text being written or read (doc_comments.rs).
     doc_talk: doc_comments::DocTalk,
+    /// The find bar of the open doc's page (doc_find.rs).
+    doc_find: doc_find::DocFind,
     settings_tab: settings::SettingsTab,
     settings_state: Option<Modal>,
     /// The List's view settings shown now: grouping, sorting, columns and
@@ -1645,6 +1648,7 @@ impl App {
             timeline: Default::default(),
             doc_preview: false,
             doc_talk: Default::default(),
+            doc_find: Default::default(),
             doc_mode_for: None,
             settings_tab: Default::default(),
             settings_state: None,

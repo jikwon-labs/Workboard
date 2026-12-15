@@ -204,6 +204,7 @@ pub const T: &[(&str, &str)] = &[
     ("All comments on this page", "이 페이지의 모든 댓글"),
     ("Edit comment", "댓글 수정"),
     ("Edit reply", "답장 수정"),
+    ("Find in this page", "이 페이지에서 찾기"),
     ("The commented text was removed", "댓글을 단 글이 지워졌습니다"),
     ("No comments yet. Select some text and choose Comment.", "아직 댓글이 없습니다. 글을 드래그해 선택하고 댓글을 누르세요."),
     ("Add new", "새로 추가"),

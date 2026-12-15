@@ -947,6 +947,7 @@ impl App {
         self.forget_mini();
         // the other pages
         self.doc_open = None;
+        self.doc_find = Default::default();
         self.doc_title_select = None;
         self.doc_mode_for = None;
         self.doc_viewed = None;

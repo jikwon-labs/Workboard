@@ -2,6 +2,7 @@
 // bar, "/" commands and a rendered view. Doc text is kept as Markdown so
 // Export and the shared-folder copy stay plain text.
 
+use super::doc_find::Drawn;
 use super::icons::icon_button_ex;
 use super::parity::close_any;
 use super::*;
@@ -325,6 +326,8 @@ impl App {
         // formatting bar
         let body_id = egui::Id::new(("doc_body", self.data.docs[idx].id));
         let mut pick = self.doc_format_bar(ui, idx, level, body_id);
+        // Cmd+F: the find bar, under it
+        let find_h = self.doc_find_bar(ui, idx);
         let r = ui.available_rect_before_wrap();
         ui.painter()
             .hline(r.x_range(), r.top(), Stroke::new(1.0_f32, t.border));
@@ -386,7 +389,10 @@ impl App {
             .doc_open
             .and_then(|d| self.data.docs.iter().position(|x| x.id == d))
         {
-            self.doc_talk_card(ui, main, idx);
+            // (under the find bar while that is open)
+            let mut page = main;
+            page.min.y += find_h;
+            self.doc_talk_card(ui, page, idx);
         }
     }
 
@@ -795,23 +801,24 @@ impl App {
         // in View the title reads like the rest of the page. A long title
         // wraps onto more lines instead of being cut at the right; Enter
         // still finishes it as it did when the title was one line
-        let r1 = ui.add(
-            egui::TextEdit::multiline(&mut d.title)
-                .id(title_id)
-                .interactive(can_edit && !self.doc_preview)
-                .font(FontId::proportional(
-                    if self.tier == super::shell::Tier::Compact {
-                        24.0
-                    } else {
-                        32.0
-                    },
-                ))
-                .frame(false)
-                .hint_text(tr("Untitled"))
-                .desired_rows(1)
-                .return_key(None)
-                .desired_width(f32::INFINITY),
-        );
+        let title_out = egui::TextEdit::multiline(&mut d.title)
+            .id(title_id)
+            .interactive(can_edit && !self.doc_preview)
+            .font(FontId::proportional(
+                if self.tier == super::shell::Tier::Compact {
+                    24.0
+                } else {
+                    32.0
+                },
+            ))
+            .frame(false)
+            .hint_text(tr("Untitled"))
+            .desired_rows(1)
+            .return_key(None)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        let title_drawn = Drawn::plain(title_out.galley, title_out.galley_pos, 0);
+        let r1 = title_out.response;
         if r1.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             r1.surrender_focus();
         }
@@ -850,7 +857,7 @@ impl App {
         }
         ui.add_space(10.0);
         if self.doc_preview {
-            self.render_markdown(ui, idx, jump);
+            self.render_markdown(ui, idx, jump, &title_drawn);
             return;
         }
         let d = &mut self.data.docs[idx];
@@ -981,6 +988,7 @@ impl App {
             None
         };
         let (galley, gpos) = (out.galley.clone(), out.galley_pos);
+        self.doc_find_paint(ui, &title_drawn, &[Drawn::plain(galley.clone(), gpos, 0)]);
         self.doc_marks(
             ui,
             idx,
@@ -1181,16 +1189,20 @@ impl App {
         }
     }
 
+    /// What a "[task:ID]" in a Doc shows: the task's name.
+    pub(super) fn linked_task_name(&self, id: u64) -> String {
+        self.task(id)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| tr("missing task").into())
+    }
+
     /// Draws the Doc's Markdown (see `draw_markdown`); a checklist click
     /// ticks the line and a task link opens the task.
-    fn render_markdown(&mut self, ui: &mut Ui, idx: usize, jump: Option<usize>) {
+    /// `title` is the page's title as drawn, for its find bar.
+    fn render_markdown(&mut self, ui: &mut Ui, idx: usize, jump: Option<usize>, title: &Drawn) {
         let t = self.t();
         let body = self.data.docs[idx].body.clone();
-        let task_name = |id: u64| {
-            self.task(id)
-                .map(|t| t.name.clone())
-                .unwrap_or_else(|| tr("missing task").into())
-        };
+        let task_name = |id: u64| self.linked_task_name(id);
         // shared with me to view or comment: the boxes don't tick (one
         // ticked here only came back unticked from the server)
         let can_edit = self.doc_level(self.data.docs[idx].id) >= crate::sync::Level::Edit;
@@ -1198,8 +1210,18 @@ impl App {
         // labels it was drawn as (doc_comments.rs)
         let back = ui.painter().add(egui::Shape::Noop);
         md_runs_start();
-        let clicks = draw_markdown(ui, &t, &body, jump, Some(&task_name), can_edit);
+        doc_find::note_start(self.doc_find.open.is_some());
+        let going = self.doc_find_line(idx);
+        let clicks = draw_markdown(ui, &t, &body, jump, going, Some(&task_name), can_edit);
         let runs = md_runs_take();
+        let mut drawn = doc_find::note_take();
+        if self.doc_find.open.is_some() {
+            drawn.extend(
+                runs.iter()
+                    .map(|r| Drawn::plain(r.galley.clone(), r.pos, r.start)),
+            );
+            self.doc_find_paint(ui, title, &drawn);
+        }
         let sel = super::doc_comments::runs_selection(ui.ctx(), &runs);
         let clip = ui.clip_rect();
         let click = ui
@@ -1280,13 +1302,15 @@ pub(super) fn apply_checks(body: &mut String, clicks: &MdClicks) -> bool {
 /// Draws Markdown: headings, lists (indented too), checklists, quotes, code,
 /// dividers, tables, inline styles, links and, with `task_name`, task links
 /// (without it "[task:ID]" stays text). `jump` is a line to scroll to (from
-/// "On this page"). Without `ticks` the checkboxes show but can't be
+/// "On this page"), `going` one the find bar scrolls to itself: laid out even
+/// out of view. Without `ticks` the checkboxes show but can't be
 /// clicked (a doc shared with me to view or comment).
 pub(super) fn draw_markdown(
     ui: &mut Ui,
     t: &Theme,
     body: &str,
     jump: Option<usize>,
+    going: Option<usize>,
     task_name: Option<&dyn Fn(u64) -> String>,
     ticks: bool,
 ) -> MdClicks {
@@ -1326,7 +1350,8 @@ pub(super) fn draw_markdown(
             LineKind::Code => true,
             LineKind::Fence | LineKind::Divider | LineKind::Table => false,
             _ => !line.trim().is_empty() && !line.contains("[task:"),
-        } && jump != Some(ln);
+        } && jump != Some(ln)
+            && going != Some(ln);
         if holdable {
             if let Some((off, size)) = kept.as_ref().and_then(|k| k.lines[ln]) {
                 let rect = Rect::from_min_size(ui.cursor().min + off, size);
@@ -1363,12 +1388,12 @@ pub(super) fn draw_markdown(
                 if ln > 0 && kinds[ln - 1].0 == LineKind::Table {
                     continue;
                 }
-                let run: Vec<&str> = body
+                let run: Vec<(&str, usize)> = body
                     .split('\n')
                     .skip(ln)
                     .zip(&kinds[ln..])
                     .take_while(|(_, k)| k.0 == LineKind::Table)
-                    .map(|(l, _)| l)
+                    .map(|(l, k)| (l, k.1))
                     .collect();
                 draw_table(ui, t, &run);
             }
@@ -1446,10 +1471,11 @@ pub(super) fn draw_markdown(
                                 inline(ui, &s[..i], size, strong, (line, start));
                                 let id: u64 = s[i + 6..i + j].parse().unwrap_or(0);
                                 let name = task_name(id);
-                                if ui
-                                    .link(RichText::new(format!("\u{2611} {}", name)).size(size))
-                                    .clicked()
-                                {
+                                let label = RichText::new(format!("\u{2611} {}", name)).size(size);
+                                let from = doc_find::char_at(line, start, &s[i..]);
+                                // (its name, for the whole "[task:ID]")
+                                let len = Some(s[i..i + j + 1].chars().count());
+                                if md_link(ui, label, from, len).clicked() {
                                     open_task = Some(id);
                                 }
                                 s = &s[i + j + 1..];
@@ -1570,6 +1596,76 @@ fn md_label(ui: &mut Ui, text: RichText, start: Option<usize>) {
     });
 }
 
+/// A link of read Markdown. While the page's find bar is open it is drawn
+/// as `egui::Link` does, and where its text went is noted: it is the body's
+/// own from character `start`, or stands for `whole` characters of it.
+fn md_link(
+    ui: &mut Ui,
+    text: RichText,
+    start: Option<usize>,
+    whole: Option<usize>,
+) -> egui::Response {
+    let Some(start) = start.filter(|_| doc_find::noting()) else {
+        return ui.link(text);
+    };
+    let (pos, galley, response) = egui::Label::new(text)
+        .sense(Sense::click())
+        .layout_in_ui(ui);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Link, ui.is_enabled(), galley.text())
+    });
+    if ui.is_rect_visible(response.rect) {
+        let color = ui.visuals().hyperlink_color;
+        let underline = if response.hovered() || response.has_focus() {
+            Stroke::new(ui.style().interact(&response).fg_stroke.width, color)
+        } else {
+            Stroke::NONE
+        };
+        if ui.style().interaction.selectable_labels {
+            egui::text_selection::LabelSelectionState::label_text_selection(
+                ui,
+                &response,
+                pos,
+                galley.clone(),
+                color,
+                underline,
+            );
+        } else {
+            ui.painter().add(
+                egui::epaint::TextShape::new(pos, galley.clone(), color).with_underline(underline),
+            );
+        }
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
+    match whole {
+        Some(len) => doc_find::note_whole(&galley, pos, start, len),
+        None => doc_find::note_plain(&galley, pos, start),
+    }
+    response
+}
+
+/// A link of read Markdown to a web address, opened as
+/// `Ui::hyperlink_to` does.
+fn md_web_link(ui: &mut Ui, text: RichText, url: &str, start: Option<usize>) {
+    if !doc_find::noting() {
+        ui.hyperlink_to(text, url);
+        return;
+    }
+    let r = md_link(ui, text, start, None);
+    let new_tab = ui.input(|i| i.modifiers.any()) || r.middle_clicked();
+    if r.clicked() || r.middle_clicked() {
+        ui.ctx().open_url(egui::OpenUrl {
+            url: url.to_string(),
+            new_tab,
+        });
+    }
+    if ui.style().url_in_tooltip {
+        r.on_hover_text(url);
+    }
+}
+
 /// Starts keeping the runs `md_label` draws.
 pub(super) fn md_runs_start() {
     MD_RUNS.with(|r| *r.borrow_mut() = Some(vec![]));
@@ -1586,11 +1682,7 @@ fn inline(ui: &mut Ui, s: &str, size: f32, strong: bool, at: (&str, usize)) {
     let runs = inline_spans(s);
     // the character of the body a run (a part of the line) starts at
     let (line, line_start) = at;
-    let start_of = |text: &str| {
-        let off = (text.as_ptr() as usize).checked_sub(line.as_ptr() as usize);
-        off.filter(|o| *o <= line.len() && line.is_char_boundary(*o))
-            .map(|o| line_start + line[..o].chars().count())
-    };
+    let start_of = |text: &str| doc_find::char_at(line, line_start, text);
     for (i, (span, text)) in runs.iter().enumerate() {
         let mut r = RichText::new(*text).size(size);
         if strong {
@@ -1611,10 +1703,10 @@ fn inline(ui: &mut Ui, s: &str, size: f32, strong: bool, at: (&str, usize)) {
                     .filter(|m| m.len() > 3)
                     .map(|m| &m[2..m.len() - 1])
                     .unwrap_or("");
-                ui.hyperlink_to(r, url);
+                md_web_link(ui, r, url, start_of(text));
             }
             Span::Url => {
-                ui.hyperlink_to(r, *text);
+                md_web_link(ui, r, text, start_of(text));
             }
         }
     }
@@ -1946,37 +2038,45 @@ fn append_inline(
     }
 }
 
+/// The cells of a Markdown table's line, and whether it is the
+/// "| --- | --- |" line under the header.
+pub(super) fn table_cells(line: &str) -> (Vec<&str>, bool) {
+    let cells: Vec<&str> = line
+        .trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect();
+    let rule = cells
+        .iter()
+        .all(|c| !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':'));
+    (cells, rule)
+}
+
 /// Draws a run of Markdown table lines: each column as wide as its
 /// widest text (the widest ones give way first when the page is too
 /// narrow, and their text wraps), the header row shaded and bold, and the
 /// rows right against each other.
-fn draw_table(ui: &mut Ui, t: &Theme, lines: &[&str]) {
+/// `lines`: each with the character of the body it starts at.
+fn draw_table(ui: &mut Ui, t: &Theme, lines: &[(&str, usize)]) {
     const PAD_X: f32 = 10.0;
     const PAD_Y: f32 = 7.0;
     let mut rows: Vec<Vec<String>> = vec![];
+    // the parts of the body each cell's text is, for the find bar
+    let mut parts: Vec<Vec<Vec<doc_find::Part>>> = vec![];
     let mut header = false;
-    for (i, line) in lines.iter().enumerate() {
-        let cells: Vec<&str> = line
-            .trim()
-            .trim_matches('|')
-            .split('|')
-            .map(str::trim)
-            .collect();
-        if cells
-            .iter()
-            .all(|c| !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':'))
-        {
+    for (i, (line, start)) in lines.iter().enumerate() {
+        let (cells, rule) = table_cells(line);
+        if rule {
             header |= i == 1; // the | --- | row under the header
             continue;
         }
-        let plain = |c: &str| -> String {
-            inline_spans(c)
-                .into_iter()
-                .filter(|(s, _)| *s != Span::Marker)
-                .map(|(_, x)| x)
-                .collect()
-        };
-        rows.push(cells.into_iter().map(plain).collect());
+        let (texts, of): (Vec<_>, Vec<_>) = cells
+            .into_iter()
+            .map(|c| doc_find::cell_text(c, line, *start))
+            .unzip();
+        rows.push(texts);
+        parts.push(of);
     }
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
     if cols == 0 {
@@ -2022,7 +2122,7 @@ fn draw_table(ui: &mut Ui, t: &Theme, lines: &[&str]) {
                 ui.painter().rect_filled(rect, 0.0, t.column_bg);
             }
             let mut x = rect.left();
-            for (w, g) in widths.iter().zip(galleys) {
+            for (c, (w, g)) in widths.iter().zip(galleys).enumerate() {
                 let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(*w, h));
                 // Middle: neighbours share one line instead of drawing two
                 ui.painter().rect_stroke(
@@ -2031,8 +2131,11 @@ fn draw_table(ui: &mut Ui, t: &Theme, lines: &[&str]) {
                     Stroke::new(1.0_f32, t.border),
                     egui::StrokeKind::Middle,
                 );
-                ui.painter()
-                    .galley(cell.min + vec2(PAD_X, PAD_Y), g, t.text);
+                let at = cell.min + vec2(PAD_X, PAD_Y);
+                if let Some(of) = parts[r].get_mut(c) {
+                    doc_find::note(&g, at, std::mem::take(of));
+                }
+                ui.painter().galley(at, g, t.text);
                 x += w;
             }
         }

@@ -17,6 +17,7 @@ mod chat;
 mod comments;
 mod crashes;
 mod doc_comments;
+mod doc_find;
 mod doc_folders;
 mod doc_versions;
 mod docs;

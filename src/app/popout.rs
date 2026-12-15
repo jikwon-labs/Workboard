@@ -43,6 +43,8 @@ pub(super) struct PopWin {
     /// chosen for (App's `doc_mode_for`).
     doc_preview: bool,
     doc_mode_for: Option<u64>,
+    /// The doc's find bar in this window.
+    doc_find: super::doc_find::DocFind,
     /// The board's pick, drags and the like in this window.
     wb: more::WbMoment,
 }
@@ -142,6 +144,7 @@ impl App {
             raise: false,
             doc_preview: false,
             doc_mode_for: None,
+            doc_find: Default::default(),
             wb: Default::default(),
         };
         match what {
@@ -149,6 +152,7 @@ impl App {
                 if self.doc_open == Some(id) {
                     w.doc_preview = self.doc_preview;
                     w.doc_mode_for = self.doc_mode_for.take();
+                    w.doc_find = std::mem::take(&mut self.doc_find);
                     self.doc_open = None;
                     self.doc_preview = false;
                 }
@@ -185,6 +189,7 @@ impl App {
                 self.doc_open = Some(id);
                 self.doc_preview = w.doc_preview;
                 self.doc_mode_for = w.doc_mode_for;
+                self.doc_find = std::mem::take(&mut w.doc_find);
             }
             Pop::Board(id) => {
                 self.section = Section::Whiteboards;
@@ -431,7 +436,9 @@ impl App {
                         self.doc_open = Some(id);
                         self.doc_preview = w.doc_preview;
                         self.doc_mode_for = w.doc_mode_for;
+                        std::mem::swap(&mut self.doc_find, &mut w.doc_find);
                         self.doc_editor(ui);
+                        std::mem::swap(&mut self.doc_find, &mut w.doc_find);
                         let now = self.doc_open;
                         w.doc_preview = self.doc_preview;
                         w.doc_mode_for = self.doc_mode_for;

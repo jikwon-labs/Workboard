@@ -761,10 +761,12 @@ fn people(
 /// On the Mac, WebRTC's microphone goes silent for the rest of the call when
 /// its sample rate changes, as a Bluetooth headset's does when a call starts:
 /// it has to be started again. (Other systems weren't seen doing this.)
-const WATCH_MIC: bool = cfg!(target_os = "macos");
+/// The speaker has the same trouble (`SpeakerWatch`).
+const WATCH_DEVICES: bool = cfg!(target_os = "macos");
 
-/// How often to look whether the microphone still gives sound.
-const MIC_CHECK: Duration = Duration::from_millis(500);
+/// How often to look whether the microphone still gives sound, and the
+/// speaker still plays at the right speed.
+const DEVICE_CHECK: Duration = Duration::from_millis(500);
 
 /// Notices a microphone that stopped giving sound (silence counts as sound).
 #[derive(Default)]
@@ -796,6 +798,111 @@ impl MicWatch {
         self.still = 0;
         self.tries += 1;
         true
+    }
+}
+
+/// Notices the speaker taking the others' sound too slowly or too fast. On
+/// the Mac, when the speaker's sample rate changes during a call (a Bluetooth
+/// headset drops from 48 to 24 kHz once the microphone is on, and goes back
+/// when it's off), WebRTC keeps playing at the old rate: voices are slowed
+/// down and come later and later, or are sped up and broken. It has to be
+/// started again.
+#[derive(Default)]
+struct SpeakerWatch {
+    /// Whose sound it looks at: the track, the samples it had played at the
+    /// last look, and when that was (microseconds).
+    last: Option<(String, u64, i64)>,
+    /// Looks in a row at the wrong speed.
+    off: u32,
+    /// Restarts since it last played at the right speed.
+    tries: u32,
+}
+
+impl SpeakerWatch {
+    /// How far from the right speed still counts as right. Looks are half a
+    /// second apart and sound goes out in pieces of 10 to 20 ms; the smallest
+    /// real change, 48 to 44.1 kHz, is 8% off.
+    const SLACK: f64 = 0.06;
+
+    /// Takes in the samples of `track` played until `at`; true when the
+    /// speaker should be started again: after two looks at the wrong speed,
+    /// then (when that didn't help) less and less often.
+    fn wrong_speed(&mut self, track: &str, samples: u64, at: i64) -> bool {
+        let last = self.last.take();
+        // (no new numbers since the last look say nothing)
+        if last
+            .as_ref()
+            .is_some_and(|(t, _, w)| t == track && at <= *w)
+        {
+            self.last = last;
+            return false;
+        }
+        self.last = Some((track.to_string(), samples, at));
+        let Some((_, before, when)) = last.filter(|(t, n, _)| t == track && samples >= *n) else {
+            self.off = 0;
+            return false;
+        };
+        let due = (at - when) as f64 / 1e6 * RATE as f64;
+        if ((samples - before) as f64 / due - 1.0).abs() <= Self::SLACK {
+            self.off = 0;
+            self.tries = 0;
+            return false;
+        }
+        self.off += 1;
+        if self.off < 2 << self.tries.min(6) {
+            return false;
+        }
+        self.off = 0;
+        self.tries += 1;
+        // what plays while it starts again doesn't count
+        self.last = None;
+        true
+    }
+}
+
+/// What the speaker has played of someone's voice: the track, its samples and
+/// when (microseconds), or None when no one is heard or it can't be told now.
+async fn played(room: &Room) -> Option<(String, u64, i64)> {
+    let mut tracks: Vec<RemoteAudioTrack> = room
+        .remote_participants()
+        .into_values()
+        .flat_map(|p| p.track_publications().into_values())
+        .filter_map(|p| match p.track() {
+            Some(RemoteTrack::Audio(t)) => Some(t),
+            _ => None,
+        })
+        .collect();
+    // the same one each time, however many there are: the first that gives
+    // sound (someone whose app just died stays listed for a while without)
+    tracks.sort_by_key(|t| t.sid().to_string());
+    for track in tracks {
+        let stats = tokio::time::timeout(Duration::from_millis(300), track.get_stats())
+            .await
+            .ok()?
+            .ok()?;
+        for s in stats {
+            let RtcStats::InboundRtp(i) = s else { continue };
+            if i.stream.kind == "audio" {
+                return Some((
+                    track.sid().to_string(),
+                    i.inbound.total_samples_received,
+                    i.rtc.timestamp,
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Stop the speaker and start it again: the one picked, or the system's when
+/// none was (or it's gone).
+fn restart_speaker(p: &PlatformAudio, picked: Option<&PlayoutDeviceId>) {
+    if picked.is_some_and(|id| p.switch_playout_device(id).is_ok()) {
+        return;
+    }
+    let first = p.playout_devices().next();
+    if let Some(d) = first {
+        let _ = p.switch_playout_device(&d.id);
     }
 }
 
@@ -1083,7 +1190,10 @@ async fn run(
     // the microphone picked (None: the system's), and whether it still works
     let mut mic_id: Option<RecordingDeviceId> = None;
     let mut mic_watch = MicWatch::default();
-    let mut mic_check = tokio::time::interval(MIC_CHECK);
+    // the speaker picked (None: the system's), and whether it plays right
+    let mut speaker_id: Option<PlayoutDeviceId> = None;
+    let mut speaker_watch = SpeakerWatch::default();
+    let mut device_check = tokio::time::interval(DEVICE_CHECK);
     let why = loop {
         tokio::select! {
             ev = events.recv() => match ev {
@@ -1250,7 +1360,10 @@ async fn run(
                 }
                 Some(Cmd::Speaker(id)) => {
                     if let Some(p) = &platform {
-                        if let Err(e) = p.switch_playout_device(&PlayoutDeviceId::from_unchecked_guid(&id)) {
+                        let id = PlayoutDeviceId::from_unchecked_guid(&id);
+                        let switched = p.switch_playout_device(&id);
+                        speaker_id = Some(id);
+                        if let Err(e) = switched {
                             emit(Event::DeviceTrouble(format!("Couldn't switch the speaker: {}", e)));
                         }
                     }
@@ -1305,10 +1418,14 @@ async fn run(
                     return None;
                 }
             },
-            _ = mic_check.tick(), if WATCH_MIC && platform.is_some() => {
-                if let (Some(p), Some(sent)) = (&platform, captured(&publication).await) {
-                    if mic_watch.stopped(sent) {
-                        restart_mic(p, mic_id.as_ref());
+            _ = device_check.tick(), if WATCH_DEVICES && platform.is_some() => {
+                let Some(p) = &platform else { continue };
+                if captured(&publication).await.is_some_and(|sent| mic_watch.stopped(sent)) {
+                    restart_mic(p, mic_id.as_ref());
+                }
+                if let Some((track, samples, at)) = played(&room).await {
+                    if speaker_watch.wrong_speed(&track, samples, at) {
+                        restart_speaker(p, speaker_id.as_ref());
                     }
                 }
             }
@@ -1426,6 +1543,54 @@ mod tests {
         // it didn't help (no microphone at all): less and less often
         let tries: Vec<usize> = (1..=60).filter(|_| w.stopped(5.0)).collect();
         assert_eq!(tries, [4, 12, 28, 60]);
+    }
+
+    // a Bluetooth headset changing its sample rate as the microphone came on
+    // (after leaving a huddle and coming back) played everyone slowed down,
+    // later and later
+    #[test]
+    fn a_speaker_at_the_wrong_speed_is_started_again() {
+        // half a second apart, `n` samples each time
+        struct Sim(SpeakerWatch, u64, i64);
+        impl Sim {
+            fn look(&mut self, track: &str, n: u64) -> bool {
+                self.1 += n;
+                self.2 += 500_000;
+                self.0.wrong_speed(track, self.1, self.2)
+            }
+        }
+        let mut s = Sim(SpeakerWatch::default(), 0, 0);
+        // the right speed, sound going out in pieces: left alone
+        for n in [24_000, 24_000, 23_040, 24_960, 24_480, 24_000] {
+            assert!(!s.look("a", n));
+        }
+        // one odd look (a busy moment) changes nothing
+        assert!(!s.look("a", 18_000));
+        assert!(!s.look("a", 24_000));
+        // half the speed: started again at the second look
+        assert!(!s.look("a", 12_000));
+        assert!(s.look("a", 12_000));
+        // it helped (the first look after it only starts over)
+        assert!(!s.look("a", 5_000));
+        assert!(!s.look("a", 24_000));
+        // 44.1 kHz, and too fast, are noticed too
+        assert!(!s.look("a", 22_050));
+        assert!(s.look("a", 22_050));
+        assert!(!s.look("a", 24_000));
+        assert!(!s.look("a", 24_000));
+        assert!(!s.look("a", 48_000));
+        assert!(s.look("a", 48_000));
+        // someone else's voice to look at: starts over
+        assert!(!s.look("a", 24_000));
+        assert!(!s.look("a", 12_000));
+        assert!(!s.look("b", 100));
+        assert!(!s.look("b", 24_000));
+        // the same numbers again say nothing
+        assert!(!s.0.wrong_speed("b", s.1, s.2));
+        assert!(!s.look("b", 24_000));
+        // it doesn't help: less and less often
+        let tries: Vec<usize> = (1..=40).filter(|_| s.look("b", 0)).collect();
+        assert_eq!(tries, [2, 7, 16, 33]);
     }
 
     #[test]

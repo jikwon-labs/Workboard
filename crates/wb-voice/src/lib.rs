@@ -34,6 +34,7 @@ use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::prelude::RtcVideoSource;
+use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::VideoResolution;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
@@ -757,6 +758,75 @@ impl Own {
             // checked under the pictures lock, as `clear` changes it
             let mut g = pics.lock().unwrap();
             if now.load(Ordering::SeqCst) != mine {
+/// On the Mac, WebRTC's microphone goes silent for the rest of the call when
+/// its sample rate changes, as a Bluetooth headset's does when a call starts:
+/// it has to be started again. (Other systems weren't seen doing this.)
+const WATCH_MIC: bool = cfg!(target_os = "macos");
+
+/// How often to look whether the microphone still gives sound.
+const MIC_CHECK: Duration = Duration::from_millis(500);
+
+/// Notices a microphone that stopped giving sound (silence counts as sound).
+#[derive(Default)]
+struct MicWatch {
+    /// Seconds of sound it had given at the last look.
+    last: f64,
+    /// Looks in a row without any more.
+    still: u32,
+    /// Restarts since it last gave sound.
+    tries: u32,
+}
+
+impl MicWatch {
+    /// Takes in the seconds of sound it has given so far; true when it
+    /// should be started again: after two looks without more, then (when that
+    /// didn't help, such as no microphone at all) less and less often.
+    fn stopped(&mut self, sound: f64) -> bool {
+        if sound != self.last {
+            *self = MicWatch {
+                last: sound,
+                ..Default::default()
+            };
+            return false;
+        }
+        self.still += 1;
+        if self.still < 2 << self.tries.min(6) {
+            return false;
+        }
+        self.still = 0;
+        self.tries += 1;
+        true
+    }
+}
+
+/// How many seconds of sound the microphone has given this call (muted or
+/// not), or None when that can't be told now.
+async fn captured(mic: &LocalTrackPublication) -> Option<f64> {
+    let track = mic.track()?;
+    let stats = tokio::time::timeout(Duration::from_millis(300), track.get_stats())
+        .await
+        .ok()?
+        .ok()?;
+    stats.into_iter().find_map(|s| match s {
+        RtcStats::MediaSource(m) if m.source.kind == "audio" => {
+            Some(m.audio.total_samples_duration)
+        }
+        _ => None,
+    })
+}
+
+/// Stop the microphone and start it again: the one picked, or the system's
+/// when none was (or it's gone).
+fn restart_mic(p: &PlatformAudio, picked: Option<&RecordingDeviceId>) {
+    if picked.is_some_and(|id| p.switch_recording_device(id).is_ok()) {
+        return;
+    }
+    let first = p.recording_devices().next();
+    if let Some(d) = first {
+        let _ = p.switch_recording_device(&d.id);
+    }
+}
+
                 return;
             }
             match pic {
@@ -1006,10 +1076,20 @@ async fn run(
                 }
                 Some(_) => {}
             },
-            // what the app asks, as soon as it asks
-            cmd = crx.recv() => match cmd {
+            // what the app asks, as soon as it asks (first what it asked
+            // while joining)
+            cmd = async {
+                match asked_early.pop_front() {
+                    Some(cmd) => Some(cmd),
+                    None => crx.recv().await,
+                }
+            } => match cmd {
                 Some(Cmd::Mute(m)) => {
                     muted = m;
+    // the microphone picked (None: the system's), and whether it still works
+    let mut mic_id: Option<RecordingDeviceId> = None;
+    let mut mic_watch = MicWatch::default();
+    let mut mic_check = tokio::time::interval(MIC_CHECK);
                     if m { publication.mute() } else { publication.unmute() }
                 }
                 Some(Cmd::Deafen(d)) => {
@@ -1225,6 +1305,13 @@ mod tests {
                 n2.fetch_add(1, Ordering::SeqCst);
             }),
             rt.handle().clone(),
+            _ = mic_check.tick(), if WATCH_MIC && platform.is_some() => {
+                if let (Some(p), Some(sent)) = (&platform, captured(&publication).await) {
+                    if mic_watch.stopped(sent) {
+                        restart_mic(p, mic_id.as_ref());
+                    }
+                }
+            }
         );
         let woke = || n.load(Ordering::SeqCst);
         // the first wakes at once; more within the gap make one more, at its end
@@ -1258,3 +1345,24 @@ mod tests {
         assert_eq!(woke(), 7);
     }
 }
+    // a Bluetooth headset changing its sample rate left the microphone
+    // silent for the rest of the call
+    #[test]
+    fn a_microphone_that_stops_is_started_again() {
+        let mut w = MicWatch::default();
+        // giving sound: left alone
+        for i in 1..10 {
+            assert!(!w.stopped(i as f64 * 0.5));
+        }
+        // no more sound: started again at the second look
+        assert!(!w.stopped(4.5));
+        assert!(w.stopped(4.5));
+        // it helped: the next time is as quick
+        assert!(!w.stopped(5.0));
+        assert!(!w.stopped(5.0));
+        assert!(w.stopped(5.0));
+        // it didn't help (no microphone at all): less and less often
+        let tries: Vec<usize> = (1..=60).filter(|_| w.stopped(5.0)).collect();
+        assert_eq!(tries, [4, 12, 28, 60]);
+    }
+

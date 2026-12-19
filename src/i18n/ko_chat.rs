@@ -13,6 +13,12 @@ pub const T: &[(&str, &str)] = &[
     ("Started a huddle", "허들을 시작했습니다"),
     // the huddle ended here because you joined it on another device (wb_voice::OTHER_DEVICE)
     ("You joined this huddle on another device.", "다른 기기에서 허들에 참여해 이 기기에서는 나갔습니다."),
+    // other reasons a huddle ended (wb-voice; `huddle::left_text` keeps the detail after them)
+    ("Couldn't join the call", "통화에 참여하지 못했습니다"),
+    ("Couldn't use the microphone", "마이크를 쓰지 못했습니다"),
+    ("Couldn't send your audio", "내 소리를 보내지 못했습니다"),
+    ("Disconnected from the call", "통화 연결이 끊겼습니다"),
+    ("The call ended.", "통화가 끝났습니다."),
     // what the server posts for someone who joined (server/src/joins.rs)
     ("Joined the workspace.", "워크스페이스에 들어왔습니다."),
     ("Hi! I just joined the workspace.", "안녕하세요! 워크스페이스에 새로 가입했습니다."),

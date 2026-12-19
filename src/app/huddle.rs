@@ -732,8 +732,7 @@ impl App {
                 VoiceEvent::DeviceTrouble(why) => self.toast(why),
                 VoiceEvent::Left(why) => {
                     if let Some(why) = why {
-                        // such as wb_voice::OTHER_DEVICE
-                        self.toast(tr(&why).to_string());
+                        self.toast(left_text(&why));
                     }
                     self.leave_huddle();
                 }
@@ -1445,4 +1444,51 @@ pub(super) struct HuddlePress {
     mic: Option<String>,
     speaker: Option<String>,
     camera_pick: Option<String>,
+}
+
+/// Why a huddle ended, in the reader's language. wb-voice says it in English
+/// (such as `wb_voice::OTHER_DEVICE`), some with the system's own detail
+/// after a colon or in brackets: the sentence is translated, the detail kept.
+pub(crate) fn left_text(why: &str) -> String {
+    for known in [
+        "Couldn't use the microphone",
+        "Couldn't join the call",
+        "Couldn't send your audio",
+    ] {
+        if let Some(detail) = why.strip_prefix(known).and_then(|r| r.strip_prefix(": ")) {
+            return format!("{}: {}", tr(known), detail);
+        }
+    }
+    let cut = "Disconnected from the call";
+    if let Some(reason) = why
+        .strip_prefix(cut)
+        .and_then(|r| r.strip_prefix(" ("))
+        .and_then(|r| r.strip_suffix(")."))
+    {
+        return format!("{} ({})", tr(cut), reason);
+    }
+    tr(why).to_string()
+}
+
+#[cfg(test)]
+mod left_text_tests {
+    use super::left_text;
+    use crate::i18n::{set_lang, Lang};
+
+    #[test]
+    fn a_huddle_that_ends_says_why_in_korean() {
+        set_lang(Lang::Ko);
+        let join = left_text("Couldn't join the call: connection refused");
+        let mic = left_text("Couldn't use the microphone: no device");
+        let audio = left_text("Couldn't send your audio: closed");
+        let cut = left_text("Disconnected from the call (ServerShutdown).");
+        let ended = left_text("The call ended.");
+        set_lang(Lang::En);
+        assert_eq!(join, "통화에 참여하지 못했습니다: connection refused");
+        assert_eq!(mic, "마이크를 쓰지 못했습니다: no device");
+        assert_eq!(audio, "내 소리를 보내지 못했습니다: closed");
+        assert_eq!(cut, "통화 연결이 끊겼습니다 (ServerShutdown)");
+        assert_eq!(ended, "통화가 끝났습니다.");
+        assert_eq!(left_text("The call ended."), "The call ended.");
+    }
 }

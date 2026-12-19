@@ -104,4 +104,6 @@ jobs:
         # stopped here in a library's thread, with nothing to go on)
         env:
           RUST_BACKTRACE: 1
-        run: cargo test --workspace
+        # --no-fail-fast: one test program that fails doesn't hide the
+        # results of the ones after it (the app's own come last)
+        run: cargo test --workspace --no-fail-fast

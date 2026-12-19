@@ -5061,16 +5061,10 @@ fn a_computer_watching_a_workspace_hears_only_its_persons_new_messages() {
     heard_until(&w, &mut got, "watching", |g| {
         g.contains(&wb_net::Watch::Started)
     });
-    // not online there: no green dot for Cy
-    a.until("the presence after Cy started watching", |a| {
-        a.online.is_some()
+    // the app is open, only in another workspace: Cy shows green here too
+    a.until("Cy online while watching", |a| {
+        a.online.clone().unwrap_or_default().contains(&3)
     });
-    std::thread::sleep(Duration::from_millis(300));
-    a.pump();
-    assert!(
-        !a.online.clone().unwrap_or_default().contains(&3),
-        "a watcher isn't online"
-    );
 
     // a DM from Ann to Cy: the watcher hears it as the phone's push says it
     a.change(|d| {
@@ -5120,6 +5114,10 @@ fn a_computer_watching_a_workspace_hears_only_its_persons_new_messages() {
     a.client.send(Msg::Revoke { member: 3 });
     heard_until(&w, &mut got, "the watcher refused", |g| {
         g.iter().any(|e| matches!(e, wb_net::Watch::Refused(_)))
+    });
+    // and with the watcher gone Cy is grey again
+    a.until("Cy offline once the watcher stopped", |a| {
+        a.online.as_deref() == Some(&[1, 2])
     });
     server.stop();
 }

@@ -1365,24 +1365,37 @@ pub(crate) fn note_msg(p: &Value) -> Msg {
 }
 
 /// A device's watch connection, counted in Hub::watching while it lasts.
-struct Watched(Arc<Hub>, String);
+/// Its member counts as online too (Hub::members_online, their account in
+/// Everyone): the app is open, only in another workspace. The device isn't
+/// put in Hub::online, so whether its pushes go stays as it was.
+struct Watched(Arc<Hub>, String, u64, Option<String>);
 
 impl Watched {
-    fn new(hub: &Arc<Hub>, device: &str) -> Watched {
+    fn new(hub: &Arc<Hub>, device: &str, member: u64) -> Watched {
         *hub.watching.locked().entry(device.to_string()).or_insert(0) += 1;
-        Watched(hub.clone(), device.to_string())
+        let email = hub
+            .state()
+            .saved
+            .accounts
+            .get(&member)
+            .map(|a| norm_email(&a.email));
+        hub.member_seen(member, email.as_deref(), true);
+        Watched(hub.clone(), device.to_string(), member, email)
     }
 }
 
 impl Drop for Watched {
     fn drop(&mut self) {
-        let mut w = self.0.watching.locked();
-        if let Some(n) = w.get_mut(&self.1) {
-            *n -= 1;
-            if *n == 0 {
-                w.remove(&self.1);
+        {
+            let mut w = self.0.watching.locked();
+            if let Some(n) = w.get_mut(&self.1) {
+                *n -= 1;
+                if *n == 0 {
+                    w.remove(&self.1);
+                }
             }
         }
+        self.0.member_seen(self.2, self.3.as_deref(), false);
     }
 }
 
@@ -1413,8 +1426,9 @@ async fn next_update(
 
 /// A watch connection (hello with `watch`): a computer where this workspace
 /// isn't open hears of `member`'s new messages, the ones an iPhone gets a
-/// push for. It isn't counted online (no green dot, and the person's iPhone
-/// still gets its pushes) and takes no changes; it only answers ping and
+/// push for. Its member shows online (the app is open, only elsewhere), but
+/// the device isn't: the person's iPhone still gets its pushes. It takes no
+/// changes; it only answers ping and
 /// keeps the Mac's push token (`push_token`), which gets no pushes while the
 /// connection lasts. With `follow`, the team's copy goes too, as to an open
 /// app: the copy as it is now, then each change (only what `member` may
@@ -1441,7 +1455,7 @@ async fn watching(
     if !send(&mut socket, &Msg::Watching { epoch }.to_json()).await {
         return;
     }
-    let _watched = Watched::new(&hub, &device);
+    let _watched = Watched::new(&hub, &device, member);
     // following: the copies sent, as an open app's connection keeps them
     let seen = follow.then(|| hub.seen_for(&device, member));
     let mut was_hidden: Arc<Vec<u64>> = Arc::new(vec![]);

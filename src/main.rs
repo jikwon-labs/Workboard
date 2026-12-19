@@ -74,6 +74,15 @@ fn main() -> eframe::Result<()> {
     if let Some(k) = kept {
         size = [k.w, k.h];
     }
+    // the first start: all of the window on the main screen (Windows)
+    let mut first_place = None;
+    if kept.is_none() && !shot && !size_given {
+        if let Some(screen) = os::main_screen() {
+            let (fits, at) = winstate::first(size, screen);
+            size = fits;
+            first_place = Some(at);
+        }
+    }
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Workboard")
@@ -85,6 +94,12 @@ fn main() -> eframe::Result<()> {
         .with_title_shown(false)
         .with_titlebar_shown(false);
     if let Some(pos) = kept.as_ref().and_then(winstate::place) {
+        viewport = viewport.with_position(pos);
+    }
+    if kept.is_some_and(|k| k.max) {
+        viewport = viewport.with_maximized(true);
+    }
+    if let Some(pos) = first_place {
         viewport = viewport.with_position(pos);
     }
     if shot {

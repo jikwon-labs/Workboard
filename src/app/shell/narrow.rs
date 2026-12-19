@@ -86,15 +86,18 @@ impl App {
     }
 
     /// Keeps the window's size and place for the next start, once it has
-    /// stood still half a second (not while full screen).
+    /// stood still half a second (not while full screen). On Windows a
+    /// maximized window is kept as maximized (`winstate::to_keep`); a
+    /// zoomed one on the Mac is a window like any other.
     pub(crate) fn keep_window_state(&mut self, ctx: &egui::Context) {
         use crate::winstate::WinState;
-        let (inner, outer, full, now) = ctx.input(|i| {
+        let (inner, outer, full, maximized, now) = ctx.input(|i| {
             let v = i.viewport();
             (
                 v.inner_rect,
                 v.outer_rect,
                 v.fullscreen.unwrap_or(false),
+                cfg!(windows) && v.maximized.unwrap_or(false),
                 i.time,
             )
         });
@@ -104,12 +107,15 @@ impl App {
         if full {
             return;
         }
-        let st = WinState {
+        let now_is = WinState {
             w: inner.width(),
             h: inner.height(),
             x: outer.left(),
             y: outer.top(),
+            max: false,
         };
+        let before = || self.win_saved.or_else(crate::winstate::load);
+        let st = crate::winstate::to_keep(now_is, maximized, maximized.then(before).flatten());
         match self.win_seen {
             Some((seen, _)) if seen == st => {}
             _ => self.win_seen = Some((st, now)),

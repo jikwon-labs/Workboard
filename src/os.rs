@@ -789,6 +789,39 @@ pub fn screens() -> Option<Vec<[f32; 4]>> {
     None
 }
 
+/// The part of the main screen windows may use (not the taskbar): left,
+/// top, right, bottom, in points, for `winstate::first`. Windows only, and
+/// asked before the window opens, as `screens` is.
+#[cfg(windows)]
+pub fn main_screen() -> Option<[f32; 4]> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let ok = unsafe {
+        GetMonitorInfoW(
+            MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY),
+            &mut info,
+        )
+    };
+    let r = info.rcWork;
+    (ok.as_bool() && r.right > r.left && r.bottom > r.top).then_some([
+        r.left as f32,
+        r.top as f32,
+        r.right as f32,
+        r.bottom as f32,
+    ])
+}
+
+#[cfg(not(windows))]
+pub fn main_screen() -> Option<[f32; 4]> {
+    None
+}
+
 /// Show a file selected in Finder (macOS) or File Explorer (Windows); on
 /// iPad, which has no such thing for an app's files, offer it to share
 /// (save to Files, AirDrop, another app); on other systems open its folder.

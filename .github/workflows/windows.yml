@@ -100,4 +100,8 @@ jobs:
           & (Join-Path $dir 'livekit-server.exe') --version
           Add-Content -Path $env:GITHUB_PATH -Value $dir
       - name: Run the tests
+        # a panic in a test says where it came from (the huddle tests have
+        # stopped here in a library's thread, with nothing to go on)
+        env:
+          RUST_BACKTRACE: 1
         run: cargo test --workspace

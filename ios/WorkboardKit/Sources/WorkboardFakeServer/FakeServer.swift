@@ -254,6 +254,11 @@ public final class FakeServer: @unchecked Sendable {
     /// Tests: take connections again.
     public func goOnline() { queue.sync { offlineUntil = nil } }
 
+    /// Tests: the WebSocket connections open now go deaf on both ends, as
+    /// one iOS cut while the app was away without either side noticing.
+    /// New connections work as usual.
+    public func deafenConnections() { queue.sync { for p in peers.values where p.isWebSocket { p.deaf = true } } }
+
     func offlineOnQueue(_ secs: TimeInterval) {
         offlineUntil = Date().addingTimeInterval(secs)
         for p in peers.values where p.isWebSocket { drop(p) }
@@ -280,6 +285,8 @@ public final class FakeServer: @unchecked Sendable {
         /// The huddle this app said it is in (`call_in`), forgotten when
         /// the connection goes.
         var inCall: UInt64?
+        /// Nothing goes either way any more (`deafenConnections`).
+        var deaf = false
         init(_ c: NWConnection) { conn = c }
     }
 

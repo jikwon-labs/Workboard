@@ -40,6 +40,38 @@ final class NextStepsUITests: WorkboardUITestCase {
         XCTAssertEqual(admin(port: adminPort, "find?text=\(text.replacingOccurrences(of: " ", with: "%20"))")["found"] as? Bool, true, "the edit is on the server")
     }
 
+    /// iOS cuts the connection of an app that is away, often without either
+    /// end noticing. Back on the screen, a message goes up within seconds,
+    /// not after the pings find out (75 seconds).
+    func testAMessageGoesRightAfterComingBack() {
+        let a = launchFresh(["-wbOpen", "channel:302"], server: adminServer)
+        let box = a.textFields["composer"]
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        let banner = a.descendants(matching: .any)["offlineBanner"]
+        let connected = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: banner)
+        wait(for: [connected], timeout: 10)
+
+        admin(port: adminPort, "deafen")
+        XCUIDevice.shared.press(.home)
+        // away long enough that the connection counts as quiet
+        Thread.sleep(forTimeInterval: 7)
+        a.activate()
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        let text = "Back from the lock screen \(Int(Date().timeIntervalSince1970))"
+        box.tap()
+        box.typeText(text)
+        a.buttons["sendButton"].tap()
+        XCTAssertTrue(a.staticTexts[text].waitForExistence(timeout: 5))
+        let query = "find?text=\(text.replacingOccurrences(of: " ", with: "%20"))"
+        let deadline = Date().addingTimeInterval(15)
+        var found = false
+        while !found && Date() < deadline {
+            found = admin(port: adminPort, query)["found"] as? Bool == true
+            if !found { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        XCTAssertTrue(found, "on the server within seconds of coming back")
+    }
+
     func testRevokedDeviceIsSignedOut() {
         let a = launchApp(["-wbReset", "YES", "-wbServer", signInServer])
         join(a, member: 3, password: "sam-password-1")

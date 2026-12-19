@@ -213,6 +213,11 @@ extension FakeServer {
                 let secs = comps?.queryItems?.first { $0.name == "secs" }?.value.flatMap { Double($0) } ?? 30
                 offlineOnQueue(secs)
                 respond(p, 200, ["ok": true])
+            case "/admin/deafen":
+                // the open connections go deaf (deafenConnections)
+                for w in peers.values where w.isWebSocket { w.deaf = true }
+                log("admin: connections deafened")
+                respond(p, 200, ["ok": true])
             case "/admin/workspaces":
                 // what POST /auth/workspaces lists: list=ID:NAME,ID:NAME (ID
                 // "" is the server's first); no list goes back to answering 404

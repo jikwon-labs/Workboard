@@ -7,6 +7,10 @@ import WorkboardKit
 
 extension FakeServer {
     func readFrames(_ p: Peer) {
+        if p.deaf {
+            p.buffer = Data()
+            return
+        }
         while true {
             let b = [UInt8](p.buffer.prefix(14))
             guard b.count >= 2 else { return }
@@ -52,6 +56,7 @@ extension FakeServer {
     }
 
     func frame(_ p: Peer, opcode: UInt8, _ payload: Data) {
+        guard !p.deaf else { return }
         var head: [UInt8] = [0x80 | opcode]
         let n = payload.count
         if n < 126 {

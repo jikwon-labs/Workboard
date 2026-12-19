@@ -117,9 +117,11 @@ struct WorkboardApp: App {
             // the copy is saved a moment after changes; leaving the app
             // writes what isn't saved yet now, since iOS may stop the app
             // before that: off the main thread, and going to the
-            // background with time asked of iOS to finish
+            // background with time asked of iOS to finish. Back on the
+            // screen, the connection iOS may have cut meanwhile is checked
+            // at once, so what is written now goes without waiting
             .onChange(of: scenePhase) { _, p in
-                if p == .background { saveInBackground() } else if p == .inactive { client.flushSoon {} }
+                if p == .background { saveInBackground() } else if p == .inactive { client.flushSoon {} } else if p == .active { client.cameBack() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in client.flushSnapshot() }
             // signed out here or by the server: the account's widgets, icon

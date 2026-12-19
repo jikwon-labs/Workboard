@@ -387,6 +387,8 @@ public final class SyncClient {
     @ObservationIgnored private var pushTask: Task<Void, Never>?
     @ObservationIgnored private var pingTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// Waits for the answer to the ping `cameBack` sent.
+    @ObservationIgnored private var comebackTask: Task<Void, Never>?
     @ObservationIgnored private var lastHeard = Date()
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var pendingSignIn: SignInRequest?
@@ -432,6 +434,10 @@ public final class SyncClient {
     @ObservationIgnored public var silenceLimit: TimeInterval = 75
     @ObservationIgnored public var pushDelay: TimeInterval = 0.25
     @ObservationIgnored public var maxRetryDelay: TimeInterval = 30
+    /// Coming back to the screen (`cameBack`) checks a connection that has
+    /// been quiet longer than this, and gives it `comebackAnswer` to answer.
+    @ObservationIgnored public var quietBeforeCheck: TimeInterval = 5
+    @ObservationIgnored public var comebackAnswer: TimeInterval = 3
     /// snapshot.json is written this long after the last change, and at
     /// most `saveMaxDelay` after the first one not yet written: each write
     /// encodes the whole workspace, so not on every message that comes in.
@@ -1504,6 +1510,42 @@ public final class SyncClient {
     /// Try again right away (the "Retry now" button).
     public func retryNow() {
         if case .waiting = state { connect() }
+    }
+
+    /// The app is on the screen again. iOS cuts the connection of an app
+    /// that is away, often without either end noticing, and the pings
+    /// would only find out after `silenceLimit`, then wait out the retry
+    /// delays: messages written meanwhile stayed on the phone. So: waiting
+    /// to retry, try now; quiet for a while, ask the server, and make a new
+    /// connection if it doesn't answer within `comebackAnswer`. A connection
+    /// heard from just now is kept.
+    public func cameBack() {
+        let quiet = Date().timeIntervalSince(lastHeard) > quietBeforeCheck
+        switch state {
+        case .waiting:
+            attempt = 0
+            connect()
+        case .connecting:
+            // no welcome yet on a connection made before the app went away
+            guard quiet else { return }
+            attempt = 0
+            connect()
+        case .connected:
+            guard quiet, let ws = socket else { return }
+            let gen = generation
+            let asked = Date()
+            send(.ping, on: ws)
+            let wait = comebackAnswer
+            comebackTask?.cancel()
+            comebackTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard let self, !Task.isCancelled, self.generation == gen, self.lastHeard < asked else { return }
+                self.attempt = 0
+                self.connect()
+            }
+        case .idle, .signIn:
+            break
+        }
     }
 
     // MARK: huddles

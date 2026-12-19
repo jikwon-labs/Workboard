@@ -25,6 +25,68 @@ final class OfflineServerTests: FakeServerTestCase {
         XCTAssertTrue(server.current!.serialized().contains("Written on the train"))
     }
 
+    /// iOS cuts the connection of an app that is away, often without
+    /// either end noticing. Coming back, the quiet connection is asked
+    /// and, with no answer, replaced at once: a message written meanwhile
+    /// goes up without waiting for the pings to find out (75 seconds).
+    func testComingBackToACutConnectionMakesANewOneAtOnce() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make())
+        let url = "ws://127.0.0.1:\(try await server.start(port: 0))"
+        defer { server.stop() }
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.pushDelay = 0.05
+        c.quietBeforeCheck = 0
+        c.comebackAnswer = 0.3
+        c.setMe(1)
+        c.setServer(url)
+        await until("connected", timeout: 8) { c.state.isConnected && c.canEdit }
+        // the answers to what goes after the welcome are in
+        await until("settled", timeout: 3) { c.scheduled != nil }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        server.deafenConnections()
+        c.edit { d, me in Edits.sendMessage(&d, channel: 302, text: "Written on coming back", me: me, id: c.newId(), ts: nowTs()) }
+        c.cameBack()
+        await until("on the server", timeout: 3) { c.state.isConnected && c.waitingCount == 0 }
+        XCTAssertTrue(server.current!.serialized().contains("Written on coming back"))
+        XCTAssertEqual(server.arrivals.filter { $0 == "hello" }.count, 2, "a new connection")
+    }
+
+    /// A connection that answers is kept: coming back costs one ping.
+    func testComingBackToAWorkingConnectionKeepsIt() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make())
+        let url = "ws://127.0.0.1:\(try await server.start(port: 0))"
+        defer { server.stop() }
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.quietBeforeCheck = 0
+        c.comebackAnswer = 0.3
+        c.setMe(1)
+        c.setServer(url)
+        await until("connected", timeout: 8) { c.state.isConnected && c.canEdit }
+        c.cameBack()
+        await until("asked", timeout: 3) { server.arrivals.contains("ping") }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        XCTAssertTrue(c.state.isConnected)
+        XCTAssertEqual(server.arrivals.filter { $0 == "hello" }.count, 1, "the same connection: \(server.arrivals)")
+    }
+
+    /// Waiting out a retry delay, coming back tries again right away.
+    func testComingBackWhileWaitingToRetryTriesAtOnce() async throws {
+        let server = FakeServer(snapshot: SampleWorkspace.make())
+        let url = "ws://127.0.0.1:\(try await server.start(port: 0))"
+        defer { server.stop() }
+        let c = SyncClient(storage: storage(), tokens: MemoryTokenStore())
+        c.setMe(1)
+        c.setServer(url)
+        await until("connected", timeout: 8) { c.state.isConnected && c.canEdit }
+        server.goOffline(for: 60)
+        await until("waiting a while", timeout: 12) {
+            if case let .waiting(_, attempt) = c.state { return attempt >= 3 } else { return false }
+        }
+        server.goOnline()
+        c.cameBack()
+        await until("back without waiting 4 seconds", timeout: 1.5) { c.state.isConnected }
+    }
+
     /// Requests made while reconnecting wait for the connection and go
     /// after the welcome, instead of being dropped while the screen says
     /// they went (wb-net client.rs, Msg::waits_for_connection).

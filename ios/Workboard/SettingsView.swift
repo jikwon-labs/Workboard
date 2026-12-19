@@ -327,6 +327,14 @@ struct SettingsView: View {
                 Label("Find workspaces on this server", systemImage: "magnifyingglass")
             }
             .accessibilityIdentifier("findWorkspacesLink")
+            if client.mayCreateWorkspace {
+                NavigationLink {
+                    CreateWorkspaceView(onCreated: { dismiss() })
+                } label: {
+                    Label("Create workspace", systemImage: "plus")
+                }
+                .accessibilityIdentifier("createWorkspaceLink")
+            }
         } header: {
             Text("Workspaces")
         } footer: {

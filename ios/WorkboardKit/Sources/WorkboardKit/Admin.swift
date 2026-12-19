@@ -204,10 +204,20 @@ extension SyncClient {
     public func requestAccessList() { adminSend(.accessList, .accessList) }
 
     /// A fresh one-time code for `member` (replacing an earlier one); the
-    /// server also emails it when it can.
-    public func createInvite(member: UInt64) {
+    /// server also emails it when it can. `role`: what they sign in as.
+    public func createInvite(member: UInt64, role: Role = .member) {
         lastInvite = nil
-        adminSend(.createInvite(member: member, role: .member), .invite(member: member))
+        adminSend(.createInvite(member: member, role: role), .invite(member: member))
+    }
+
+    /// Ask for the codes of people invited into a workspace made here
+    /// (NewWorkspace.invite), once the server lists them (the Mac's
+    /// send_auto_invites); the server emails each one theirs.
+    func sendAutoInvites() {
+        guard !autoInvites.isEmpty, myRole?.manages == true, let known = people.map({ Set($0.map(\.member)) }) else { return }
+        let ready = autoInvites.filter { known.contains($0.member) }
+        autoInvites.removeAll { known.contains($0.member) }
+        for a in ready { createInvite(member: a.member, role: a.role) }
     }
 
     public func setRole(member: UInt64, role: Role) { adminSend(.setRole(member: member, role: role), .setRole(member: member, role: role)) }
@@ -362,6 +372,7 @@ extension SyncClient {
                 saveSettings()
             }
             if role != .owner { backups = nil }
+            sendAutoInvites()
         case let .backups(list):
             settle(m)
             backups = list

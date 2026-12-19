@@ -64,7 +64,9 @@ public struct LiveKitConfig: Sendable {
 }
 
 public final class FakeServer: @unchecked Sendable {
-    let queue = DispatchQueue(label: "workboard.fake-server")
+    /// A workspace made with POST /workspaces (FakeServer+Workspaces.swift)
+    /// runs on its first workspace's queue.
+    let queue: DispatchQueue
     var listener: NWListener?
     var peers: [ObjectIdentifier: Peer] = [:]
     var snapshot: JSON?
@@ -73,6 +75,9 @@ public final class FakeServer: @unchecked Sendable {
     var tags: [String: UInt64] = [:]
     /// normalized code (letters and digits only, upper case) -> member
     var invites: [String: UInt64] = [:]
+    /// normalized code -> the role it signs in as, when not a plain member
+    /// (create_invite's role, as Saved::make_invite keeps it)
+    var inviteRoles: [String: Role] = [:]
     /// six-character link code -> member (one-time, no expiry here)
     var links: [String: UInt64] = [:]
     /// token -> (member, device)
@@ -125,10 +130,20 @@ public final class FakeServer: @unchecked Sendable {
     /// The last `here` each app sent, by device (tests ask /admin/here-seen).
     var heresSeen: [String: (at: Date, member: UInt64?, message: ClientMessage)] = [:]
 
-    struct Account {
+    struct Account: Equatable {
         var email: String
         var password: String
     }
+
+    /// Workspaces made with POST /workspaces, by id, reached below
+    /// /w/<id> (FakeServer+Workspaces.swift).
+    var children: [String: FakeServer] = [:]
+    /// "/w/<id>" for a workspace made with POST /workspaces; nil for the
+    /// server's first.
+    var mount: String?
+    /// The account of whoever made this workspace with POST /workspaces:
+    /// they claim it with their email and no password (registry.rs seed).
+    var seed: Account?
 
     /// Tasks whose changes this server turns down, as the real server does
     /// in a space shared with someone at a level that doesn't allow them:
@@ -297,6 +312,22 @@ public final class FakeServer: @unchecked Sendable {
         self.snapshot = snapshot
         self.requireSignIn = requireSignIn
         self.livekit = livekit
+        self.queue = DispatchQueue(label: "workboard.fake-server")
+    }
+
+    /// A workspace made with POST /workspaces on `first`.
+    init(madeOn first: FakeServer, id: String, seed: Account) {
+        snapshot = nil
+        requireSignIn = true
+        livekit = first.livekit
+        queue = first.queue
+        mount = "/w/" + id
+        self.seed = seed
+        log = first.log
+        adminHTTP = first.adminHTTP
+        deltas = first.deltas
+        canMail = first.canMail
+        epoch = first.epoch
     }
 
     /// Starts listening; returns the port (pass 0 to pick a free one).
@@ -533,6 +564,8 @@ public final class FakeServer: @unchecked Sendable {
             }
             snapshot = s
             rev += 1
+            // the first copy of a workspace just set up (claim): later ones merge
+            wentWhole()
             log("push from \(p.device?.prefix(8) ?? "?") -> rev \(rev)")
             broadcast(.update(data: s, rev: rev))
         case .resync:
@@ -637,6 +670,7 @@ public final class FakeServer: @unchecked Sendable {
                     accounts[m] = Account(email: e, password: pw)
                 }
                 invites[Self.normalize(code)] = nil
+                if let r = inviteRoles.removeValue(forKey: Self.normalize(code)), roleOf(m) != .owner { roles[m] = r }
                 member = m
                 newToken = addDevice(h.device, member: m)
             } else if let code = h.linkCode, !code.isEmpty {
@@ -656,6 +690,10 @@ public final class FakeServer: @unchecked Sendable {
                 p.token = token
             } else if h.token != nil {
                 return refuse(p, "This device isn't signed in to this server anymore. Sign in again.")
+            } else if let m = h.claim {
+                guard claim(h, member: m, from: p) else { return }
+                member = m
+                newToken = addDevice(h.device, member: m)
             } else {
                 return refuse(p, "This server is private. Sign in, or use the invite code you were given.")
             }
@@ -738,6 +776,7 @@ public final class FakeServer: @unchecked Sendable {
             for (k, v) in invites where v == who { invites[k] = nil }
             let code = makeCode()
             invites[Self.normalize(code)] = who
+            if role != .member { inviteRoles[Self.normalize(code)] = role }
             let email = canMail ? memberEmail(who) : nil
             log("invite for member \(who): \(code)" + (email.map { " (emailed to \($0))" } ?? ""))
             send(.invite(member: who, code: code, emailed: email), to: p)

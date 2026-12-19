@@ -70,9 +70,10 @@
 // that is there as meant. It uses the first that applies: reset_code (with
 // email and new_password), invite (with new_password: make the account),
 // link_code (the code the person's computer shows as a QR code or six
-// letters and digits), email + password, token, claim. iOS never claims: claiming an empty
-// server means bringing a workspace, which only the Mac app has; the sign-in
-// screen asks /health and says to set the server up from the Mac instead.
+// letters and digits), email + password, token, claim. A claim sets up an
+// empty server (or a workspace just made with POST /workspaces) with the
+// workspace the app brings: the Mac brings its own, the iPhone a new one
+// (NewWorkspace.swift); the sign-in screen asks /health whether to offer it.
 //
 // Error codes: "auth" = signing in was refused and the server closes the
 // connection; "denied" = one request was refused, the connection stays; no

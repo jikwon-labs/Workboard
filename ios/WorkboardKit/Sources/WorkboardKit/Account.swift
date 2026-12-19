@@ -35,6 +35,12 @@ public enum SignInRequest: Equatable, Sendable {
     case reset(email: String, code: String, newPassword: String)
     /// The code the person's computer shows (QR code or six characters).
     case link(code: String)
+    /// Setting up an empty server (or a workspace just made with POST
+    /// /workspaces): `member` of the workspace this iPhone brings becomes
+    /// its owner. With a new password the account is made; without one the
+    /// account the person has on this server already is used (only for a
+    /// workspace they made: the server matches the email).
+    case claim(member: UInt64, email: String, newPassword: String?)
 
     /// What is wrong before asking the server, or nil.
     public var problem: String? {
@@ -51,6 +57,9 @@ public enum SignInRequest: Equatable, Sendable {
             if let why = passwordProblem(newPassword) { return why }
         case let .link(code):
             if code.isEmpty { return "Type the code shown on your computer." }
+        case let .claim(_, email, newPassword):
+            if !email.contains("@") { return "Type your email." }
+            if let p = newPassword, let why = passwordProblem(p) { return why }
         }
         return nil
     }
@@ -71,6 +80,10 @@ public enum SignInRequest: Equatable, Sendable {
             h.newPassword = newPassword
         case let .link(code):
             h.linkCode = code
+        case let .claim(member, email, newPassword):
+            h.claim = member
+            h.email = email
+            h.newPassword = newPassword
         }
     }
 
@@ -82,6 +95,7 @@ public enum SignInRequest: Equatable, Sendable {
         case let .invite(c, e, p): return .invite(code: t(c), email: e.map(t), newPassword: p)
         case let .reset(e, c, p): return .reset(email: t(e), code: t(c), newPassword: p)
         case let .link(c): return .link(code: LinkCode.normalize(c))
+        case let .claim(m, e, p): return .claim(member: m, email: t(e), newPassword: p)
         }
     }
 }
@@ -239,8 +253,8 @@ public enum AuthAPI {
 
     /// Whether the server has a workspace yet (GET /health "workspace"); nil
     /// when it can't be asked or doesn't say. An empty server is set up by
-    /// the first Mac app that connects (it brings its workspace with a
-    /// `claim`); the iPhone has no workspace of its own to bring.
+    /// the first app that connects with a `claim`: the Mac brings its
+    /// workspace, the iPhone a new one (SyncClient.setUpServer).
     public static func hasWorkspace(server: String, session: URLSession = .shared) async -> Bool? {
         guard let url = ServerAddress.http(server, path: "/health") else { return nil }
         guard let (data, resp) = try? await session.data(for: URLRequest(url: url, timeoutInterval: 10)),
@@ -249,7 +263,7 @@ public enum AuthAPI {
     }
 
     /// What to say on the sign-in screen when the server is still empty.
-    public static let emptyServerNote = "This server has no workspace yet. Set it up from Workboard on the Mac first (it brings its workspace and makes you the owner), then make an invite code there or set a password, and sign in here."
+    public static let emptyServerNote = "This server has no workspace yet. Set it up here and you become its owner."
 }
 
 /// Deleting a workspace other than the server's first, as its owner

@@ -1,6 +1,6 @@
 // Runs the test-only fake server:
 //   swift run wb-fake-server [--port 8787] [--host 127.0.0.1] [--seed FILE] [--save FILE]
-//                            [--sign-in] [--invite MEMBER_ID ...] [--no-mail] [--admin-http]
+//                            [--sign-in] [--invite MEMBER_ID ...] [--no-mail] [--admin-http] [--empty]
 //                            [--livekit-dev | --livekit-url URL --livekit-key K --livekit-secret S]
 //                            [--ai] [--ai-gap SECS] [--record]
 //   swift run wb-fake-server --write-sample FILE   (writes the sample and exits)
@@ -11,6 +11,10 @@
 // email + password, reset code, device token); each --invite prints a
 // one-time code. Reset codes from POST /auth/forgot are printed here instead
 // of mailed; --no-mail makes /auth/forgot answer mail: false.
+// --empty starts with no workspace (and sign-in): the first app to connect
+// sets it up with a claim and becomes the owner, as with a new real server.
+// POST /workspaces makes more workspaces below /w/<id>, as the real server
+// does (FakeServer+Workspaces.swift).
 // While running, type "invite 2" or "revoke 2" and press return.
 // --admin-http (tests only) also takes POST /admin/invite?member=N,
 // /admin/revoke?member=N, /admin/say?channel=C&author=A&text=T[&imported=KEY]
@@ -21,8 +25,11 @@
 // /auth/workspaces lists; ID "" is the first), /admin/find?text=T, /admin/late-answer?secs=N (the next
 // access or backup request is answered N seconds late) and
 // /admin/typing?channel=C&member=M[&thread=T] (M is typing there, or in the
-// thread of message T) and /admin/ai?key=K[&gap=SECS] (the workspace's AI
-// key, empty for none) over HTTP, for UI tests running in the simulator.
+// thread of message T), /admin/ai?key=K[&gap=SECS] (the workspace's AI
+// key, empty for none), /admin/empty (no workspace again, nobody signed in),
+// /admin/sample (the sample workspace again, nobody signed in)
+// and /admin/workspace (its name, people and owners, and the workspaces made
+// below it) over HTTP, for UI tests running in the simulator.
 // --ai starts with the AI on (a made-up key; answers are made up too, see
 // FakeServer+AI.swift); --ai-gap sets the seconds between an answer's pieces.
 // --record makes call tokens offer recording a huddle into meeting notes
@@ -45,9 +52,10 @@ var noMail = false
 var aiOn = false
 var record = false
 var aiGap: Double?
+var empty = false
 var args = CommandLine.arguments.dropFirst()
 func usage() -> Never {
-    print("usage: wb-fake-server [--port N] [--host ADDR] [--seed FILE] [--save FILE] [--sign-in] [--invite MEMBER] [--no-mail] [--admin-http] [--livekit-dev | --livekit-url U --livekit-key K --livekit-secret S] [--ai] [--ai-gap SECS] [--record] | --write-sample FILE")
+    print("usage: wb-fake-server [--port N] [--host ADDR] [--seed FILE] [--save FILE] [--sign-in] [--invite MEMBER] [--no-mail] [--admin-http] [--empty] [--livekit-dev | --livekit-url U --livekit-key K --livekit-secret S] [--ai] [--ai-gap SECS] [--record] | --write-sample FILE")
     exit(2)
 }
 while let a = args.popFirst() {
@@ -62,6 +70,7 @@ while let a = args.popFirst() {
     case "--ai": aiOn = true
     case "--record": record = true
     case "--ai-gap": aiGap = Double(args.popFirst() ?? "")
+    case "--empty": empty = true; signIn = true
     case "--invite": inviteFor.append(UInt64(args.popFirst() ?? "") ?? 1)
     case "--livekit-dev": lk = .dev
     case "--livekit-url": lk = LiveKitConfig(url: args.popFirst() ?? "", key: lk?.key ?? "devkey", secret: lk?.secret ?? "secret")
@@ -76,8 +85,9 @@ while let a = args.popFirst() {
     }
 }
 
-var start: JSON = SampleWorkspace.make()
-for path in [save, seed].compactMap({ $0 }) {
+// (JSON takes nil as null: say Optional, or the server starts with null)
+var start: JSON? = empty ? Optional.none : SampleWorkspace.make()
+for path in [save, seed].compactMap({ $0 }) where !empty {
     if let d = FileManager.default.contents(atPath: path), let j = try? JSON(parsing: d) {
         start = j
         print("loaded \(path)")
@@ -98,7 +108,7 @@ server.onPush = { s in
 Task {
     do {
         let p = try await server.start(host: host, port: port)
-        print("fake workboard-server listening on ws://\(host):\(p)" + (signIn ? " (sign-in required)" : "") + (lk.map { ", calls via \($0.url)" } ?? ""))
+        print("fake workboard-server listening on ws://\(host):\(p)" + (empty ? " (empty: the first app sets it up)" : signIn ? " (sign-in required)" : "") + (lk.map { ", calls via \($0.url)" } ?? ""))
         for m in inviteFor { print("invite code for member \(m): \(server.invite(member: m))") }
     } catch {
         print("could not listen: \(error)")

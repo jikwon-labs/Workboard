@@ -396,6 +396,13 @@ public final class SyncClient {
     /// (`request`); dropped when the connection is ended on purpose or the
     /// server wants a sign-in.
     @ObservationIgnored var queued: [ClientMessage] = []
+    /// The claim on its way is for a workspace made in Settings (open here
+    /// already): a lost connection tries it again instead of showing the
+    /// sign-in screen (the server lets the same device claim again).
+    @ObservationIgnored var claimingNew = false
+    /// People invited into a workspace made here, whose invite codes are
+    /// asked for once the server lists them (send_auto_invites on the Mac).
+    @ObservationIgnored var autoInvites: [(member: UInt64, role: Role)] = []
     /// What the hello on the current connection carried.
     @ObservationIgnored private var helloUsedToken = false
     /// What the server has of this copy, when it takes deltas (wb-net's
@@ -656,6 +663,8 @@ public final class SyncClient {
         // another workspace never sees this one's AI conversation
         aiForget()
         pendingSignIn = nil
+        claimingNew = false
+        autoInvites = []
         signInMessage = nil
         saveSettings()
         trashFollowsMe()
@@ -695,6 +704,38 @@ public final class SyncClient {
         // the last server's clock, not the next one's
         serverClockAhead = nil
         here.stopFollowing()
+    }
+
+    /// A workspace made on this iPhone (NewWorkspace) as the copy here, with
+    /// every item stamped as new (the Mac's sync_note_change on a fresh
+    /// workspace) and me as its owner, before its claim goes to the server.
+    /// `openNow`: show it at once (made in Settings); else the sign-in
+    /// screen stays until the server welcomes it.
+    func openNew(_ made: JSON, openNow: Bool) {
+        var (tree, meta) = Sync.split(made)
+        Sync.stamp(tree, &meta, now: nowMs())
+        tree.set("extra.sync", .object(meta.sharedJSON))
+        prints.reset()
+        outPrints.reset()
+        syncMeta = meta
+        data = tree
+        view = WorkspaceView(tree)
+        viewSource = tree
+        rev = 0
+        forgetServerCopy()
+        settings.me = tree["me"]?.uint ?? 1
+        settings.meFromServer = false
+        settings.waitingStamps = [:]
+        settings.waitingTombs = [:]
+        settings.reuploads = []
+        storage.save(settings)
+        setTrash([])
+        if openNow {
+            needsSignIn = false
+            signInReason = nil
+            signInMessage = nil
+        }
+        refresh()
     }
 
     /// Choose who I am by hand (only while the server does not say it).
@@ -1047,6 +1088,7 @@ public final class SyncClient {
             signInReason = nil
             signInMessage = nil
             pendingSignIn = nil
+            claimingNew = false
             settings.tag = w.tag
             if let t = w.token, !t.isEmpty { tokens.setToken(t, for: settings.server) }
             if let member = w.member {
@@ -1108,6 +1150,9 @@ public final class SyncClient {
             sendCrashes()
             askCrashes()
             flushReuploads()
+            // people invited into a workspace made here: once the server
+            // has them (it answers after taking the push), ask for their codes
+            if !autoInvites.isEmpty, myRole?.manages == true { requestAccessList() }
         case let .update(snapshot, rev, hidden):
             self.rev = rev
             if serverDeltas {
@@ -1201,6 +1246,16 @@ public final class SyncClient {
             // the server closes the connection now; don't retry on our own
             let wasAttempt = pendingSignIn != nil
             let wasIn = state.isConnected
+            if case .claim? = pendingSignIn {
+                // the workspace made here never went up: nothing of it stays
+                setCopy(nil)
+                view = .empty
+                viewSource = nil
+                settings.me = nil
+                dropSnapshot()
+                claimingNew = false
+                autoInvites = []
+            }
             generation += 1
             closeSocket()
             retryTask?.cancel()
@@ -1484,7 +1539,7 @@ public final class SyncClient {
         generation += 1
         closeSocket()
         if accountRequest == .sending { accountRequest = .failed(why) }
-        if pendingSignIn != nil {
+        if pendingSignIn != nil && !claimingNew {
             // a sign-in attempt that couldn't reach the server: say so and
             // let the person try again, rather than retrying it on our own
             pendingSignIn = nil

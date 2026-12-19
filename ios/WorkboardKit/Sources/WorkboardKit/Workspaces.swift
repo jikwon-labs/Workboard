@@ -234,6 +234,46 @@ extension WorkspaceAPI {
             return FoundWorkspace(address: address, name: w["name"]?.string ?? "")
         }
     }
+
+    /// Make a new, empty workspace on the server `server` is on, as the
+    /// person signed in there with `device` and `token` (POST /workspaces,
+    /// wb_net::create_workspace). Its address; the app then sets it up as
+    /// an empty server, signing in with that person's email (a `claim`
+    /// without a password). The server checks the token against its first
+    /// workspace: owners and admins there with an account may do it.
+    ///
+    ///   POST http(s)://HOST:PORT/workspaces   Authorization: Bearer <device>:<token>
+    ///   -> 200 {"id": "<16 hex>"}; 401/403/409 {"error"}
+    public static func create(server: String, device: String, token: String, session: URLSession = .shared) async throws -> String {
+        guard let base = ServerAddress.serverPart(server), let url = ServerAddress.http(base, path: "/workspaces") else {
+            throw AuthError.badAddress
+        }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(device):\(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = Data("{}".utf8)
+        let (data, resp): (Data, URLResponse)
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            throw AuthError.failed(error.localizedDescription)
+        }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let j = try? JSON(parsing: data)
+        guard status == 200 else {
+            if let why = j?["error"]?.string ?? j?["message"]?.string { throw AuthError.failed(why) }
+            throw AuthError.failed(status == 404 || status == 405
+                ? "This server keeps only one workspace. Update workboard-server to keep more."
+                : "The server answered \(status).")
+        }
+        guard let id = j?["id"]?.string, !id.isEmpty,
+              id.unicodeScalars.allSatisfy({ ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || $0 == "-" }),
+              let address = ServerAddress.workspaceAddress(base, id: id) else {
+            throw AuthError.failed("The server's answer didn't make sense.")
+        }
+        return address
+    }
 }
 
 extension SyncClient {

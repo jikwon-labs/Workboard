@@ -1,0 +1,301 @@
+{
+  "blank": {
+    "channels": [
+      {
+        "id": 1003,
+        "kind": "Channel",
+        "last_read": 0,
+        "list": null,
+        "members": [
+          1
+        ],
+        "messages": [],
+        "name": "general",
+        "private": false,
+        "topic": ""
+      }
+    ],
+    "dark": false,
+    "docs": [],
+    "extra": {
+      "accent": "black",
+      "ai_chats": [],
+      "ai_pages_shown": true,
+      "ai_skills": [],
+      "apps": {
+        "custom_fields": true,
+        "multiple_assignees": true,
+        "priorities": true,
+        "tags": true,
+        "time_estimates": true,
+        "time_tracking": true
+      },
+      "auto_theme": false,
+      "automations": [],
+      "bookmarks": [],
+      "bookmarks_shared": true,
+      "bot_icon": null,
+      "bot_name": "",
+      "channel_groups": [],
+      "chat_header_views": [
+        "pinned",
+        "files"
+      ],
+      "closed_dms": [],
+      "dashboards": [],
+      "demo_removed": true,
+      "doc_folders": [],
+      "fields": [],
+      "folded_nav": [],
+      "forms": [],
+      "goals": [],
+      "goals_view": "",
+      "hidden_cards": [],
+      "hidden_nav": [],
+      "hidden_views": [],
+      "hide_tray": false,
+      "inbox_cleared": [],
+      "inbox_later": [],
+      "labs": [],
+      "meetings": [],
+      "muted_until": 0,
+      "notepad": "",
+      "notify": {
+        "assigned": true,
+        "channel_default": "mentions",
+        "channel_modes": [],
+        "chat": true,
+        "comments": true,
+        "connection": true,
+        "desktop": true,
+        "direct": true,
+        "dock_badge": true,
+        "due": true,
+        "due_time": "09:00",
+        "fired": [],
+        "forms": true,
+        "goal_milestones": true,
+        "goal_risk": true,
+        "goals": true,
+        "huddles": true,
+        "keywords": "",
+        "meeting_minutes": 10,
+        "meetings": true,
+        "mentions": true,
+        "quiet": false,
+        "quiet_days": 31,
+        "quiet_from": "09:00",
+        "quiet_to": "18:00",
+        "reactions": false,
+        "reminders": true,
+        "replies": true,
+        "scheduled": [],
+        "sound": true,
+        "task_changes": true,
+        "team": true
+      },
+      "pinned_tools": [
+        "create_task"
+      ],
+      "rail_items": [
+        "Planner",
+        "AI",
+        "Teams"
+      ],
+      "recent": [],
+      "reminders": [],
+      "replies_read": [],
+      "replies_seen": 0,
+      "shared": null,
+      "sheet_rows": [],
+      "starred": [],
+      "sync": {
+        "hashes": {},
+        "revived": {},
+        "stamps": {},
+        "tombs": {},
+        "v": 0,
+        "value_hashes": {},
+        "values": {}
+      },
+      "teams": [],
+      "templates": [],
+      "trash": [],
+      "welcome": false,
+      "whiteboards": [],
+      "workspace_color": [
+        48,
+        164,
+        108
+      ]
+    },
+    "favorites": [],
+    "me": 1,
+    "members": [
+      {
+        "color": [
+          95,
+          85,
+          238
+        ],
+        "display_name": "",
+        "email": "sam@example.com",
+        "id": 1,
+        "invited": false,
+        "name": "Sam Lee",
+        "photo": null,
+        "role": "Owner",
+        "status_text": "",
+        "title": ""
+      }
+    ],
+    "next_id": 1003,
+    "spaces": [
+      {
+        "archived": false,
+        "color": [
+          95,
+          85,
+          238
+        ],
+        "expanded": true,
+        "folders": [],
+        "hidden": false,
+        "icon": "",
+        "id": 1001,
+        "lists": [
+          {
+            "archived": false,
+            "color": null,
+            "description": "",
+            "end": null,
+            "id": 1002,
+            "name": "List",
+            "owner": null,
+            "priority": 0,
+            "start": null
+          }
+        ],
+        "name": "Main space",
+        "private_owner": null,
+        "statuses": [
+          {
+            "color": [
+              135,
+              144,
+              158
+            ],
+            "kind": "Open",
+            "name": "to do"
+          },
+          {
+            "color": [
+              8,
+              128,
+              234
+            ],
+            "kind": "Custom",
+            "name": "in progress"
+          },
+          {
+            "color": [
+              41,
+              151,
+              100
+            ],
+            "kind": "Closed",
+            "name": "complete"
+          }
+        ]
+      }
+    ],
+    "tasks": [],
+    "workspace": "Acme Inc."
+  },
+  "invite": {
+    "added": 3,
+    "emails": [
+      "dana.cho@example.com",
+      "not an email",
+      "SAM@example.com",
+      "lee_min-ho@example.co.kr",
+      "dana.cho@example.com",
+      "ok@nodot",
+      "  kim@example.org  "
+    ],
+    "general_members": [
+      1,
+      1004,
+      1005,
+      1006
+    ],
+    "members": [
+      {
+        "color": [
+          95,
+          85,
+          238
+        ],
+        "display_name": "",
+        "email": "sam@example.com",
+        "id": 1,
+        "invited": false,
+        "name": "Sam Lee",
+        "photo": null,
+        "role": "Owner",
+        "status_text": "",
+        "title": ""
+      },
+      {
+        "color": [
+          15,
+          157,
+          159
+        ],
+        "display_name": "",
+        "email": "dana.cho@example.com",
+        "id": 1004,
+        "invited": true,
+        "name": "Dana Cho",
+        "photo": null,
+        "role": "Admin",
+        "status_text": "",
+        "title": ""
+      },
+      {
+        "color": [
+          61,
+          184,
+          139
+        ],
+        "display_name": "",
+        "email": "lee_min-ho@example.co.kr",
+        "id": 1005,
+        "invited": true,
+        "name": "Lee Min-ho",
+        "photo": null,
+        "role": "Admin",
+        "status_text": "",
+        "title": ""
+      },
+      {
+        "color": [
+          0,
+          136,
+          68
+        ],
+        "display_name": "",
+        "email": "kim@example.org",
+        "id": 1006,
+        "invited": true,
+        "name": "Kim",
+        "photo": null,
+        "role": "Admin",
+        "status_text": "",
+        "title": ""
+      }
+    ],
+    "next_id": 1006,
+    "role": "Admin"
+  }
+}

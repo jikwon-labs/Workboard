@@ -2,13 +2,16 @@
 // with an email and password, with the code the person's computer shows
 // (typed, or its QR code scanned), with an invite code (choosing a
 // password), or with a reset code from "Forgot password?". Each attempt is a fresh
-// connection; the server's message is shown as it is.
+// connection; the server's message is shown as it is. A server with no
+// workspace yet (GET /health) is set up from here instead, as from the
+// Mac's sign-in screen: a new workspace goes up and this person becomes its
+// owner (SyncClient.setUpServer).
 
 import SwiftUI
 import WorkboardKit
 
 struct SignInView: View {
-    enum Mode: Hashable { case password, code, invite, forgot }
+    enum Mode: Hashable { case password, code, invite, forgot, newServer }
 
     @Environment(SyncClient.self) private var client
     @Environment(Nav.self) private var nav
@@ -35,6 +38,7 @@ struct SignInView: View {
                 case .code: CodeSignInForm(form: form, scanning: $scanning)
                 case .invite: InviteSignInForm(form: form)
                 case .forgot: ForgotPasswordForm(form: form)
+                case .newServer: NewServerForm(form: form)
                 }
                 serverSection
             }
@@ -54,6 +58,7 @@ struct SignInView: View {
     var title: String {
         switch form.mode {
         case .forgot: return "Reset password"
+        case .newServer: return "Set up your team's server"
         case .invite: return "Join"
         case .code: return "Sign in"
         case .password:
@@ -118,7 +123,15 @@ struct SignInView: View {
         let server = client.settings.server
         guard !server.isEmpty else { form.emptyServer = false; return }
         let has = await AuthAPI.hasWorkspace(server: server)
-        if server == client.settings.server { form.emptyServer = has == false }
+        guard server == client.settings.server else { return }
+        form.emptyServer = has == false
+        // nothing to sign in to: set it up instead (Back to sign in is there)
+        if form.emptyServer, form.mode == .password { form.switchTo(.newServer) }
+        if !form.emptyServer, form.mode == .newServer {
+            // someone set it up first: their server's answer shows under sign-in
+            form.switchTo(.password)
+            if form.attemptMode == .newServer { form.attemptMode = .password }
+        }
     }
 
     /// An invite link opened from outside the app: fill in the invite form.
@@ -154,6 +167,10 @@ final class SignInForm {
     var inviteEmail = ""
     var newPassword = ""
     var confirm = ""
+    // a new server
+    var ownerName = ""
+    var setUpPassword = ""
+    var setUpConfirm = ""
     // forgot
     var resetEmail = ""
     var codeSent = false
@@ -184,7 +201,7 @@ final class SignInForm {
     /// The error under the form that was sent (local check or the server's answer).
     func shownError(_ client: SyncClient) -> String? {
         if let localError { return localError }
-        if emptyServer { return nil } // the note above says what to do instead
+        if emptyServer && mode != .newServer { return nil } // the note above says what to do instead
         if client.signInReason == .failed, attemptMode == mode, !client.signingIn { return client.signInMessage }
         return nil
     }
@@ -251,6 +268,14 @@ private struct PasswordSignInForm: View {
                 .accessibilityIdentifier("inviteModeButton")
             Button("Forgot password?") { form.resetEmail = form.email; form.switchTo(.forgot) }
                 .accessibilityIdentifier("forgotButton")
+        }
+        if form.emptyServer {
+            Section {
+                Button("Set up a server for my team") { form.switchTo(.newServer) }
+                    .accessibilityIdentifier("newServerModeButton")
+            } header: {
+                Text("No team server yet?")
+            }
         }
     }
 
@@ -446,5 +471,62 @@ private struct ForgotPasswordForm: View {
                 form.localError = String(localized: "That server address doesn't look right.")
             }
         }
+    }
+}
+
+/// A server with no workspace yet: a new one goes up with this person as
+/// its owner, who signs in with this email and password from now on (the
+/// Mac's "Set up your team's server"). The server's address is below.
+private struct NewServerForm: View {
+    @Environment(SyncClient.self) private var client
+    @Environment(Nav.self) private var nav
+    @Bindable var form: SignInForm
+
+    var ready: Bool {
+        !form.ownerName.trimmed.isEmpty && !form.email.trimmed.isEmpty && !form.setUpPassword.isEmpty
+    }
+
+    var body: some View {
+        let error = form.shownError(client)
+        Section {
+            TextField("Your name", text: $form.ownerName)
+                .textContentType(.name)
+                .accessibilityIdentifier("setUpNameField")
+            TextField("Email", text: $form.email)
+                .keyboardType(.emailAddress)
+                .usernameField()
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("setUpEmailField")
+        } header: {
+            Text("Account")
+        }
+        Section {
+            PasswordField("Password (at least \(minPasswordLength) characters)", text: $form.setUpPassword, kind: .new, id: "setUpPasswordField")
+            PasswordField("Password again", text: $form.setUpConfirm, kind: .new, id: "setUpConfirmField")
+                .onSubmit(setUp)
+            Button(action: setUp) { BusyLabel(text: "Set up server") }
+                .disabled(client.signingIn || !ready)
+                .accessibilityIdentifier("setUpButton")
+        } header: {
+            Text("Choose a password")
+        } footer: {
+            SignInError(error: error)
+        }
+        Section {
+            Button("Back to sign in") { form.switchTo(.password) }
+                .accessibilityIdentifier("signInModeButton")
+        }
+    }
+
+    func setUp() {
+        guard ready, !client.signingIn else { return }
+        if let why = newPasswordProblem(form.setUpPassword, confirm: form.setUpConfirm) { form.localError = why; return }
+        form.attemptMode = .newServer
+        // named in the language the screen is in, as the Mac names them
+        form.localError = client.setUpServer(workspace: String(localized: "My Workspace"), ownerName: form.ownerName,
+                                             email: form.email, password: form.setUpPassword,
+                                             spaceName: String(localized: "Main space"), listName: String(localized: "List"))
+        if form.localError == nil { nav.openingWorkspace = true }
     }
 }

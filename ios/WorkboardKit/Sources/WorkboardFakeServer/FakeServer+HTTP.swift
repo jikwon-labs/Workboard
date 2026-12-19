@@ -26,11 +26,27 @@ extension FakeServer {
         p.buffer.removeSubrange(..<(bodyStart + length))
         let method = request.first ?? ""
         let path = request.count > 1 ? request[1] : "/"
+        // a workspace made with POST /workspaces answers below its /w/<id>
+        if mount == nil, path.hasPrefix("/w/") {
+            let id = String(path.dropFirst(3).prefix { $0 != "/" && $0 != "?" })
+            if let child = children[id] {
+                adopt(p, into: child)
+                return child.serveHTTP(p, method: method, path: path, headers: headers, body: body)
+            }
+        }
+        serveHTTP(p, method: method, path: path, headers: headers, body: body)
+    }
 
+    func serveHTTP(_ p: Peer, method: String, path whole: String, headers: [String: String], body: Data) {
+        var path = whole
+        if let m = mount, path.hasPrefix(m) {
+            path = String(path.dropFirst(m.count))
+            if !path.hasPrefix("/") { path = "/" + path }
+        }
         if headers["upgrade"]?.lowercased() == "websocket", let until = offlineUntil, until > Date() {
             return respond(p, 503, ["error": "offline"])
         }
-        if deleted, path.hasPrefix("/w/") {
+        if deleted, mount != nil || path.hasPrefix("/w/") {
             return respond(p, 410, ["error": .string(WorkspaceAPI.goneMessage)])
         }
         if headers["upgrade"]?.lowercased() == "websocket", let key = headers["sec-websocket-key"] {
@@ -53,7 +69,9 @@ extension FakeServer {
             forgot(p, body: body)
         case ("POST", "/auth/workspaces"):
             listWorkspaces(p, body: body)
-        case ("DELETE", _) where path.hasPrefix("/w/"):
+        case ("POST", "/workspaces") where mount == nil:
+            makeWorkspace(p, headers: headers)
+        case ("DELETE", _) where path.hasPrefix("/w/") || (mount != nil && path == "/"):
             if let secs = deleteAnswerDelay {
                 queue.asyncAfter(deadline: .now() + secs) { [self] in deleteWorkspace(p, headers: headers) }
             } else {
@@ -234,6 +252,40 @@ extension FakeServer {
                 offlineUntil = nil
                 log("online")
                 respond(p, 200, ["ok": true])
+            case "/admin/empty":
+                // a server nobody has set up yet, again (UI tests of setting one up)
+                snapshot = nil
+                rev = 0
+                wentWhole()
+                summary = nil
+                (tokens, accounts, invites, inviteRoles, tags, children) = ([:], [:], [:], [:], [:], [:])
+                roles = [1: .owner]
+                for peer in peers.values where peer.isWebSocket { drop(peer) }
+                log("admin: empty")
+                respond(p, 200, ["ok": true])
+            case "/admin/sample":
+                // after /admin/empty: the sample workspace again, nobody
+                // signed in, for the UI tests that come after
+                snapshot = SampleWorkspace.make()
+                rev = 0
+                wentWhole()
+                summary = nil
+                (tokens, accounts, invites, inviteRoles, tags, children) = ([:], [:], [:], [:], [:], [:])
+                roles = [1: .owner]
+                for peer in peers.values where peer.isWebSocket { drop(peer) }
+                log("admin: sample")
+                respond(p, 200, ["ok": true])
+            case "/admin/workspace":
+                // the workspace as it is now, and those made below it with POST /workspaces
+                let made = children.keys.sorted().map { id in
+                    JSON.object(["id": .string(id), "name": .string(children[id]?.snapshot?["workspace"]?.string ?? "")])
+                }
+                respond(p, 200, [
+                    "name": .string(snapshot?["workspace"]?.string ?? ""),
+                    "members": .array(WorkspaceView(snapshot ?? [:]).members.map { .string($0.name) }),
+                    "owners": .array(roles.filter { $0.value == .owner }.keys.sorted().map { .id($0) }),
+                    "made": .array(made),
+                ])
             case "/admin/find":
                 // whether a message or reply with this text is on the server
                 let text = comps?.queryItems?.first { $0.name == "text" }?.value ?? ""
@@ -289,12 +341,22 @@ extension FakeServer {
     /// POST /auth/workspaces: every workspace on this server, for an
     /// account whose email and password match (registry.rs list_route).
     func listWorkspaces(_ p: Peer, body: Data) {
-        guard let list = workspaceList else { return respond(p, 404, ["error": "not_found"]) }
         let j = try? JSON(parsing: body)
         let email = (j?["email"]?.string ?? "").trimmed.lowercased()
         let password = j?["password"]?.string ?? ""
-        guard accounts.values.contains(where: { $0.email == email && $0.password == password }) else {
-            return respond(p, 401, ["error": "That email and password don't match."])
+        let signsIn = { (s: FakeServer) in s.accounts.values.contains(where: { $0.email == email && $0.password == password }) }
+        let list: [(id: String, name: String)]
+        if let given = workspaceList {
+            guard signsIn(self) else { return respond(p, 401, ["error": "That email and password don't match."]) }
+            list = given
+        } else if !children.isEmpty {
+            // the ones made with POST /workspaces too, set up and with this account
+            let all = [("", self)] + children.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+            let found = all.filter { $0.1.snapshot != nil && signsIn($0.1) }
+            guard !found.isEmpty else { return respond(p, 401, ["error": "That email and password don't match."]) }
+            list = found.map { (id: $0.0, name: $0.1.snapshot?["workspace"]?.string ?? "") }
+        } else {
+            return respond(p, 404, ["error": "not_found"])
         }
         respond(p, 200, ["workspaces": .array(list.map { ["id": .string($0.id), "name": .string($0.name)] })])
     }

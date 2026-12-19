@@ -1905,26 +1905,33 @@ fn the_bold_heading_font_is_the_bold_face_of_the_collection() {
 #[test]
 #[cfg_attr(not(windows), ignore = "reads Segoe UI Bold from Windows' fonts")]
 fn windows_has_a_bold_font_for_headings_and_bold_text() {
+    // the bold files come first in the family, before the usual fonts
+    // (Korean only where Windows has its Korean fonts)
+    let mut fonts = egui::FontDefinitions::default();
+    crate::app::add_windows_bold(&mut fonts);
+    let family = egui::FontFamily::Name(crate::app::BOLD_FAMILY.into());
+    let list = fonts.families.get(&family).expect("a bold family");
+    assert_eq!(list[0], "system-ui-bold");
+    let korean = std::path::Path::new("C:\\Windows\\Fonts\\malgunbd.ttf").exists();
+    assert_eq!(list.iter().any(|n| n == "cjk-bold"), korean);
+    assert!(
+        list.len() > if korean { 2 } else { 1 },
+        "the usual fonts follow"
+    );
+
+    // and text asked for in bold is drawn with it: wider than the regular
+    // weight (Latin; Korean letters are as wide in both)
     let ctx = egui::Context::default();
     setup_fonts(&ctx);
     let _ = ctx.run(Default::default(), |_| {});
     let bold = crate::app::bold_font(&ctx, 14.0);
-    assert_eq!(
-        bold.family,
-        egui::FontFamily::Name(crate::app::BOLD_FAMILY.into())
-    );
-    // wider than the regular weight, in Latin and in Korean
-    for word in ["Workboard", "로그인"] {
-        let width = |font: egui::FontId| {
-            ctx.fonts(|f| f.layout_no_wrap(word.into(), font, egui::Color32::BLACK))
-                .size()
-                .x
-        };
-        assert!(
-            width(bold.clone()) > width(egui::FontId::proportional(14.0)),
-            "{word} is no wider in bold"
-        );
-    }
+    assert_eq!(bold.family, family);
+    let width = |font: egui::FontId| {
+        ctx.fonts(|f| f.layout_no_wrap("Workboard".into(), font, egui::Color32::BLACK))
+            .size()
+            .x
+    };
+    assert!(width(bold) > width(egui::FontId::proportional(14.0)));
 }
 
 /// The channel's find box finds its words whatever the case of their

@@ -7213,9 +7213,56 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
         break;
     }
     line_up_baselines(&mut fonts);
+    add_windows_bold(&mut fonts);
     ctx.set_fonts(fonts);
     // egui draws glyphs in one color; emoji get color pictures over them
     crate::emoji::install(ctx);
+}
+
+/// The bold family on Windows, where bold text and headings came out in the
+/// regular weight: Segoe UI Bold for Latin and Malgun Gothic Bold for
+/// Korean (their own files), with the usual fonts after them. Does nothing
+/// where those files aren't there or a bold family is already set (macOS).
+fn add_windows_bold(fonts: &mut egui::FontDefinitions) {
+    let family = egui::FontFamily::Name(BOLD_FAMILY.into());
+    if fonts.families.contains_key(&family) {
+        return;
+    }
+    let mut list: Vec<String> = Vec::new();
+    // the first one found sets the line; the next is moved onto its baseline
+    // (as `line_up_baselines` does for the regular fonts)
+    let mut base: Option<f32> = None;
+    for (name, path) in [
+        ("system-ui-bold", "C:\\Windows\\Fonts\\segoeuib.ttf"),
+        ("cjk-bold", "C:\\Windows\\Fonts\\malgunbd.ttf"),
+    ] {
+        let Some(bytes) = font_file(path) else {
+            continue;
+        };
+        let mut data = egui::FontData::from_static(bytes);
+        match (base, ascent_share(&data)) {
+            (None, own) => base = own,
+            (Some(b), Some(own)) if (b - own).abs() >= 0.005 => {
+                data.tweak.baseline_offset_factor = b - own;
+            }
+            _ => {}
+        }
+        fonts
+            .font_data
+            .insert(name.into(), std::sync::Arc::new(data));
+        list.push(name.into());
+    }
+    if list.is_empty() {
+        return;
+    }
+    list.extend(
+        fonts
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    fonts.families.insert(family, list);
 }
 
 /// A font file's bytes for the rest of the run, mapped into memory rather

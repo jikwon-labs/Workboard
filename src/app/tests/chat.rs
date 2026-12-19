@@ -1900,6 +1900,33 @@ fn the_bold_heading_font_is_the_bold_face_of_the_collection() {
     assert_eq!(crate::app::bold_face(b"not a font"), 0);
 }
 
+/// Windows had no bold font: headings and **bold** in messages came out in
+/// the regular weight. Segoe UI Bold and Malgun Gothic Bold make the family.
+#[test]
+#[cfg_attr(not(windows), ignore = "reads Segoe UI Bold from Windows' fonts")]
+fn windows_has_a_bold_font_for_headings_and_bold_text() {
+    let ctx = egui::Context::default();
+    setup_fonts(&ctx);
+    let _ = ctx.run(Default::default(), |_| {});
+    let bold = crate::app::bold_font(&ctx, 14.0);
+    assert_eq!(
+        bold.family,
+        egui::FontFamily::Name(crate::app::BOLD_FAMILY.into())
+    );
+    // wider than the regular weight, in Latin and in Korean
+    for word in ["Workboard", "로그인"] {
+        let width = |font: egui::FontId| {
+            ctx.fonts(|f| f.layout_no_wrap(word.into(), font, egui::Color32::BLACK))
+                .size()
+                .x
+        };
+        assert!(
+            width(bold.clone()) > width(egui::FontId::proportional(14.0)),
+            "{word} is no wider in bold"
+        );
+    }
+}
+
 /// The channel's find box finds its words whatever the case of their
 /// letters, in Korean too, one after another without overlapping, as byte
 /// ranges of the text as written.

@@ -1832,6 +1832,32 @@ fn emoji_are_drawn_in_color_and_symbols_stay_text() {
     assert_eq!(emoji_pictures(&["Hello \u{D55C}\u{AE00}"]), 0);
 }
 
+/// Windows' emoji font draws the same emoji in color; it has no countries'
+/// flags, which stay the letters Windows shows everywhere.
+#[test]
+#[cfg_attr(not(windows), ignore = "the color pictures come from Segoe UI Emoji")]
+fn windows_draws_the_offered_emoji_in_color() {
+    let lists = [
+        &super::super::chat::EMOJIS[..],
+        &super::super::chat::QUICK_REACTIONS[..],
+        &super::super::comments::REACTIONS[..],
+    ];
+    for e in lists.into_iter().flatten() {
+        let want = (*e != "\u{2714}") as usize;
+        assert_eq!(emoji_pictures(&[e]), want, "{:?}", e);
+    }
+    assert_eq!(
+        emoji_pictures(&["Almost done \u{1F389} thanks \u{1F44D}\u{1F3FD}"]),
+        2
+    );
+    assert_eq!(emoji_pictures(&["\u{1F1F0}\u{1F1F7}"]), 0, "a flag");
+    assert_eq!(
+        emoji_pictures(&["\u{2605} \u{2606} \u{2193} \u{2022} \u{25BE} \u{2611} \u{2318}J"]),
+        0
+    );
+    assert_eq!(emoji_pictures(&["Hello \u{D55C}\u{AE00}"]), 0);
+}
+
 #[test]
 fn emoji_joiners_take_no_room() {
     // U+FE0F and skin tones only change the emoji before them; egui's emoji

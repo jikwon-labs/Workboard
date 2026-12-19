@@ -5,7 +5,7 @@
 // the system's emoji font (`os::render_emoji`) and is made once per emoji and
 // size. Messages, reactions, the emoji picker, task names and text boxes all
 // get it without each screen doing anything. Where the system has no color
-// emoji to give (outside macOS for now) the old glyphs stay.
+// picture of an emoji (Linux; a country's flag on Windows) the old glyph stays.
 
 use egui::epaint::{Galley, Shape, TextShape};
 use egui::{pos2, vec2, Color32, Context, Rect, TextureHandle, TextureOptions};

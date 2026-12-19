@@ -84,6 +84,12 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     # the screens connected, to drop a kept window place none shows (src/os.rs)
     "Win32_Graphics_Gdi",
+    # color emoji drawn by Segoe UI Emoji (src/os.rs)
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Security",
     "Win32_Storage_FileSystem",

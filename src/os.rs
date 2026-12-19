@@ -1144,16 +1144,190 @@ pub fn route_quit_menu(_ctx: &egui::Context) {}
 /// characters), about `px` pixels tall, cut to what it covers. Drawn by the
 /// system's emoji font, so it looks like emoji elsewhere on the computer.
 /// `None` where the system gives no color emoji (macOS and iPad do, with
-/// the same CoreText code).
+/// the same CoreText code, and Windows with Direct2D), and for an emoji the
+/// system's font has no color picture of.
 pub fn render_emoji(text: &str, px: u32) -> Option<egui::ColorImage> {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         mac_emoji::render(text, px)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(windows)]
+    {
+        win_emoji::render(text, px)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     {
         let _ = (text, px);
         None
+    }
+}
+
+/// The part of an RGBA picture (rows from the top, colors already multiplied
+/// by their alpha) that is not see-through.
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+fn crop_picture(buf: &[u8], w: usize, h: usize) -> Option<egui::ColorImage> {
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if buf[(y * w + x) * 4 + 3] > 0 {
+                x0 = x0.min(x);
+                x1 = x1.max(x + 1);
+                y0 = y0.min(y);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+    for y in y0..y1 {
+        out.extend_from_slice(&buf[(y * w + x0) * 4..(y * w + x1) * 4]);
+    }
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        [x1 - x0, y1 - y0],
+        &out,
+    ))
+}
+
+/// Windows: the emoji drawn by Segoe UI Emoji with DirectWrite and Direct2D
+/// into a picture in memory (no graphics card needed).
+#[cfg(windows)]
+mod win_emoji {
+    use windows::core::w;
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F,
+    };
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1CreateFactory, ID2D1Factory, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES,
+        D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    };
+    use windows::Win32::Graphics::DirectWrite::{
+        DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED,
+        DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
+        DWRITE_TEXT_METRICS,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+        WICBitmapCacheOnLoad,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    };
+
+    /// What every picture is made with, made once per thread.
+    struct Tools {
+        d2d: ID2D1Factory,
+        dwrite: IDWriteFactory,
+        wic: IWICImagingFactory,
+    }
+
+    fn tools() -> windows::core::Result<Tools> {
+        unsafe {
+            // the window's thread has this already; a test's thread has not
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            Ok(Tools {
+                d2d: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
+                dwrite: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
+                wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?,
+            })
+        }
+    }
+
+    thread_local! {
+        static TOOLS: Option<Tools> = tools().ok();
+    }
+
+    pub(super) fn render(text: &str, px: u32) -> Option<egui::ColorImage> {
+        if text.is_empty() || px == 0 || px > 512 {
+            return None;
+        }
+        TOOLS.with(|t| draw(t.as_ref()?, text, px).ok().flatten())
+    }
+
+    fn draw(t: &Tools, text: &str, px: u32) -> windows::core::Result<Option<egui::ColorImage>> {
+        unsafe {
+            let format = t.dwrite.CreateTextFormat(
+                w!("Segoe UI Emoji"),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                px as f32,
+                w!("en-us"),
+            )?;
+            let utf16: Vec<u16> = text.encode_utf16().collect();
+            let layout = t.dwrite.CreateTextLayout(&utf16, &format, 4096.0, 4096.0)?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut m)?;
+            // room around the line, then cut to what the emoji covers
+            let pad = (px / 4).max(2) as usize;
+            let w = m.width.ceil() as usize + pad * 2;
+            let h = m.height.ceil() as usize + pad * 2;
+            if w > 4096 || h > 4096 {
+                return Ok(None);
+            }
+            let bitmap = t.wic.CreateBitmap(
+                w as u32,
+                h as u32,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapCacheOnLoad,
+            )?;
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                // one unit of the layout is one pixel, whatever the screen's scale
+                dpiX: 96.0,
+                dpiY: 96.0,
+                ..Default::default()
+            };
+            let target = t.d2d.CreateWicBitmapRenderTarget(&bitmap, &props)?;
+            // the color of a glyph with no colors of its own (see below)
+            let black = D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            };
+            let brush = target.CreateSolidColorBrush(&black, None)?;
+            target.BeginDraw();
+            target.Clear(Some(&D2D1_COLOR_F::default()));
+            // not ClearType: its colored edges make no sense on a see-through picture
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            target.DrawTextLayout(
+                D2D_POINT_2F {
+                    x: pad as f32,
+                    y: pad as f32,
+                },
+                &layout,
+                &brush,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            );
+            target.EndDraw(None, None)?;
+            let mut buf = vec![0u8; w * h * 4];
+            bitmap.CopyPixels(std::ptr::null(), (w * 4) as u32, &mut buf)?;
+            Ok(colored(&mut buf)
+                .then(|| super::crop_picture(&buf, w, h))
+                .flatten())
+        }
+    }
+
+    /// Turns blue-green-red pixels into red-green-blue ones, and says whether
+    /// any of them has a color. An emoji the font has no color picture of (a
+    /// country's flag, an emoji newer than this Windows) comes out as plain
+    /// black letters or an empty box: the text's own glyph is better then,
+    /// since it takes the text's color and shows on a dark background.
+    fn colored(buf: &mut [u8]) -> bool {
+        let mut any = false;
+        for p in buf.chunks_exact_mut(4) {
+            p.swap(0, 2);
+            any |= p[0] > 24 || p[1] > 24 || p[2] > 24;
+        }
+        any
     }
 }
 
@@ -1284,34 +1458,8 @@ mod mac_emoji {
             CTLineDraw(line, cg);
             CGContextRelease(cg);
             CFRelease(line);
-            crop(&buf, w, h)
+            super::crop_picture(&buf, w, h)
         }
-    }
-
-    /// The part of an RGBA picture (rows from the top) that is not see-through.
-    fn crop(buf: &[u8], w: usize, h: usize) -> Option<egui::ColorImage> {
-        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-        for y in 0..h {
-            for x in 0..w {
-                if buf[(y * w + x) * 4 + 3] > 0 {
-                    x0 = x0.min(x);
-                    x1 = x1.max(x + 1);
-                    y0 = y0.min(y);
-                    y1 = y1.max(y + 1);
-                }
-            }
-        }
-        if x1 <= x0 || y1 <= y0 {
-            return None;
-        }
-        let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
-        for y in y0..y1 {
-            out.extend_from_slice(&buf[(y * w + x0) * 4..(y * w + x1) * 4]);
-        }
-        Some(egui::ColorImage::from_rgba_premultiplied(
-            [x1 - x0, y1 - y0],
-            &out,
-        ))
     }
 }
 
@@ -3503,6 +3651,27 @@ mod tests {
         assert!(!quit_chosen(&R::Custom("Cancel".into()), "Quit"));
         assert!(!quit_chosen(&R::Cancel, "Quit"));
         assert!(!quit_chosen(&R::No, "Quit"));
+    }
+
+    /// Windows draws emoji in color with its own emoji font; a letter is
+    /// no emoji picture (it would come out black, wrong on a dark window).
+    #[test]
+    #[cfg_attr(not(windows), ignore = "Windows' emoji font and Direct2D")]
+    fn windows_draws_an_emoji_in_color() {
+        let img = render_emoji("\u{1F600}", 64).expect("a picture of the grinning face");
+        let [w, h] = img.size;
+        assert!(w >= 32 && h >= 32 && w <= 128 && h <= 128, "{w}x{h}");
+        // yellow: much more red than blue somewhere
+        assert!(
+            img.pixels.iter().any(|p| p.r() > 150 && p.b() < 100),
+            "the face has no yellow"
+        );
+        // the corners are outside the round face
+        assert_eq!(img.pixels[0].a(), 0);
+        assert!(render_emoji("A", 64).is_none(), "a plain letter");
+        // a skin tone and a family (several characters) are one picture each
+        assert!(render_emoji("\u{1F44D}\u{1F3FD}", 32).is_some());
+        assert!(render_emoji("\u{2764}\u{FE0F}", 32).is_some());
     }
 
     /// The first start's owner name: $USER, else %USERNAME% (all Windows

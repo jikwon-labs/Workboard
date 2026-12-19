@@ -981,11 +981,24 @@ pub fn ask_quit(
         .show();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let ok = matches!(block_on(answer), rfd::MessageDialogResult::Custom(b) if b == quit);
-        let _ = tx.send(ok);
+        let _ = tx.send(quit_chosen(&block_on(answer), &quit));
         ctx.request_repaint();
     });
     rx
+}
+
+/// Whether the "Quit Workboard?" alert was answered with its Quit button
+/// (named `quit`). macOS names the button as asked and answers with that
+/// name. Windows' message box can't rename its buttons: it shows OK and
+/// Cancel and answers Ok, which the app took for Cancel, so the close
+/// button never closed it.
+#[cfg(any(target_os = "macos", windows, test))]
+fn quit_chosen(answer: &rfd::MessageDialogResult, quit: &str) -> bool {
+    match answer {
+        rfd::MessageDialogResult::Custom(b) => b == quit,
+        rfd::MessageDialogResult::Ok | rfd::MessageDialogResult::Yes => true,
+        _ => false,
+    }
 }
 
 /// Elsewhere there is no alert, and the app quits.
@@ -3446,6 +3459,18 @@ mod ios {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows' message box answers Ok for the button the app asked to be
+    /// called Quit; that has to quit, as the named button does on macOS.
+    #[test]
+    fn the_quit_alert_quits_on_its_named_button_and_on_plain_ok() {
+        use rfd::MessageDialogResult as R;
+        assert!(quit_chosen(&R::Custom("Quit".into()), "Quit"));
+        assert!(quit_chosen(&R::Ok, "Quit"), "Windows answers Ok");
+        assert!(!quit_chosen(&R::Custom("Cancel".into()), "Quit"));
+        assert!(!quit_chosen(&R::Cancel, "Quit"));
+        assert!(!quit_chosen(&R::No, "Quit"));
+    }
 
     /// The first start's owner name: $USER, else %USERNAME% (all Windows
     /// has), else nothing (the workspace then says "Me").

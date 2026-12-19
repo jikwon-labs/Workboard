@@ -6338,6 +6338,11 @@ impl App {
         }
         let t = self.t();
         theme::apply(ctx, &t);
+        crate::os::dark_title_bar(
+            self.data.dark,
+            ctx.input(|i| i.raw.system_theme)
+                .map(|s| s == egui::Theme::Dark),
+        );
         self.update_tier(ctx);
         if self.persist {
             self.keep_window_state(ctx);

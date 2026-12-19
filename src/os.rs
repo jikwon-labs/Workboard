@@ -516,7 +516,7 @@ pub fn open_path(p: impl AsRef<std::ffi::OsStr>) {
 /// Runs `c` and waits for it on a thread of its own: a program started and
 /// never waited for stays behind as a zombie process (macOS, Linux) for as
 /// long as the app runs, one more for every file opened.
-#[cfg(not(any(target_os = "ios", test)))]
+#[cfg(not(any(target_os = "ios", windows, test)))]
 fn run_detached(mut c: std::process::Command) {
     std::thread::spawn(move || {
         let _ = c.status();
@@ -836,11 +836,8 @@ pub fn reveal_path(p: &Path) {
     }
     #[cfg(all(windows, not(test)))]
     {
-        let mut arg = std::ffi::OsString::from("/select,");
-        arg.push(p);
-        let mut c = std::process::Command::new("explorer");
-        c.arg(arg);
-        run_detached(c);
+        let p = p.to_path_buf();
+        std::thread::spawn(move || select_in_explorer(&p));
     }
     #[cfg(all(any(target_os = "macos", windows), test))]
     let _ = p;
@@ -849,6 +846,74 @@ pub fn reveal_path(p: &Path) {
         open_path(dir);
     }
 }
+
+/// Opens the file's folder in File Explorer with the file selected. The
+/// shell is asked directly: `explorer /select,` only opened the folder for a
+/// path with a `/` in it (the app's own files have one), or one with a space.
+#[cfg(all(windows, not(test)))]
+fn select_in_explorer(p: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::{
+        CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    let wide: Vec<u16> = p
+        .as_os_str()
+        .encode_wide()
+        .map(|c| if c == '/' as u16 { '\\' as u16 } else { c })
+        .chain(Some(0))
+        .collect();
+    let shown = unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let item = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
+        let ok = !item.is_null() && SHOpenFolderAndSelectItems(item, None, 0).is_ok();
+        if !item.is_null() {
+            ILFree(Some(item as *const _));
+        }
+        ok
+    };
+    if !shown {
+        if let Some(dir) = p.parent() {
+            shell_open(dir.as_os_str());
+        }
+    }
+}
+
+/// Windows: the window's title bar goes dark with the app's dark theme
+/// (Windows colors it by the system's theme alone, so a dark app on a light
+/// Windows had a white bar on top). `system` is the system's theme as last
+/// heard: the bar is set again when that changes, since Windows repaints it
+/// its own way then.
+pub fn dark_title_bar(dark: bool, system: Option<bool>) {
+    #[cfg(all(windows, not(test)))]
+    {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        use windows::Win32::Foundation::{BOOL, HWND};
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+        static LAST: AtomicU8 = AtomicU8::new(u8::MAX);
+        let key = dark as u8 | (system.map_or(2, |s| s as u8) << 1);
+        let hwnd = TITLE_WINDOW.load(Ordering::Relaxed);
+        if hwnd == 0 || LAST.swap(key, Ordering::Relaxed) == key {
+            return;
+        }
+        let on = BOOL::from(dark);
+        // SAFETY: the handle is the app's own window, alive while it runs
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                HWND(hwnd as _),
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &on as *const BOOL as *const std::ffi::c_void,
+                std::mem::size_of::<BOOL>() as u32,
+            );
+        }
+    }
+    #[cfg(not(all(windows, not(test))))]
+    let _ = (dark, system);
+}
+
+#[cfg(all(windows, not(test)))]
+static TITLE_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 /// Wake the Mac's input method before the first key. The first key the
 /// window's input context ever gets goes past the Korean IME: a "ㅇ" on its
@@ -1980,7 +2045,16 @@ pub fn attach_window(cc: &eframe::CreationContext<'_>) {
     ios::attach_window(cc);
     #[cfg(target_os = "macos")]
     mac_window::keep_frame_unstretched(cc);
-    #[cfg(not(any(target_os = "ios", target_os = "macos")))]
+    #[cfg(all(windows, not(test)))]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(h) = cc.window_handle() {
+            if let RawWindowHandle::Win32(w) = h.as_raw() {
+                TITLE_WINDOW.store(w.hwnd.get(), std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "macos", all(windows, not(test)))))]
     let _ = cc;
 }
 

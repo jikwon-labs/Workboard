@@ -100,6 +100,10 @@ windows = { version = "0.58", features = [
     "Win32_System_Pipes",
     "Win32_System_WinRT",
     "Win32_UI_Shell",
+    # a file selected in File Explorer (src/os.rs)
+    "Win32_UI_Shell_Common",
+    # the dark title bar (src/os.rs)
+    "Win32_Graphics_Dwm",
     "Win32_UI_WindowsAndMessaging",
     # PDF pages drawn for the file preview (src/preview.rs)
     "Storage",

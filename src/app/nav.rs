@@ -584,8 +584,9 @@ impl App {
                 }
             }
         }
-        // comments on the text of a doc I own, and replies under a doc
-        // comment I wrote or replied to before
+        // comments on the text of a doc I own, replies under a doc comment
+        // I wrote or replied to before, and comments and replies that
+        // @mention me
         for d in &self.data.docs {
             if d.comments.is_empty() {
                 continue;
@@ -608,11 +609,12 @@ impl App {
                                 && (x.id == r || (x.reply_to == Some(r) && order(x) < order(c)))
                         })
                     });
-                if !for_me {
+                let mention = mentions(&c.text, &c.mentions);
+                if !for_me && !mention {
                     continue;
                 }
                 let key = doc_comment_key(d.id, c.id);
-                let tab = tab_of(&key, n.comments);
+                let tab = tab_of(&key, (for_me && n.comments) || (mention && n.mentions));
                 out.push(InboxItem {
                     key,
                     ts: c.ts,
@@ -625,7 +627,7 @@ impl App {
                         item: c.id,
                     },
                     comment: true,
-                    mention: false,
+                    mention,
                     assigned: false,
                     reply: false,
                     tab,
@@ -706,6 +708,7 @@ impl App {
             } if !mention => trf!("{} replied: {}", who, text),
             InboxSrc::Chat { .. } => trf!("{} mentioned you: {}", who, text),
             InboxSrc::Board { .. } => trf!("{} replied to your comment: {}", who, text),
+            InboxSrc::Doc { .. } if mention => trf!("{} mentioned you: {}", who, text),
             InboxSrc::Doc { comment, item, .. } if comment != item => {
                 trf!("{} replied: {}", who, text)
             }

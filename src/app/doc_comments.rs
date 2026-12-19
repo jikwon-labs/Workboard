@@ -6,9 +6,10 @@
 // posted the stretch shows highlighted and underlined, and a click on it
 // opens its card again, with the replies under it and a box to reply. What I
 // wrote I can change there. A click outside the card closes it; what was typed
-// and not sent is there again when it is next opened. The
-// doc's owner hears of a new comment (nav.rs `build_inbox_items`, and the
-// team server's push in server/src/news.rs). Under the title, a row of the
+// and not sent is there again when it is next opened. Each box takes
+// @mentions: "@" (typed, or its button) lists the people, and the ones named
+// hear of it. The doc's owner hears of a new comment (nav.rs
+// `build_inbox_items`, and the team server's push in server/src/news.rs). Under the title, a row of the
 // doc's reactions with a button to add one.
 
 use super::icons::icon_button;
@@ -53,6 +54,9 @@ pub(crate) struct DocTalk {
     /// The click of this frame opened what the card shows: it is no click
     /// outside it.
     pub opened: bool,
+    /// The people picked from an @ list for what is being typed: of several
+    /// with the same name, they are the ones meant (`mentioned_ids`).
+    pub named: Vec<u64>,
 }
 
 impl DocTalk {
@@ -83,6 +87,7 @@ impl DocTalk {
         self.text.clear();
         self.reply.clear();
         self.edit = None;
+        self.named.clear();
     }
 }
 
@@ -203,9 +208,35 @@ fn face(ui: &mut Ui, t: &Theme, m: Option<&Member>, r: f32) {
     }
 }
 
-/// A box for a comment or reply. Enter sends it (Shift+Enter starts a new
-/// line); true when it did.
-fn talk_box(ui: &mut Ui, text: &mut String, id: egui::Id, hint: &str, name: &str) -> bool {
+/// Who the card's boxes can @mention, and the names that are tinted.
+struct Who {
+    /// Everyone's names, longest first (`kept_people_names`).
+    names: std::rc::Rc<Vec<String>>,
+    /// The people an @ list offers: everyone but me and those still invited.
+    people: Vec<Member>,
+}
+
+/// What a box did this frame.
+#[derive(Default)]
+struct BoxSaid {
+    /// Enter was pressed on something to send.
+    send: bool,
+    /// Its text changed.
+    changed: bool,
+}
+
+/// A box for a comment or reply, its @mentions tinted as they will be once
+/// sent. Enter sends it (Shift+Enter starts a new line).
+fn talk_box(
+    ui: &mut Ui,
+    t: &Theme,
+    text: &mut String,
+    id: egui::Id,
+    hint: &str,
+    name: &str,
+    who: &Who,
+) -> BoxSaid {
+    let mut lay = |ui: &Ui, s: &str, w: f32| super::chat::mention_layout(ui, s, w, &who.names, t);
     let resp = ui.add(
         egui::TextEdit::multiline(text)
             .id(id)
@@ -215,16 +246,107 @@ fn talk_box(ui: &mut Ui, text: &mut String, id: egui::Id, hint: &str, name: &str
                 egui::Modifiers::SHIFT,
                 egui::Key::Enter,
             ))
-            .desired_width(f32::INFINITY),
+            .desired_width(f32::INFINITY)
+            .layouter(&mut lay),
     );
     name_it(&resp, name);
-    resp.has_focus()
-        && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift)
-        && !text.trim().is_empty()
+    BoxSaid {
+        send: resp.has_focus()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift)
+            && !text.trim().is_empty(),
+        changed: resp.changed(),
+    }
+}
+
+/// The "@" at the end of a box's row of buttons and the people it lists.
+/// Typing "@" at the start of a word in the box opens the list too, and the
+/// letters after it narrow it (Escape closes it, not the card); the person picked goes in at the cursor as
+/// "@name ", in place of what was typed for them.
+fn mention_button(
+    ui: &mut Ui,
+    t: &Theme,
+    box_id: egui::Id,
+    text: &mut String,
+    changed: bool,
+    who: &Who,
+    picked: &mut Vec<u64>,
+) {
+    let list = box_id.with("mention_list");
+    let typed = super::chat::mention_at_cursor(ui.ctx(), box_id, text).map(|m| m.1.to_lowercase());
+    // typing a name opens it; a space after the name (no name being typed
+    // any more) closes it
+    if changed {
+        match typed {
+            Some(_) => ui.memory_mut(|m| m.open_popup(list)),
+            None if ui.memory(|m| m.is_popup_open(list)) => close_popup(ui),
+            None => {}
+        }
+    }
+    let q = typed.unwrap_or_default();
+    let at = ui
+        .add(ghost(
+            egui::Button::new(RichText::new("@").color(t.text2)).min_size(vec2(24.0, 24.0)),
+        ))
+        .on_hover_text(tr("Mention someone"));
+    name_it(&at, "Mention someone");
+    let mut pick: Option<(u64, String)> = None;
+    popup(ui, &at, list, 220.0, |ui| {
+        let shown: Vec<&Member> = who
+            .people
+            .iter()
+            .filter(|m| m.any_name(|n| n.to_lowercase().starts_with(&q)))
+            .collect();
+        if shown.is_empty() {
+            ui.label(RichText::new(tr("No one by that name")).color(t.text3));
+        }
+        for m in shown {
+            if menu_row(ui, t, m.shown(), false, |p, c| {
+                paint_avatar(p, c, 8.0, m, t.card)
+            })
+            .clicked()
+            {
+                pick = Some((m.id, m.shown().to_string()));
+                close_popup(ui);
+            }
+        }
+    });
+    if let Some((id, name)) = pick {
+        super::chat::put_mention(ui.ctx(), box_id, text, &format!("@{} ", name));
+        if !picked.contains(&id) {
+            picked.push(id);
+        }
+    }
+}
+
+/// A comment's or reply's text on the card, its @mentions tinted.
+fn said_label(ui: &mut Ui, t: &Theme, text: &str, size: f32, names: &[String]) {
+    let plain = egui::TextFormat::simple(egui::FontId::proportional(size), t.text);
+    let (fg, bg) = t.mention();
+    let mut job = egui::text::LayoutJob::default();
+    let mut at = 0;
+    for (a, b) in super::chat::mention_spans(text, names) {
+        if at < a {
+            job.append(&text[at..a], 0.0, plain.clone());
+        }
+        job.append(
+            &text[a..b],
+            0.0,
+            egui::TextFormat {
+                color: fg,
+                background: bg,
+                ..plain.clone()
+            },
+        );
+        at = b;
+    }
+    if at < text.len() || job.sections.is_empty() {
+        job.append(&text[at..], 0.0, plain);
+    }
+    ui.add(egui::Label::new(job).wrap());
 }
 
 /// The box a comment or reply of mine is changed in, in its text's place.
-fn edit_box(ui: &mut Ui, t: &Theme, talk: &mut DocTalk, acts: &mut Vec<DocAct>) {
+fn edit_box(ui: &mut Ui, t: &Theme, talk: &mut DocTalk, who: &Who, acts: &mut Vec<DocAct>) {
     let Some((id, text)) = &mut talk.edit else {
         return;
     };
@@ -233,7 +355,16 @@ fn edit_box(ui: &mut Ui, t: &Theme, talk: &mut DocTalk, acts: &mut Vec<DocAct>) 
         // the cursor after what it says
         super::docs::set_cursor(ui.ctx(), box_id, text.chars().count());
     }
-    if talk_box(ui, text, box_id, tr("Edit comment"), "Edit doc comment") {
+    let said = talk_box(
+        ui,
+        t,
+        text,
+        box_id,
+        tr("Edit comment"),
+        "Edit doc comment",
+        who,
+    );
+    if said.send {
         acts.push(DocAct::SaveEdit);
     }
     ui.add_space(6.0);
@@ -249,6 +380,9 @@ fn edit_box(ui: &mut Ui, t: &Theme, talk: &mut DocTalk, acts: &mut Vec<DocAct>) 
         if cancel.clicked() {
             acts.push(DocAct::CancelEdit);
         }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            mention_button(ui, t, box_id, text, said.changed, who, &mut talk.named);
+        });
     });
 }
 
@@ -524,7 +658,9 @@ impl App {
             talk.card = None;
             return;
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // (Escape or a click with an @ list open is for the list)
+        let list_open = self.menu_was_open;
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !list_open {
             // out of changing a comment first, then the card closes
             if talk.open.is_none() || talk.edit.take().is_none() {
                 talk.discard();
@@ -539,7 +675,7 @@ impl App {
                     && i.pointer.interact_pos().is_some_and(|p| !card.contains(p))
             })
         });
-        if outside && !opened {
+        if outside && !opened && !list_open {
             talk.close();
             return;
         }
@@ -550,6 +686,15 @@ impl App {
         let name = |id: u64| {
             data.member(id)
                 .map_or_else(|| tr("Someone").to_string(), |m| m.shown().to_string())
+        };
+        let who = Who {
+            names: self.kept_people_names(),
+            people: data
+                .members
+                .iter()
+                .filter(|m| m.id != me && !m.invited)
+                .cloned()
+                .collect(),
         };
         let doc = &data.docs[idx];
         let pos = pos2(main.right() - CARD_W - 24.0 - 24.0, main.top() + 48.0);
@@ -597,13 +742,16 @@ impl App {
                     quote_block(ui, Some(&q));
                     ui.add_space(8.0);
                     let box_id = egui::Id::new(("doc_comment_draft", did));
-                    if talk_box(
+                    let said = talk_box(
                         ui,
+                        &t,
                         &mut talk.text,
                         box_id,
                         tr("Add a comment"),
                         "New doc comment",
-                    ) {
+                        &who,
+                    );
+                    if said.send {
                         acts.push(DocAct::Post);
                     }
                     if std::mem::take(&mut talk.focus) {
@@ -623,6 +771,17 @@ impl App {
                         if cancel.clicked() {
                             acts.push(DocAct::Close);
                         }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            mention_button(
+                                ui,
+                                &t,
+                                box_id,
+                                &mut talk.text,
+                                said.changed,
+                                &who,
+                                &mut talk.named,
+                            );
+                        });
                     });
                 } else if let Some((_, cid)) = talk.open {
                     // ---- an open comment with its replies
@@ -698,12 +857,9 @@ impl App {
                     quote_block(ui, anchored.then_some(c.quote.as_str()));
                     ui.add_space(6.0);
                     if talk.edit.as_ref().is_some_and(|e| e.0 == c.id) {
-                        edit_box(ui, &t, talk, &mut acts);
+                        edit_box(ui, &t, talk, &who, &mut acts);
                     } else {
-                        ui.add(
-                            egui::Label::new(RichText::new(&c.text).size(14.0).color(t.text))
-                                .wrap(),
-                        );
+                        said_label(ui, &t, &c.text, 14.0, &who.names);
                     }
                     if !replies.is_empty() {
                         ui.add_space(6.0);
@@ -757,14 +913,9 @@ impl App {
                                         }
                                     });
                                     if talk.edit.as_ref().is_some_and(|e| e.0 == r.id) {
-                                        edit_box(ui, &t, talk, &mut acts);
+                                        edit_box(ui, &t, talk, &who, &mut acts);
                                     } else {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&r.text).size(13.0).color(t.text),
-                                            )
-                                            .wrap(),
-                                        );
+                                        said_label(ui, &t, &r.text, 13.0, &who.names);
                                     }
                                     ui.add_space(4.0);
                                 }
@@ -775,13 +926,16 @@ impl App {
                         ui.add_space(4.0);
                         ui.separator();
                         let reply_id = egui::Id::new(("doc_comment_reply", did, c.id));
-                        if talk_box(
+                        let said = talk_box(
                             ui,
+                            &t,
                             &mut talk.reply,
                             reply_id,
                             tr("Reply"),
                             "Reply to doc comment",
-                        ) {
+                            &who,
+                        );
+                        if said.send {
                             acts.push(DocAct::Reply);
                         }
                         ui.add_space(4.0);
@@ -793,6 +947,17 @@ impl App {
                             if b.clicked() {
                                 acts.push(DocAct::Reply);
                             }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                mention_button(
+                                    ui,
+                                    &t,
+                                    reply_id,
+                                    &mut talk.reply,
+                                    said.changed,
+                                    &who,
+                                    &mut talk.named,
+                                );
+                            });
                         });
                     }
                 } else {
@@ -927,6 +1092,11 @@ impl App {
                         continue;
                     }
                     let id = self.data.new_id();
+                    let mentions = crate::model::mentioned_ids(
+                        &text,
+                        &self.data.members,
+                        &self.doc_talk.named,
+                    );
                     self.data.docs[idx].comments.push(DocComment {
                         id,
                         author: me,
@@ -936,9 +1106,11 @@ impl App {
                         ts: now_ts(),
                         reply_to: None,
                         edited: None,
+                        mentions,
                     });
                     let talk = &mut self.doc_talk;
                     talk.text.clear();
+                    talk.named.clear();
                     // it opens, so the replies are there
                     talk.show(did, id);
                     self.dirty = true;
@@ -954,15 +1126,22 @@ impl App {
                         continue;
                     };
                     let id = self.data.new_id();
+                    let mentions = crate::model::mentioned_ids(
+                        &text,
+                        &self.data.members,
+                        &self.doc_talk.named,
+                    );
                     self.data.docs[idx].comments.push(DocComment {
                         id,
                         author: me,
                         text,
                         ts: now_ts(),
                         reply_to: Some(cid),
+                        mentions,
                         ..Default::default()
                     });
                     self.doc_talk.reply.clear();
+                    self.doc_talk.named.clear();
                     self.dirty = true;
                 }
                 DocAct::Edit(id) => {
@@ -972,18 +1151,26 @@ impl App {
                         self.doc_talk.focus = true;
                     }
                 }
-                DocAct::CancelEdit => self.doc_talk.edit = None,
+                DocAct::CancelEdit => {
+                    self.doc_talk.edit = None;
+                    self.doc_talk.named.clear();
+                }
                 DocAct::SaveEdit => {
                     let Some((id, text)) = self.doc_talk.edit.take() else {
                         continue;
                     };
                     let text = text.trim();
+                    let picked = std::mem::take(&mut self.doc_talk.named);
+                    let members = &self.data.members;
                     let doc = &mut self.data.docs[idx];
                     let c = doc.comments.iter_mut().find(|c| c.id == id);
                     // only my own, and only when it says something else now
                     if let Some(c) =
                         c.filter(|c| c.author == me && !text.is_empty() && c.text != text)
                     {
+                        // the ones it named before stay meant, with the picks
+                        let meant: Vec<u64> = c.mentions.iter().chain(&picked).copied().collect();
+                        c.mentions = crate::model::mentioned_ids(text, members, &meant);
                         c.text = text.to_string();
                         c.edited = Some(now_ts());
                         self.dirty = true;

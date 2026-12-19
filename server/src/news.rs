@@ -673,9 +673,17 @@ pub fn notes(
                 let did = u64_field(doc, "id").unwrap_or(0);
                 let cid = u64_field(c, "id").unwrap_or(0);
                 let root = u64_field(c, "reply_to");
+                let saved: Vec<u64> = array_at(c, "mentions")
+                    .iter()
+                    .filter_map(Value::as_u64)
+                    .collect();
+                let mentioned =
+                    wb_sync::mentions::mentions_of(&saved, &text_field(c, "text"), &people.named());
                 // the doc's owner; for a reply also the comment's writer
-                // and whoever replied under it before
+                // and whoever replied under it before; and the people it
+                // @mentions
                 let mut to: Vec<u64> = u64_field(doc, "owner").into_iter().collect();
+                to.extend(&mentioned);
                 if let Some(r) = root {
                     let comments = array_at(doc, "comments");
                     let order = |x: &Value| {
@@ -713,6 +721,11 @@ pub fn notes(
                         }
                     };
                     let (en, ko) = (shown(Lang::En), shown(Lang::Ko));
+                    let (kind, line) = if mentioned.contains(&m) {
+                        (Kind::Mention, "{} mentioned you in {}")
+                    } else {
+                        (Kind::DocComment, line)
+                    };
                     let w = words(
                         line,
                         [&[&who[0], &en], &[&who[1], &ko]],
@@ -720,7 +733,7 @@ pub fn notes(
                         [&[&text], &[&text]],
                     );
                     let target = format!("doc:{}:{}", did, root.unwrap_or(cid));
-                    push(m, Kind::DocComment, 0, target, w);
+                    push(m, kind, 0, target, w);
                 }
             }
         }
@@ -1297,6 +1310,53 @@ mod tests {
         );
         assert_eq!(told(&got, 1, "en").len(), 1);
         assert_eq!(got.len(), 2);
+    }
+
+    #[test]
+    fn a_doc_comment_tells_the_people_it_mentions() {
+        let scope = Scope {
+            docs: [80].into(),
+            ..Default::default()
+        };
+        let doc = |comments: Value| {
+            json!([{"id": 80, "owner": 1, "title": "Plan", "body": "the plan",
+                    "created": 0, "updated": 0, "comments": comments}])
+        };
+        let mut c = team();
+        c["docs"] = doc(json!([]));
+        let before = keys(&c, &scope);
+        // Bo comments and mentions Cy, who is not in the thread
+        c["docs"] = doc(json!([{"id": 81, "author": 2, "quote": "plan", "at": 4,
+            "text": "@Cy Park can you check?", "ts": NOW - 5, "mentions": [3]}]));
+        let got = notes(&c, &before, &scope, &[2], &owner_manages, NOW);
+        assert_eq!(
+            told(&got, 3, "ko"),
+            vec![(
+                "Bo Lee님이 Plan에서 나를 멘션했습니다".into(),
+                "@Cy Park can you check?".into(),
+                "doc:80:81".into()
+            )]
+        );
+        let cy = got.iter().find(|n| n.member == 3).unwrap();
+        assert_eq!(cy.kind, Kind::Mention);
+        // the owner still hears of a comment
+        assert_eq!(
+            got.iter().find(|n| n.member == 1).map(|n| n.kind),
+            Some(Kind::DocComment)
+        );
+        assert_eq!(got.len(), 2);
+        // a reply that mentions the owner tells them of the mention, once
+        let before = keys(&c, &scope);
+        let mut list = c["docs"][0]["comments"].clone();
+        list.as_array_mut()
+            .unwrap()
+            .push(json!({"id": 82, "author": 3,
+            "text": "@Alex Kim fine by me", "ts": NOW - 2, "reply_to": 81, "mentions": [1]}));
+        c["docs"] = doc(list);
+        let got = notes(&c, &before, &scope, &[3], &owner_manages, NOW);
+        let alex: Vec<&Note> = got.iter().filter(|n| n.member == 1).collect();
+        assert_eq!(alex.len(), 1);
+        assert_eq!(alex[0].kind, Kind::Mention);
     }
 
     #[test]

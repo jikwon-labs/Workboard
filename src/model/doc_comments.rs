@@ -39,6 +39,9 @@ pub struct DocComment {
     /// When its writer last changed its text (seconds); None if never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<i64>,
+    /// The people it @mentions (`mentioned_ids`), told of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<u64>,
 }
 
 fn is_zero_usize(n: &usize) -> bool {

@@ -327,6 +327,7 @@ fn doc_find_screenshots() {
                 ts: now_ts() - 60,
                 reply_to,
                 edited: Some(now_ts()),
+                ..Default::default()
             });
         }
         h.app.doc_preview = !edit;

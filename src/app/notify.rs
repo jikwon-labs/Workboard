@@ -511,7 +511,16 @@ impl App {
                 _ => None,
             };
             let mine = every_task || task.is_some_and(|t| self.my_task(t));
-            let (kind, title, body) = if let InboxSrc::Doc { comment, item, .. } = it.src {
+            let (kind, title, body) = if let (InboxSrc::Doc { .. }, true) = (it.src, it.mention) {
+                if !n.mentions {
+                    continue;
+                }
+                (
+                    Kind::Mention,
+                    trf!("{} mentioned you in {}", who, it.title),
+                    cut(&it.text, 140),
+                )
+            } else if let InboxSrc::Doc { comment, item, .. } = it.src {
                 // told with comments on my tasks, by the same choice
                 if !n.comments {
                     continue;

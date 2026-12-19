@@ -349,6 +349,77 @@ fn a_comment_on_my_doc_is_announced_and_opens_it() {
     assert_eq!(a.notify_rt.sent.len(), 2);
 }
 
+/// A doc comment or reply that @mentions me reaches me as a mention, on a
+/// doc that isn't mine and in a thread I'm not in; the mentions setting
+/// turns it off.
+#[test]
+fn a_doc_comment_that_mentions_me_is_announced() {
+    let mut a = app();
+    let me = a.data.me;
+    a.new_doc(None);
+    let did = a.doc_open.unwrap();
+    {
+        let d = a.data.docs.iter_mut().find(|d| d.id == did).unwrap();
+        d.title = "Roadmap".into();
+        d.body = "Q3 goals".into();
+        d.owner = 3;
+    }
+    a.notify_scan();
+    a.notify_rt.sent.clear();
+    let add = |a: &mut App, reply_to: Option<u64>, text: &str, mentions: Vec<u64>| {
+        let id = a.data.new_id();
+        let d = a.data.docs.iter_mut().find(|d| d.id == did).unwrap();
+        d.comments.push(crate::model::DocComment {
+            id,
+            author: 2,
+            quote: if reply_to.is_none() {
+                "Q3".into()
+            } else {
+                String::new()
+            },
+            text: text.into(),
+            ts: now_ts(),
+            reply_to,
+            mentions,
+            ..Default::default()
+        });
+        a.data_changed();
+        id
+    };
+    let c = add(&mut a, None, "@Me can you own this?", vec![me]);
+    a.section = Section::People;
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Mention]);
+    let n = &a.notify_rt.sent[0];
+    assert!(n.title.contains("mentioned you in Roadmap"), "{}", n.title);
+    assert_eq!(n.target, format!("doc:{}:{}", did, c));
+    let key = crate::app::nav::doc_comment_key(did, c);
+    let row = a
+        .inbox_items()
+        .iter()
+        .find(|i| i.key == key)
+        .cloned()
+        .expect("an Inbox row");
+    assert!(row.mention);
+    assert_eq!(row.tab, InboxTab::Primary);
+    // a reply naming someone else doesn't; one naming me does, by the
+    // comment it is under
+    add(&mut a, Some(c), "@Sam Lee too", vec![3]);
+    let r = add(&mut a, Some(c), "thanks @Me", vec![me]);
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Mention, Kind::Mention]);
+    assert_eq!(a.notify_rt.sent[1].target, format!("doc:{}:{}", did, c));
+    assert!(a
+        .inbox_items()
+        .iter()
+        .any(|i| i.key == crate::app::nav::doc_comment_key(did, r) && i.mention));
+    // with mentions turned off, none
+    a.data.extra.notify.mentions = false;
+    add(&mut a, Some(c), "@Me again", vec![me]);
+    a.notify_scan();
+    assert_eq!(a.notify_rt.sent.len(), 2);
+}
+
 /// A huddle started where I already am on my phone (the server's list of
 /// huddles says so) doesn't ring the Mac; one elsewhere still does.
 #[test]

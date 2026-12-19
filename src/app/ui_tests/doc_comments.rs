@@ -283,9 +283,10 @@ fn doc_comment_screenshots() {
         d.comments.push(DocComment {
             id: 7102,
             author: me,
-            text: "The product analytics board.".into(),
+            text: "@Alex Kim The product analytics board.".into(),
             ts: now_ts() - 600,
             reply_to: Some(7101),
+            mentions: vec![2],
             ..Default::default()
         });
         crate::i18n::set_lang(if lang == "ko" {
@@ -300,6 +301,12 @@ fn doc_comment_screenshots() {
         h.settle();
         h.settle();
         Canvas::paint(&h).save(&dir.join(format!("{lang}-2-card.png")), &[], h.ppp);
+        h.click("Reply to doc comment");
+        h.type_text("Thanks @");
+        h.settle();
+        Canvas::paint(&h).save(&dir.join(format!("{lang}-2b-mention.png")), &[], h.ppp);
+        h.key(egui::Key::Escape);
+        h.app.doc_talk.reply.clear();
         h.app.doc_talk.open = None;
         h.settle();
         let line = h
@@ -473,4 +480,85 @@ fn a_click_outside_the_comment_card_closes_it() {
     h.click_at(title.left_center() + vec2(20.0, 0.0));
     h.settle();
     assert_eq!(h.app.doc_talk.list, None);
+}
+
+fn popup_open(h: &Ui1) -> bool {
+    h.ctx.memory(|m| m.any_popup_open())
+}
+
+/// Typing "@" in a reply lists the people; the one picked goes in as
+/// "@name " and the reply keeps who it mentions, tinted on the card.
+/// Escape closes the list, not the card. Changing my comment takes a
+/// mention from the "@" button too.
+#[test]
+fn replies_and_changed_comments_mention_people_picked_from_the_list() {
+    let mut h = Ui1::new();
+    let id = open_thread(&mut h);
+    h.click("Reply to doc comment");
+    h.type_text("ask @");
+    assert!(popup_open(&h), "the people list opens");
+    h.type_text("Sa");
+    h.click("Sam Lee");
+    assert_eq!(h.app.doc_talk.reply, "ask @Sam Lee ");
+    assert_eq!(h.app.doc_talk.open, Some((id, 7001)), "the card stays");
+    h.type_text("too");
+    h.key(egui::Key::Enter);
+    h.settle();
+    let d = doc(&h, id);
+    let r = d.comments.last().unwrap();
+    assert_eq!(r.text, "ask @Sam Lee too");
+    assert_eq!(r.mentions, vec![3]);
+    assert_eq!(r.reply_to, Some(7001));
+    // shown tinted, as a mention of its own
+    let (fg, _) = h.app.t().mention();
+    let mut tinted = false;
+    each_shape(&h.shapes, |s, _| {
+        if let egui::Shape::Text(t) = s {
+            tinted |= t.galley.job.sections.iter().any(|sec| {
+                sec.format.color == fg && &t.galley.job.text[sec.byte_range.clone()] == "@Sam Lee"
+            });
+        }
+    });
+    assert!(tinted, "the mention stands out");
+
+    // Escape with the list open closes the list only
+    h.type_text("@");
+    assert!(popup_open(&h));
+    h.key(egui::Key::Escape);
+    h.settle();
+    assert!(!popup_open(&h));
+    assert_eq!(h.app.doc_talk.open, Some((id, 7001)));
+    h.app.doc_talk.reply.clear();
+
+    // my comment, changed to mention Jordan from the "@" button
+    h.click("Edit comment");
+    h.click("Mention someone");
+    assert!(popup_open(&h));
+    h.click("Jordan Park");
+    assert!(h.app.doc_talk.open.is_some(), "picking keeps the card");
+    h.click("Save doc comment");
+    let c = doc(&h, id).comments.iter().find(|c| c.id == 7001).unwrap();
+    assert_eq!(c.text, "Is that enough? @Jordan Park");
+    assert_eq!(c.mentions, vec![4]);
+    assert!(c.edited.is_some());
+}
+
+/// A new comment takes mentions too.
+#[test]
+fn a_new_comment_mentions_the_person_picked() {
+    let mut h = Ui1::new();
+    let id = h.new_doc_focused();
+    h.type_text("Ship it Friday");
+    for _ in 0.."Friday".len() {
+        h.key_with(egui::Key::ArrowLeft, egui::Modifiers::SHIFT);
+    }
+    h.settle();
+    h.click("Comment");
+    h.type_text("@Al");
+    h.click("Alex Kim");
+    h.type_text("is this ok?");
+    h.click("Post doc comment");
+    let c = &doc(&h, id).comments[0];
+    assert_eq!(c.text, "@Alex Kim is this ok?");
+    assert_eq!(c.mentions, vec![2]);
 }

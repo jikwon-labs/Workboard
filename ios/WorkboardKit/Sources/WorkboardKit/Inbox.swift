@@ -4,7 +4,7 @@
 // chat replies in threads I started or wrote in, replies under my
 // whiteboard comments or ones I replied to, and comments on my docs' text
 // with the replies to them (and replies under a doc comment I wrote or
-// replied to). My own actions are left
+// replied to, and doc comments and replies that @mention me). My own actions are left
 // out. Rows go to Primary, Other, Later or Cleared; Later and Cleared are
 // my own (`extra.inbox_later`, `extra.inbox_cleared`, never shared with the
 // team), kept in step with my other devices (Mine.swift) and keyed like the
@@ -188,8 +188,9 @@ public enum Inbox {
                 }
             }
         }
-        // comments on my docs' text, and replies for me under doc comments
-        // (Primary as comments on my tasks are)
+        // comments on my docs' text, replies for me under doc comments
+        // (Primary as comments on my tasks are), and doc comments and
+        // replies that @mention me (Primary as mentions are)
         for d in data["docs"]?.array ?? [] {
             guard let did = d["id"]?.uint, let cs = d["comments"]?.array, !cs.isEmpty else { continue }
             let all = cs.map(DocCommentView.init)
@@ -205,11 +206,12 @@ public enum Inbox {
                 } else {
                     forMe = ownDoc
                 }
-                guard forMe else { continue }
+                let mention = mentions(c.text, c.mentions)
+                guard forMe || mention else { continue }
                 let key = DocComments.inboxKey(doc: did, comment: c.id)
                 out.append(InboxItem(key: key, ts: c.ts, author: c.author, title: title, text: c.text,
-                                     source: .doc(did, comment: c.replyTo ?? c.id), comment: true, mention: false, assigned: false,
-                                     reply: c.replyTo != nil, tab: tab(key, primary: commentsOn)))
+                                     source: .doc(did, comment: c.replyTo ?? c.id), comment: true, mention: mention, assigned: false,
+                                     reply: c.replyTo != nil, tab: tab(key, primary: (forMe && commentsOn) || (mention && mentionsOn))))
             }
         }
         return out.sorted { $0.ts > $1.ts }
@@ -226,6 +228,7 @@ public enum Inbox {
         case .task where item.comment: return "\(author) commented: \(item.text)"
         case .task: return "\(author) \(item.text)"
         case .board: return "\(author) replied to your comment: \(item.text)"
+        case .doc where item.mention: return "\(author) mentioned you: \(item.text)"
         case .doc where item.reply: return "\(author) replied: \(item.text)"
         case .doc: return "\(author) commented: \(item.text)"
         }

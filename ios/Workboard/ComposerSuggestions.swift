@@ -12,6 +12,9 @@ struct SuggestionBar: View {
     /// The text right after a pick from the list: no list again for that
     /// "@" while the text still starts with it (Mentions.isCompleted).
     @Binding var completed: String?
+    /// Only the people after "@" (a doc comment): no slash commands, doc
+    /// links or groups.
+    var peopleOnly = false
 
     /// The people the @ list shows now (none: no list).
     var mentionChoices: [MemberView] {
@@ -21,14 +24,14 @@ struct SuggestionBar: View {
 
     /// The groups the @ list shows after the people: "@channel", "@here", teams.
     var groupChoices: [String] {
-        guard let q = Mentions.query(in: text), let d = client.data, !Mentions.isCompleted(text, after: completed) else { return [] }
+        guard !peopleOnly, let q = Mentions.query(in: text), let d = client.data, !Mentions.isCompleted(text, after: completed) else { return [] }
         return Mentions.groupCandidates(q, data: d)
     }
 
     var body: some View {
         // "[[" lists the docs to link (DocLinkViews.swift)
-        DocLinkSuggestions(text: $text)
-        let slash = SlashCommands.choices(text, commands: client.commands)
+        if !peopleOnly { DocLinkSuggestions(text: $text) }
+        let slash = peopleOnly ? [] : SlashCommands.choices(text, commands: client.commands)
         if !slash.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {

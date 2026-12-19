@@ -159,6 +159,67 @@ final class DocCommentTests: XCTestCase {
         XCTAssertNotEqual(Inbox.Inputs(d), Inbox.Inputs(e))
     }
 
+    /// A comment or reply keeps who it @mentions (the one picked of two
+    /// with one name); its writer may change its text, which works its
+    /// mentions out again and says when it was changed. No one else may.
+    func testMentionsAndChangingMyOwn() {
+        var d = SampleWorkspace.make()
+        XCTAssertTrue(Edits.addDocComment(&d, doc: doc, id: 1001, me: 2, quote: "Goals", at: 0, text: "@Sam Lee which ones?", ts: 10))
+        XCTAssertEqual(raw(d)["comments"]?.array?[0]["mentions"], [3])
+        XCTAssertTrue(Edits.replyToDocComment(&d, doc: doc, comment: 1001, id: 1002, me: 3, text: "Ask @Jamie Park", ts: 11))
+        XCTAssertEqual(comments(d).first { $0.id == 1002 }?.mentions, [1])
+        XCTAssertTrue(Edits.replyToDocComment(&d, doc: doc, comment: 1001, id: 1003, me: 3, text: "plain", ts: 12))
+        XCTAssertNil(raw(d)["comments"]?.array?[2]["mentions"], "left out when no one")
+
+        // only Alex may change Alex's comment
+        XCTAssertFalse(Edits.editDocComment(&d, doc: doc, comment: 1001, me: 1, text: "Hijacked", ts: 20))
+        XCTAssertFalse(Edits.editDocComment(&d, doc: doc, comment: 1001, me: 2, text: " @Sam Lee which ones? ", ts: 20), "the same text")
+        XCTAssertFalse(Edits.editDocComment(&d, doc: doc, comment: 1001, me: 2, text: "  ", ts: 20))
+        XCTAssertNil(comments(d).first { $0.id == 1001 }?.edited)
+        XCTAssertTrue(Edits.editDocComment(&d, doc: doc, comment: 1001, me: 2, text: "@Sam Lee and @Jamie Park, which?", ts: 21))
+        let c = comments(d).first { $0.id == 1001 }!
+        XCTAssertEqual(c.text, "@Sam Lee and @Jamie Park, which?")
+        XCTAssertEqual(c.edited, 21)
+        XCTAssertEqual(c.ts, 10, "when it was written stays")
+        XCTAssertEqual(c.mentions, [3, 1])
+        XCTAssertEqual(c.quote, "Goals")
+        // a reply too, and a mention taken out goes
+        XCTAssertTrue(Edits.editDocComment(&d, doc: doc, comment: 1002, me: 3, text: "Never mind", ts: 22))
+        XCTAssertNil(raw(d)["comments"]?.array?[1]["mentions"])
+        XCTAssertTrue(DocComments.mayEdit(c, me: 2))
+        XCTAssertFalse(DocComments.mayEdit(c, me: 1), "not even the doc's owner")
+
+        // of two Sam Lees, the one picked
+        var two = d
+        var people = two["members"]?.array ?? []
+        people.append(["id": 9, "name": "Sam Lee", "color": [1, 2, 3]])
+        two["members"] = .array(people)
+        Edits.addDocComment(&two, doc: doc, id: 1004, me: 2, quote: "blog", at: 40, text: "@Sam Lee here", picked: [9], ts: 30)
+        XCTAssertEqual(comments(two).first { $0.id == 1004 }?.mentions, [9])
+    }
+
+    /// A doc comment or reply that @mentions me is in my Inbox and told as
+    /// a mention, though the doc isn't mine and I'm not in its thread.
+    func testADocCommentThatMentionsMeIsMine() {
+        var d = SampleWorkspace.make()
+        Edits.addDocComment(&d, doc: doc, id: 1001, me: 2, quote: "Goals", at: 0, text: "Which ones?", ts: nowTs() - 10)
+        Edits.replyToDocComment(&d, doc: doc, comment: 1001, id: 1002, me: 1, text: "@Sam Lee can you say?", ts: nowTs() - 5)
+        // Sam (3) is neither the owner nor in the thread
+        let rows = Inbox.items(d, me: 3).filter(\.isDoc)
+        XCTAssertEqual(rows.map(\.key), ["doccomment:401:1002"])
+        XCTAssertTrue(rows[0].mention)
+        XCTAssertEqual(rows[0].tab, .primary)
+        XCTAssertEqual(rows[0].source, .doc(401, comment: 1001))
+        XCTAssertEqual(Inbox.line(rows[0], author: "Jamie Park"), "Jamie Park mentioned you: @Sam Lee can you say?")
+        let n = Notify.candidates(d, prefs: NotifyPrefs(), me: 3, manager: false).first { $0.key == "doccomment:401:1002" }
+        XCTAssertEqual(n?.kind, .mention)
+        XCTAssertEqual(n?.target, .doc(401, comment: 1001))
+        XCTAssertTrue(n?.title.hasSuffix("mentioned you in Launch plan") ?? false, n?.title ?? "")
+        var off = NotifyPrefs()
+        off.mentions = false
+        XCTAssertFalse(Notify.candidates(d, prefs: off, me: 3, manager: false).contains { $0.key == "doccomment:401:1002" })
+    }
+
     /// A comment on my doc and a reply are told by the comments choice,
     /// with the doc's title, and open the doc with the comment.
     func testACommentOnMyDocIsTold() {

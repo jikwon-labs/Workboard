@@ -4591,6 +4591,16 @@
         }
       }
     },
+    "Edit comment": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "댓글 수정"
+          }
+        }
+      }
+    },
     "Edit message": {
       "localizations": {
         "ko": {
@@ -4607,6 +4617,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "내 프로필 편집"
+          }
+        }
+      }
+    },
+    "Edit reply": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "답장 수정"
           }
         }
       }

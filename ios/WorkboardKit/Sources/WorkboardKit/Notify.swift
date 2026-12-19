@@ -459,7 +459,9 @@ public enum Notify {
             var note: Note
             if it.mention {
                 guard n.mentions else { continue }
-                note = Note(key: key, kind: .mention, title: "\(who(it.author)) mentioned you in \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+                // (a doc without a title, as its comments say it)
+                let place = it.isDoc && it.title.isEmpty ? "Untitled" : it.title
+                note = Note(key: key, kind: .mention, title: "\(who(it.author)) mentioned you in \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
             } else if case .doc = it.source {
                 // by the comments choice, as comments on my tasks
                 guard n.comments else { continue }

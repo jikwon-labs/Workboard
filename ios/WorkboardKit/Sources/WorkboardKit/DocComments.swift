@@ -8,6 +8,9 @@
 // (`anchor`), the copy nearest where it was; once that text is gone the
 // comment stays in the doc's list with its quote.
 //
+// A comment or reply keeps who it @mentions (`mentions`, Mentions.swift),
+// and its writer may change its text (`edited`: when).
+//
 // Replies sit in the same `comments` list as the comment they answer
 // (`reply_to`), each an item with its own id, so two people replying at
 // once both keep theirs, and someone who may only comment in a space may
@@ -27,6 +30,10 @@ public struct DocCommentView: Identifiable, Hashable, Sendable {
     public let at: Int
     /// The comment this one answers; nil for a comment on the text.
     public let replyTo: UInt64?
+    /// The people it @mentions.
+    public let mentions: [UInt64]
+    /// When its writer last changed its text; nil if never.
+    public let edited: Int64?
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
@@ -36,6 +43,8 @@ public struct DocCommentView: Identifiable, Hashable, Sendable {
         quote = j["quote"]?.string ?? ""
         at = Int(j["at"]?.int ?? 0)
         replyTo = j["reply_to"]?.uint
+        mentions = (j["mentions"]?.array ?? []).compactMap(\.uint)
+        edited = j["edited"]?.int
     }
 }
 
@@ -147,6 +156,11 @@ public enum DocComments {
         return (String(q), at)
     }
 
+    /// Whether `me` may change comment or reply `c`: only its author.
+    public static func mayEdit(_ c: DocCommentView, me: UInt64) -> Bool {
+        c.author == me
+    }
+
     /// Whether `me` may delete comment or reply `c` of a doc owned by
     /// `owner`: its author, or the doc's owner.
     public static func mayDelete(_ c: DocCommentView, owner: UInt64, me: UInt64) -> Bool {
@@ -174,28 +188,55 @@ extension Edits {
 
     /// A comment of mine on `quote` (the text selected, starting at `at`
     /// in Unicode scalars). The quote is cut to DocComments.quoteMax.
+    /// `picked`: the people chosen from the @ list (of several with one
+    /// name, the ones meant).
     @discardableResult
-    public static func addDocComment(_ data: inout JSON, doc: UInt64, id: UInt64, me: UInt64, quote: String, at: Int, text: String, ts: Int64) -> Bool {
+    public static func addDocComment(_ data: inout JSON, doc: UInt64, id: UInt64, me: UInt64, quote: String, at: Int, text: String, picked: [UInt64] = [], ts: Int64) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var q = String.UnicodeScalarView()
         q.append(contentsOf: quote.unicodeScalars.prefix(DocComments.quoteMax))
         guard !t.isEmpty, !q.isEmpty else { return false }
+        let mentions = Mentions.ids(in: t, data: data, picked: picked)
         return changeDocComments(&data, doc: doc) { cs, _ in
-            var c: [String: JSON] = ["id": .id(id), "author": .id(me), "quote": .string(String(q)), "text": .string(t), "ts": .int(ts)]
+            var c: JSON = ["id": .id(id), "author": .id(me), "quote": .string(String(q)), "text": .string(t), "ts": .int(ts)]
             if at > 0 { c["at"] = .int(Int64(at)) }
-            cs.append(.object(c))
+            Mentions.put(mentions, on: &c)
+            cs.append(c)
             return true
         }
     }
 
     /// A reply of mine under comment `comment` (flat in the same list).
     @discardableResult
-    public static func replyToDocComment(_ data: inout JSON, doc: UInt64, comment: UInt64, id: UInt64, me: UInt64, text: String, ts: Int64) -> Bool {
+    public static func replyToDocComment(_ data: inout JSON, doc: UInt64, comment: UInt64, id: UInt64, me: UInt64, text: String, picked: [UInt64] = [], ts: Int64) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
+        let mentions = Mentions.ids(in: t, data: data, picked: picked)
         return changeDocComments(&data, doc: doc) { cs, _ in
             guard cs.contains(where: { $0["id"]?.uint == comment }) else { return false }
-            cs.append(["id": .id(id), "author": .id(me), "text": .string(t), "ts": .int(ts), "reply_to": .id(comment)])
+            var r: JSON = ["id": .id(id), "author": .id(me), "text": .string(t), "ts": .int(ts), "reply_to": .id(comment)]
+            Mentions.put(mentions, on: &r)
+            cs.append(r)
+            return true
+        }
+    }
+
+    /// New text for a comment or reply of mine (only its author may), with
+    /// who it @mentions worked out again: the ones it named before stay
+    /// meant, with those `picked` now. Nothing when the text is empty or
+    /// the same.
+    @discardableResult
+    public static func editDocComment(_ data: inout JSON, doc: UInt64, comment: UInt64, me: UInt64, text: String, picked: [UInt64] = [], ts: Int64) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return false }
+        let people = Mentions.members(of: data)
+        return changeDocComments(&data, doc: doc) { cs, _ in
+            guard let i = cs.firstIndex(where: { $0["id"]?.uint == comment }), cs[i]["author"]?.uint == me,
+                  cs[i]["text"]?.string != t else { return false }
+            let before = (cs[i]["mentions"]?.array ?? []).compactMap(\.uint)
+            cs[i]["text"] = .string(t)
+            cs[i]["edited"] = .int(ts)
+            Mentions.put(Mentions.ids(in: t, members: people, picked: before + picked), on: &cs[i])
             return true
         }
     }

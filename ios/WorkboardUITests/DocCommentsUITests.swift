@@ -33,8 +33,14 @@ final class DocCommentsUITests: WorkboardUITestCase {
         return nil
     }
 
-    func testCommentOnSelectedTextThenOpenItFromItsHighlightAndReact() {
-        let a = launchFresh(["-wbOpen", "doc:402"])
+    /// A text box by its identifier (a field that grows is a text view).
+    func box(_ a: XCUIApplication, _ id: String) -> XCUIElement {
+        a.textFields[id].exists ? a.textFields[id] : a.textViews[id]
+    }
+
+    /// Doc 402 open, its first word selected and Comment chosen: the new
+    /// comment's box, or nil when the menu didn't come.
+    func newCommentBox(_ a: XCUIApplication) -> XCUIElement? {
         let body = a.staticTexts["docBody"]
         XCTAssertTrue(body.waitForExistence(timeout: 10))
         waitEnabled(a.buttons["docAddReaction"])
@@ -51,10 +57,63 @@ final class DocCommentsUITests: WorkboardUITestCase {
             word.press(forDuration: 1.0)
             row = commentRow(a)
         }
-        guard let row else { return XCTFail("Comment in the menu of the selection") }
+        guard let row else { return nil }
         row.tap()
-        let field = a.textFields["docCommentField"].exists ? a.textFields["docCommentField"] : a.textViews["docCommentField"]
+        let field = box(a, "docCommentField")
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the new comment's card")
+        return field
+    }
+
+    /// "@" in the comment's box offers the people; the one picked is
+    /// mentioned. My comment changes with the pencil and says "(edited)";
+    /// a reply takes a mention too.
+    func testMentionInACommentThenChangeIt() {
+        let a = launchFresh(["-wbOpen", "doc:402"])
+        guard let field = newCommentBox(a) else { return XCTFail("Comment in the menu of the selection") }
+        // (the keyboard may not be on it yet)
+        field.tap()
+        field.typeText("@Sa")
+        let sam = a.buttons["mention-3"]
+        XCTAssertTrue(sam.waitForExistence(timeout: 5), "the people whose name starts so")
+        XCTAssertFalse(a.buttons["mention-group-here"].exists, "no groups in a doc comment")
+        shot(a, "4-mention-list")
+        sam.tap()
+        field.typeText("can you check?")
+        a.buttons["docCommentSend"].tap()
+        let text = a.staticTexts["docCommentText"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        XCTAssertEqual(text.label, "@Sam Lee can you check?")
+
+        // changed with the pencil
+        a.buttons["docCommentEdit"].tap()
+        let edit = box(a, "docCommentEditField")
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), "the box to change it in")
+        // (at its end, so the cursor stays after the text)
+        edit.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        edit.typeText(" Today")
+        shot(a, "5-editing")
+        a.buttons["docCommentEditSave"].tap()
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        XCTAssertEqual(text.label, "@Sam Lee can you check? Today")
+        XCTAssertTrue(a.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "(edited)")).firstMatch.exists, "said to be changed")
+
+        // a reply with a mention
+        let reply = box(a, "docCommentReply")
+        reply.tap()
+        reply.typeText("@Al")
+        let alex = a.buttons["mention-2"]
+        XCTAssertTrue(alex.waitForExistence(timeout: 5))
+        alex.tap()
+        reply.typeText("too")
+        a.buttons["docCommentReplySend"].tap()
+        XCTAssertTrue(a.staticTexts["@Alex Kim too"].waitForExistence(timeout: 5), "the reply shows")
+        shot(a, "6-reply-mention")
+    }
+
+    func testCommentOnSelectedTextThenOpenItFromItsHighlightAndReact() {
+        let a = launchFresh(["-wbOpen", "doc:402"])
+        let body = a.staticTexts["docBody"]
+        guard let field = newCommentBox(a) else { return XCTFail("Comment in the menu of the selection") }
         let text = "Which week? \(Int.random(in: 1000...9999))"
         field.typeText(text)
         a.buttons["docCommentSend"].tap()

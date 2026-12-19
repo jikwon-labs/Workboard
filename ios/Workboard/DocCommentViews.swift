@@ -6,7 +6,8 @@
 // A comment starts from Comment in the menu of a selection: in the editor,
 // or while reading in the read-only text a long press (or Select text to
 // comment in the list) switches to. Its stretch shows highlighted and
-// underlined; a tap on it opens its card.
+// underlined; a tap on it opens its card. "@" in a box offers the people to
+// mention; my own comment and replies can be changed there.
 
 import SwiftUI
 import WorkboardKit
@@ -143,6 +144,13 @@ struct DocCommentCard: View {
     @Binding var card: DocCard?
     @State private var draft = ""
     @FocusState private var focused: Bool
+    /// People picked from the @ list for what is being typed.
+    @State private var mentioned: [UInt64] = []
+    @State private var completed: String?
+    /// The comment or reply of mine being changed, and its new text.
+    @State private var editing: UInt64?
+    @State private var editText = ""
+    @FocusState private var editFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -161,11 +169,67 @@ struct DocCommentCard: View {
         .padding(.top, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("docCommentCard")
+        // another comment opened: out of changing the last one's
+        .onChange(of: card) { editing = nil }
     }
 
     func close() {
         card = nil
         draft = ""
+        mentioned = []
+        completed = nil
+        editing = nil
+    }
+
+    /// The @ list over a box: the people whose name starts with what is
+    /// typed after "@".
+    func suggestions(_ text: Binding<String>) -> some View {
+        SuggestionBar(text: text, mentioned: $mentioned, completed: $completed, peopleOnly: true)
+    }
+
+    func startEditing(_ c: DocCommentView) {
+        editing = c.id
+        editText = c.text
+        mentioned = []
+        completed = nil
+        editFocused = true
+    }
+
+    /// The box a comment or reply of mine is changed in, in its text's place.
+    func editBox() -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            suggestions($editText)
+            TextField("Edit comment", text: $editText, axis: .vertical)
+                .lineLimit(1...6)
+                .focused($editFocused)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("docCommentEditField")
+            HStack {
+                Spacer()
+                Button("Cancel") { editing = nil; mentioned = [] }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("docCommentEditCancel")
+                Button("Save", action: saveEdit)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("docCommentEditSave")
+            }
+        }
+    }
+
+    func saveEdit() {
+        guard let id = editing else { return }
+        let (t, picked, ts) = (editText, mentioned, nowTs())
+        // the same text changes nothing, and the box closes all the same
+        client.edit { d, me in Edits.editDocComment(&d, doc: doc.id, comment: id, me: me, text: t, picked: picked, ts: ts) }
+        editing = nil
+        mentioned = []
+        completed = nil
+    }
+
+    /// When it was written, and "(edited)" once changed.
+    func when(_ c: DocCommentView) -> Text {
+        c.edited == nil ? Text(Fmt.relative(c.ts)) : Text(Fmt.relative(c.ts)) + Text(verbatim: " ") + Text("(edited)")
     }
 
     var closeButton: some View {
@@ -185,6 +249,7 @@ struct DocCommentCard: View {
             closeButton
         }
         DocQuote(quote: quote)
+        suggestions($draft)
         TextField("Add a comment", text: $draft, axis: .vertical)
             .lineLimit(1...5)
             .focused($focused)
@@ -203,10 +268,12 @@ struct DocCommentCard: View {
     }
 
     func post(quote: String, at: Int) {
-        let t = draft
+        let (t, picked) = (draft, mentioned)
         let (id, ts) = (client.newId(), nowTs())
-        if client.edit({ d, me in Edits.addDocComment(&d, doc: doc.id, id: id, me: me, quote: quote, at: at, text: t, ts: ts) }) {
+        if client.edit({ d, me in Edits.addDocComment(&d, doc: doc.id, id: id, me: me, quote: quote, at: at, text: t, picked: picked, ts: ts) }) {
             draft = ""
+            mentioned = []
+            completed = nil
             focused = false
             card = .comment(id)
         }
@@ -221,9 +288,17 @@ struct DocCommentCard: View {
                 Avatar(member: client.view.member(c.author), size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(client.view.member(c.author)?.name ?? String(localized: "Someone")).font(.subheadline.weight(.semibold))
-                    Text(Fmt.relative(c.ts)).font(.caption).foregroundStyle(.secondary)
+                    when(c).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if canComment && DocComments.mayEdit(c, me: me) && editing != c.id {
+                    Button { startEditing(c) } label: {
+                        Image(systemName: "pencil").font(.footnote).frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Edit comment")
+                    .accessibilityIdentifier("docCommentEdit")
+                }
                 if client.canEdit && DocComments.mayDelete(c, owner: doc.owner, me: me) {
                     Button(role: .destructive) {
                         if client.edit({ d, me in Edits.deleteDocComment(&d, doc: doc.id, comment: id, me: me) }) { close() }
@@ -237,10 +312,14 @@ struct DocCommentCard: View {
                 closeButton
             }
             DocQuote(quote: c.quote, gone: DocComments.anchor(text, quote: c.quote, at: c.at) == nil, lines: 2)
-            Text(verbatim: c.text)
-                .font(.body)
-                .textSelection(.enabled)
-                .accessibilityIdentifier("docCommentText")
+            if editing == c.id {
+                editBox()
+            } else {
+                Text(verbatim: c.text)
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("docCommentText")
+            }
             if !replies.isEmpty {
                 Divider()
                 ScrollView {
@@ -253,7 +332,9 @@ struct DocCommentCard: View {
                 .frame(maxHeight: 200)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            if canComment {
+            // (no second box while one is being changed)
+            if canComment && editing == nil {
+                suggestions($draft)
                 HStack(alignment: .bottom) {
                     TextField("Reply", text: $draft, axis: .vertical)
                         .lineLimit(1...4)
@@ -287,13 +368,22 @@ struct DocCommentCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(client.view.member(r.author)?.name ?? String(localized: "Someone")).font(.footnote.weight(.semibold))
-                    Text(Fmt.relative(r.ts)).font(.caption2).foregroundStyle(.secondary)
+                    when(r).font(.caption2).foregroundStyle(.secondary)
                 }
-                Text(verbatim: r.text).font(.subheadline)
+                if editing == r.id {
+                    editBox()
+                } else {
+                    Text(verbatim: r.text).font(.subheadline)
+                }
             }
             Spacer(minLength: 0)
         }
         .contextMenu {
+            if canComment && DocComments.mayEdit(r, me: me) {
+                Button { startEditing(r) } label: {
+                    Label("Edit reply", systemImage: "pencil")
+                }
+            }
             if client.canEdit && DocComments.mayDelete(r, owner: doc.owner, me: me) {
                 Button(role: .destructive) {
                     client.edit { d, me in Edits.deleteDocComment(&d, doc: doc.id, comment: r.id, me: me) }
@@ -306,10 +396,12 @@ struct DocCommentCard: View {
     }
 
     func send(to id: UInt64) {
-        let t = draft
+        let (t, picked) = (draft, mentioned)
         let (rid, ts) = (client.newId(), nowTs())
-        if client.edit({ d, me in Edits.replyToDocComment(&d, doc: doc.id, comment: id, id: rid, me: me, text: t, ts: ts) }) {
+        if client.edit({ d, me in Edits.replyToDocComment(&d, doc: doc.id, comment: id, id: rid, me: me, text: t, picked: picked, ts: ts) }) {
             draft = ""
+            mentioned = []
+            completed = nil
         }
     }
 }

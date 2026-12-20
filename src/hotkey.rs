@@ -117,7 +117,7 @@ impl Shortcut {
             egui::Key::Space => "Space",
             k => k.symbol_or_name(),
         };
-        if crate::os::APPLE_KEYS {
+        if crate::os::apple_keys() {
             let mut s = String::new();
             for (on, sym) in [
                 (self.ctrl, '\u{2303}'),
@@ -731,7 +731,7 @@ mod tests {
     #[test]
     fn a_shortcut_reads_as_the_system_writes_it() {
         let s = sc(egui::Key::Space, true, true, true, true);
-        if crate::os::APPLE_KEYS {
+        if crate::os::apple_keys() {
             assert_eq!(DEFAULT.label(), "\u{2303}\u{2325}T");
             assert_eq!(s.label(), "\u{2303}\u{2325}\u{21E7}\u{2318}Space");
         } else {

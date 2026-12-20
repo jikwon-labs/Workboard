@@ -97,6 +97,8 @@ pub const MINE_FILE: &str = "mine.json";
 pub const RESUME_FILE: &str = "resume.json";
 pub const BACKUP_DIR: &str = "backups";
 pub const UPDATES_DIR: &str = "updates";
+/// The folder (in the server's) the web app is served from (/app/).
+pub const WEB_DIR: &str = "web";
 pub const REQUEST_FILE: &str = "admin-request.json";
 pub const RESULT_FILE: &str = "admin-result.json";
 /// Kept locked while the server runs, so a command can tell a busy server
@@ -1606,6 +1608,11 @@ pub async fn serve_on(
         .route("/health", get(health))
         .route("/updates/{file}", get(update_route))
         .route("/download/{os}", get(download_route))
+        // the web app: the same app in a browser (docs/web.md)
+        .route("/", get(root_route))
+        .route("/app", get(web_bare_route))
+        .route("/app/", get(web_index_route))
+        .route("/app/{*file}", get(web_route))
         // get() also answers HEAD. Uploads are read as a stream, which axum's
         // body limit doesn't cover; put_file enforces max_file itself.
         .route("/files/{file}", get(files::get_file).put(files::put_file))

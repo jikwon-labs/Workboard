@@ -1409,6 +1409,71 @@ fn the_privacy_policy_page_is_served_to_anyone() {
 }
 
 #[test]
+fn the_web_app_is_served_from_the_web_folder() {
+    let home = TempHome::new("webapp");
+    let server = Server::start_at(&home, 0);
+    // not put there yet: the page says so
+    let (head, body) = http_get(server.port, "/app/");
+    assert!(head.starts_with("HTTP/1.1 404"), "{}", head);
+    assert!(String::from_utf8_lossy(&body).contains("isn't on this server yet"));
+    std::fs::create_dir_all(home.join("web/fonts")).unwrap();
+    std::fs::write(home.join("web/index.html"), "<html>app</html>").unwrap();
+    std::fs::write(home.join("web/workboard_bg.wasm"), [0u8, 97, 115, 109]).unwrap();
+    std::fs::write(home.join("web/fonts/Pretendard-Regular.otf"), [1u8, 2]).unwrap();
+    std::fs::write(home.join("web/notes.txt"), "no").unwrap();
+    std::fs::write(home.join("server-secret.html"), "no").unwrap();
+    // the server's address alone, and /app, lead to the page
+    let (head, _) = http_get(server.port, "/");
+    assert!(head.starts_with("HTTP/1.1 302"), "{}", head);
+    assert!(head.to_lowercase().contains("location: /app/"), "{}", head);
+    let (head, _) = http_get(server.port, "/app");
+    assert!(head.to_lowercase().contains("location: /app/"), "{}", head);
+    let (head, body) = http_get(server.port, "/app/");
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+    assert!(head.to_lowercase().contains("content-type: text/html"));
+    assert_eq!(body, b"<html>app</html>");
+    // a browser compiles the app as it arrives only with this type
+    let (head, body) = http_get(server.port, "/app/workboard_bg.wasm");
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+    assert!(
+        head.to_lowercase()
+            .contains("content-type: application/wasm"),
+        "{}",
+        head
+    );
+    assert_eq!(body, [0u8, 97, 115, 109]);
+    let (head, body) = http_get(server.port, "/app/fonts/Pretendard-Regular.otf");
+    assert!(head.starts_with("HTTP/1.1 200"), "{}", head);
+    assert_eq!(body, [1u8, 2]);
+    // the same file isn't sent twice: the browser asks with its tag
+    let tag = head
+        .lines()
+        .find_map(|l| l.to_lowercase().strip_prefix("etag: ").map(str::to_string))
+        .expect("an etag");
+    let (head, body) = http_get_with(
+        server.port,
+        "/app/fonts/Pretendard-Regular.otf",
+        &format!("Host: x\r\nIf-None-Match: {}\r\n", tag),
+    );
+    assert!(head.starts_with("HTTP/1.1 304"), "{}", head);
+    assert!(body.is_empty());
+    // nothing else in the folder, nothing outside it
+    for path in [
+        "/app/notes.txt",
+        "/app/../server-secret.html",
+        "/app/..%2Fserver-secret.html",
+        "/app/%2e%2e/server-secret.html",
+        "/app/.hidden.html",
+        "/app/fonts/",
+        "/app/workspace.json",
+    ] {
+        let (head, _) = http_get(server.port, path);
+        assert!(head.starts_with("HTTP/1.1 404"), "{} -> {}", path, head);
+    }
+    server.stop();
+}
+
+#[test]
 fn app_updates_are_served_from_the_updates_folder() {
     let home = TempHome::new("updates");
     let server = Server::start_at(&home, 0);

@@ -151,7 +151,7 @@ impl App {
                     ("\u{2303}1 \u{2013} \u{2303}9", "Go to a left bar item"),
                     // Alt off the Mac, where Ctrl+1..9 are the left bar's
                     (
-                        if crate::os::APPLE_KEYS {
+                        if crate::os::apple_keys() {
                             "\u{2318}1 \u{2013} \u{2318}9"
                         } else {
                             "\u{2325}1 \u{2013} \u{2325}9"

@@ -95,13 +95,23 @@ pub fn quiet_command(program: &str) -> std::process::Command {
 /// Whether shortcuts are the Mac's: Cmd is the command key, and they are
 /// written with the Mac's symbols. An iPad's keyboards are laid out as the
 /// Mac's (src/os.rs `hid_*` makes Cmd the command key there).
+#[cfg(not(target_arch = "wasm32"))]
 pub const APPLE_KEYS: bool = cfg!(any(target_os = "macos", target_os = "ios"));
+
+/// `APPLE_KEYS`, asked while the app runs: the web app is one build for
+/// every computer, and a browser on a Mac has the Mac's keys.
+pub fn apple_keys() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return crate::web::on_apple();
+    #[cfg(not(target_arch = "wasm32"))]
+    APPLE_KEYS
+}
 
 /// A shortcut as this system writes it: the Mac's symbols on macOS and
 /// iPad ("\u{2318}J"), words elsewhere ("Ctrl+J"). egui's command key is
 /// Ctrl there, so the same keys work.
 pub fn keys(s: &str) -> String {
-    keys_for(s, APPLE_KEYS)
+    keys_for(s, apple_keys())
 }
 
 fn keys_for(s: &str, mac: bool) -> String {
@@ -121,7 +131,7 @@ fn keys_for(s: &str, mac: bool) -> String {
 /// The Redo shortcut as this system shows it: \u{2318}\u{21E7}Z on the
 /// Mac, Ctrl+Y elsewhere (where Ctrl+Shift+Z works too).
 pub fn redo_keys() -> String {
-    if APPLE_KEYS {
+    if apple_keys() {
         keys("\u{2318}\u{21E7}Z")
     } else {
         "Ctrl+Y".to_string()
@@ -132,7 +142,7 @@ pub fn redo_keys() -> String {
 /// elsewhere, where Ctrl (egui's command key) with 1–9 opens the left bar's
 /// items.
 pub fn workspace_mods() -> egui::Modifiers {
-    if APPLE_KEYS {
+    if apple_keys() {
         egui::Modifiers::COMMAND
     } else {
         egui::Modifiers::ALT
@@ -142,7 +152,7 @@ pub fn workspace_mods() -> egui::Modifiers {
 /// That key as the Mac writes it, for `keys` ("\u{2318}"; "\u{2325}",
 /// which `keys` writes "Alt+", elsewhere).
 pub fn workspace_mod_symbol() -> &'static str {
-    if APPLE_KEYS {
+    if apple_keys() {
         "\u{2318}"
     } else {
         "\u{2325}"
@@ -155,7 +165,7 @@ pub fn take_redo(i: &mut egui::InputState) -> bool {
     i.consume_key(
         egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
         egui::Key::Z,
-    ) || (!APPLE_KEYS && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y))
+    ) || (!apple_keys() && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y))
 }
 
 /// An iPad hardware keyboard's key (UIKey.keyCode, its USB HID usage) as
@@ -483,6 +493,9 @@ pub fn system_language() -> String {
             }
         }
     }
+    #[cfg(target_arch = "wasm32")]
+    return crate::web::language();
+    #[allow(unreachable_code)]
     for k in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(v) = std::env::var(k) {
             if !v.is_empty() {
@@ -524,18 +537,28 @@ pub fn open_path(p: impl AsRef<std::ffi::OsStr>) {
         let p = p.to_os_string();
         std::thread::spawn(move || shell_open(&p));
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", windows, test)))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        windows,
+        target_arch = "wasm32",
+        test
+    )))]
     {
         let mut c = std::process::Command::new("xdg-open");
         c.arg(p);
         run_detached(c);
     }
+    // the web app: a web address in a new tab, a file as the browser
+    // shows or downloads it
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    crate::web::open(&p.to_string_lossy());
 }
 
 /// Runs `c` and waits for it on a thread of its own: a program started and
 /// never waited for stays behind as a zombie process (macOS, Linux) for as
 /// long as the app runs, one more for every file opened.
-#[cfg(not(any(target_os = "ios", windows, test)))]
+#[cfg(not(any(target_os = "ios", windows, target_arch = "wasm32", test)))]
 fn run_detached(mut c: std::process::Command) {
     std::thread::spawn(move || {
         let _ = c.status();
@@ -860,10 +883,19 @@ pub fn reveal_path(p: &Path) {
     }
     #[cfg(all(any(target_os = "macos", windows), test))]
     let _ = p;
-    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        windows,
+        target_arch = "wasm32"
+    )))]
     if let Some(dir) = p.parent() {
         open_path(dir);
     }
+    // the web app has no folder to show the file in: the browser saves it
+    // to the person's own downloads
+    #[cfg(target_arch = "wasm32")]
+    crate::web::save(p);
 }
 
 /// Opens the file's folder in File Explorer with the file selected. The
@@ -1239,7 +1271,18 @@ pub fn render_emoji(text: &str, px: u32) -> Option<egui::ColorImage> {
     {
         win_emoji::render(text, px)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    // the web app: the browser's own emoji, drawn into a canvas
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (buf, w, h) = crate::web::draw_emoji(text, px)?;
+        crop_picture(&buf, w, h)
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        windows,
+        target_arch = "wasm32"
+    )))]
     {
         let _ = (text, px);
         None
@@ -1248,7 +1291,12 @@ pub fn render_emoji(text: &str, px: u32) -> Option<egui::ColorImage> {
 
 /// The part of an RGBA picture (rows from the top, colors already multiplied
 /// by their alpha) that is not see-through.
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    windows,
+    target_arch = "wasm32"
+))]
 fn crop_picture(buf: &[u8], w: usize, h: usize) -> Option<egui::ColorImage> {
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
     for y in 0..h {

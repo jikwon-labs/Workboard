@@ -73,14 +73,20 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
+    "Blob",
+    "BlobPropertyBag",
+    "CanvasRenderingContext2d",
     "Document",
     "Element",
+    "HtmlAnchorElement",
     "HtmlCanvasElement",
     "HtmlElement",
+    "ImageData",
     "Location",
     "Navigator",
     "Response",
     "Storage",
+    "Url",
     "Window",
     "console",
 ] }

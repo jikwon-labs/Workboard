@@ -254,6 +254,117 @@ pub(crate) async fn update_route(
         .into_response()
 }
 
+/// What a file of the web app is, by its name's ending; None for anything
+/// the web app isn't made of.
+fn web_content_type(name: &str) -> Option<&'static str> {
+    Some(match name.rsplit_once('.')?.1 {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "wasm" => "application/wasm",
+        "otf" => "font/otf",
+        "png" => "image/png",
+        _ => return None,
+    })
+}
+
+/// A name inside the web app's folder: plain letters, digits, `.`, `_`
+/// and `-`, in folders of the same; nothing that climbs out of it.
+fn web_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+}
+
+/// GET / : on to the web app.
+pub(crate) async fn root_route() -> Response {
+    (StatusCode::FOUND, [(header::LOCATION, "/app/")]).into_response()
+}
+
+/// GET /app/ : the web app's page (web/index.html in the server's folder).
+pub(crate) async fn web_index_route(
+    State(hub): State<Arc<Hub>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    web_file(&hub, "index.html", &headers).await
+}
+
+/// GET /app : on to /app/, so the page's files (asked for beside it) are
+/// asked for inside /app/.
+pub(crate) async fn web_bare_route() -> Response {
+    (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/app/")]).into_response()
+}
+
+/// GET /app/<file>: the web app's files (the app as WebAssembly, its
+/// fonts), from the web folder in the server's folder, where
+/// scripts/web-publish puts a build.
+pub(crate) async fn web_route(
+    axum::extract::Path(name): axum::extract::Path<String>,
+    State(hub): State<Arc<Hub>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    web_file(&hub, &name, &headers).await
+}
+
+async fn web_file(hub: &Hub, name: &str, headers: &axum::http::HeaderMap) -> Response {
+    let (true, Some(kind)) = (web_name_ok(name), web_content_type(name)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let path = hub.home.join(WEB_DIR).join(name);
+    let (Ok(f), Ok(meta)) = (
+        tokio::fs::File::open(&path).await,
+        tokio::fs::metadata(&path).await,
+    ) else {
+        // (the page itself: say what is missing, as a browser shows it)
+        if name == "index.html" {
+            return (
+                StatusCode::NOT_FOUND,
+                "The web app isn't on this server yet.",
+            )
+                .into_response();
+        }
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !meta.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    // The browser keeps each file and asks whether it changed (the tag is
+    // its size and when it was written): a new build is picked up at once,
+    // and the same one (tens of MB) isn't sent again.
+    let changed = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let tag = format!("\"{:x}-{:x}\"", meta.len(), changed);
+    let same = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == tag));
+    let cache = [
+        (header::CACHE_CONTROL, "no-cache".to_string()),
+        (header::ETAG, tag),
+    ];
+    if same {
+        return (StatusCode::NOT_MODIFIED, cache).into_response();
+    }
+    let stream = tokio_util::io::ReaderStream::with_capacity(f, 256 << 10);
+    (
+        cache,
+        [
+            (header::CONTENT_TYPE, kind.to_string()),
+            (header::CONTENT_LENGTH, meta.len().to_string()),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
+}
+
 /// The file names `/download/<os>` picks from: "Workboard-<version><suffix>",
 /// the later suffix first when both have the same version. On the Mac that is
 /// the DMG: a zip unpacked by another archiver (Bandizip and the like) turns

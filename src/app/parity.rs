@@ -203,7 +203,7 @@ impl App {
         }
         // Ctrl+Cmd+S, the Mac's usual Show / Hide Sidebar (not with Option:
         // Ctrl+Option+Cmd+S takes a snapshot)
-        if crate::os::APPLE_KEYS
+        if crate::os::apple_keys()
             && ctx.input_mut(|i| {
                 // the key's own modifiers (the frame's are not set in tests)
                 let hit = i.events.iter().any(|e| {

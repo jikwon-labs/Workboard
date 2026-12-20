@@ -78,9 +78,16 @@ impl LoginScreen {
 const LAST_SERVER: &str = "last-server";
 
 pub(super) fn last_server() -> String {
-    wb_fs::read_to_string(Data::dir().join(LAST_SERVER))
+    let last = wb_fs::read_to_string(Data::dir().join(LAST_SERVER))
         .map(|s| s.trim().to_string())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // the web app comes from a team server: that one, until another is
+    // signed in to
+    #[cfg(target_arch = "wasm32")]
+    if last.is_empty() {
+        return crate::web::server();
+    }
+    last
 }
 
 pub(super) fn set_last_server(addr: &str) {

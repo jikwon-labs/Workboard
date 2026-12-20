@@ -315,7 +315,7 @@ impl App {
         } else {
             tr("Open sidebar")
         };
-        let keys = if crate::os::APPLE_KEYS {
+        let keys = if crate::os::apple_keys() {
             "\u{2303}\u{2318}S".to_string()
         } else {
             crate::os::keys("\u{2318}\\")

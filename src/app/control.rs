@@ -394,7 +394,7 @@ struct Job {
     mark: u64,
     /// The pass a `Settle` waits for.
     until: Option<u64>,
-    started: std::time::Instant,
+    started: web_time::Instant,
     /// Where the pointer was last put.
     pos: Pos2,
     /// The field being typed into.
@@ -660,7 +660,7 @@ impl App {
                     steps: steps.into(),
                     mark: seen.passes,
                     until: None,
-                    started: std::time::Instant::now(),
+                    started: web_time::Instant::now(),
                     pos: Pos2::ZERO,
                     field: None,
                     said: Default::default(),

@@ -2,6 +2,8 @@
 // What a computer's system does for the desktop apps (src/os.rs), the
 // browser does here.
 
+pub mod files;
+
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -245,10 +247,17 @@ fn log(text: &str) {
     web_sys::console::error_1(&JsValue::from_str(text));
 }
 
-/// What the browser pasted that isn't text (a picture, files), until the
-/// app takes it.
-pub fn take_pasted() -> crate::media::Pasted {
-    crate::media::Pasted::default()
+thread_local! {
+    static CTX: std::cell::RefCell<Option<egui::Context>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Draw again soon: something the browser was asked for has come.
+pub fn repaint() {
+    CTX.with(|c| {
+        if let Some(ctx) = c.borrow().as_ref() {
+            ctx.request_repaint();
+        }
+    });
 }
 
 /// Start the app in the page's canvas.
@@ -257,6 +266,8 @@ pub fn start() {
     std::panic::set_hook(Box::new(|info| log(&info.to_string())));
     wasm_bindgen_futures::spawn_local(async {
         // the files kept from the last visit, before anything reads one
+        // files from outside the page are copies: not kept between visits
+        wb_fs::web::forget_below(crate::os::temp_dir());
         if let Err(e) = wb_fs::web::load().await {
             log(&format!("workboard: nothing is kept between visits: {}", e));
         }
@@ -282,7 +293,11 @@ pub fn start() {
             .start(
                 canvas,
                 eframe::WebOptions::default(),
-                Box::new(|cc| Ok(Box::new(crate::app::App::new(cc, None)))),
+                Box::new(|cc| {
+                    CTX.with(|c| *c.borrow_mut() = Some(cc.egui_ctx.clone()));
+                    files::watch_paste();
+                    Ok(Box::new(crate::app::App::new(cc, None)))
+                }),
             )
             .await;
         let loading = web_sys::window()

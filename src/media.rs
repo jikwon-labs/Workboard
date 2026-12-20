@@ -580,7 +580,7 @@ mod other {
 
     /// The picture as the camera meant it to be seen (EXIF turns applied).
     fn open(path: &Path) -> Option<image::DynamicImage> {
-        let mut dec = image::ImageReader::open(path)
+        let mut dec = reader(path)
             .ok()?
             .with_guessed_format()
             .ok()?
@@ -592,6 +592,14 @@ mod other {
             img.apply_orientation(t);
         }
         Some(img)
+    }
+
+    /// The picture file at `path`, ready to be read (from the app's own
+    /// files: the browser's in the web app).
+    fn reader(path: &Path) -> std::io::Result<image::ImageReader<std::io::BufReader<wb_fs::File>>> {
+        Ok(image::ImageReader::new(std::io::BufReader::new(
+            wb_fs::File::open(path)?,
+        )))
     }
 
     /// Width, height (as shown, after rotation) and length in seconds. A
@@ -609,7 +617,7 @@ mod other {
             }
             MediaKind::Image => {
                 let err = || "That picture can't be opened.".to_string();
-                let mut dec = image::ImageReader::open(path)
+                let mut dec = reader(path)
                     .map_err(|_| err())?
                     .with_guessed_format()
                     .map_err(|_| err())?
@@ -832,7 +840,7 @@ mod other {
     #[cfg(target_arch = "wasm32")]
     pub fn pasteboard() -> Pasted {
         // (a browser hands a pasted picture to the page itself: web.rs)
-        crate::web::take_pasted()
+        crate::web::files::take_pasted()
     }
 
     /// Files or a picture on the clipboard (files copied in File Explorer,

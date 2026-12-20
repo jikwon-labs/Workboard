@@ -46,7 +46,10 @@ pub(super) fn square_png(path: &Path) -> Result<Vec<u8>, String> {
             }
             image::RgbaImage::from_raw(px.w, px.h, raw)
         }
-        None => image::open(path).ok().map(|i| i.to_rgba8()),
+        None => wb_fs::read(path)
+            .ok()
+            .and_then(|b| image::load_from_memory(&b).ok())
+            .map(|i| i.to_rgba8()),
     }
     .ok_or_else(|| NOT_A_PICTURE.to_string())?;
     let (w, h) = img.dimensions();

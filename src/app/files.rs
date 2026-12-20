@@ -2469,6 +2469,9 @@ impl App {
         // iPad: files dragged in from another app, and what VoiceOver asked
         let native = raw.viewport().native_pixels_per_point.unwrap_or(1.0);
         crate::os::take_drags(raw, native / ctx.pixels_per_point());
+        // the web app: dropped files come as bytes, and get paths here
+        #[cfg(target_arch = "wasm32")]
+        crate::web::files::keep_dropped(raw);
         crate::os::take_a11y(raw);
         crate::os::follow_screen_reader(ctx, native);
         // every text box: a syllable left open in one isn't typed into the next
@@ -2526,7 +2529,15 @@ impl App {
     /// picture on the clipboard. egui only passes on text, so a picture alone
     /// shows up as nothing but the release of V.
     fn catch_paste(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        let v_up = self.paste_key_up(raw);
+        #[allow(unused_mut)]
+        let mut v_up = self.paste_key_up(raw);
+        // the web app: a pasted picture or files come a moment after the
+        // paste (the browser reads them), and never with its text
+        #[cfg(target_arch = "wasm32")]
+        if crate::web::files::paste_arrived() {
+            self.paste.text_seen = false;
+            v_up = true;
+        }
         let chat_box = egui::Id::new(CHAT_BOX);
         let focused = ctx.memory(|m| m.focused());
         if focused != Some(chat_box) && focused != Some(egui::Id::new(THREAD_BOX)) {
@@ -3986,6 +3997,9 @@ fn save_copy(from: &Path, name: &str) -> Result<PathBuf, String> {
         n += 1;
     }
     wb_fs::copy(from, &dest).map_err(|e| e.to_string())?;
+    // the web app: the browser saves it where the person's downloads go
+    #[cfg(target_arch = "wasm32")]
+    crate::web::save_as(&dest, name);
     Ok(dest)
 }
 

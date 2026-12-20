@@ -54,6 +54,11 @@ pub fn pid() -> u32 {
 /// folder, which the Files app shows as On My iPad > Workboard Desk
 /// (Info.plist `UIFileSharingEnabled`); an iPad app can't write anywhere else.
 pub fn downloads_dir() -> PathBuf {
+    // the web app: a copy the browser is then asked to save (`web::save`),
+    // not kept between visits
+    #[cfg(target_arch = "wasm32")]
+    return temp_dir().join("Downloads");
+    #[allow(unreachable_code)]
     home_dir().join(if cfg!(target_os = "ios") {
         "Documents"
     } else {
@@ -1773,7 +1778,12 @@ pub fn start_pick(kind: PickKind) -> bool {
         ios::start_pick(kind);
         true
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    {
+        crate::web::files::start_pick(kind);
+        true
+    }
+    #[cfg(not(any(target_os = "ios", all(target_arch = "wasm32", not(test)))))]
     {
         let _ = kind;
         false
@@ -1787,7 +1797,9 @@ pub fn take_picked() -> Option<Vec<PathBuf>> {
     return FAKE_PICKED.with(|p| p.borrow_mut().take());
     #[cfg(all(target_os = "ios", not(test)))]
     return ios::take_picked();
-    #[cfg(not(any(target_os = "ios", test)))]
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    return crate::web::files::take_picked();
+    #[cfg(not(any(target_os = "ios", target_arch = "wasm32", test)))]
     None
 }
 

@@ -2333,6 +2333,16 @@ impl App {
                 "Saved {} in Files",
                 path.file_name().unwrap_or_default().to_string_lossy()
             ),
+            // the web app: the browser saves it with the person's downloads
+            #[cfg(target_arch = "wasm32")]
+            Ok(_) => {
+                crate::web::save(&path);
+                crate::trf!(
+                    "Saved {}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                )
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Ok(_) => crate::trf!("Saved {}", path.display()),
             Err(e) => crate::trf!("Couldn't save: {}", e),
         }

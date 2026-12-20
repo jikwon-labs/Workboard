@@ -28,7 +28,15 @@ pub fn fetch(url: &str) -> Option<LinkPreview> {
     from_html(url, &String::from_utf8_lossy(body))
 }
 
-#[cfg(not(any(target_os = "ios", test)))]
+/// The web app can't visit another site's page (a browser lets a page read
+/// only its own server), so a link sent from it has no preview until the
+/// team server fetches them (docs/web.md).
+#[cfg(all(target_arch = "wasm32", not(test)))]
+pub fn fetch(_url: &str) -> Option<LinkPreview> {
+    None
+}
+
+#[cfg(not(any(target_os = "ios", target_arch = "wasm32", test)))]
 pub fn fetch(url: &str) -> Option<LinkPreview> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;

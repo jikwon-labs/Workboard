@@ -458,7 +458,7 @@ mod tests {
         };
         let json = r##"{"conversations":[{"id":301,"name":"# general"}],"signedIn":true,"tasks":[{"due":"2026-12-08","id":202,"name":"Late","time":"14:30"},{"due":"2026-12-10","id":201,"name":"Today"}],"unread":2,"workspace":"Acme"}"##;
         assert_eq!(s.to_json(), json);
-        let dir = std::env::temp_dir().join(format!("wb-widget-{}", std::process::id()));
+        let dir = crate::os::temp_dir().join(format!("wb-widget-{}", crate::os::pid()));
         wb_fs::create_dir_all(&dir).unwrap();
         s.write(&dir).unwrap();
         assert_eq!(wb_fs::read_to_string(dir.join(FILE_NAME)).unwrap(), json);
@@ -470,7 +470,7 @@ mod tests {
     #[cfg_attr(not(target_os = "macos"), ignore = "the widgets are the Mac's")]
     fn written_when_it_changes() {
         let mut a = app();
-        let dir = std::env::temp_dir().join(format!("wb-widget-tick-{}", std::process::id()));
+        let dir = crate::os::temp_dir().join(format!("wb-widget-tick-{}", crate::os::pid()));
         wb_fs::create_dir_all(&dir).unwrap();
         a.widget_feed.folder = Some(Some(dir.clone()));
         a.widget_tick(1);

@@ -496,8 +496,8 @@ impl App {
                     } else {
                         let (tx, rx) = std::sync::mpsc::channel();
                         let (a, e, ctx) = (addr.clone(), form.email.clone(), ui.ctx().clone());
-                        std::thread::spawn(move || {
-                            let _ = tx.send(wb_net::forgot_password(&a, &e));
+                        crate::bg::task("workboard-forgot", async move {
+                            let _ = tx.send(crate::net!(wb_net::forgot_password(&a, &e)));
                             ctx.request_repaint();
                         });
                         self.sync_rt.forgot = Some(rx);

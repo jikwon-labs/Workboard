@@ -514,7 +514,7 @@ pub(super) fn plan(data: &Data, users: Vec<SlackUser>, channels: Vec<SlackChanne
 
 /// Unpack a Slack export .zip into a new folder.
 pub(super) fn unzip(zip: &Path) -> Result<PathBuf, String> {
-    let dest = std::env::temp_dir().join(format!("wb-slack-{:x}", wb_sync::random_u64()));
+    let dest = crate::os::temp_dir().join(format!("wb-slack-{:x}", wb_sync::random_u64()));
     wb_fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     // names that would land outside `dest` ("../x", "C:\x") are refused
     let out = wb_fs::File::open(zip)
@@ -770,7 +770,7 @@ impl App {
             let zip = zip.to_path_buf();
             #[cfg(test)]
             let gate = READ_GATE.with(|g| g.borrow().clone());
-            std::thread::spawn(move || {
+            crate::bg::spawn("workboard-slack", move || {
                 #[cfg(test)]
                 while gate
                     .as_ref()

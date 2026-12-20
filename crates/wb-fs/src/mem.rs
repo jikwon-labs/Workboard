@@ -537,6 +537,12 @@ impl File {
         self.changed = true;
         Ok(())
     }
+    pub fn set_modified(&self, at: SystemTime) -> io::Result<()> {
+        if let Some(Node::File { at: was, .. }) = disk().nodes.get_mut(&self.path) {
+            *was = at;
+        }
+        Ok(())
+    }
     pub fn sync_all(&self) -> io::Result<()> {
         self.store()
     }

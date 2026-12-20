@@ -315,17 +315,15 @@ impl App {
             let (tx, rx) = std::sync::mpsc::channel();
             let files = unread_files.clone();
             let ctx = ctx.cloned();
-            let _ = std::thread::Builder::new()
-                .name("workboard-watch-read".into())
-                .spawn(move || {
-                    for f in files {
-                        shared_in(&f);
-                    }
-                    let _ = tx.send(());
-                    if let Some(c) = ctx {
-                        c.request_repaint();
-                    }
-                });
+            crate::bg::spawn("workboard-watch-read", move || {
+                for f in files {
+                    shared_in(&f);
+                }
+                let _ = tx.send(());
+                if let Some(c) = ctx {
+                    c.request_repaint();
+                }
+            });
             self.watch_rt.reading = Some(rx);
         }
         let waiting = |file: &String| unread_files.contains(file);

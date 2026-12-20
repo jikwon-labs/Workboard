@@ -72,8 +72,8 @@ impl App {
             device: cfg.device.clone(),
             token,
         };
-        std::thread::spawn(move || {
-            let _ = tx.send(wb_net::create_workspace(&addr, &auth));
+        crate::bg::task("workboard-make", async move {
+            let _ = tx.send(crate::net!(wb_net::create_workspace(&addr, &auth)));
             if let Some(ctx) = ctx {
                 ctx.request_repaint();
             }
@@ -662,8 +662,8 @@ impl App {
         if let How::Account { email, password } = &how {
             let (tx, rx) = std::sync::mpsc::channel();
             let (a, e, p) = (addr.trim().to_string(), email.clone(), password.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(wb_net::list_workspaces(&a, &e, &p));
+            crate::bg::task("workboard-list", async move {
+                let _ = tx.send(crate::net!(wb_net::list_workspaces(&a, &e, &p)));
             });
             self.sync_rt.choices = None;
             self.sync_rt.listing = Some(Listing {

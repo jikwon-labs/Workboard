@@ -688,7 +688,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_hwp_file_reads_outlines_text_and_tables_not_footers() {
-        let d = std::env::temp_dir().join(format!("wb-hwp-{}", std::process::id()));
+        let d = crate::os::temp_dir().join(format!("wb-hwp-{}", crate::os::pid()));
         wb_fs::create_dir_all(&d).unwrap();
         for props in [0, 1] {
             let p = d.join(format!("doc{}.hwp", props));
@@ -707,7 +707,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_hwpx_file_reads_outlines_text_and_tables_not_footers() {
-        let d = std::env::temp_dir().join(format!("wb-hwpx-{}", std::process::id()));
+        let d = crate::os::temp_dir().join(format!("wb-hwpx-{}", crate::os::pid()));
         wb_fs::create_dir_all(&d).unwrap();
         let p = d.join("doc.hwpx");
         let header = r#"<hh:head xmlns:hh="h"><hh:paraProperties>

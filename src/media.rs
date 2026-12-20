@@ -829,6 +829,16 @@ mod other {
     /// Files or a picture on the clipboard (files copied in File Explorer,
     /// a screenshot, a picture copied from a page).
     #[cfg_attr(test, allow(dead_code))]
+    #[cfg(target_arch = "wasm32")]
+    pub fn pasteboard() -> Pasted {
+        // (a browser hands a pasted picture to the page itself: web.rs)
+        crate::web::take_pasted()
+    }
+
+    /// Files or a picture on the clipboard (files copied in File Explorer,
+    /// a screenshot, a picture copied from a page).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(test, allow(dead_code))]
     pub fn pasteboard() -> Pasted {
         let mut out = Pasted::default();
         let Ok(mut cb) = arboard::Clipboard::new() else {
@@ -2072,7 +2082,7 @@ fn the_next_video_frame_is_waited_for() {
 #[cfg(test)]
 #[test]
 fn a_decoded_picture_written_again_reads_back() {
-    let dir = std::env::temp_dir().join(format!("wb-picture-file-{}", std::process::id()));
+    let dir = crate::os::temp_dir().join(format!("wb-picture-file-{}", crate::os::pid()));
     wb_fs::create_dir_all(&dir).unwrap();
     let (w, h) = (40u32, 30u32);
     let solid = Rgba {
@@ -2125,7 +2135,7 @@ fn a_camera_photo_becomes_a_jpeg_of_its_size() {
     let bmp = bmp_from_rgba(w, h, &rgba);
     // three bytes a pixel, rows padded to 188 bytes
     assert_eq!(bmp.len(), 54 + 188 * 40);
-    let dir = std::env::temp_dir().join(format!("wb-media-bmp-{:x}", wb_sync::random_u64()));
+    let dir = crate::os::temp_dir().join(format!("wb-media-bmp-{:x}", wb_sync::random_u64()));
     wb_fs::create_dir_all(&dir).unwrap();
     let p = dir.join("Photo.bmp");
     wb_fs::write(&p, &bmp).unwrap();
@@ -2149,7 +2159,7 @@ mod other_tests {
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
+        let d = crate::os::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
         wb_fs::create_dir_all(&d).unwrap();
         d
     }
@@ -2363,7 +2373,7 @@ mod tests {
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
+        let d = crate::os::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
         wb_fs::create_dir_all(&d).unwrap();
         d
     }

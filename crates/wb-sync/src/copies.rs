@@ -2,6 +2,7 @@
 // and telling which app version saved one.
 
 use super::*;
+use wb_fs::PathFs;
 
 /// The app version a copy in a shared folder was written by (`"app"`,
 /// written by `write_mine` from this version on). None for copies from
@@ -37,10 +38,10 @@ pub fn older_app<'a>(copy: &'a Value, mine: &str) -> Option<&'a str> {
 }
 
 /// The other people's files in a shared folder, with their change times.
-pub fn other_files(folder: &Path, device: &str) -> Vec<(PathBuf, std::time::SystemTime)> {
+pub fn other_files(folder: &Path, device: &str) -> Vec<(PathBuf, web_time::SystemTime)> {
     let mine = format!("{}{}", device, FILE_SUFFIX);
     let mut out = vec![];
-    if let Ok(rd) = std::fs::read_dir(folder) {
+    if let Ok(rd) = wb_fs::read_dir(folder) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if name.ends_with(FILE_SUFFIX) && name != mine && !name.starts_with('.') {
@@ -55,7 +56,7 @@ pub fn other_files(folder: &Path, device: &str) -> Vec<(PathBuf, std::time::Syst
 }
 
 pub fn read_json(p: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
+    serde_json::from_str(&wb_fs::read_to_string(p).ok()?).ok()
 }
 
 /// Write this computer's copy (personal notes and reminders left out),
@@ -65,20 +66,20 @@ pub fn read_json(p: &Path) -> Option<Value> {
 /// copy would be sent to every other computer).
 pub fn write_mine(folder: &Path, device: &str, data: &Value, app: &str) -> std::io::Result<()> {
     use std::io::Write;
-    std::fs::create_dir_all(folder)?;
+    wb_fs::create_dir_all(folder)?;
     let mut v = shareable(data);
     if let Some(o) = v.as_object_mut() {
         o.insert("app".into(), Value::from(app));
     }
     let tmp = folder.join(format!(".{}.tmp", device));
     {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = wb_fs::File::create(&tmp)?;
         f.write_all(serde_json::to_string(&v).unwrap_or_default().as_bytes())?;
         f.sync_all()?;
     }
-    std::fs::rename(&tmp, folder.join(format!("{}{}", device, FILE_SUFFIX)))?;
+    wb_fs::rename(&tmp, folder.join(format!("{}{}", device, FILE_SUFFIX)))?;
     // (not supported everywhere, Windows among them: failures are ignored)
-    let _ = std::fs::File::open(folder).and_then(|d| d.sync_all());
+    let _ = wb_fs::File::open(folder).and_then(|d| d.sync_all());
     Ok(())
 }
 
@@ -91,18 +92,18 @@ pub fn suggested_folders() -> Vec<(String, String)> {
     let h = PathBuf::from(&home);
     let mut out = vec![];
     let icloud = h.join("Library/Mobile Documents/com~apple~CloudDocs");
-    if icloud.is_dir() {
+    if icloud.fs_is_dir() {
         out.push((
             "iCloud Drive".to_string(),
             icloud.join("Workboard").to_string_lossy().to_string(),
         ));
     }
-    if let Ok(rd) = std::fs::read_dir(h.join("Library/CloudStorage")) {
+    if let Ok(rd) = wb_fs::read_dir(h.join("Library/CloudStorage")) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with("GoogleDrive") {
                 let my = e.path().join("My Drive");
-                let base = if my.is_dir() { my } else { e.path() };
+                let base = if my.fs_is_dir() { my } else { e.path() };
                 out.push((
                     "Google Drive".to_string(),
                     base.join("Workboard").to_string_lossy().to_string(),
@@ -121,7 +122,7 @@ pub fn suggested_folders() -> Vec<(String, String)> {
         }
     }
     let dropbox = h.join("Dropbox");
-    if dropbox.is_dir() && !out.iter().any(|(n, _)| n == "Dropbox") {
+    if dropbox.fs_is_dir() && !out.iter().any(|(n, _)| n == "Dropbox") {
         out.push((
             "Dropbox".to_string(),
             dropbox.join("Workboard").to_string_lossy().to_string(),

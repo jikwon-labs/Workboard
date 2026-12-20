@@ -222,7 +222,8 @@ impl Data {
             match wb_fs::read(p) {
                 Ok(b) => break b,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-                Err(_) if tries < 10 => {
+                // (the web app has nothing to wait for, and may not wait)
+                Err(_) if tries < 10 && !cfg!(target_arch = "wasm32") => {
                     tries += 1;
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
@@ -486,31 +487,29 @@ impl Data {
     /// written when `make` gives nothing.
     pub fn write_beside(p: PathBuf, make: Box<dyn FnOnce() -> Option<Vec<u8>> + Send>) {
         type Job = (PathBuf, Box<dyn FnOnce() -> Option<Vec<u8>> + Send>);
-        static TX: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Job>>> =
+        static TX: std::sync::OnceLock<std::sync::Mutex<crate::bg::Sender<Job>>> =
             std::sync::OnceLock::new();
         let tx = TX.get_or_init(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<Job>();
-            let _ = std::thread::Builder::new()
-                .name("workboard-beside".into())
-                .spawn(move || {
-                    for (p, make) in rx {
-                        let Some(bytes) = make() else { continue };
-                        let tmp = p.with_extension("known.tmp");
-                        let wrote = (|| -> std::io::Result<()> {
-                            use std::io::Write;
-                            if let Some(dir) = p.parent() {
-                                wb_fs::create_dir_all(dir)?;
-                            }
-                            let mut f = wb_fs::File::create(&tmp)?;
-                            f.write_all(&bytes)?;
-                            f.sync_all()?;
-                            wb_fs::rename(&tmp, &p)
-                        })();
-                        if wrote.is_err() {
-                            let _ = wb_fs::remove_file(&tmp);
+            let (tx, rx) = crate::bg::channel::<Job>();
+            crate::bg::workers("workboard-beside", 1, rx, |(p, make): Job| {
+                if let Some(bytes) = make() {
+                    let tmp = p.with_extension("known.tmp");
+                    let wrote = (|| -> std::io::Result<()> {
+                        use std::io::Write;
+                        if let Some(dir) = p.parent() {
+                            wb_fs::create_dir_all(dir)?;
                         }
+                        let mut f = wb_fs::File::create(&tmp)?;
+                        f.write_all(&bytes)?;
+                        f.sync_all()?;
+                        wb_fs::rename(&tmp, &p)
+                    })();
+                    if wrote.is_err() {
+                        let _ = wb_fs::remove_file(&tmp);
                     }
-                });
+                }
+                async {}
+            });
             std::sync::Mutex::new(tx)
         });
         let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send((p, make));

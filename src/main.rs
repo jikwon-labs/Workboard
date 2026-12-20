@@ -3,6 +3,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+#[macro_use]
+mod bg;
 mod control;
 mod crashlog;
 mod emoji;
@@ -29,14 +31,19 @@ mod menubar;
 mod theme;
 mod timefmt;
 mod updater;
+// the web app's side of things (a browser instead of a system)
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod widgets;
 mod winstate;
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
 /// macOS: none, or eframe puts its own "e" icon in the Dock over the
 /// bundle's AppIcon. Windows: the logo, for the title bar and the taskbar
 /// button (the exe's own icon, from build.rs, is for File Explorer).
+#[cfg(not(target_arch = "wasm32"))]
 fn window_icon() -> egui::IconData {
     #[cfg(windows)]
     if let Ok(icon) =
@@ -47,6 +54,13 @@ fn window_icon() -> egui::IconData {
     egui::IconData::default()
 }
 
+/// The web app: the browser runs this when the page loads.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::start();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     // `workboard mcp`, `workboard ctl ...`: talk to the app already open

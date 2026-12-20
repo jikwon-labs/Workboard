@@ -1771,9 +1771,9 @@ pub(crate) mod tests {
     use std::io::Write;
 
     fn dir() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!(
+        let d = crate::os::temp_dir().join(format!(
             "wb-preview-{}-{}",
-            std::process::id(),
+            crate::os::pid(),
             web_time::SystemTime::now()
                 .duration_since(web_time::UNIX_EPOCH)
                 .unwrap()

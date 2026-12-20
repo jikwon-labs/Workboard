@@ -254,6 +254,8 @@ mod writer {
                 state: Mutex::new(State::default()),
                 changed: Condvar::new(),
             }));
+            // (the web app has no thread for it: `write_soon`)
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::Builder::new()
                 .name("workboard-save".into())
                 .spawn(move || run(w))
@@ -262,6 +264,32 @@ mod writer {
         })
     }
 
+    /// The web app: write what is waiting, now.
+    #[cfg(target_arch = "wasm32")]
+    fn write_waiting(w: &'static Writer) {
+        let batch = std::mem::take(&mut w.state.lock().unwrap_or_else(|e| e.into_inner()).waiting);
+        for j in batch {
+            write_owned(j.data, j.stamp_at, &j.path);
+        }
+    }
+
+    /// The web app: write what is waiting a moment from now, so a run of
+    /// key presses is one write (it happens between frames, on the one
+    /// thread a browser page has).
+    #[cfg(target_arch = "wasm32")]
+    fn write_soon(w: &'static Writer) {
+        static SOON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if SOON.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        crate::bg::task("workboard-save", async move {
+            crate::bg::web::pause(400).await;
+            SOON.store(false, std::sync::atomic::Ordering::SeqCst);
+            write_waiting(w);
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn run(w: &'static Writer) {
         loop {
             let batch = {
@@ -291,8 +319,10 @@ mod writer {
     }
 
     /// Clears what is being written and wakes whoever waits, when dropped.
+    #[cfg(not(target_arch = "wasm32"))]
     struct Done(&'static Writer);
 
+    #[cfg(not(target_arch = "wasm32"))]
     impl Drop for Done {
         fn drop(&mut self) {
             self.0
@@ -319,6 +349,8 @@ mod writer {
         }
         drop(g);
         w.changed.notify_all();
+        #[cfg(target_arch = "wasm32")]
+        write_soon(w);
     }
 
     /// Wait until nothing is queued or being written (without starting the
@@ -327,6 +359,8 @@ mod writer {
         let Some(w) = WRITER.get() else {
             return;
         };
+        #[cfg(target_arch = "wasm32")]
+        write_waiting(w);
         let mut g = w.state.lock().unwrap_or_else(|e| e.into_inner());
         while !g.waiting.is_empty() || !g.writing.is_empty() {
             g = w.changed.wait(g).unwrap_or_else(|e| e.into_inner());
@@ -339,6 +373,8 @@ mod writer {
         let Some(w) = WRITER.get() else {
             return;
         };
+        #[cfg(target_arch = "wasm32")]
+        write_waiting(w);
         let mut g = w.state.lock().unwrap_or_else(|e| e.into_inner());
         while g.waiting.iter().any(|j| j.path == p) || g.writing.iter().any(|q| q == p) {
             g = w.changed.wait(g).unwrap_or_else(|e| e.into_inner());

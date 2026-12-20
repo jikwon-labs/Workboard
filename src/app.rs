@@ -1615,7 +1615,7 @@ impl App {
             files: files::Files::new(if persist {
                 Data::dir().join("files")
             } else {
-                std::env::temp_dir().join(format!("wb-files-{:x}", wb_sync::random_u64()))
+                crate::os::temp_dir().join(format!("wb-files-{:x}", wb_sync::random_u64()))
             }),
             viewer: None,
             file_view: None,
@@ -7172,6 +7172,8 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
         .chain([
             "/System/Library/Fonts/SFNS.ttf",
             "C:\\Windows\\Fonts\\segoeui.ttf",
+            // the web app's own (src/web.rs)
+            "web/Pretendard-Regular.otf",
         ]);
     for p in ui_fonts {
         if let Some(bytes) = font_file(p) {
@@ -7216,6 +7218,7 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
             "/System/Library/Fonts/AppleSDGothicNeo.ttc",
             "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
             "C:\\Windows\\Fonts\\malgun.ttf",
+            "web/Pretendard-Regular.otf",
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         ])
@@ -7278,6 +7281,8 @@ fn add_windows_bold(fonts: &mut egui::FontDefinitions) {
     for (name, path) in [
         ("system-ui-bold", "C:\\Windows\\Fonts\\segoeuib.ttf"),
         ("cjk-bold", "C:\\Windows\\Fonts\\malgunbd.ttf"),
+        // the web app's one font has both Latin and Korean
+        ("web-bold", "web/Pretendard-Bold.otf"),
     ] {
         let Some(bytes) = font_file(path) else {
             continue;
@@ -7313,6 +7318,14 @@ fn add_windows_bold(fonts: &mut egui::FontDefinitions) {
 /// Korean font is 55 MB, the system font 8 MB) and can drop them again,
 /// and egui borrows the bytes instead of copying them each time it makes
 /// its fonts again (it copies font data it owns). Mapped once per file.
+#[cfg(target_arch = "wasm32")]
+fn font_file(_path: &str) -> Option<&'static [u8]> {
+    // (a browser page can't read the system's font files: web.rs brings
+    // the fonts it uses)
+    crate::web::font(_path)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn font_file(path: &str) -> Option<&'static [u8]> {
     static MAPPED: std::sync::Mutex<std::collections::BTreeMap<String, &'static [u8]>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());

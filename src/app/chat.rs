@@ -747,7 +747,7 @@ impl App {
         if cfg!(test) || known {
             job();
         } else {
-            std::thread::spawn(job);
+            crate::bg::spawn("workboard-link", job);
         }
     }
 

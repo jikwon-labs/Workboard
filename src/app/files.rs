@@ -31,12 +31,13 @@
 // them for 60 days.
 
 use super::*;
+use crate::bg::{self, Sender};
 use crate::media::{self, Rgba};
 use egui::{Pos2, Vec2};
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use wb_fs::PathFs;
 use web_time::{Duration, Instant, SystemTime};
@@ -382,11 +383,11 @@ pub(super) struct Files {
 
 impl Files {
     pub fn new(dir: PathBuf) -> Files {
-        let (net, net_rx) = mpsc::channel::<Job>();
-        let (small, small_rx) = mpsc::channel::<Job>();
+        let (net, net_rx) = bg::channel::<Job>();
+        let (small, small_rx) = bg::channel::<Job>();
         let cancelled: Arc<Mutex<HashSet<String>>> = Default::default();
-        let (work, work_rx) = mpsc::channel::<Job>();
-        let (decode, decode_rx) = mpsc::channel::<Job>();
+        let (work, work_rx) = bg::channel::<Job>();
+        let (decode, decode_rx) = bg::channel::<Job>();
         let (done_tx, done) = mpsc::channel::<Done>();
         let states: Arc<Mutex<HashMap<String, Transfer>>> = Default::default();
         let ctx: Arc<Mutex<Option<egui::Context>>> = Default::default();
@@ -400,88 +401,67 @@ impl Files {
             }
         };
         for rx in [net_rx, small_rx] {
-            let rx = Arc::new(Mutex::new(rx));
-            for _ in 0..2 {
-                let (dir, states, wake, rx, cancelled, on_server) = (
+            let (dir, states, wake, cancelled, on_server) = (
+                dir.clone(),
+                states.clone(),
+                wake.clone(),
+                cancelled.clone(),
+                on_server.clone(),
+            );
+            bg::workers("workboard-files", 2, rx, move |job| {
+                let (dir, states, wake, cancelled, on_server) = (
                     dir.clone(),
                     states.clone(),
                     wake.clone(),
-                    rx.clone(),
                     cancelled.clone(),
                     on_server.clone(),
                 );
-                let _ = std::thread::Builder::new()
-                    .name("workboard-files".into())
-                    .spawn(move || loop {
-                        let job = rx.lock().unwrap().recv();
-                        match job {
-                            Ok(job) => move_file(&dir, job, &states, &cancelled, &on_server, &wake),
-                            Err(_) => return,
-                        }
-                    });
-            }
+                async move { move_file(&dir, job, &states, &cancelled, &on_server, &wake).await }
+            });
         }
         {
             let (dir, done_tx, wake) = (dir.clone(), done_tx.clone(), wake.clone());
-            let _ = std::thread::Builder::new()
-                .name("workboard-media".into())
-                .spawn(move || {
-                    for job in work_rx {
-                        let Job::Prepare {
-                            local,
-                            path,
-                            png,
-                            name,
-                            folder,
-                            square,
-                        } = job
-                        else {
-                            continue;
-                        };
-                        let result = match path.as_deref().filter(|_| square) {
-                            Some(p) => super::profile::square_png(p).and_then(|png| {
-                                prepare(&dir, None, Some(png), &name, folder.as_deref())
-                            }),
-                            None => prepare(&dir, path.as_deref(), png, &name, folder.as_deref()),
-                        };
-                        if done_tx.send(Done::Prepared { local, result }).is_err() {
-                            return;
-                        }
+            bg::workers("workboard-media", 1, work_rx, move |job| {
+                if let Job::Prepare {
+                    local,
+                    path,
+                    png,
+                    name,
+                    folder,
+                    square,
+                } = job
+                {
+                    let result = match path.as_deref().filter(|_| square) {
+                        Some(p) => super::profile::square_png(p).and_then(|png| {
+                            prepare(&dir, None, Some(png), &name, folder.as_deref())
+                        }),
+                        None => prepare(&dir, path.as_deref(), png, &name, folder.as_deref()),
+                    };
+                    if done_tx.send(Done::Prepared { local, result }).is_ok() {
                         wake();
                     }
-                });
+                }
+                async {}
+            });
         }
-        let decode_rx = Arc::new(Mutex::new(decode_rx));
-        for _ in 0..DECODERS {
-            let (dir, done_tx, wake, rx) = (
-                dir.clone(),
-                done_tx.clone(),
-                wake.clone(),
-                decode_rx.clone(),
-            );
-            let _ = std::thread::Builder::new()
-                .name("workboard-decode".into())
-                .spawn(move || loop {
-                    let job = rx.lock().unwrap().recv();
-                    let Ok(job) = job else {
-                        return;
-                    };
-                    let Job::Decode {
-                        key,
-                        sha,
-                        ext,
-                        kind,
-                        max,
-                    } = job
-                    else {
-                        continue;
-                    };
+        {
+            let (dir, done_tx, wake) = (dir.clone(), done_tx.clone(), wake.clone());
+            bg::workers("workboard-decode", DECODERS, decode_rx, move |job| {
+                if let Job::Decode {
+                    key,
+                    sha,
+                    ext,
+                    kind,
+                    max,
+                } = job
+                {
                     let img = decode_for_screen(&dir, &sha, &ext, kind, max);
-                    if done_tx.send(Done::Decoded { key, img }).is_err() {
-                        return;
+                    if done_tx.send(Done::Decoded { key, img }).is_ok() {
+                        wake();
                     }
-                    wake();
-                });
+                }
+                async {}
+            });
         }
         drop(done_tx);
         let background = load_backlog(&dir)
@@ -1391,12 +1371,10 @@ impl Files {
         self.cleaned = Some(Instant::now());
         self.cleaning.store(true, Ordering::SeqCst);
         let (dir, flag) = (self.dir.clone(), self.cleaning.clone());
-        let _ = std::thread::Builder::new()
-            .name("workboard-clean".into())
-            .spawn(move || {
-                job(&dir);
-                flag.store(false, Ordering::SeqCst);
-            });
+        bg::spawn("workboard-clean", move || {
+            job(&dir);
+            flag.store(false, Ordering::SeqCst);
+        });
     }
 
     /// The cache folder.
@@ -1799,7 +1777,7 @@ impl Drop for TempFile {
 }
 
 /// A files thread: one upload, download or folder copy.
-fn move_file(
+async fn move_file(
     dir: &Path,
     job: Job,
     states: &Mutex<HashMap<String, Transfer>>,
@@ -1854,7 +1832,14 @@ fn move_file(
                 Err(wb_net::FileError::Cancelled)
             } else {
                 let mut progress = report(&key, true);
-                wb_net::upload(&addr, &auth, &sha, &path, &ctype, &mut progress)
+                crate::net!(wb_net::upload(
+                    &addr,
+                    &auth,
+                    &sha,
+                    &path,
+                    &ctype,
+                    &mut progress
+                ))
             };
             match result {
                 Ok(()) => {
@@ -1879,7 +1864,14 @@ fn move_file(
             auth,
         } => {
             let mut progress = report(&key, false);
-            match wb_net::download(&addr, &auth, &sha, &dir.join(&sha), &mut progress) {
+            let got = crate::net!(wb_net::download(
+                &addr,
+                &auth,
+                &sha,
+                &dir.join(&sha),
+                &mut progress
+            ));
+            match got {
                 Ok(()) => {
                     on_server
                         .lock()
@@ -3973,7 +3965,7 @@ fn play_badge(p: &egui::Painter, c: egui::Pos2, r: f32) {
 fn save_copy(from: &Path, name: &str) -> Result<PathBuf, String> {
     // tests keep out of the real Downloads folder
     let dir = if cfg!(test) {
-        std::env::temp_dir().join("workboard-test-downloads")
+        crate::os::temp_dir().join("workboard-test-downloads")
     } else {
         crate::os::downloads_dir()
     };

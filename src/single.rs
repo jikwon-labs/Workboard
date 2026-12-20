@@ -90,7 +90,7 @@ mod lock {
             Ok(()) => {
                 let _ = f.set_len(0);
                 let _ = f.rewind();
-                let _ = write!(f, "{}", std::process::id());
+                let _ = write!(f, "{}", crate::os::pid());
                 let _ = f.flush();
                 HELD.lock().unwrap_or_else(|e| e.into_inner()).push(f);
                 Claim::First
@@ -397,7 +397,7 @@ mod pipe {
         fn a_later_copy_hands_its_link_to_the_first_and_ends() {
             let name = format!(
                 r"\\.\pipe\workboard-test-{}-{}",
-                std::process::id(),
+                crate::os::pid(),
                 web_time::SystemTime::now()
                     .duration_since(web_time::UNIX_EPOCH)
                     .unwrap()
@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(lock::claim(&dir), lock::Claim::First);
         assert_eq!(
             lock::claim(&dir),
-            lock::Claim::Taken(Some(std::process::id() as i32)),
+            lock::Claim::Taken(Some(crate::os::pid() as i32)),
             "the first copy's process is named"
         );
         // another data folder is another app

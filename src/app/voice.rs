@@ -40,7 +40,7 @@ struct Rec {
 /// Where recordings wait until they are in the cache (files.rs copies them
 /// there). Old ones are cleared when a recording starts.
 fn recordings_dir() -> PathBuf {
-    std::env::temp_dir().join("workboard-voice")
+    crate::os::temp_dir().join("workboard-voice")
 }
 
 fn clear_old_recordings(dir: &Path) {

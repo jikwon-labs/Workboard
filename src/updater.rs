@@ -264,6 +264,32 @@ pub mod own {
     }
 
     /// Whether `signature` is the update key's signature of `data`.
+    #[cfg(target_arch = "wasm32")]
+    fn signed(_data: &[u8], _signature: &[u8]) -> bool {
+        // (the web app has no update of its own: the browser loads the
+        // newest page)
+        false
+    }
+
+    /// The server's update files; none for the web app, which a browser
+    /// loads new each time.
+    #[cfg(not(target_arch = "wasm32"))]
+    use wb_net::{download_update, update_text};
+    #[cfg(target_arch = "wasm32")]
+    fn update_text(_addr: &str, _name: &str) -> Result<Option<String>, wb_net::FileError> {
+        Ok(None)
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn download_update(
+        _addr: &str,
+        _name: &str,
+        _dest: &Path,
+        _progress: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> Result<(), wb_net::FileError> {
+        Err(wb_net::FileError::Missing)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn signed(data: &[u8], signature: &[u8]) -> bool {
         let key = signing_key();
         ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key)
@@ -593,7 +619,7 @@ pub mod own {
         o.checked.set(Some(Instant::now()));
         let shared = o.shared.clone();
         std::thread::spawn(move || {
-            let answer = wb_net::update_text(&addr, FEED);
+            let answer = update_text(&addr, FEED);
             update(&shared, |s| match answer {
                 Ok(Some(xml)) => match parse_feed(&xml) {
                     // a newer build that isn't signed can't be installed
@@ -637,7 +663,7 @@ pub mod own {
 
     fn work_dir_for(data: &std::path::Path) -> PathBuf {
         let key = crate::single::folder_key(data);
-        std::env::temp_dir().join(format!("workboard-update-{:016x}", key))
+        crate::os::temp_dir().join(format!("workboard-update-{:016x}", key))
     }
 
     /// Download the newest version and put it in place of this program
@@ -701,7 +727,7 @@ pub mod own {
         let _ = wb_fs::remove_dir_all(dir);
         let zip = dir.join(&r.file);
         let mut shown = 0u64;
-        let got = wb_net::download_update(addr, &r.file, &zip, &mut |done, _| {
+        let got = download_update(addr, &r.file, &zip, &mut |done, _| {
             // more than the feed says: not the release, however long it goes on
             if done > r.length {
                 return false;
@@ -1011,7 +1037,7 @@ pub mod own {
             ));
             let other = work_dir_for(std::path::Path::new(r"C:\scratch\wbhome"));
             assert_ne!(real, other, "emptying one leaves the other's download");
-            assert_eq!(real.parent(), Some(std::env::temp_dir().as_path()));
+            assert_eq!(real.parent(), Some(crate::os::temp_dir().as_path()));
             assert_eq!(
                 real,
                 work_dir_for(std::path::Path::new(

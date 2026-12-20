@@ -95,13 +95,17 @@ fn note(dir: &Path, info: &std::panic::PanicHookInfo<'_>) -> Option<PathBuf> {
         dir,
         &Waiting {
             report,
-            pid: std::process::id(),
+            pid: crate::os::pid(),
         },
     )
 }
 
 /// A while after a panic: if this runs at all, the app carried on.
 fn still_here(file: PathBuf) {
+    // (a panic ends the web app: nothing carries on there)
+    #[cfg(target_arch = "wasm32")]
+    let _ = file;
+    #[cfg(not(target_arch = "wasm32"))]
     let _ = std::thread::Builder::new()
         .name("wb-crash-lived".into())
         .spawn(move || {
@@ -151,7 +155,7 @@ pub fn waiting(dir: &Path, now: i64) -> Vec<CrashReport> {
     for (i, (file, w)) in all.into_iter().enumerate() {
         if i < too_many || w.report.at < now - KEEP_DAYS * DAY_MS {
             let _ = wb_fs::remove_file(file);
-        } else if w.pid != std::process::id() || w.report.survived {
+        } else if w.pid != crate::os::pid() || w.report.survived {
             out.push(w.report);
         }
     }
@@ -381,7 +385,7 @@ mod tests {
         keep(&dir, &one("a", NOW - 2, 7)).unwrap();
         keep(&dir, &one("old", NOW - 91 * DAY_MS, 7)).unwrap();
         // just now, in this run: not known yet whether the app lives
-        let mine = keep(&dir, &one("mine", NOW, std::process::id())).unwrap();
+        let mine = keep(&dir, &one("mine", NOW, crate::os::pid())).unwrap();
         assert_eq!(ids(waiting(&dir, NOW)), ["a", "b"]);
         assert!(!dir.join("old.json").fs_exists());
         lived(&mine);

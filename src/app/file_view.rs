@@ -44,11 +44,37 @@ enum Msg {
 /// The thread that reads the file and draws PDF pages; it ends when the
 /// preview closes (its sender is dropped).
 struct Worker {
-    pages: Sender<(usize, u32)>,
+    pages: crate::bg::Sender<(usize, u32)>,
     rx: Receiver<Msg>,
 }
 
 impl Worker {
+    /// The web app: the file is read, and each page drawn, between frames.
+    #[cfg(target_arch = "wasm32")]
+    fn start(path: PathBuf, kind: Kind, ctx: egui::Context) -> Worker {
+        let (pages, asked) = crate::bg::channel::<(usize, u32)>();
+        let (tx, rx) = mpsc::channel();
+        {
+            let (path, tx, ctx) = (path.clone(), tx.clone(), ctx.clone());
+            crate::bg::spawn("workboard-preview", move || {
+                let _ = tx.send(Msg::Loaded(preview::load(&path, kind)));
+                ctx.request_repaint();
+            });
+        }
+        // the PDF or drawing, opened when its first page is asked for
+        let doc: std::cell::RefCell<Option<Option<preview::PageDoc>>> = Default::default();
+        crate::bg::workers("workboard-preview", 1, asked, move |(i, w)| {
+            let mut doc = doc.borrow_mut();
+            let doc = doc.get_or_insert_with(|| preview::PageDoc::open(&path, kind).ok());
+            let img = doc.as_ref().and_then(|d| d.page(i, w));
+            let _ = tx.send(Msg::Page(i, w, img));
+            ctx.request_repaint();
+            async {}
+        });
+        Worker { pages, rx }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn start(path: PathBuf, kind: Kind, ctx: egui::Context) -> Worker {
         let (pages, asked) = mpsc::channel::<(usize, u32)>();
         let (tx, rx) = mpsc::channel();

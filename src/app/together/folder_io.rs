@@ -107,12 +107,10 @@ pub(super) fn read(
     ctx: egui::Context,
 ) -> std::sync::mpsc::Receiver<Vec<serde_json::Value>> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let _ = std::thread::Builder::new()
-        .name("workboard-folder-read".into())
-        .spawn(move || {
-            let copies = files.iter().filter_map(|p| sync::read_json(p)).collect();
-            let _ = tx.send(copies);
-            ctx.request_repaint();
-        });
+    crate::bg::spawn("workboard-folder-read", move || {
+        let copies = files.iter().filter_map(|p| sync::read_json(p)).collect();
+        let _ = tx.send(copies);
+        ctx.request_repaint();
+    });
     rx
 }

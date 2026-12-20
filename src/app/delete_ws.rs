@@ -189,8 +189,8 @@ impl App {
             token,
         };
         let to = addr.to_string();
-        std::thread::spawn(move || {
-            let _ = tx.send(wb_net::delete_workspace(&to, &auth));
+        crate::bg::task("workboard-delete", async move {
+            let _ = tx.send(crate::net!(wb_net::delete_workspace(&to, &auth)));
             ctx.request_repaint();
         });
         self.deleting_ws = Some(DeletingWs {

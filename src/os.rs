@@ -31,6 +31,25 @@ fn login_name_from(var: impl Fn(&str) -> Option<String>) -> String {
         .unwrap_or_default()
 }
 
+/// The folder for files that needn't last. The web app's files are the
+/// browser's (wb-fs), which has no such folder of its own (std's panics
+/// there).
+pub fn temp_dir() -> PathBuf {
+    #[cfg(target_arch = "wasm32")]
+    return PathBuf::from("/tmp");
+    #[cfg(not(target_arch = "wasm32"))]
+    std::env::temp_dir()
+}
+
+/// This run of the app's process id. A browser page has none (std's panics
+/// there): 1.
+pub fn pid() -> u32 {
+    #[cfg(target_arch = "wasm32")]
+    return 1;
+    #[cfg(not(target_arch = "wasm32"))]
+    std::process::id()
+}
+
 /// Where a saved file goes: ~/Downloads, or on iPad the app's Documents
 /// folder, which the Files app shows as On My iPad > Workboard Desk
 /// (Info.plist `UIFileSharingEnabled`); an iPad app can't write anywhere else.
@@ -2587,7 +2606,7 @@ mod ios {
             } else {
                 msg_send![providers, count]
             };
-            let dir = std::env::temp_dir().join("pasted");
+            let dir = crate::os::temp_dir().join("pasted");
             let mut out = vec![];
             for i in 0..n {
                 let provider: *mut Object = msg_send![providers, objectAtIndex: i];
@@ -2891,7 +2910,7 @@ mod ios {
             return;
         }
         let done = std::sync::Arc::new(done);
-        let dir = std::env::temp_dir().join(folder);
+        let dir = crate::os::temp_dir().join(folder);
         let _ = wb_fs::create_dir_all(&dir);
         let left = std::sync::Arc::new(std::sync::Mutex::new((n, vec![None; n])));
         for (i, (provider, kind)) in providers.into_iter().enumerate() {

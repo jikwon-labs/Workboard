@@ -1,0 +1,36 @@
+#!/bin/sh
+# Build the web app: the same app, for a browser (docs/web.md).
+#
+#   scripts/web-build            a quick build to try (target/web)
+#   scripts/web-build --release  the one to put on the server
+#
+# Needs once: rustup target add wasm32-unknown-unknown
+#             cargo install wasm-bindgen-cli --version <the wasm-bindgen in Cargo.lock> --locked
+set -eu
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+
+profile=dev
+dir=debug
+if [ "${1:-}" = "--release" ]; then
+    profile=release
+    dir=release
+fi
+
+want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)
+have=$(wasm-bindgen --version 2>/dev/null | awk '{ print $2 }' || true)
+if [ "$have" != "$want" ]; then
+    echo "web-build: wasm-bindgen $want is needed (found: ${have:-none})." >&2
+    echo "  cargo install wasm-bindgen-cli --version $want --locked" >&2
+    exit 1
+fi
+
+cargo build --target wasm32-unknown-unknown --profile "$profile" --bin workboard
+out=target/web
+mkdir -p "$out/fonts"
+wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name workboard \
+    "target/wasm32-unknown-unknown/$dir/workboard.wasm"
+cp web/index.html "$out/"
+cp web/fonts/*.otf "$out/fonts/"
+cp Resources/AppIcon-256.png "$out/icon.png"
+echo "web-build: $out ($(du -sh "$out/workboard_bg.wasm" | cut -f1) of wasm)"

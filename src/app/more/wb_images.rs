@@ -220,9 +220,7 @@ impl App {
                 BoardFile::Pdf => {
                     *self.wb_adding.drawing.entry(lot).or_default() += 1;
                     let to = self.wb_adding.to_ui.clone();
-                    let _ = std::thread::Builder::new()
-                        .name("workboard-pdf".into())
-                        .spawn(move || draw_pdf(path, lot, to));
+                    crate::bg::spawn("workboard-pdf", move || draw_pdf(path, lot, to));
                 }
                 BoardFile::Other => others += 1,
             }

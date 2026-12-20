@@ -19,7 +19,30 @@
 <script src="media.js"></script>
 <script type="module">
   import init from "./workboard.js";
-  init();
+  // One tab at a time, as one copy of the app runs on a computer: two
+  // would each keep their own copy of the same files in this browser, and
+  // the later one to save would win. A second tab waits for the first to
+  // close.
+  const hold = () => new Promise(() => {});
+  if (navigator.locks) {
+    navigator.locks.request("workboard-app", { ifAvailable: true }, (lock) => {
+      if (lock) {
+        init();
+        return hold();
+      }
+      const ko = (navigator.language || "").toLowerCase().startsWith("ko");
+      document.getElementById("loading").textContent = ko
+        ? "Workboard가 다른 탭에서 열려 있습니다. 그 탭을 닫으면 여기서 열립니다."
+        : "Workboard is open in another tab. It opens here when that tab is closed.";
+      navigator.locks.request("workboard-app", () => {
+        document.getElementById("loading").textContent = "Workboard";
+        init();
+        return hold();
+      });
+    });
+  } else {
+    init();
+  }
 </script>
 </body>
 </html>

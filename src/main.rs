@@ -1,6 +1,12 @@
 // the Windows app is a window, not a console program: no black console
 // window beside it (debug builds keep it for printed messages)
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// the web app leaves out what only a computer has (its windows, menus,
+// folders and helper programs), so much of that code has no caller there
+#![cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, unused_imports, unused_variables, unused_mut)
+)]
 
 mod app;
 #[macro_use]

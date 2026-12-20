@@ -3,6 +3,8 @@
 // browser does here.
 
 pub mod files;
+pub mod notify;
+pub mod play;
 
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -247,6 +249,31 @@ fn log(text: &str) {
     web_sys::console::error_1(&JsValue::from_str(text));
 }
 
+/// When the page is hidden or left (the tab closed, another app in front
+/// on a phone), what was changed goes to the browser's storage at once
+/// instead of a moment later: a closed page writes nothing more.
+fn keep_on_leaving() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let save = Closure::<dyn FnMut()>::new(|| {
+        crate::model::Data::finish_saving();
+        wb_fs::web::save_now();
+    });
+    for (target, name) in [
+        (
+            window.document().map(web_sys::EventTarget::from),
+            "visibilitychange",
+        ),
+        (Some(web_sys::EventTarget::from(window.clone())), "pagehide"),
+    ] {
+        if let Some(t) = target {
+            let _ = t.add_event_listener_with_callback(name, save.as_ref().unchecked_ref());
+        }
+    }
+    save.forget();
+}
+
 thread_local! {
     static CTX: std::cell::RefCell<Option<egui::Context>> = const { std::cell::RefCell::new(None) };
 }
@@ -296,6 +323,8 @@ pub fn start() {
                 Box::new(|cc| {
                     CTX.with(|c| *c.borrow_mut() = Some(cc.egui_ctx.clone()));
                     files::watch_paste();
+                    notify::start();
+                    keep_on_leaving();
                     Ok(Box::new(crate::app::App::new(cc, None)))
                 }),
             )

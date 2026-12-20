@@ -376,6 +376,12 @@ pub fn copy_to_system(out: &egui::PlatformOutput) {
 /// sentence with its own translation, so both are passed in, already
 /// through `tr`.
 pub fn mac_or_pc<T>(mac: T, pc: T) -> T {
+    // the web app is one build: it words things for the computer the
+    // browser is on
+    #[cfg(target_arch = "wasm32")]
+    if !crate::web::on_apple() {
+        return pc;
+    }
     if cfg!(windows) {
         pc
     } else {
@@ -397,13 +403,22 @@ pub fn mac_pc_or_ipad<T>(mac: T, pc: T, ipad: T) -> T {
 /// the message box): macOS and iPad record with AVFoundation
 /// (src/media.rs). Windows has no recorder yet, so the button isn't shown there.
 pub fn records_audio() -> bool {
+    // the web app: with the browser's microphone
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    return crate::web::play::records();
+    #[cfg(not(all(target_arch = "wasm32", not(test))))]
     cfg!(any(target_os = "macos", target_os = "ios"))
 }
 
 /// Whether sounds (voice messages) play inside the app: macOS and iPad
 /// play them with AVFoundation. Elsewhere they show as a file to save and open.
 pub fn plays_audio() -> bool {
-    cfg!(any(target_os = "macos", target_os = "ios"))
+    // (and the web app, with the browser's player)
+    cfg!(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_arch = "wasm32"
+    ))
 }
 
 /// Whether the system keeps the app's secrets: the macOS Keychain. Elsewhere
@@ -800,6 +815,9 @@ pub fn open_notification_settings() {
     open_path("x-apple.systempreferences:com.apple.Notifications-Settings.extension");
     #[cfg(windows)]
     open_path("ms-settings:notifications");
+    // the web app: banners are the browser's to allow, and it asks itself
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    crate::web::notify::ask();
 }
 
 /// The connected screens (left, top, right, bottom, in points), for

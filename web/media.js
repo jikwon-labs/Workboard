@@ -800,7 +800,348 @@
 
   cameras();
 
+  // A video or sound of the app's own (a message's attachment), played
+  // here: the picture comes out as frames, the sound from the page.
+  class Player {
+    constructor(bytes, mime, width, wake) {
+      this.wake = wake;
+      this.broken = false;
+      this.canvas = document.createElement("canvas");
+      this.url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      this.watch = new Watch((el) => {
+        el.autoplay = false;
+        el.muted = false;
+        el.preload = "auto";
+        el.addEventListener("error", () => {
+          this.broken = true;
+          this.wake();
+        });
+        for (const name of ["loadedmetadata", "pause", "play", "ended", "seeked", "timeupdate"]) {
+          el.addEventListener(name, () => this.wake());
+        }
+        el.src = this.url;
+      }, this);
+      this.watch.width = width;
+      this.el = this.watch.el;
+      this.el.pause();
+    }
+
+    play() {
+      const p = this.el.play();
+      if (p && p.catch) p.catch(() => {});
+    }
+
+    pause() {
+      this.el.pause();
+    }
+
+    playing() {
+      return !this.el.paused && !this.el.ended;
+    }
+
+    position() {
+      return this.el.currentTime || 0;
+    }
+
+    duration() {
+      const d = this.el.duration;
+      return Number.isFinite(d) ? d : 0;
+    }
+
+    seek(to) {
+      try {
+        this.el.currentTime = to;
+      } catch (_) {}
+    }
+
+    setMuted(muted) {
+      this.el.muted = muted;
+    }
+
+    muted() {
+      return this.el.muted;
+    }
+
+    failed() {
+      return this.broken;
+    }
+
+    // [width, height, rgba] when there is a new picture
+    takeFrame() {
+      return this.watch.take(this.canvas) || null;
+    }
+
+    drop() {
+      this.wake = () => {};
+      this.el.pause();
+      this.watch.stop();
+      this.el.removeAttribute("src");
+      this.el.load();
+      URL.revokeObjectURL(this.url);
+    }
+  }
+
+  // Whether the microphone may be used: "granted", "denied" or "prompt"
+  // (the browser will ask). Learned in the background, answered from here.
+  let micState = "prompt";
+  function learnMic() {
+    try {
+      navigator.permissions
+        .query({ name: "microphone" })
+        .then((status) => {
+          micState = status.state;
+          status.onchange = () => {
+            micState = status.state;
+          };
+        })
+        .catch(() => {});
+    } catch (_) {}
+  }
+  learnMic();
+
+  // have the browser ask for the microphone (its answer shows in micState)
+  function askMic() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      micState = "denied";
+      return;
+    }
+    navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => {
+        micState = "granted";
+        for (const t of stream.getTracks()) t.stop();
+      })
+      .catch((e) => {
+        if (e && (e.name === "NotAllowedError" || e.name === "NotFoundError")) micState = "denied";
+      });
+  }
+
+  // A voice message being recorded: 16 kHz mono, handed over as a WAV
+  // file, which every other Workboard app plays.
+  const VOICE_RATE = 16000;
+  class Recorder {
+    constructor() {
+      this.chunks = [];
+      this.samples = 0;
+      this.loud = 0;
+      this.stopped = false;
+      this.rate = VOICE_RATE;
+      navigator.mediaDevices
+        .getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        })
+        .then((stream) => {
+          if (this.stopped) {
+            for (const t of stream.getTracks()) t.stop();
+            return;
+          }
+          micState = "granted";
+          this.stream = stream;
+          let ac;
+          try {
+            ac = new AudioContext({ sampleRate: VOICE_RATE });
+          } catch (_) {
+            ac = new AudioContext();
+          }
+          this.ac = ac;
+          if (ac.state === "suspended") ac.resume().catch(() => {});
+          this.rate = ac.sampleRate;
+          const source = ac.createMediaStreamSource(stream);
+          const tap = ac.createScriptProcessor(4096, 1, 1);
+          tap.onaudioprocess = (e) => {
+            if (this.stopped) return;
+            const data = e.inputBuffer.getChannelData(0);
+            this.chunks.push(new Float32Array(data));
+            this.samples += data.length;
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
+            this.loud = Math.min(1, Math.sqrt(sum / data.length) * 4);
+          };
+          const quiet = ac.createGain();
+          quiet.gain.value = 0;
+          source.connect(tap);
+          tap.connect(quiet).connect(ac.destination);
+        })
+        .catch(() => {
+          this.stopped = true;
+        });
+    }
+
+    secs() {
+      return this.samples / this.rate;
+    }
+
+    level() {
+      return this.loud;
+    }
+
+    letGo() {
+      this.stopped = true;
+      if (this.stream) for (const t of this.stream.getTracks()) t.stop();
+      if (this.ac) this.ac.close().catch(() => {});
+    }
+
+    // the recording as a WAV file's bytes; null when nothing was recorded
+    stop() {
+      this.letGo();
+      if (!this.samples) return null;
+      const out = new DataView(new ArrayBuffer(44 + this.samples * 2));
+      const text = (at, s) => {
+        for (let i = 0; i < s.length; i++) out.setUint8(at + i, s.charCodeAt(i));
+      };
+      text(0, "RIFF");
+      out.setUint32(4, 36 + this.samples * 2, true);
+      text(8, "WAVEfmt ");
+      out.setUint32(16, 16, true);
+      out.setUint16(20, 1, true);
+      out.setUint16(22, 1, true);
+      out.setUint32(24, this.rate, true);
+      out.setUint32(28, this.rate * 2, true);
+      out.setUint16(32, 2, true);
+      out.setUint16(34, 16, true);
+      text(36, "data");
+      out.setUint32(40, this.samples * 2, true);
+      let at = 44;
+      for (const chunk of this.chunks) {
+        for (let i = 0; i < chunk.length; i++) {
+          const v = Math.max(-1, Math.min(1, chunk[i]));
+          out.setInt16(at, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+          at += 2;
+        }
+      }
+      return new Uint8Array(out.buffer);
+    }
+
+    cancel() {
+      this.letGo();
+    }
+  }
+
+  // Banners, the number by the tab's name, and the short sound for news.
+  let appWake = () => {};
+  const clicked = [];
+
+  function show(title, body, target, sound) {
+    try {
+      const n = new Notification(title, {
+        body,
+        tag: target || undefined,
+        icon: new URL("icon.png", document.baseURI).href,
+        silent: !sound,
+      });
+      n.onclick = () => {
+        window.focus();
+        n.close();
+        clicked.push(target);
+        appWake();
+      };
+    } catch (_) {
+      // (a phone's browser shows banners only from a service worker)
+    }
+  }
+
+  // a banner, asking the browser's permission the first time one is needed
+  function notify(title, body, target, sound) {
+    if (!("Notification" in globalThis)) return;
+    if (Notification.permission === "granted") {
+      show(title, body, target, sound);
+    } else if (Notification.permission === "default") {
+      try {
+        const asked = Notification.requestPermission((p) => {
+          if (p === "granted") show(title, body, target, sound);
+        });
+        if (asked && asked.catch) asked.catch(() => {});
+      } catch (_) {}
+    }
+  }
+
+  // ask the browser to allow banners (from a click: some browsers only
+  // ask then)
+  function askNotify() {
+    if (!("Notification" in globalThis) || Notification.permission !== "default") return;
+    try {
+      const asked = Notification.requestPermission(() => appWake());
+      if (asked && asked.catch) asked.catch(() => {});
+    } catch (_) {}
+  }
+
+  // "granted", "denied", "default" (not asked yet) or "none" (no banners here)
+  function notifyState() {
+    return "Notification" in globalThis ? Notification.permission : "none";
+  }
+
+  // the unread count: "(3) " before the tab's name, and on the icon where
+  // the page is installed as an app
+  let badgeLabel = "";
+  let plainTitle = document.title;
+  function titled() {
+    const want = (badgeLabel ? "(" + badgeLabel + ") " : "") + plainTitle;
+    if (document.title !== want) document.title = want;
+  }
+  const titleEl = document.querySelector("title");
+  if (titleEl) {
+    new MutationObserver(() => {
+      const now = document.title;
+      const prefix = badgeLabel ? "(" + badgeLabel + ") " : "";
+      if (prefix && now.startsWith(prefix)) return;
+      plainTitle = now;
+      titled();
+    }).observe(titleEl, { childList: true, characterData: true, subtree: true });
+  }
+  function badge(label) {
+    badgeLabel = label || "";
+    titled();
+    try {
+      const n = parseInt(badgeLabel, 10);
+      if (badgeLabel && navigator.setAppBadge) {
+        navigator.setAppBadge(Number.isFinite(n) ? n : undefined).catch(() => {});
+      } else if (!badgeLabel && navigator.clearAppBadge) {
+        navigator.clearAppBadge().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  // a soft two-note chime, for news that arrives while the page is in front
+  let sounds = null;
+  function ding() {
+    try {
+      sounds = sounds || new AudioContext();
+      if (sounds.state === "suspended") sounds.resume().catch(() => {});
+      const t0 = sounds.currentTime + 0.01;
+      for (const [hz, at] of [
+        [1318.5, 0],
+        [1760, 0.09],
+      ]) {
+        const osc = sounds.createOscillator();
+        const gain = sounds.createGain();
+        osc.type = "sine";
+        osc.frequency.value = hz;
+        gain.gain.setValueAtTime(0.0001, t0 + at);
+        gain.gain.exponentialRampToValueAtTime(0.18, t0 + at + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + at + 0.6);
+        osc.connect(gain).connect(sounds.destination);
+        osc.start(t0 + at);
+        osc.stop(t0 + at + 0.65);
+      }
+    } catch (_) {}
+  }
+
   globalThis.WbMedia = {
+    setWake: (f) => {
+      appWake = f;
+    },
+    player: (bytes, mime, width, wake) => new Player(bytes, mime, width, wake),
+    micState: () => micState,
+    askMic,
+    canRecord: () =>
+      !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && globalThis.AudioContext),
+    recorder: () => new Recorder(),
+    notify,
+    askNotify,
+    notifyState,
+    takeClicked: () => clicked.splice(0, clicked.length),
+    badge,
+    ding,
     huddle: (url, token, tone, wake) => new Huddle(url, token, tone, wake),
     preview: (width, wake) => new Preview(width, wake),
     cameraNames: () => cameraList.map((d) => d.label),

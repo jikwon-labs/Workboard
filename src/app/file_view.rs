@@ -16,7 +16,7 @@ use crate::media::Rgba;
 use crate::preview::{self, is_web_page, Block, Content, Entry, Kind, Sheet};
 use egui::TextureHandle;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 
 /// Widest a document's text column gets, and a PDF page at 100%.
 const READ_W: f32 = 760.0;

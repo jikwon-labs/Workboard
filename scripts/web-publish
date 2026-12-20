@@ -1,0 +1,21 @@
+#!/bin/sh
+# Build the web app for release and copy it into a team server's folder,
+# where workboard-server serves it at /app/ (server/src/routes.rs):
+#
+#   WEB_DEST='seojigwon@macmini:Library/Application Support/WorkboardServer/web' scripts/web-publish
+#
+# WEB_DEST is an rsync destination: the `web` folder inside the server's own
+# folder (a local path works too, for a server on this computer). The
+# server reads the files as they are asked for, so nothing is restarted.
+# Putting a new web app in front of the team is a release step: run this
+# only when asked to.
+set -eu
+cd "$(dirname "$0")/.."
+
+: "${WEB_DEST:?set WEB_DEST to the web folder in the server folder (see the top of this script)}"
+
+scripts/web-build --release
+# the page first, the big file last: a visit in between gets the old app
+# whole or the new one whole
+rsync -av --delete-after target/web/ "$WEB_DEST/"
+echo "web-publish: copied to $WEB_DEST"

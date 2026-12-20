@@ -423,13 +423,16 @@ pub enum MicAccess {
 
 #[cfg(all(any(target_os = "macos", target_os = "ios"), not(test)))]
 pub use mac::{mic_access, Recorder};
-#[cfg(not(any(target_os = "macos", target_os = "ios", test)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32", test)))]
 pub use no_mic::{mic_access, Recorder};
+// the web app records with the browser's microphone
+#[cfg(all(target_arch = "wasm32", not(test)))]
+pub use crate::web::play::{mic_access, Recorder};
 #[cfg(test)]
 pub use test_mic::{mic_access, Recorder};
 
 /// No recording here: the record button isn't shown (`crate::os::records_audio`).
-#[cfg(not(any(target_os = "macos", target_os = "ios", test)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32", test)))]
 mod no_mic {
     use super::*;
     pub fn mic_access() -> MicAccess {
@@ -863,9 +866,15 @@ mod other {
         out
     }
 
+    // the web app plays with the browser's own player
+    #[cfg(target_arch = "wasm32")]
+    pub use crate::web::play::Player;
+
     /// Nothing plays inside the app here: the viewer offers the system's
     /// own player instead.
+    #[cfg(not(target_arch = "wasm32"))]
     pub struct Player;
+    #[cfg(not(target_arch = "wasm32"))]
     impl Player {
         pub fn new(_: &Path, _: u32, _: u32) -> Option<Player> {
             None

@@ -146,9 +146,11 @@ impl App {
                 return;
             }
             media::MicAccess::Denied => {
-                self.toast(tr(
-                    "Workboard can't use the microphone. Turn it on in System Settings > Privacy & Security > Microphone.",
-                ));
+                self.toast(if cfg!(target_arch = "wasm32") {
+                    tr("The browser isn't allowed to use the microphone. Allow it for this page in the browser's settings.")
+                } else {
+                    tr("Workboard can't use the microphone. Turn it on in System Settings > Privacy & Security > Microphone.")
+                });
                 return;
             }
         }

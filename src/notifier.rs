@@ -93,7 +93,18 @@ pub fn post(title: &str, body: &str, target: &str, sound: bool, from: Option<&Se
         let _ = from;
         win::post(title, body, target, sound);
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    // the web app: the browser's own banner
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    {
+        let _ = from;
+        crate::web::notify::post(title, body, target, sound);
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        windows,
+        all(target_arch = "wasm32", not(test))
+    )))]
     let _ = (title, body, target, sound, from);
 }
 
@@ -150,7 +161,14 @@ pub fn take_clicked() -> Vec<String> {
     return apple::take_clicked();
     #[cfg(windows)]
     return win::take_clicked();
-    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    return crate::web::notify::take_clicked();
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        windows,
+        all(target_arch = "wasm32", not(test))
+    )))]
     vec![]
 }
 
@@ -160,7 +178,15 @@ pub fn set_badge(label: &str) {
     apple::set_badge(label);
     #[cfg(windows)]
     win::set_badge(label);
-    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    // the web app: "(3)" before the tab's name
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    crate::web::notify::set_badge(label);
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        windows,
+        all(target_arch = "wasm32", not(test))
+    )))]
     let _ = label;
 }
 
@@ -183,6 +209,8 @@ pub fn play_sound() {
     win::play_sound();
     #[cfg(target_os = "ios")]
     crate::os::play_alert_sound();
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    crate::web::notify::play_sound();
 }
 
 /// Remember the app's window (Windows needs it for the taskbar button and

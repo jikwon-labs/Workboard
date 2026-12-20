@@ -225,3 +225,63 @@ fn a_changed_sub_page_marks_its_doc_and_the_page() {
     h.open_docs_list();
     assert!(!h.has(&dot("Roadmap")), "all of it seen");
 }
+
+/// Screenshots for a look by eye:
+/// `WB_SHOTS=<folder> cargo test --bin workboard doc_unseen_screenshots -- --ignored`
+#[test]
+#[ignore = "writes screenshots when asked"]
+fn doc_unseen_screenshots() {
+    use super::layout_audit::Canvas;
+    let Ok(dir) = std::env::var("WB_SHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    for (name, dark) in [("dark", true), ("light", false)] {
+        let mut h = Ui1::real(1100.0, 900.0, Data::seed());
+        crate::i18n::set_lang(crate::i18n::Lang::Ko);
+        h.app.data.dark = dark;
+        h.app.data.docs.clear();
+        let plan = h.app.new_doc_folder("v1 기획안");
+        let notes = h.app.new_doc_folder("회의록");
+        let titles = [
+            ("캘린더 페이지 (메인)", plan, false),
+            ("정산 페이지", plan, true),
+            ("마이페이지", plan, false),
+            ("학원·지점과 처음 설정", plan, false),
+            ("로그인·로그아웃·회원가입·아이디 찾기", plan, false),
+            ("수업 등록 화면", plan, false),
+            ("수강생 관리 화면", plan, true),
+            ("12월 3주차 회의", notes, true),
+            ("12월 2주차 회의", notes, false),
+        ];
+        let mut open = 0;
+        for (i, (title, folder, unseen)) in titles.iter().enumerate() {
+            h.app.new_doc(None);
+            let id = h.app.doc_open.unwrap();
+            h.app.file_doc(id, Some(*folder));
+            let me = h.app.data.me;
+            let d = h.app.data.docs.iter_mut().find(|d| d.id == id).unwrap();
+            d.title = title.to_string();
+            d.owner = MATE;
+            d.updated = now_ts() - 1000 + i as i64;
+            d.views = vec![DocViews {
+                id: 990_700 + i as u64,
+                member: me,
+                at: vec![d.updated + if *unseen { -500 } else { 10 }],
+                seen: 0,
+            }];
+            if *title == "수업 등록 화면" {
+                open = id;
+            }
+        }
+        h.app.section = Section::Docs;
+        h.app.doc_open = Some(open);
+        h.settle();
+        h.click("Fold folder 회의록");
+        h.hover(pos2(900.0, 800.0));
+        h.settle();
+        h.settle();
+        Canvas::paint(&h).save(&dir.join(format!("unseen-{name}.png")), &[], h.ppp);
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+    }
+}

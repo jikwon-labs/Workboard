@@ -140,3 +140,9 @@ pub fn start_preview(
     *js.borrow_mut() = Some(preview);
     Feed { js, _wake: woken }
 }
+
+/// What web/media.js says when the camera can't be used, kept here too so
+/// the app's translation check (src/i18n.rs) finds the words it
+/// translates. Change both together.
+pub const CAMERA_NOT_ALLOWED: &str =
+    "The browser isn't allowed to use the camera. Allow it for this page in the browser's settings.";

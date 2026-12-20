@@ -1714,34 +1714,66 @@ pub(super) fn md_runs_take() -> Vec<MdRun> {
 /// Text with its inline styles and clickable links (read view). `at`: the
 /// line `s` is part of and the character of the body the line starts at.
 fn inline(ui: &mut Ui, s: &str, size: f32, strong: bool, at: (&str, usize)) {
+    let look = Look {
+        bold: strong,
+        ..Look::default()
+    };
+    inline_in(ui, s, size, look, None, at);
+}
+
+/// The styles a run of a Doc's line is drawn with, nested ones added up.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    bold: bool,
+    italic: bool,
+    strike: bool,
+}
+
+/// `inline` with `look` on every run, each going to `url` when it is a
+/// link's text. The text of a style or a link is read for marks again: a
+/// link or `code` in **bold** shows as one, as it does outside it.
+fn inline_in(ui: &mut Ui, s: &str, size: f32, look: Look, url: Option<&str>, at: (&str, usize)) {
     let runs = inline_spans(s);
     // the character of the body a run (a part of the line) starts at
     let (line, line_start) = at;
     let start_of = |text: &str| doc_find::char_at(line, line_start, text);
     for (i, (span, text)) in runs.iter().enumerate() {
         let mut r = RichText::new(*text).size(size);
-        if strong {
+        if look.bold {
             r = r.strong();
+        }
+        if look.italic {
+            r = r.italics();
+        }
+        if look.strike {
+            r = r.strikethrough();
         }
         match span {
             Span::Marker => {}
-            Span::Text => md_label(ui, r, start_of(text)),
-            Span::Bold => md_label(ui, r.strong(), start_of(text)),
-            Span::Italic => md_label(ui, r.italics(), start_of(text)),
-            Span::Strike => md_label(ui, r.strikethrough(), start_of(text)),
-            Span::Code => md_label(ui, r.code(), start_of(text)),
+            Span::Bold | Span::Italic | Span::Strike => {
+                let mut inner = look;
+                inner.bold |= *span == Span::Bold;
+                inner.italic |= *span == Span::Italic;
+                inner.strike |= *span == Span::Strike;
+                inline_in(ui, text, size, inner, url, at);
+            }
             Span::Link => {
                 // the url is in the marker run after the text: "](url)"
-                let url = runs
+                let to = runs
                     .get(i + 1)
                     .map(|m| m.1)
                     .filter(|m| m.len() > 3)
                     .map(|m| &m[2..m.len() - 1])
                     .unwrap_or("");
-                md_web_link(ui, r, url, start_of(text));
+                inline_in(ui, text, size, look, Some(to), at);
             }
-            Span::Url => {
-                md_web_link(ui, r, text, start_of(text));
+            Span::Url => md_web_link(ui, r, url.unwrap_or(text), start_of(text)),
+            Span::Text | Span::Code => {
+                let r = if *span == Span::Code { r.code() } else { r };
+                match url {
+                    Some(u) => md_web_link(ui, r, u, start_of(text)),
+                    None => md_label(ui, r, start_of(text)),
+                }
             }
         }
     }
@@ -2029,7 +2061,8 @@ fn base_plain(t: &Theme) -> egui::text::TextFormat {
 }
 
 /// Appends a line's text with its inline styles shown and the Markdown
-/// punctuation drawn faint.
+/// punctuation drawn faint. The text of a style or a link is read for marks
+/// again, so a link in **bold** shows as one there too.
 fn append_inline(
     job: &mut egui::text::LayoutJob,
     s: &str,
@@ -2069,7 +2102,12 @@ fn append_inline(
                 ..base.clone()
             },
         };
-        job.append(text, 0.0, f);
+        match span {
+            Span::Bold | Span::Italic | Span::Strike | Span::Link => {
+                append_inline(job, text, &f, faint, t)
+            }
+            _ => job.append(text, 0.0, f),
+        }
     }
 }
 

@@ -292,6 +292,11 @@ fn inline_pieces<'a>(s: &'a str, line: &'a str, line_start: usize, out: &mut Vec
         if span == Span::Marker {
             continue;
         }
+        // a link or `code` inside **bold** shows without its marks too
+        if matches!(span, Span::Bold | Span::Italic | Span::Strike | Span::Link) {
+            inline_pieces(text, line, line_start, out);
+            continue;
+        }
         if let Some(start) = char_at(line, line_start, text) {
             out.push(Piece {
                 text: text.into(),

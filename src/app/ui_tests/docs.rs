@@ -1552,3 +1552,51 @@ fn a_scrolled_docs_text_stays_under_the_line_over_it() {
         );
     }
 }
+
+/// A link inside **bold** reads as a link, as one outside it does: its text
+/// shows bold and underlined, not its Markdown, and a click opens it. The
+/// edit view hides its address off the cursor's line too.
+#[test]
+fn a_link_inside_bold_reads_as_a_link() {
+    use crate::app::docs::{cursor_lines, doc_layout_job_live};
+    let body = "# Plan\n**see [the site](https://example.com/plan) first**";
+    let mut h = Ui1::new();
+    h.app.new_doc(None);
+    let id = h.app.doc_open.unwrap();
+    h.app
+        .data
+        .docs
+        .iter_mut()
+        .find(|d| d.id == id)
+        .unwrap()
+        .body = body.into();
+    h.app.doc_preview = true;
+    h.settle();
+    assert!(h.has("the site"), "the link text shows");
+    assert!(
+        !h.texts_in(Rect::EVERYTHING, Seen::All)
+            .iter()
+            .any(|(t, _)| t.contains("](")),
+        "no Markdown shows"
+    );
+    h.click("the site");
+    assert_eq!(h.opened.as_deref(), Some("https://example.com/plan"));
+
+    let t = theme::theme_accent(false, "");
+    let job = doc_layout_job_live(body, &t, 600.0, cursor_lines(body, 0, 0));
+    let fmt = |b: usize| {
+        job.sections
+            .iter()
+            .find(|s| s.byte_range.contains(&b))
+            .unwrap()
+            .format
+            .clone()
+    };
+    assert_eq!(job.text, body, "the stored Markdown is laid out unchanged");
+    assert!(
+        fmt(body.find("https").unwrap()).font_id.size < 1.0,
+        "the address is hidden"
+    );
+    let site = fmt(body.find("the site").unwrap());
+    assert!(site.underline.width > 0.0, "the text is drawn as a link");
+}

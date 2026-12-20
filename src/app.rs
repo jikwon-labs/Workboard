@@ -6316,6 +6316,8 @@ impl App {
 
     fn ui_frame_inner(&mut self, ctx: &egui::Context) {
         self.menu_was_open = any_menu_was_open(ctx);
+        // what this pass changes in docs is mine (sync comes after it)
+        let doc_times = self.doc_times();
         self.bring_back_drafts();
         // (while the box it records into is still the one it was for)
         self.voice_tick(ctx);
@@ -6456,6 +6458,7 @@ impl App {
         self.track_history();
         self.note_recent();
         self.doc_versions_tick(Some(ctx));
+        self.saw_my_doc_edits(&doc_times);
         // typing in a doc and nothing else: the rest of what's kept stays
         let docs_only = std::mem::take(&mut self.doc_dirty) && !self.dirty;
         if docs_only {
@@ -6925,6 +6928,10 @@ impl App {
         self.finish_status_edit();
         // a doc being edited keeps its version
         self.finish_doc_editing();
+        // the doc on the screen was seen up to now (no dot for it next time)
+        if let Some(id) = self.doc_viewed {
+            self.saw_doc(id, now_ts());
+        }
         self.data.stop_my_timers(now_ts());
         self.data.fix_activity_ids();
         if self.data.extra.shared.is_some() {

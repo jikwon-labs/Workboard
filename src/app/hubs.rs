@@ -205,6 +205,7 @@ impl App {
                 id: nid,
                 member: me,
                 at: vec![],
+                seen: 0,
             });
         }
         if let Some(v) = d.views.iter_mut().find(|v| v.member == me) {
@@ -213,6 +214,97 @@ impl App {
             v.at.push(now);
         }
         self.dirty = true;
+    }
+
+    /// Notes that I have seen doc `id` as it is at `now` (I left it, or
+    /// changed it myself): its sidebar dot goes. Written only when the doc
+    /// changed since I last saw it, so it costs nothing otherwise.
+    pub(super) fn saw_doc(&mut self, id: u64, now: i64) {
+        let me = self.data.me;
+        let Some(d) = self.data.docs.iter().find(|d| d.id == id) else {
+            return;
+        };
+        if d.seen_by(me).is_some_and(|s| s >= d.updated) {
+            return;
+        }
+        let at = now.max(d.updated);
+        let nid = d
+            .views
+            .iter()
+            .all(|v| v.member != me)
+            .then(|| self.data.new_id());
+        let Some(d) = self.data.docs.iter_mut().find(|d| d.id == id) else {
+            return;
+        };
+        if let Some(nid) = nid {
+            d.views.push(DocViews {
+                id: nid,
+                member: me,
+                at: vec![],
+                seen: at,
+            });
+        } else if let Some(v) = d.views.iter_mut().find(|v| v.member == me) {
+            v.seen = v.seen.max(at);
+        }
+        // only a doc changed, so the rest worked out from tasks and chat
+        // stays, as when typing in one
+        self.doc_dirty = true;
+    }
+
+    /// Changed by someone else since I last saw it, and not open now: the
+    /// Docs sidebar marks it.
+    pub(super) fn doc_unseen(&self, d: &Doc) -> bool {
+        self.doc_open != Some(d.id) && d.unseen_by(self.data.me, DOC_UNSEEN_SINCE)
+    }
+
+    /// The top pages of the docs with a page I haven't seen (`doc_unseen`).
+    pub(super) fn unseen_doc_roots(&self) -> std::collections::HashSet<u64> {
+        let parent: HashMap<u64, Option<u64>> =
+            self.data.docs.iter().map(|d| (d.id, d.parent)).collect();
+        let mut out = std::collections::HashSet::new();
+        for d in self.data.docs.iter().filter(|d| self.doc_unseen(d)) {
+            let mut cur = d.id;
+            for _ in 0..32 {
+                match parent.get(&cur).copied().flatten() {
+                    Some(p) if parent.contains_key(&p) => cur = p,
+                    _ => break,
+                }
+            }
+            out.insert(cur);
+        }
+        out
+    }
+
+    /// Each doc's `updated`, to tell afterwards which ones I changed
+    /// (`saw_my_doc_edits`).
+    pub(super) fn doc_times(&self) -> Vec<(u64, i64)> {
+        self.data.docs.iter().map(|d| (d.id, d.updated)).collect()
+    }
+
+    /// The docs changed since `before` (`doc_times`, taken earlier in this
+    /// pass, before any sync): I changed them, so they aren't news to me.
+    /// The open one is left until I leave it (`docs_hub`), so typing in it
+    /// writes nothing more.
+    pub(super) fn saw_my_doc_edits(&mut self, before: &[(u64, i64)]) {
+        if !self.dirty && !self.doc_dirty {
+            return;
+        }
+        let now = now_ts();
+        let was: HashMap<u64, i64> = before.iter().copied().collect();
+        let open = self.doc_viewed;
+        let changed: Vec<u64> = self
+            .data
+            .docs
+            .iter()
+            .filter(|d| Some(d.id) != open)
+            // (only docs there before: a workspace switched to in this
+            // pass brings all new ones, none of them mine)
+            .filter(|d| was.get(&d.id).is_some_and(|w| d.updated > *w))
+            .map(|d| d.id)
+            .collect();
+        for id in changed {
+            self.saw_doc(id, now);
+        }
     }
 
     /// The sidebar of Docs, Dashboards, Whiteboards and Teams, laid out as
@@ -418,9 +510,17 @@ impl App {
         let folder = self.doc_folder_page();
         let sel = (self.doc_open.is_none() && folder.is_none()).then_some(self.hub.docs.key());
         if self.doc_open != self.doc_viewed {
+            let now = now_ts();
+            // the doc left was in front of me up to now: changes made to
+            // it while it was open are seen
+            if let Some(left) = self.doc_viewed {
+                self.saw_doc(left, now);
+            }
             self.doc_viewed = self.doc_open;
             if let Some(id) = self.doc_open {
-                self.count_doc_view(id, now_ts());
+                self.count_doc_view(id, now);
+                // (a change stamped by a clock ahead of mine is seen too)
+                self.saw_doc(id, now);
             }
         }
         let (clicked, plus) = self.hub_sidebar(

@@ -470,10 +470,27 @@ pub struct DocViews {
     /// `DOC_VIEW_DAYS` are dropped the next time this person opens it.
     #[serde(default)]
     pub at: Vec<i64>,
+    /// When this person last left the doc or changed it themselves (as
+    /// opposed to `at`, when they opened it): with `at` it says whether
+    /// the doc changed since they last saw it (the Docs sidebar's dot). 0
+    /// until first set; it only ever grows, so it needs no wb-sync default
+    /// rule.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub seen: i64,
+}
+
+fn is_zero_i64(n: &i64) -> bool {
+    *n == 0
 }
 
 /// How far back Popular Wikis counts views.
 pub const DOC_VIEW_DAYS: i64 = 30;
+
+/// When docs started being marked as changed since I last saw them
+/// (2026-12-21, Korean time). A doc I never opened is marked only if it
+/// changed after this, so the docs nobody had shown me before then don't
+/// all light up at once.
+pub const DOC_UNSEEN_SINCE: i64 = 1_797_778_800;
 
 impl Doc {
     pub fn is_wiki(&self) -> bool {
@@ -490,6 +507,25 @@ impl Doc {
     /// never dragged sits as it always did and a new one comes in on top.
     pub fn side_key(&self) -> f64 {
         self.rank.unwrap_or(-(self.updated as f64))
+    }
+
+    /// When `member` last saw it: their latest open or `seen`, whichever is
+    /// later. None if they never opened it.
+    pub fn seen_by(&self, member: u64) -> Option<i64> {
+        self.views
+            .iter()
+            .filter(|v| v.member == member)
+            .map(|v| v.at.iter().copied().max().unwrap_or(0).max(v.seen))
+            .max()
+    }
+
+    /// Changed since `member` last saw it. A doc they never opened counts
+    /// only if someone else made it and it changed after `since`.
+    pub fn unseen_by(&self, member: u64, since: i64) -> bool {
+        match self.seen_by(member) {
+            Some(s) => self.updated > s,
+            None => self.owner != member && self.updated >= since,
+        }
     }
 
     /// Opens by everyone since `since`.

@@ -21,6 +21,7 @@ mod crashes;
 mod doc_comments;
 mod doc_find;
 mod doc_folders;
+mod doc_unseen;
 mod doc_versions;
 mod docs;
 mod empty_states;

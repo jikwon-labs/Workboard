@@ -215,14 +215,14 @@ impl App {
     /// the + that adds a sub page.
     fn page_rows(&mut self, ui: &mut Ui, parent: u64, depth: usize, can_edit: bool) {
         let t = self.t();
-        let kids: Vec<(u64, String)> = self
+        let kids: Vec<(u64, String, bool)> = self
             .data
             .docs
             .iter()
             .filter(|d| d.parent == Some(parent))
-            .map(|d| (d.id, d.title.clone()))
+            .map(|d| (d.id, d.title.clone(), self.doc_unseen(d)))
             .collect();
-        for (id, title) in kids {
+        for (id, title, unseen) in kids {
             let sel = self.doc_open == Some(id);
             let w = ui.available_width();
             let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
@@ -233,6 +233,16 @@ impl App {
                 ui.painter().rect_filled(r, 6.0, t.hover);
             }
             let x = r.left() + 10.0 + depth as f32 * 14.0;
+            // changed since I last saw it: bold, with a dot where the +
+            // shows under the pointer
+            if unseen && !ui.rect_contains_pointer(r) {
+                super::hubs::doc_folders::unseen_dot(
+                    ui,
+                    &t,
+                    r.translate(vec2(2.0, 0.0)),
+                    &format!("Page {} has unseen changes", title),
+                );
+            }
             // a long name ends in "…" before the + on the right
             let g = elided(
                 ui.painter(),
@@ -241,7 +251,11 @@ impl App {
                 } else {
                     &title
                 },
-                FontId::proportional(13.0),
+                if unseen {
+                    crate::app::bold_font(ui.ctx(), 13.0)
+                } else {
+                    FontId::proportional(13.0)
+                },
                 if sel { t.selected_text } else { t.text },
                 (r.right() - 24.0 - x).max(0.0),
             );
@@ -433,8 +447,24 @@ impl App {
                     .map(|d| d.title.clone())
                     .unwrap_or_default();
                 let sel = self.doc_open == Some(root);
+                let unseen = self
+                    .data
+                    .docs
+                    .iter()
+                    .find(|d| d.id == root)
+                    .is_some_and(|d| self.doc_unseen(d));
                 let w = ui.available_width();
                 let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+                let right = if unseen {
+                    super::hubs::doc_folders::unseen_dot(
+                        ui,
+                        &t,
+                        r.translate(vec2(2.0, 0.0)),
+                        &format!("Page {} has unseen changes", title),
+                    ) - r.left()
+                } else {
+                    r.width() - 8.0
+                };
                 if sel {
                     ui.painter().rect_filled(r, 6.0, t.selected_bg);
                 } else if resp.hovered() {
@@ -450,9 +480,13 @@ impl App {
                             &title
                         }
                     ),
-                    FontId::proportional(13.0),
+                    if unseen {
+                        crate::app::bold_font(ui.ctx(), 13.0)
+                    } else {
+                        FontId::proportional(13.0)
+                    },
                     if sel { t.selected_text } else { t.text },
-                    (r.width() - 18.0).max(0.0),
+                    (right - 10.0).max(0.0),
                 );
                 ui.painter().galley(
                     pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0),

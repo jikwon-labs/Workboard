@@ -29,6 +29,8 @@ struct SideDoc {
     wiki: bool,
     /// its title has what the sidebar's search holds
     hit: bool,
+    /// it, or one of its pages, changed since I last saw it (bold, a dot)
+    unseen: bool,
 }
 
 /// While something other than `id` (a `P`, whose id `of` tells) is dragged
@@ -388,6 +390,7 @@ impl App {
             .filter(|d| d.parent.is_none() && self.doc_shown(d))
             .collect();
         docs.sort_by(|a, b| a.side_key().total_cmp(&b.side_key()).then(a.id.cmp(&b.id)));
+        let unseen = self.unseen_doc_roots();
         let mut filed: std::collections::HashMap<u64, Vec<SideDoc>> = Default::default();
         let mut loose = vec![];
         for d in docs {
@@ -400,6 +403,7 @@ impl App {
                 },
                 wiki: d.is_wiki(),
                 hit: q.is_empty() || d.title.to_lowercase().contains(q),
+                unseen: unseen.contains(&d.id),
             };
             match self.doc_folder_of(d) {
                 Some(f) => filed.entry(f).or_default().push(row),
@@ -421,7 +425,9 @@ impl App {
             }
             any = true;
             let open = !q.is_empty() || !self.doc_folder_folded(fid);
-            self.doc_folder_row(ui, t, fid, &name, count, open);
+            // folded, it carries the dot of the docs in it
+            let dot = !open && shown.iter().any(|d| d.unseen);
+            self.doc_folder_row(ui, t, fid, &name, count, open, dot);
             if open {
                 for d in &shown {
                     self.side_doc_row(ui, t, d, Some(fid), 18.0);
@@ -500,7 +506,9 @@ impl App {
     }
 
     /// A folder's row: its icon (the fold arrow under the pointer), name and
-    /// how many docs it holds, or "..." and "+" under the pointer.
+    /// how many docs it holds (and `dot`: a doc in it changed since I last
+    /// saw it), or "..." and "+" under the pointer.
+    #[allow(clippy::too_many_arguments)]
     fn doc_folder_row(
         &mut self,
         ui: &mut Ui,
@@ -509,6 +517,7 @@ impl App {
         name: &str,
         count: usize,
         open: bool,
+        dot: bool,
     ) {
         let sel = self.doc_open.is_none() && self.hub.doc_folder == Some(fid);
         let (r, resp) = side_row(ui, t, &format!("Doc folder {}", name), sel, 30.0);
@@ -532,6 +541,12 @@ impl App {
         name_it(&pr, &format!("Add a doc to {}", name));
         let pr = pr.on_hover_text(tr("New Doc"));
         let hot = resp.hovered() || ir.hovered() || dr.hovered() || pr.hovered();
+        // the dot comes off under the pointer, for the buttons
+        let dot_r = if dot && !hot {
+            unseen_dot(ui, t, r, &format!("Folder {} has unseen changes", name))
+        } else {
+            r.right()
+        };
         let right = if hot {
             for (rr, hov, is_plus) in [(dots, dr.hovered(), false), (plus, pr.hovered(), true)] {
                 ui.painter()
@@ -551,7 +566,7 @@ impl App {
             dots.left() - 4.0
         } else if count > 0 {
             let g = ui.painter().text(
-                r.right_center() - vec2(10.0, 0.0),
+                pos2(dot_r - 10.0, r.center().y),
                 Align2::RIGHT_CENTER,
                 count.to_string(),
                 FontId::proportional(12.0),
@@ -559,7 +574,7 @@ impl App {
             );
             g.left() - 6.0
         } else {
-            r.right() - 8.0
+            dot_r - 8.0
         };
         side_row_text(ui, t, r, name, sel, right);
         let on_button = resp
@@ -610,20 +625,30 @@ impl App {
             r.left_center() + vec2(16.0 + indent, 0.0),
             t.text2,
         );
-        let font = FontId::proportional(14.0);
+        // changed since I last saw it: bold, bright, and a dot at the end
+        let font = if d.unseen {
+            crate::app::bold_font(ui.ctx(), 14.0)
+        } else {
+            FontId::proportional(14.0)
+        };
+        let right = if d.unseen {
+            unseen_dot(ui, t, r, &format!("Doc {} has unseen changes", d.title))
+        } else {
+            r.right()
+        };
         let left = r.left() + 34.0 + indent;
         let shown = fit_text(
             ui.painter(),
             &d.title,
             &font,
-            (r.right() - 8.0 - left).max(10.0),
+            (right - 8.0 - left).max(10.0),
         );
         ui.painter().text(
             pos2(left, r.center().y),
             Align2::LEFT_CENTER,
             shown,
             font,
-            if sel { t.text } else { t.text2 },
+            if sel || d.unseen { t.text } else { t.text2 },
         );
         if resp.clicked() {
             self.doc_open = Some(d.id);
@@ -811,4 +836,17 @@ impl App {
         }
         cancel
     }
+}
+
+/// The dot at the right end of a sidebar row `r` for a doc (or a folded
+/// folder of docs) changed since I last saw it, named `name` for screen
+/// readers and tests. Returns where it starts, for what goes left of it.
+pub(crate) fn unseen_dot(ui: &Ui, t: &Theme, r: Rect, name: &str) -> f32 {
+    let c = pos2(r.right() - 14.0, r.center().y);
+    ui.painter().circle_filled(c, 4.0, t.accent_text);
+    let dr = Rect::from_center_size(c, vec2(8.0, 8.0));
+    let resp = ui.interact(dr, ui.id().with(("unseen_dot", name)), Sense::hover());
+    let l = name.to_string();
+    resp.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Label, true, l.clone()));
+    dr.left() - 2.0
 }

@@ -154,6 +154,7 @@ impl App {
                         let Some(task) = self.task(*id) else { continue };
                         let w = base[i] * scale;
                         let (r, resp) = ui.allocate_exact_size(vec2(w, 21.0), Sense::click());
+                        name_it(&resp, &format!("Recent task {}", task.name));
                         ui.painter().rect_filled(
                             r,
                             5.0,
@@ -614,6 +615,7 @@ impl App {
                                     ui.add_space(4.0);
                                     for task in open.iter().take(5).filter_map(|id| self.task(*id)).cloned().collect::<Vec<_>>().iter() {
                                         let (r, resp) = ui.allocate_exact_size(vec2(cw - 30.0, 26.0), Sense::click());
+                                        name_it(&resp, &format!("Task {}", task.name));
                                         if resp.hovered() {
                                             ui.painter().rect_filled(r, 5.0, t.hover);
                                         }
@@ -728,7 +730,7 @@ impl App {
                             let mut pick = self.dash_open;
                             let combo_w = ui.spacing().combo_width + 12.0;
                             crate::widgets::wrap_unless_room(ui, combo_w);
-                            egui::ComboBox::from_id_salt("dash_pick")
+                            let combo = egui::ComboBox::from_id_salt("dash_pick")
                                 .selected_text(tr("Switch"))
                                 .show_ui(ui, |ui| {
                                     // the built-in overview; None would leave the dashboard for the hub
@@ -741,6 +743,7 @@ impl App {
                                         ui.selectable_value(&mut pick, Some(d.id), &d.name);
                                     }
                                 });
+                            name_it(&combo.response, "Switch dashboard");
                             if pick != self.dash_open {
                                 self.dash_open = pick;
                                 self.sweep.confirm = None;
@@ -1297,6 +1300,7 @@ impl App {
                 const ROWS: usize = 10;
                 for task in overdue.iter().take(ROWS).filter_map(|id| self.task(*id)) {
                     let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+                    name_it(&resp, &format!("Task {}", task.name));
                     if resp.hovered() {
                         ui.painter().rect_filled(r, 5.0, t.hover);
                     }

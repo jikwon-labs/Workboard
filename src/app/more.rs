@@ -276,11 +276,12 @@ impl App {
                         child.label(super::menus::role_text(role.name()));
                     } else {
                         // Guest isn't offered: nothing limits what a guest can see yet
-                        egui::ComboBox::from_id_salt(("role", m.id)).selected_text(super::menus::role_text(role.name()).to_string()).width(role_w.min(100.0)).show_ui(&mut child, |ui| {
+                        let combo = egui::ComboBox::from_id_salt(("role", m.id)).selected_text(super::menus::role_text(role.name()).to_string()).width(role_w.min(100.0)).show_ui(&mut child, |ui| {
                             for (n, _) in ROLES.iter().take(2) {
                                 ui.selectable_value(&mut role, MemberRole::of(n), super::menus::role_text(n));
                             }
                         });
+                        name_it(&combo.response, &format!("Role of {}", m.name));
                         if role != m.role.counted() {
                             if server {
                                 // the server changes the role and everyone's copy follows
@@ -1012,6 +1013,7 @@ impl App {
                 .hint_text(tr("Task name"))
                 .desired_width(w - 8.0),
         );
+        name_field(&r, "Planner task name");
         if r.lost_focus() {
             let name = text.trim().to_string();
             self.sweep.planner_add = None;

@@ -13,11 +13,12 @@ impl App {
         result: &mut String,
     ) -> bool {
         ui.label(tr("Import tasks from a CSV file (columns: name, status, priority, due date YYYY-MM-DD, assignee name). They go into the current list."));
-        ui.add(
+        let named = ui.add(
             field(path)
                 .hint_text(tr("/Users/you/Downloads/tasks.csv"))
                 .desired_width(f32::INFINITY),
         );
+        name_field(&named, "CSV file path");
         ui.horizontal(|ui| {
             if primary_button(ui, t, tr("Import")).clicked() {
                 *result = self.import_csv(path.trim());

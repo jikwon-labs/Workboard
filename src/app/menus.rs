@@ -1228,7 +1228,7 @@ impl App {
                     &t,
                     Icon::Pin,
                     "",
-                    "Pin",
+                    &format!("Pin {}", label),
                     false,
                     0.0,
                     t.text,
@@ -1619,7 +1619,7 @@ impl App {
                     &t,
                     Icon::Pin,
                     "",
-                    "Pin",
+                    &format!("Pin {}", label),
                     false,
                     0.0,
                     t.text,
@@ -2891,15 +2891,14 @@ impl App {
                 });
                 ui.data_mut(|d| d.insert_temp(mode_id, list));
                 if !list {
-                    if ui
-                        .add(
-                            field_multi(&mut self.data.extra.notepad)
-                                .hint_text(tr("Write anything. Only you can see this."))
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(18),
-                        )
-                        .changed()
-                    {
+                    let pad = ui.add(
+                        field_multi(&mut self.data.extra.notepad)
+                            .hint_text(tr("Write anything. Only you can see this."))
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(18),
+                    );
+                    name_field(&pad, "Notepad text");
+                    if pad.changed() {
                         self.dirty = true;
                     }
                     return;

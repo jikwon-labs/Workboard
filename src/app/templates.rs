@@ -1416,7 +1416,7 @@ impl App {
             } else {
                 tr("None")
             };
-            egui::ComboBox::from_id_salt("tp_pr")
+            let combo = egui::ComboBox::from_id_salt("tp_pr")
                 .selected_text(cur)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut c.new_priority, 0, tr("None"));
@@ -1424,6 +1424,7 @@ impl App {
                         ui.selectable_value(&mut c.new_priority, p as u8, tr(PRIORITIES[p].label));
                     }
                 });
+            name_it(&combo.response, "Template task priority");
         });
         ui.add_space(8.0);
         let ok = !c.new_name.trim().is_empty();

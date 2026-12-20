@@ -1664,6 +1664,7 @@ impl App {
                         });
                     });
                     let card = ui.interact(resp.response.rect, ui.id().with(("team", tm.id)), Sense::click());
+                    name_it(&card, &format!("Team {}", tm.name));
                     hover_bg(ui, &card, card.rect, 8.0);
                     if card.clicked() {
                         self.team_open = Some(tm.id);
@@ -2215,6 +2216,7 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         let (nr, nresp) =
                             ui.allocate_exact_size(vec2(name_w, 34.0), Sense::click());
+                        name_it(&nresp, &format!("Task {}", name));
                         // shortened with an ellipsis before the row's ×
                         let font = FontId::proportional(14.0);
                         let fit = fit_text(ui.painter(), &shown, &font, name_w - 34.0);
@@ -2275,6 +2277,7 @@ impl App {
                                 .on_hover_text(tr(
                                     "Type the time, like 1h 30m, or drag left and right",
                                 ));
+                            name_it(&r, &format!("Time on {} day {}", name, i + 1));
                             ui.add_space(8.0);
                             if r.changed() && hours != before {
                                 self.set_day_time(*id, ws + Duration::days(i as i64), hours);
@@ -2662,12 +2665,11 @@ impl App {
                             ui.label(RichText::new(&when).color(t.text2));
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .add(ghost(egui::Button::new(
-                                    RichText::new("\u{00D7}").color(t.text3),
-                                )))
-                                .clicked()
-                            {
+                            let x = ui.add(ghost(egui::Button::new(
+                                RichText::new("\u{00D7}").color(t.text3),
+                            )));
+                            name_it(&x, &format!("Remove time entry {}", when));
+                            if x.clicked() {
                                 remove = Some((*id, *member, *s));
                             }
                             let ed =

@@ -931,6 +931,7 @@ impl App {
                         if let Some(m) = self.data.member(self.data.me).cloned() {
                             let (r, resp) =
                                 ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                            name_it(&resp, "Me mode");
                             if self.me_mode {
                                 ui.painter().circle_stroke(
                                     r.center(),

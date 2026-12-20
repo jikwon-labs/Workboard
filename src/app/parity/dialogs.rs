@@ -118,6 +118,7 @@ impl App {
                 .hint_text(tr("e.g. Project, List of items, Campaign"))
                 .desired_width(f32::INFINITY),
         );
+        name_field(&r, "New list name");
         focus_once(ui, &r);
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(8.0);
@@ -144,7 +145,7 @@ impl App {
             }
         });
         // as wide as the name field above it
-        egui::ComboBox::from_id_salt("new_list_space")
+        let combo = egui::ComboBox::from_id_salt("new_list_space")
             .width(ui.available_width())
             .selected_text(cur.unwrap_or_else(|| tr("Choose a Space").into()))
             .show_ui(ui, |ui| {
@@ -170,6 +171,7 @@ impl App {
                     }
                 }
             });
+        name_it(&combo.response, "Space of the new list");
         let ok = spaces.iter().any(|s| s.0 == *space);
         let (create, cancel) = dialog_footer(ui, t, tr("Create"), ok);
         if (create || (enter && ok)) && self.create_list(*space, *folder, name).is_some() {
@@ -214,6 +216,7 @@ impl App {
                     .hint_text(tr("e.g. Marketing, Engineering, HR"))
                     .desired_width(f32::INFINITY),
             );
+            name_field(&te, "New space name");
             focus_once(ui, &te);
             enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         });

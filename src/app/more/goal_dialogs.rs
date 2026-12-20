@@ -628,13 +628,14 @@ impl App {
                 .find(|m| m.0 == d.owner)
                 .map(|m| m.1.clone())
                 .unwrap_or_default();
-            egui::ComboBox::from_id_salt("new goal owner")
+            let combo = egui::ComboBox::from_id_salt("new goal owner")
                 .selected_text(cur)
                 .show_ui(ui, |ui| {
                     for (id, n) in &members {
                         ui.selectable_value(&mut d.owner, *id, n);
                     }
                 });
+            name_it(&combo.response, "Goal owner");
             if one_row {
                 ui.add_space(16.0);
                 Self::goal_colors(ui, t, d);
@@ -932,6 +933,7 @@ fn choice_box(ui: &mut Ui, t: &Theme, title: &str, sub: &str, sel: bool, min: Ve
         .x;
     let size = vec2(tw.max(sw) + 28.0, min.y);
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    name_it(&resp, title);
     let p = ui.painter();
     p.rect_filled(
         r,

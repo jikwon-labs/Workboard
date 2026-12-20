@@ -371,6 +371,7 @@ impl App {
                 .hint_text(tr("Search Lists..."))
                 .desired_width(f32::INFINITY),
         );
+        name_field(&r, "Search lists to move to");
         focus_once(ui, &r);
         ui.add_space(4.0);
         let q = query.to_lowercase();

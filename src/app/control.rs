@@ -331,6 +331,18 @@ fn pick<'a>(nodes: &'a [Node], t: &Target, want: Want) -> Result<&'a Node, Strin
     }
     narrow(&mut found, &|n| !n.disabled);
     narrow(&mut found, &|n| n.seen);
+    // a dialog called "Delete" holds the button called "Delete": the one
+    // inside is meant
+    let frames: Vec<u64> = found
+        .iter()
+        .filter(|a| {
+            found
+                .iter()
+                .any(|b| b.id != a.id && a.rect.contains_rect(b.rect) && a.rect != b.rect)
+        })
+        .map(|n| n.id)
+        .collect();
+    narrow(&mut found, &|n| !frames.contains(&n.id));
     found.sort_by(top_down);
     if let Some(i) = t.nth {
         return found

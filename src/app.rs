@@ -3974,6 +3974,7 @@ impl App {
                     vec2(20.0, 20.0),
                 );
                 let b = ui.interact(br, ui.id().with(("caladd", i)), Sense::click());
+                name_it(&b, &format!("Add task on {}", d));
                 p.rect_filled(br, 4.0, if b.hovered() { t.selected_bg } else { t.hover });
                 icons::paint_plus(&p, br.center(), 14.0, t.text2);
                 if b.clicked() {
@@ -4063,6 +4064,7 @@ impl App {
                     ui.data_mut(|m| m.insert_temp(egui::Id::new("cal_grab"), d));
                 }
                 let (task_name, st) = self.cal_name_status(task.id);
+                name_it(&resp, &format!("Task {}", task_name));
                 let col = rgb(st.color);
                 let round = egui::CornerRadius {
                     nw: if d > s0 && i % 7 != 0 { 0 } else { 4 },
@@ -4176,6 +4178,7 @@ impl App {
                         let (task_name, st) = self.cal_name_status(task.id);
                         let (r, resp) =
                             ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
+                        name_it(&resp, &format!("Task {}", task_name));
                         if resp.drag_started() {
                             egui::DragAndDrop::set_payload(ui.ctx(), task.id);
                             ui.data_mut(|m| m.remove::<NaiveDate>(egui::Id::new("cal_grab")));
@@ -4355,13 +4358,14 @@ impl App {
                         for &(tid, ref depth, ref nsub) in &rows {
                             let (r, resp) =
                                 ui.allocate_exact_size(vec2(name_w, rh), Sense::click());
-                            if !ui.is_rect_visible(r) {
-                                continue;
-                            }
                             let Some(task) = self.task(tid).cloned() else {
                                 continue;
                             };
                             let task = &task;
+                            name_it(&resp, &format!("Task {}", task.name));
+                            if !ui.is_rect_visible(r) {
+                                continue;
+                            }
                             if resp.hovered() {
                                 ui.painter().rect_filled(r, 0.0, t.hover);
                             }
@@ -4463,6 +4467,7 @@ impl App {
                             FontId::proportional(13.0),
                             t.text3,
                         );
+                        name_it(&resp, "Add task row");
                         if resp.clicked() {
                             self.open_quick_add(None);
                         }
@@ -4802,6 +4807,9 @@ impl App {
                         continue;
                     }
                     let (rr, resp) = ui.allocate_exact_size(vec2(total, 34.0), Sense::click());
+                    if let Some(task) = self.task(tid) {
+                        name_it(&resp, &format!("Task {}", task.name));
+                    }
                     if !ui.is_rect_visible(rr) && !busy {
                         continue;
                     }
@@ -5128,6 +5136,7 @@ impl App {
                     }
                 }
                 let (r, resp) = ui.allocate_exact_size(vec2(total, 32.0), Sense::click());
+                name_it(&resp, "Add task row");
                 if resp.hovered() {
                     ui.painter().rect_filled(r, 0.0, t.hover);
                 }
@@ -5266,6 +5275,7 @@ impl App {
                                                 vec2(card_w - 34.0, 28.0),
                                                 Sense::click(),
                                             );
+                                            name_it(&resp, &format!("Toggle section {}", name));
                                             hover_bg(ui, &resp, r, 5.0);
                                             paint_triangle(
                                                 ui.painter(),
@@ -5313,6 +5323,7 @@ impl App {
                                                         vec2(card_w - 34.0, 30.0),
                                                         Sense::click(),
                                                     );
+                                                    name_it(&resp, &format!("Task {}", task.name));
                                                     if resp.hovered() {
                                                         ui.painter().rect_filled(r, 6.0, t.hover);
                                                     }
@@ -5462,6 +5473,7 @@ impl App {
                                                     vec2(card_w - 34.0, 34.0),
                                                     Sense::click(),
                                                 );
+                                                name_it(&resp, &format!("List {}", l.name));
                                                 if resp.hovered() {
                                                     ui.painter().rect_filled(r, 6.0, t.hover);
                                                 }
@@ -5775,6 +5787,7 @@ impl App {
                         for (ts, src, tname, a) in items.into_iter().take(200) {
                             let w = ui.available_width();
                             let (r, resp) = ui.allocate_exact_size(vec2(w, 56.0), Sense::click());
+                            name_it(&resp, &format!("Reply on {}", tname));
                             if resp.hovered() {
                                 ui.painter().rect_filled(r, 8.0, t.hover);
                             }
@@ -6035,14 +6048,15 @@ impl App {
                             if name_edit.lost_focus() {
                                 commit = true;
                             }
-                            egui::ComboBox::from_id_salt(("kind", key)).selected_text(tr(kind_label(st.kind))).width(90.0).show_ui(ui, |ui| {
+                            let combo = egui::ComboBox::from_id_salt(("kind", key)).selected_text(tr(kind_label(st.kind))).width(90.0).show_ui(ui, |ui| {
                                 for k in [StatusKind::Open, StatusKind::Custom, StatusKind::Done, StatusKind::Closed] {
                                     if ui.selectable_value(&mut st.kind, k, tr(kind_label(k))).changed() {
                                         changed = true;
                                     }
                                 }
                             });
-                            if n > 1 && icons::icon_button(ui, &t, Icon::Close, "", "Remove status", false).clicked() {
+                            name_it(&combo.response, &format!("Kind of status {}", st.name));
+                            if n > 1 && icons::icon_button(ui, &t, Icon::Close, "", &format!("Remove status {}", st.name), false).clicked() {
                                 remove = Some(i);
                             }
                         });

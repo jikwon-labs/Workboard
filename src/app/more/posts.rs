@@ -591,6 +591,7 @@ impl App {
                             if let Some(a) = self.data.member(m.author) {
                                 let (r, resp) =
                                     ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                                name_it(&resp, &format!("Profile of {}", a.name));
                                 paint_avatar(ui.painter(), r.center(), 12.0, a, t.card);
                                 if resp
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)

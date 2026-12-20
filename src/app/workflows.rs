@@ -333,7 +333,7 @@ impl App {
                         .list
                         .map(|id| self.data.list_name(id))
                         .unwrap_or_else(|| tr("choose").into());
-                    egui::ComboBox::from_id_salt("wf_list")
+                    let combo = egui::ComboBox::from_id_salt("wf_list")
                         .selected_text(cur)
                         .show_ui(ui, |ui| {
                             for s in &self.data.spaces {
@@ -350,6 +350,7 @@ impl App {
                                 }
                             }
                         });
+                    name_it(&combo.response, "Workflow list");
                 }
                 _ => {}
             }

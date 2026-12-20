@@ -92,6 +92,7 @@ impl App {
                 let sel = self.data.extra.accent == name;
                 // ten swatches fit one row of the 640 pt settings page
                 let (r, resp) = ui.allocate_exact_size(vec2(56.0, 52.0), Sense::click());
+                name_it(&resp, &format!("Accent {}", name));
                 hover_bg(ui, &resp, r, 8.0);
                 ui.painter()
                     .circle_filled(r.center_top() + vec2(0.0, 16.0), 13.0, rgb(c));

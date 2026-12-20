@@ -91,11 +91,12 @@ impl App {
             ui.label(RichText::new(tr(d)).small().color(t.text3));
         }
         if kind == "dropdown" {
-            ui.add(
+            let named = ui.add(
                 field(opts)
                     .hint_text(tr("Options, comma separated: Low, Medium, High"))
                     .desired_width(f32::INFINITY),
             );
+            name_field(&named, "Field options");
         }
         if primary_button(ui, t, tr("Add field")).clicked() && !name.trim().is_empty() {
             let id = self.data.new_id();
@@ -207,7 +208,7 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.label(tr("When status changes to"));
-            egui::ComboBox::from_id_salt("au_status")
+            let combo = egui::ComboBox::from_id_salt("au_status")
                 .selected_text(crate::i18n::status_text(status).to_uppercase())
                 .show_ui(ui, |ui| {
                     for n in &names {
@@ -218,10 +219,11 @@ impl App {
                         );
                     }
                 });
+            name_it(&combo.response, "Automation status");
         });
         ui.horizontal(|ui| {
             ui.label(tr("then"));
-            egui::ComboBox::from_id_salt("au_action")
+            let combo = egui::ComboBox::from_id_salt("au_action")
                 .selected_text(match action.as_str() {
                     "assign" => tr("assign to"),
                     "priority" => tr("set priority"),
@@ -234,6 +236,7 @@ impl App {
                     ui.selectable_value(action, "comment".to_string(), tr("add a comment"));
                     ui.selectable_value(action, "move".to_string(), tr("move to list"));
                 });
+            name_it(&combo.response, "Automation action");
             match action.as_str() {
                 "assign" => {
                     let cur = value
@@ -242,13 +245,14 @@ impl App {
                         .and_then(|id| self.data.member(id))
                         .map(|m| m.shown().to_string())
                         .unwrap_or_else(|| tr("choose").into());
-                    egui::ComboBox::from_id_salt("au_val")
+                    let combo = egui::ComboBox::from_id_salt("au_val")
                         .selected_text(cur)
                         .show_ui(ui, |ui| {
                             for m in &self.data.members {
                                 ui.selectable_value(value, m.id.to_string(), m.shown());
                             }
                         });
+                    name_it(&combo.response, "Automation value");
                 }
                 "priority" => {
                     let cur = value
@@ -257,13 +261,14 @@ impl App {
                         .filter(|p| *p < 5)
                         .map(|p| tr(PRIORITIES[p].label))
                         .unwrap_or(tr("choose"));
-                    egui::ComboBox::from_id_salt("au_val")
+                    let combo = egui::ComboBox::from_id_salt("au_val")
                         .selected_text(cur)
                         .show_ui(ui, |ui| {
                             for p in 0..5usize {
                                 ui.selectable_value(value, p.to_string(), tr(PRIORITIES[p].label));
                             }
                         });
+                    name_it(&combo.response, "Automation value");
                 }
                 "move" => {
                     let cur = value
@@ -271,7 +276,7 @@ impl App {
                         .ok()
                         .map(|id| self.data.list_name(id))
                         .unwrap_or_else(|| tr("choose").into());
-                    egui::ComboBox::from_id_salt("au_val")
+                    let combo = egui::ComboBox::from_id_salt("au_val")
                         .selected_text(cur)
                         .show_ui(ui, |ui| {
                             for s in &self.data.spaces {
@@ -288,13 +293,15 @@ impl App {
                                 }
                             }
                         });
+                    name_it(&combo.response, "Automation value");
                 }
                 _ => {
-                    ui.add(
+                    let named = ui.add(
                         field(value)
                             .hint_text(tr("Comment text"))
                             .desired_width(200.0),
                     );
+                    name_field(&named, "Automation comment text");
                 }
             }
         });
@@ -374,7 +381,8 @@ impl App {
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(crate::trf!("Rename \"{}\" to", from));
-                ui.add(field(to).desired_width(140.0));
+                let named = ui.add(field(to).desired_width(140.0));
+                name_field(&named, "New tag name");
                 if primary_button(ui, t, tr("Save")).clicked() && !to.trim().is_empty() {
                     let nt = to.trim().to_lowercase();
                     for task in &mut self.data.tasks {

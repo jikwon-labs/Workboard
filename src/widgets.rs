@@ -116,6 +116,7 @@ pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
     };
     let galley = ui.painter().layout_no_wrap(text.to_string(), font, color);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 12.0, 18.0), Sense::click());
+    name_it(&resp, text);
     let strength = if resp.hovered() { 0.28 } else { 0.16 };
     ui.painter()
         .rect_filled(rect, 4.0, bg.gamma_multiply(strength));

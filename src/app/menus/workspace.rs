@@ -19,6 +19,7 @@ impl App {
                 .hint_text(tr("Enter email, comma or space separated"))
                 .desired_width(f32::INFINITY),
         );
+        name_field(&r, "Invite emails");
         r.request_focus();
         ui.add_space(8.0);
         ui.label(RichText::new(tr("Invite as")).color(t.text2));
@@ -38,7 +39,7 @@ impl App {
                 t.text2,
             );
             ui.vertical(|ui| {
-                egui::ComboBox::from_id_salt("invite_role")
+                let combo = egui::ComboBox::from_id_salt("invite_role")
                     .selected_text(role_text(role))
                     .show_ui(ui, |ui| {
                         // no Guest: nothing limits what a guest can see yet
@@ -46,6 +47,7 @@ impl App {
                             ui.selectable_value(role, name.to_string(), role_text(name));
                         }
                     });
+                name_it(&combo.response, "Invite role");
                 ui.label(RichText::new(tr(desc)).small().color(t.text2));
             });
         });
@@ -372,6 +374,7 @@ impl App {
                         .hint_text(tr("e.g. Acme Inc."))
                         .desired_width(f32::INFINITY),
                 );
+                name_field(&r, "New workspace name");
                 enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 r.request_focus();
                 ui.label(
@@ -454,10 +457,11 @@ impl App {
                         .hint_text(tr("Enter email, comma or space separated"))
                         .desired_width(f32::INFINITY),
                 );
+                name_field(&r, "Invite emails");
                 r.request_focus();
                 ui.add_space(6.0);
                 ui.label(RichText::new(tr("Invite as")).color(t.text2));
-                egui::ComboBox::from_id_salt("new_ws_role")
+                let combo = egui::ComboBox::from_id_salt("new_ws_role")
                     .selected_text(role_text(role))
                     .show_ui(ui, |ui| {
                         // no Guest: nothing limits what a guest can see yet
@@ -465,6 +469,7 @@ impl App {
                             ui.selectable_value(role, n.to_string(), role_text(n));
                         }
                     });
+                name_it(&combo.response, "Your role");
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(tr(
@@ -620,11 +625,12 @@ impl App {
         // bringing new people in is for the owner and admins on a server
         if may_manage {
             ui.label(tr("Invite by email"));
-            ui.add(
+            let named = ui.add(
                 field(emails)
                     .hint_text(tr("name@company.com"))
                     .desired_width(f32::INFINITY),
             );
+            name_field(&named, "Share invite emails");
         }
         ui.horizontal(|ui| {
             if may_manage && primary_button(ui, t, tr("Invite")).clicked() && emails.contains('@') {

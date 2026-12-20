@@ -1046,6 +1046,13 @@ impl App {
                             {
                                 let (cr, cresp) =
                                     ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+                                name_it(
+                                    &cresp,
+                                    &format!(
+                                        "Pick note colour {:02x}{:02x}{:02x}",
+                                        c[0], c[1], c[2]
+                                    ),
+                                );
                                 ui.painter().circle_filled(cr.center(), 8.0, rgb(*c));
                                 hover_ring(ui, &cresp, cr.shrink(1.0), 9.0);
                                 if *c == n.color {

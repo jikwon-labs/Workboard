@@ -483,6 +483,7 @@ impl App {
                 Sense::hover()
             },
         );
+        name_it(&resp, &format!("Video of {}", tile.name));
         let p = ui.painter();
         let (speaking, muted) = tile
             .person

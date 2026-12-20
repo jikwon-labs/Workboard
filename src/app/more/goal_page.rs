@@ -883,7 +883,9 @@ impl App {
                                     }
                                     ui.end_row();
                                     ui.label(tr("Unit"));
-                                    ch |= ui.add(field(unit).desired_width(80.0)).changed();
+                                    let named = ui.add(field(unit).desired_width(80.0));
+                                    name_field(&named, "Target unit");
+                                    ch |= named.changed();
                                     ui.end_row();
                                 });
                         }
@@ -1168,7 +1170,7 @@ impl App {
             .find(|m| m.0 == g.owner)
             .map(|m| m.1.clone())
             .unwrap_or_else(|| tr("Nobody").into());
-        egui::ComboBox::from_id_salt(("goal_owner", gid))
+        let combo = egui::ComboBox::from_id_salt(("goal_owner", gid))
             .selected_text(cur)
             .width(w)
             .show_ui(ui, |ui| {
@@ -1176,6 +1178,7 @@ impl App {
                     ch |= ui.selectable_value(&mut g.owner, *id, n).changed();
                 }
             });
+        name_it(&combo.response, "Goal owner");
         ui.add_space(10.0);
         label(ui, tr("Color"));
         ui.horizontal_wrapped(|ui| {
@@ -1481,6 +1484,7 @@ fn done_toggle(ui: &mut Ui, t: &Theme, done: bool, color: Color32) -> egui::Resp
     let tick_w = 16.0;
     let w = done_toggle_width(ui, t);
     let (r, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
+    name_it(&resp, if done { "Done" } else { "Mark done" });
     let hovered = resp.hovered() && resp.enabled();
     let p = ui.painter();
     let (text, fg) = if done {

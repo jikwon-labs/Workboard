@@ -593,6 +593,7 @@ fn category_name_field(ui: &mut Ui, id: &str, name: &mut String) -> NameField {
                 .hint_text(tr("category-name"))
                 .desired_width(170.0),
         );
+        name_field(&r, "Category name");
         if focus_once(ui, &r) && !ui.clip_rect().contains_rect(r.rect) {
             r.scroll_to_me(Some(Align::Center));
         }

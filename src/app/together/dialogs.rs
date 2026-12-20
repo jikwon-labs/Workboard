@@ -453,7 +453,7 @@ impl App {
                 });
             }
             ui.label(RichText::new(tr("Folder")).color(t.text2));
-            ui.add(
+            let named = ui.add(
                 field(path)
                     .hint_text(if sugg.is_empty() {
                         tr("Paste a folder path")
@@ -462,6 +462,7 @@ impl App {
                     })
                     .desired_width(f32::INFINITY),
             );
+            name_field(&named, "Folder path");
             let n = folder_people(path);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -544,16 +545,18 @@ impl App {
             });
         ui.separator();
         ui.label(RichText::new(tr("I'm new here")).color(t.text2));
-        ui.add(
+        let named = ui.add(
             field(name)
                 .hint_text(tr("Your name"))
                 .desired_width(f32::INFINITY),
         );
-        ui.add(
+        name_field(&named, "Your name entry");
+        let named = ui.add(
             field(email)
                 .hint_text(tr("Email"))
                 .desired_width(f32::INFINITY),
         );
+        name_field(&named, "Your email entry");
         ui.add_space(6.0);
         if primary_button(ui, t, tr("Join as new member")).clicked() && !name.trim().is_empty() {
             self.become_member(None, name, email);
@@ -615,7 +618,7 @@ impl App {
             .map(|c| c.1.clone())
             .unwrap_or_else(|| tr("Choose").into());
         // as wide as the link field below it
-        egui::ComboBox::from_id_salt("call_in")
+        let combo = egui::ComboBox::from_id_salt("call_in")
             .selected_text(cur)
             .width(ui.available_width())
             .show_ui(ui, |ui| {
@@ -623,17 +626,19 @@ impl App {
                     ui.selectable_value(ch, *id, n);
                 }
             });
+        name_it(&combo.response, "Channel to call in");
         ui.add_space(6.0);
         ui.label(
             RichText::new(tr("Or use your own meeting link (Zoom, Google Meet...)"))
                 .small()
                 .color(t.text3),
         );
-        ui.add(
+        let named = ui.add(
             field(link)
                 .hint_text(tr("https://..."))
                 .desired_width(f32::INFINITY),
         );
+        name_field(&named, "Meeting link");
         let (start, cancel) = dialog_footer(ui, t, tr("Start call"), true);
         if start && chans.iter().any(|c| c.0 == *ch) {
             let ctx = ui.ctx().clone();

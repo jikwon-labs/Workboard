@@ -378,3 +378,39 @@ fn a_field_named_like_a_button_is_still_typed_into() {
     assert!(!fields.is_empty(), "{:?}", names(&s));
     assert!(fields.iter().all(|n| !n.is_empty()));
 }
+
+#[test]
+fn a_button_inside_a_dialog_of_the_same_name_is_the_one_pressed() {
+    // "Log out" is the dialog's title and its button: the name alone
+    // used to be refused as two controls
+    let mut h = Ui1::new();
+    h.app.modal = Some(Modal::LogOut);
+    h.settle();
+    let s = h.call("get_screen", json!({})).unwrap();
+    let both = names(&s).iter().filter(|n| *n == "Log out").count();
+    assert!(both >= 2, "{:?}", names(&s));
+    h.call("press", json!({"name": "Log out", "role": "button"}))
+        .unwrap();
+    assert!(h.app.modal.is_none());
+}
+
+#[test]
+fn dropdowns_rows_and_fields_of_dialogs_have_their_own_names() {
+    let mut h = Ui1::new();
+    // the task rows of Home, the section arrows
+    let s = h.call("open", json!({"link": "home"})).unwrap();
+    assert!(
+        names(&s).iter().any(|n| n.starts_with("Task ")),
+        "{:?}",
+        names(&s)
+    );
+    assert!(h.app.control_gaps(&h.ctx).is_empty());
+    // an open task's priority and assignees
+    let t = h.app.data.tasks[0].id;
+    let s = h
+        .call("open", json!({"link": format!("task/{}", t)}))
+        .unwrap();
+    assert_eq!(entry(&s, "Task priority").unwrap()["role"], "button");
+    assert!(entry(&s, "Task assignees").is_some());
+    assert_eq!(entry(&s, "Task title").unwrap()["role"], "field");
+}

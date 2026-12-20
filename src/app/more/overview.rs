@@ -268,8 +268,9 @@ impl App {
             }
             popup(ui, &cr, ui.id().with(("ov_color_p", lid)), 160.0, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for c in STATUS_PALETTE.iter().skip(1) {
+                    for (ci, c) in STATUS_PALETTE.iter().skip(1).enumerate() {
                         let (b, br) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+                        name_it(&br, &format!("List color {}", ci + 1));
                         ui.painter().circle_filled(b.center(), 8.0, rgb(*c));
                         hover_ring(ui, &br, b.shrink(1.0), 9.0);
                         if br.clicked() {

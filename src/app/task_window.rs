@@ -589,6 +589,7 @@ impl App {
                 );
                 let (ar, aresp) =
                     ui.allocate_exact_size(vec2(field_w - 110.0, 26.0), Sense::click());
+                name_it(&aresp, "Task assignees");
                 if aresp.hovered() {
                     ui.painter().rect_filled(ar, 6.0, t.hover);
                 }
@@ -680,6 +681,7 @@ impl App {
                     );
                     let (pr, presp) =
                         ui.allocate_exact_size(vec2(field_w - 110.0, 26.0), Sense::click());
+                    name_it(&presp, "Task priority");
                     if presp.hovered() {
                         ui.painter().rect_filled(pr, 6.0, t.hover);
                     }
@@ -861,7 +863,7 @@ impl App {
                                 }
                             }
                             "dropdown" => {
-                                egui::ComboBox::from_id_salt(("cf", f.id))
+                                let combo = egui::ComboBox::from_id_salt(("cf", f.id))
                                     .selected_text(if v.is_empty() {
                                         tr("Empty").to_string()
                                     } else {
@@ -873,6 +875,7 @@ impl App {
                                             ui.selectable_value(v, o.clone(), o);
                                         }
                                     });
+                                name_it(&combo.response, &format!("Field {}", f.name));
                             }
                             "date" => {
                                 let mut d = NaiveDate::parse_from_str(v, "%Y-%m-%d").ok();
@@ -894,16 +897,18 @@ impl App {
                             "number" => {
                                 let r =
                                     ui.add(field(v).hint_text(tr("Empty")).desired_width(120.0));
+                                name_field(&r, &format!("Field {}", f.name));
                                 if r.changed() {
                                     v.retain(|c| c.is_ascii_digit() || c == '.' || c == '-');
                                 }
                             }
                             _ => {
-                                ui.add(
+                                let named = ui.add(
                                     field(v)
                                         .hint_text(tr("Empty"))
                                         .desired_width(field_w - 120.0),
                                 );
+                                name_field(&named, &format!("Field {}", f.name));
                             }
                         }
                         if one_col || i % 2 == 1 {
@@ -957,6 +962,7 @@ impl App {
         for s in &subs {
             let w = ui.available_width();
             let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
+            name_it(&resp, &format!("Subtask {}", s.name));
             if resp.hovered() {
                 ui.painter().rect_filled(r, 6.0, t.hover);
             }

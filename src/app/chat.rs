@@ -3537,6 +3537,7 @@ impl App {
                                 ui.separator();
                                 for (bg, icon, title, sub) in [([0xb6, 0x60, 0xe0], Icon::List, "Track Tasks", "Manage tasks, bugs, people, and more"), ([0x10, 0x90, 0xe0], Icon::Docs, "Add Doc", "Take notes or create detailed documents"), ([0x00, 0x88, 0x44], Icon::Phone, "Start SyncUp", "Jump on a voice call or video call")] {
                                     let (r, resp) = ui.allocate_exact_size(vec2(cw, 54.0), Sense::click());
+                                    name_it(&resp, title);
                                     ui.painter().rect_filled(r, 8.0, rgb(bg).gamma_multiply(if resp.hovered() { 0.14 } else { 0.07 }));
                                     let ib = Rect::from_center_size(r.left_center() + vec2(26.0, 0.0), vec2(34.0, 34.0));
                                     ui.painter().rect_filled(ib, 8.0, t.card);
@@ -5078,6 +5079,7 @@ impl App {
             } else if let Some(au) = self.data.member(m.author) {
                 paint_avatar(ui.painter(), ar.center(), 13.0, au, t.bg);
                 if let Some(p) = person {
+                    name_it(&ar_resp, &format!("Profile of {}", au.name));
                     let ar_resp = ar_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                     if ar_resp.clicked() {
                         acts.push(ChatAction::Profile(p));
@@ -5353,6 +5355,7 @@ impl App {
                             ui.id().with(("msgtask", m.id)),
                             Sense::click(),
                         );
+                        name_it(&card, &format!("Task {}", task.name));
                         hover_bg(ui, &card, card.rect, 8.0);
                         if card.clicked() {
                             // open the linked task through the main action queue
@@ -5410,6 +5413,7 @@ impl App {
                             vec2(avatars_width(8.0, &people, &self.data), 18.0),
                             Sense::click(),
                         );
+                        name_it(&av, "Open thread");
                         paint_avatars(
                             ui.painter(),
                             ar.left_center(),

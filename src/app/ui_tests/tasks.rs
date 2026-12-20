@@ -2461,3 +2461,25 @@ fn a_checklist_assignee_goes_to_its_item_when_a_teammate_removes_an_earlier_one(
         ]
     );
 }
+
+#[test]
+fn task_window_stays_clear_of_the_window_buttons() {
+    // wide and phone-narrow: on a Mac the close, minimize and zoom buttons
+    // sit over the top bar, so the task window starts under it
+    for (w, hh) in [(1280.0, 800.0), (360.0, 640.0)] {
+        let mut h = Ui1::sized(w, hh);
+        let id = h.task_id("Design new homepage layout");
+        h.app.open_task = Some(id);
+        h.settle();
+        let r = h
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new("task_window")))
+            .expect("the task window is open");
+        if cfg!(target_os = "macos") {
+            // the area's rect is a point larger than the window drawn in it
+            assert!(r.top() >= crate::app::shell::HEADER_H - 1.5, "{:?}", r);
+        }
+        assert!(r.top() >= 0.0 && r.bottom() <= hh + 0.5, "{:?}", r);
+        assert!(h.has("Close task"));
+    }
+}

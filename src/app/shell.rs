@@ -231,6 +231,10 @@ pub(super) use crate::widgets::fit_text;
 #[cfg(test)]
 pub(super) use super::listview::col_layout;
 
+/// The height of the bar at the top of the window (on the Mac the window
+/// buttons sit in it, at the left).
+pub(super) const HEADER_H: f32 = 40.0;
+
 impl App {
     // ---------------------------------------------------------------- history
 
@@ -287,7 +291,7 @@ impl App {
     pub(super) fn top_bar(&mut self, ctx: &egui::Context) {
         let t = self.t();
         egui::TopBottomPanel::top("top")
-            .exact_height(40.0)
+            .exact_height(HEADER_H)
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()

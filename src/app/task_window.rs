@@ -32,12 +32,23 @@ impl App {
                 }
             });
         // a compact window: nearly all of it
-        let margin = if self.tier == super::shell::Tier::Compact {
+        let margin: f32 = if self.tier == super::shell::Tier::Compact {
             12.0
         } else {
             48.0
         };
-        let size = vec2(screen.width() - margin, screen.height() - margin);
+        // on the Mac the window buttons sit in the header at the top left
+        // (`place_traffic_lights`): the task's window starts under the
+        // header instead of under the buttons
+        let top = if cfg!(target_os = "macos") {
+            (margin / 2.0).max(super::shell::HEADER_H)
+        } else {
+            margin / 2.0
+        };
+        let size = vec2(
+            screen.width() - margin,
+            screen.height() - top - margin / 2.0,
+        );
         let win_id = egui::Id::new("task_window");
         let mut task = orig.clone();
         let now = now_ts();
@@ -49,7 +60,7 @@ impl App {
             .resizable(false)
             .collapsible(false)
             .fixed_size(size)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .anchor(Align2::CENTER_CENTER, [0.0, (top - margin / 2.0) / 2.0])
             .frame(
                 egui::Frame::new()
                     .fill(t.card)

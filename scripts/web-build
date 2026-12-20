@@ -30,7 +30,7 @@ out=target/web
 mkdir -p "$out/fonts"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name workboard \
     "target/wasm32-unknown-unknown/$dir/workboard.wasm"
-cp web/index.html "$out/"
+cp web/index.html web/*.js web/*.txt "$out/"
 cp web/fonts/*.otf "$out/fonts/"
 cp Resources/AppIcon-256.png "$out/icon.png"
 echo "web-build: $out ($(du -sh "$out/workboard_bg.wasm" | cut -f1) of wasm)"

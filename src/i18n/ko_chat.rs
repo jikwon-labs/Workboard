@@ -251,6 +251,7 @@ pub const T: &[(&str, &str)] = &[
     ("The camera stopped.", "카메라가 멈췄습니다."),
     ("Workboard isn't allowed to use the camera. Turn it on in System Settings > Privacy & Security > Camera.", "Workboard가 카메라를 쓸 수 없습니다. 시스템 설정 > 개인정보 보호 및 보안 > 카메라에서 켜 주세요."),
     ("No camera found on this computer.", "이 컴퓨터에서 카메라를 찾지 못했습니다."),
+    ("The browser isn't allowed to use the camera. Allow it for this page in the browser's settings.", "브라우저가 카메라를 쓸 수 없습니다. 브라우저 설정에서 이 페이지의 카메라를 허용해 주세요."),
     // iPad (crates/wb-voice/src/video/ios_camera.rs)
     ("Workboard Desk isn't allowed to use the camera. Turn it on in Settings > Workboard Desk.", "Workboard Desk가 카메라를 쓸 수 없습니다. 설정 > Workboard Desk에서 켜 주세요."),
     ("No camera found on this iPad.", "이 iPad에서 카메라를 찾지 못했습니다."),

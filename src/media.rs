@@ -2090,7 +2090,7 @@ fn the_next_video_frame_is_waited_for() {
 #[cfg(test)]
 #[test]
 fn a_decoded_picture_written_again_reads_back() {
-    let dir = crate::os::temp_dir().join(format!("wb-picture-file-{}", crate::os::pid()));
+    let dir = std::env::temp_dir().join(format!("wb-picture-file-{}", std::process::id()));
     wb_fs::create_dir_all(&dir).unwrap();
     let (w, h) = (40u32, 30u32);
     let solid = Rgba {
@@ -2143,7 +2143,7 @@ fn a_camera_photo_becomes_a_jpeg_of_its_size() {
     let bmp = bmp_from_rgba(w, h, &rgba);
     // three bytes a pixel, rows padded to 188 bytes
     assert_eq!(bmp.len(), 54 + 188 * 40);
-    let dir = crate::os::temp_dir().join(format!("wb-media-bmp-{:x}", wb_sync::random_u64()));
+    let dir = std::env::temp_dir().join(format!("wb-media-bmp-{:x}", wb_sync::random_u64()));
     wb_fs::create_dir_all(&dir).unwrap();
     let p = dir.join("Photo.bmp");
     wb_fs::write(&p, &bmp).unwrap();
@@ -2167,7 +2167,7 @@ mod other_tests {
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
-        let d = crate::os::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
+        let d = std::env::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
         wb_fs::create_dir_all(&d).unwrap();
         d
     }
@@ -2381,7 +2381,7 @@ mod tests {
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
-        let d = crate::os::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
+        let d = std::env::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
         wb_fs::create_dir_all(&d).unwrap();
         d
     }

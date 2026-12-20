@@ -522,6 +522,12 @@ impl App {
     /// Open the "Share your screen" chooser: ask for the Screen Recording
     /// permission if needed, then list the displays and windows.
     pub(super) fn open_share_menu(&mut self) {
+        // the web app: the browser shows its own chooser of screens,
+        // windows and tabs, and asks for nothing ahead of it
+        #[cfg(all(target_arch = "wasm32", not(test)))]
+        if self.huddle.screen_env == ScreenEnv::System {
+            return self.set_huddle_screen(Some(Share::Display(0)));
+        }
         self.huddle.share_menu = true;
         self.huddle.screen_problem = None;
         self.huddle.screen_sources.clear();

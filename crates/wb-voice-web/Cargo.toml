@@ -4,12 +4,16 @@ version = "0.1.0"
 edition = "2021"
 
 # The web app's huddles: what crates/wb-voice is on a computer, with the
-# browser's own WebRTC (LiveKit's JavaScript client) underneath. The app
-# depends on one or the other under the name wb_voice.
+# browser's own WebRTC (LiveKit's JavaScript client, web/media.js)
+# underneath. The app depends on one or the other under the name wb_voice.
+# Built for a browser only: empty anywhere else.
 [lib]
 name = "wb_voice"
 doctest = false
 
-[dependencies]
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 wb-net = { path = "../wb-net" }
 epaint = { version = "0.31", default-features = false, features = ["bytemuck"] }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+serde_json = "1"

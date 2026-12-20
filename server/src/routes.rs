@@ -263,6 +263,7 @@ fn web_content_type(name: &str) -> Option<&'static str> {
         "wasm" => "application/wasm",
         "otf" => "font/otf",
         "png" => "image/png",
+        "txt" => "text/plain; charset=utf-8",
         _ => return None,
     })
 }

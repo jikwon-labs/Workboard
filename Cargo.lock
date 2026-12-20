@@ -5965,6 +5965,9 @@ name = "wb-voice-web"
 version = "0.1.0"
 dependencies = [
  "epaint",
+ "js-sys",
+ "serde_json",
+ "wasm-bindgen",
  "wb-net",
 ]
 

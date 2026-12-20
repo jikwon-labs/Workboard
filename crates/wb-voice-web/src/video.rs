@@ -1,8 +1,10 @@
 // Pictures of a call in the web app, in the form the window's textures take.
 
 use epaint::ColorImage;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
+use wasm_bindgen::prelude::*;
 
 /// A picture to draw: RGBA, row after row. Shared, so putting it on a
 /// texture copies no pixels.
@@ -53,27 +55,54 @@ pub enum Video {
     Pattern([u8; 3]),
 }
 
+#[wasm_bindgen]
+extern "C" {
+    /// The camera on its own, in web/media.js.
+    type Preview;
+
+    #[wasm_bindgen(js_namespace = WbMedia, js_name = preview)]
+    fn new_preview(width: u32, wake: &js_sys::Function) -> Preview;
+    #[wasm_bindgen(method, js_name = takeTrouble)]
+    fn take_trouble(this: &Preview) -> Option<String>;
+    #[wasm_bindgen(method, js_name = takeFrame)]
+    fn take_frame(this: &Preview) -> JsValue;
+    #[wasm_bindgen(method, js_name = isFinished)]
+    fn is_finished(this: &Preview) -> bool;
+    #[wasm_bindgen(method)]
+    fn stop(this: &Preview);
+
+    #[wasm_bindgen(js_namespace = WbMedia, js_name = cameraNames)]
+    fn camera_names_js() -> js_sys::Array;
+}
+
 /// Something that feeds pictures until stopped (dropped).
 pub struct Feed {
-    stop: Arc<AtomicBool>,
-    finished: Arc<AtomicBool>,
+    js: Rc<RefCell<Option<Preview>>>,
+    _wake: Closure<dyn FnMut()>,
 }
 
 impl Feed {
     /// Sending ended by itself (the camera stopped).
     pub fn stopped(&self) -> bool {
-        self.finished.load(Ordering::Relaxed)
+        self.js.borrow().as_ref().is_none_or(|p| p.is_finished())
     }
 }
 
 impl Drop for Feed {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        if let Some(p) = self.js.borrow_mut().take() {
+            p.stop();
+        }
     }
 }
 
+/// The cameras the browser has named so far (it names them once the
+/// camera has been allowed).
 pub(crate) fn camera_names() -> Vec<String> {
-    vec![]
+    camera_names_js()
+        .iter()
+        .filter_map(|n| n.as_string())
+        .collect()
 }
 
 /// The camera on its own, outside a call (a photo for a message): `show`
@@ -81,15 +110,33 @@ pub(crate) fn camera_names() -> Vec<String> {
 /// when the camera can't be used. It runs until the Feed is dropped.
 pub fn start_preview(
     _video: Video,
-    _width: u32,
+    width: u32,
     show: impl Fn(Option<Picture>) + Send + 'static,
     trouble: impl Fn(String) + Send + 'static,
 ) -> Feed {
-    let feed = Feed {
-        stop: Arc::new(AtomicBool::new(false)),
-        finished: Arc::new(AtomicBool::new(true)),
-    };
-    trouble("The camera isn't in the web app yet.".to_string());
-    show(None);
-    feed
+    let js: Rc<RefCell<Option<Preview>>> = Rc::new(RefCell::new(None));
+    let held = js.clone();
+    let mut said_stopped = false;
+    let woken = Closure::<dyn FnMut()>::new(move || {
+        let held = held.borrow();
+        let Some(p) = held.as_ref() else {
+            return;
+        };
+        if let Some(why) = p.take_trouble() {
+            trouble(why);
+        }
+        let frame = p.take_frame();
+        if !frame.is_null() && !frame.is_undefined() {
+            if let Some(pic) = crate::picture_of(&js_sys::Array::from(&frame), 0) {
+                show(Some(pic));
+            }
+        }
+        if p.is_finished() && !said_stopped {
+            said_stopped = true;
+            show(None);
+        }
+    });
+    let preview = new_preview(width, woken.as_ref().unchecked_ref());
+    *js.borrow_mut() = Some(preview);
+    Feed { js, _wake: woken }
 }

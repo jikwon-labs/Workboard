@@ -2,6 +2,7 @@
 // "Copy link" puts on the clipboard), what the Inbox and its badge count, and
 // reminders coming due.
 
+use super::settings::SettingsTab;
 use super::*;
 
 // ---------------------------------------------------------------- history
@@ -27,13 +28,46 @@ pub(crate) enum Link {
     Whiteboard(u64),
     /// A channel or direct message (from Spotlight).
     Channel(u64),
+    /// A message in a channel or direct message: channel/ID/MESSAGE.
+    Message(u64, u64),
+    /// A section's own page: workboard://chat, docs, planner...
+    Section(Section),
+    /// A page of Settings: workboard://settings/TAB.
+    Settings(SettingsTab),
+}
+
+/// The sections a link can name, by the word in the link.
+const SECTION_LINKS: [(&str, Section); 15] = [
+    ("chat", Section::Chat),
+    ("planner", Section::Planner),
+    ("teams", Section::Teams),
+    ("docs", Section::Docs),
+    ("dashboards", Section::Dashboards),
+    ("timesheets", Section::Timesheets),
+    ("people", Section::People),
+    ("posts", Section::Posts),
+    ("meetings", Section::Meetings),
+    ("goals", Section::Goals),
+    ("forms", Section::Forms),
+    ("whiteboards", Section::Whiteboards),
+    ("ai", Section::Ai),
+    ("artifacts", Section::Artifacts),
+    ("skills", Section::Skills),
+];
+
+/// A Settings page's word in a link: its name in small letters with
+/// hyphens ("my-settings", "keyboard-shortcuts").
+pub(crate) fn settings_key(tab: SettingsTab) -> String {
+    tab.label().to_ascii_lowercase().replace(' ', "-")
 }
 
 /// Reads a workboard:// link: workboard://task/ID, doc/ID, whiteboard/ID,
-/// channel/ID, list/ID, folder/ID, space/ID, and the fixed pages (home, inbox, replies, assigned, my-tasks,
-/// today, everything), also as open/PAGE (what the widgets link to, written
-/// for the iPhone app). Spaces around the link and a trailing slash or
-/// punctuation are ignored.
+/// channel/ID, channel/ID/MESSAGE, list/ID, folder/ID, space/ID, the fixed
+/// pages (home, inbox, replies, assigned, my-tasks, today, everything), also
+/// as open/PAGE (what the widgets link to, written for the iPhone app), a
+/// section's page (chat, docs, planner... `SECTION_LINKS`) and a Settings
+/// page (settings, settings/TAB). Spaces around the link and a trailing
+/// slash or punctuation are ignored.
 pub(crate) fn parse_link(s: &str) -> Option<Link> {
     let s = s
         .trim()
@@ -42,10 +76,15 @@ pub(crate) fn parse_link(s: &str) -> Option<Link> {
     let mut parts = rest.split('/');
     let kind = parts.next()?.to_ascii_lowercase();
     let id = parts.next();
+    let third = parts.next();
     if parts.next().is_some() {
         return None;
     }
     let num = || id.and_then(|x| x.parse::<u64>().ok());
+    if let Some(msg) = third {
+        // only a message has a third part
+        return (kind == "channel").then_some(Link::Message(num()?, msg.parse().ok()?));
+    }
     if let ("open", Some(page)) = (kind.as_str(), id) {
         return parse_link(&format!("workboard://{}", page)).filter(|l| {
             matches!(
@@ -69,6 +108,16 @@ pub(crate) fn parse_link(s: &str) -> Option<Link> {
         ("my-tasks", None) => Link::Loc(Location::MyTasks),
         ("today", None) => Link::Loc(Location::TodayOverdue),
         ("everything", None) => Link::Loc(Location::Everything),
+        ("settings", None) => Link::Settings(SettingsTab::MySettings),
+        ("settings", Some(tab)) => {
+            let tab = tab.to_ascii_lowercase();
+            Link::Settings(
+                SettingsTab::ALL
+                    .into_iter()
+                    .find(|t| settings_key(*t) == tab)?,
+            )
+        }
+        (word, None) => Link::Section(SECTION_LINKS.iter().find(|(w, _)| *w == word)?.1),
         _ => return None,
     })
 }
@@ -956,12 +1005,36 @@ impl App {
                 .iter()
                 .any(|w| w.id == id)
                 .then_some(true),
-            Link::Channel(id) => self
+            Link::Channel(id) | Link::Message(id, _) => self
                 .data
                 .channels
                 .iter()
                 .find(|c| c.id == id)
                 .map(|c| self.can_see(c)),
+            Link::Section(_) | Link::Settings(_) => Some(true),
+        }
+    }
+
+    /// The workboard:// link of the page showing now (under an open task
+    /// or dialog), read back by `parse_link`.
+    pub(super) fn page_link(&self) -> String {
+        let open = |kind: &str, id: Option<u64>, section: &str| match id {
+            Some(id) => format!("workboard://{}/{}", kind, id),
+            None => format!("workboard://{}", section),
+        };
+        match self.section {
+            Section::Home => location_link(self.loc),
+            Section::Chat => open("channel", self.chat.open, "chat"),
+            Section::Docs => open("doc", self.doc_open, "docs"),
+            Section::Whiteboards => open("whiteboard", self.sweep.wb.open, "whiteboards"),
+            Section::Settings => {
+                format!("workboard://settings/{}", settings_key(self.settings_tab))
+            }
+            s => SECTION_LINKS
+                .iter()
+                .find(|(_, x)| *x == s)
+                .map(|(w, _)| format!("workboard://{}", w))
+                .unwrap_or_default(),
         }
     }
 
@@ -991,10 +1064,12 @@ impl App {
                     w.name.clone()
                 }
             }
-            Link::Channel(id) => {
+            Link::Channel(id) | Link::Message(id, _) => {
                 let c = self.data.channels.iter().find(|c| c.id == id)?;
                 self.channel_label(c)
             }
+            // a page of the app has no name of its own: the link shows
+            Link::Section(_) | Link::Settings(_) => return None,
             // the fixed pages have English names in the code; the others
             // are names people gave them
             Link::Loc(l @ (Location::Space(_) | Location::Folder(_) | Location::List(_))) => {
@@ -1049,6 +1124,19 @@ impl App {
             (Some(Link::Channel(id)), Some(true)) => {
                 self.open_task = None;
                 self.open_chat_at(id, None);
+            }
+            (Some(Link::Message(id, msg)), Some(true)) => {
+                self.open_task = None;
+                self.show_message(id, msg);
+            }
+            (Some(Link::Section(s)), Some(true)) => {
+                self.open_task = None;
+                self.section = s;
+            }
+            (Some(Link::Settings(tab)), Some(true)) => {
+                self.open_task = None;
+                // (My settings instead, when the page isn't mine to open)
+                self.open_settings(tab.label());
             }
             (_, Some(false)) => self.toast(tr("This link points to something archived or private")),
             _ => self.toast(tr("This link can't be opened in this Workspace")),

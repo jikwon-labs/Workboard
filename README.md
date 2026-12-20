@@ -155,6 +155,7 @@ Mac: `docs/testing.md`.
 - `docs/ios-design.md`: the iPhone app's design, build and tests
 - `docs/ipad.md`: the desktop app on iPad (Workboard Desk)
 - `docs/mcp.md`: connecting Claude Code or Codex to a workspace over MCP
+- `docs/app-control.md`: AI tools reading and pressing the open Mac app's window (`workboard mcp`, `workboard ctl`)
 - `docs/github.md`: posting GitHub pull requests and issues in channels
   that subscribe to a repository
 - `docs/crashes.md`: how the apps' crashes reach the team server, and reading

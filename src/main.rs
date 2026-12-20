@@ -3,6 +3,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod control;
 mod crashlog;
 mod emoji;
 mod filters;
@@ -48,6 +49,11 @@ fn window_icon() -> egui::IconData {
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    // `workboard mcp`, `workboard ctl ...`: talk to the app already open
+    // instead of opening a window (src/control.rs)
+    if let Some(code) = control::run(&args) {
+        std::process::exit(code);
+    }
     let mut screenshot: Option<PathBuf> = None;
     // --size 400x700: the window's size at start (to look at narrow layouts)
     let mut size = winstate::DEFAULT_SIZE;

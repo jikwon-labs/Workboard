@@ -15,6 +15,7 @@ mod audit_sweep;
 mod channel_order;
 mod chat;
 mod comments;
+mod control;
 mod crashes;
 mod doc_comments;
 mod doc_find;

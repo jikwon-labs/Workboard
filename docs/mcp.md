@@ -2,6 +2,8 @@
 
 팀 서버의 `/mcp` 주소로 Claude Code 같은 AI 도구가 내 대신 워크스페이스를 읽고 쓴다(2026-11-29). 코드는 `server/src/mcp.rs`(맨 위에 규칙), 앱 화면은 Mac `src/app/mcp_keys.rs`, iPhone `ios/Workboard/McpKeysView.swift`(키 요청·모델은 `ios/WorkboardKit/Sources/WorkboardKit/McpKeys.swift`).
 
+이 Mac 에서 열려 있는 앱의 창을 읽고 누르는 것은 다른 길이다: [`docs/app-control.md`](app-control.md).
+
 ## 연결하기
 
 1. Mac 앱에서 설정 > 개인 > **MCP 연결**, iPhone 에서는 설정 > 나 > **MCP 연결** 을 연다(팀 서버에 로그인돼 있어야 한다).

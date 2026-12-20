@@ -2500,6 +2500,9 @@ impl App {
         }
         self.catch_paste(ctx, raw);
         self.make_room_for_keyboard(ctx, raw);
+        // last: what an AI tool presses or types is not a person's typing
+        // for the fixes above
+        self.control_step(ctx, raw);
     }
 
     /// A redraw wanted from the input hook, asked for in the frame (see

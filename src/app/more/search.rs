@@ -77,8 +77,17 @@ impl App {
         let many = |k: u8| if kind == k { 60 } else { 8 };
         let mut rows: Vec<SearchRow> = vec![];
         // a pasted workboard:// link (from Copy link)
-        if let Some(link) = super::nav::parse_link(q) {
+        // (not a link to a page of the app itself, such as workboard://docs:
+        // nothing to find there)
+        let pasted = super::nav::parse_link(q).filter(|l| {
+            !matches!(
+                l,
+                super::nav::Link::Section(_) | super::nav::Link::Settings(_)
+            )
+        });
+        if let Some(link) = pasted {
             let hit = match link {
+                super::nav::Link::Section(_) | super::nav::Link::Settings(_) => None,
                 super::nav::Link::Task(id) => self.task(id).map(|t| {
                     (
                         Some(Icon::Task),
@@ -148,7 +157,7 @@ impl App {
                             Hit::Whiteboard(id),
                         )
                     }),
-                super::nav::Link::Channel(id) => {
+                super::nav::Link::Channel(id) | super::nav::Link::Message(id, _) => {
                     self.data.channels.iter().find(|c| c.id == id).map(|c| {
                         (
                             Some(Icon::Hash),

@@ -2382,6 +2382,35 @@ fn workboard_links_are_read_back() {
         Some(Link::Loc(Location::Inbox))
     );
     assert_eq!(parse_link("workboard://open/task"), None);
+    // one message in a conversation
+    assert_eq!(
+        parse_link("workboard://channel/3/77"),
+        Some(Link::Message(3, 77))
+    );
+    assert_eq!(parse_link("workboard://channel/3/x"), None);
+    // the app's own pages: a section, a page of Settings
+    assert_eq!(
+        parse_link("workboard://docs"),
+        Some(Link::Section(Section::Docs))
+    );
+    assert_eq!(
+        parse_link("workboard://Whiteboards/"),
+        Some(Link::Section(Section::Whiteboards))
+    );
+    assert_eq!(
+        parse_link("workboard://settings"),
+        Some(Link::Settings(super::settings::SettingsTab::MySettings))
+    );
+    for tab in super::settings::SettingsTab::ALL {
+        let link = format!("workboard://settings/{}", super::nav::settings_key(tab));
+        assert_eq!(parse_link(&link), Some(Link::Settings(tab)), "{}", link);
+    }
+    assert_eq!(
+        super::nav::settings_key(super::settings::SettingsTab::KeyboardShortcuts),
+        "keyboard-shortcuts"
+    );
+    assert_eq!(parse_link("workboard://settings/nothing"), None);
+    assert_eq!(parse_link("workboard://docs/x"), None);
     assert_eq!(parse_link("workboard://whiteboard"), None);
     assert_eq!(parse_link("workboard://task/abc"), None);
     assert_eq!(parse_link("workboard://task"), None);

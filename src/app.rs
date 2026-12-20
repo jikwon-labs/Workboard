@@ -22,6 +22,7 @@ mod chat;
 mod chat_gallery;
 mod chatfmt;
 mod comments;
+mod control;
 mod crashes;
 mod delete_ws;
 mod doc_comments;
@@ -918,6 +919,8 @@ pub struct App {
     paste: PasteState,
     /// Pictures of the window: a screenshot run and Ctrl+Option+Cmd+S.
     shots: Screenshots,
+    /// A call from an AI tool or script being answered (control.rs).
+    control: control::Control,
     /// The Calendar view's month or week.
     cal: CalendarUi,
     /// The Gantt view's scale.
@@ -965,6 +968,10 @@ struct Screenshots {
     sent: bool,
     /// Ctrl+Option+Cmd+S: save a picture of the window next to the data file.
     snap_pending: bool,
+    /// Where the next picture goes instead (asked for through control.rs).
+    snap_to: Option<PathBuf>,
+    /// That picture as saved (its path and size in pixels), or why not.
+    snap_saved: Option<Result<(PathBuf, [usize; 2]), String>>,
 }
 
 /// The Calendar view: the month shown, or a week.
@@ -1331,6 +1338,10 @@ impl App {
         crate::notifier::attach(cc);
         crate::os::attach_window(cc);
         crate::spotlight::listen();
+        if screenshot.is_none() {
+            // AI tools and scripts on this computer (src/control.rs)
+            crate::control::listen(&cc.egui_ctx);
+        }
         #[cfg(target_os = "macos")]
         if screenshot.is_none() {
             crate::crashlog::read_system_soon();
@@ -1634,6 +1645,7 @@ impl App {
                 path: screenshot,
                 ..Default::default()
             },
+            control: Default::default(),
             paste: Default::default(),
             quit: Default::default(),
             typing_was_on: false,
@@ -6551,10 +6563,21 @@ impl App {
             for p in &img.pixels {
                 buf.extend_from_slice(&[p.r(), p.g(), p.b(), 255]);
             }
-            let path = Data::dir().join("snapshot.png");
+            let asked = self.shots.snap_to.take();
+            let path = asked
+                .clone()
+                .unwrap_or_else(|| Data::dir().join("snapshot.png"));
             if let Some(im) = image::RgbaImage::from_raw(w as u32, h as u32, buf) {
-                let _ = std::fs::create_dir_all(Data::dir());
-                let _ = im.save(&path);
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let saved = im.save(&path);
+                if asked.is_some() {
+                    self.shots.snap_saved = Some(match saved {
+                        Ok(()) => Ok((path, [w, h])),
+                        Err(e) => Err(format!("{}: {}", path.display(), e)),
+                    });
+                }
             }
         }
     }

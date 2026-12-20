@@ -1390,6 +1390,8 @@ impl App {
             d.insert_temp(tab_id, post);
             d.insert_temp(find_id, find.clone());
         });
+        // Up, Down and Enter go to an open @ list before the box
+        let keys = list_keys(&right_ui, win_id.with("mention_popup"), comment_id);
         // Enter (or Cmd+Enter) sends a comment, Shift+Enter is a new line;
         // taken before the box sees it as a new line. A post is longer
         // writing: Enter starts a new line and Cmd+Enter posts, as on the
@@ -1426,6 +1428,13 @@ impl App {
         if cr.changed() && typed_at.as_deref() == Some("") {
             right_ui.data_mut(|d| d.insert_temp(mention_id, true));
         }
+        // a space after the name shuts it, so Enter sends again
+        if cr.changed()
+            && typed_at.is_none()
+            && right_ui.memory(|m| m.is_popup_open(win_id.with("mention_popup")))
+        {
+            close_popup(&right_ui);
+        }
         // typing "[[" (or part of a title after it) brings up the docs
         let doc_open_id = win_id.with("doc_link_open");
         let typed_doc = super::nav::doc_word(&self.comment.text).map(str::to_string);
@@ -1456,19 +1465,21 @@ impl App {
                 if members.is_empty() {
                     ui.label(RichText::new(tr("No one by that name")).color(t.text3));
                 }
-                for (id, name) in &members {
+                for (i, (id, name)) in members.iter().enumerate() {
                     let m = self.data.member(*id).cloned().unwrap_or_default();
                     let ring = t.card;
-                    if menu_row(ui, &t, name, false, |p, c| {
+                    if menu_row(ui, &t, name, keys.lit(i), |p, c| {
                         paint_avatar(p, c, 8.0, &m, ring)
                     })
                     .clicked()
+                        || keys.picked(i)
                     {
                         insert = Some(format!("@{} ", name));
                         self.comment.picked.push(*id);
                         close_popup(ui);
                     }
                 }
+                keys.count(ui, members.len());
             });
             let em = icons::icon_button(ui, &t, Icon::Smile, "", "Emoji", false);
             popup(ui, &em, win_id.with("emoji_popup"), 180.0, |ui| {

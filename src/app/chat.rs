@@ -1038,33 +1038,41 @@ fn format_buttons(ui: &mut Ui, t: &Theme, id: egui::Id, text: &mut String, prefi
 
 /// The groups at the end of an @ list: "@channel" (everyone here), "@here"
 /// (who is online) and each team by name. The text to put in the box for
-/// the one clicked.
-pub(super) fn group_mention_rows(ui: &mut Ui, t: &Theme, teams: &[String]) -> Option<String> {
+/// the one clicked, or picked with the keyboard (`keys`, where these rows
+/// start at row `first`).
+pub(super) fn group_mention_rows(
+    ui: &mut Ui,
+    t: &Theme,
+    teams: &[String],
+    keys: &ListKeys,
+    first: usize,
+) -> Option<String> {
     let mut out = None;
     ui.separator();
-    for (word, tip) in [
+    let groups = [
         ("channel", "Everyone in this conversation"),
         ("here", "Everyone here who is online"),
-    ] {
-        let r = menu_row(ui, t, &format!("@{}", word), false, |p, c| {
+    ];
+    let rows = groups
+        .iter()
+        .map(|(w, tip)| (w.to_string(), *tip))
+        .chain(teams.iter().map(|n| (n.clone(), "Everyone in this team")));
+    for (i, (word, tip)) in rows.enumerate() {
+        let i = first + i;
+        let r = menu_row(ui, t, &format!("@{}", word), keys.lit(i), |p, c| {
             line_icon(p, Icon::Teams, c, t.text2);
         })
         .on_hover_text(tr(tip));
-        if r.clicked() {
+        if r.clicked() || keys.picked(i) {
             out = Some(format!("@{} ", word));
         }
     }
-    for name in teams {
-        if menu_row(ui, t, &format!("@{}", name), false, |p, c| {
-            line_icon(p, Icon::Teams, c, t.text2);
-        })
-        .on_hover_text(tr("Everyone in this team"))
-        .clicked()
-        {
-            out = Some(format!("@{} ", name));
-        }
-    }
     out
+}
+
+/// How many rows `group_mention_rows` shows.
+pub(super) fn group_mention_count(teams: &[String]) -> usize {
+    2 + teams.len()
 }
 
 /// A message that still says something with its text taken away: pictures,
@@ -4282,6 +4290,9 @@ impl App {
                         target
                     )
                 };
+                // Up, Down and Enter go to an open @ list before the box
+                let mention_popup = egui::Id::new("chat_mention_popup");
+                let keys = list_keys(ui, mention_popup, text_id);
                 let enter = take_enter(ui, text_id);
                 format_keys(ui, text_id, &mut self.chat.channel.text);
                 let names = self.kept_mention_names();
@@ -4321,11 +4332,10 @@ impl App {
                 }
                 // typing "@" at the start of a word offers the people to
                 // mention, also in front of words already written
-                let mention_popup = egui::Id::new("chat_mention_popup");
                 let typed_at = mention_at_cursor(ui.ctx(), text_id, &self.chat.channel.text)
                     .map(|m| m.1.to_string());
-                if r.changed() && typed_at.as_deref() == Some("") {
-                    ui.memory_mut(|m| m.open_popup(mention_popup));
+                if r.changed() {
+                    mention_list_follows(ui, mention_popup, typed_at.as_deref());
                 }
                 // Up in an empty box changes my last message here
                 if r.has_focus()
@@ -4429,21 +4439,23 @@ impl App {
                             };
                             ui.label(RichText::new(why).color(t.text3));
                         }
-                        for m in &people {
-                            if menu_row(ui, &t, m.shown(), false, |p, c| {
+                        for (i, m) in people.iter().enumerate() {
+                            if menu_row(ui, &t, m.shown(), keys.lit(i), |p, c| {
                                 paint_avatar(p, c, 8.0, m, t.card)
                             })
                             .clicked()
+                                || keys.picked(i)
                             {
                                 insert = Some(format!("@{} ", m.shown()));
                                 picked = Some(m.id);
                                 close_popup(ui);
                             }
                         }
-                        if let Some(g) = group_mention_rows(ui, &t, &teams) {
+                        if let Some(g) = group_mention_rows(ui, &t, &teams, &keys, people.len()) {
                             insert = Some(g);
                             close_popup(ui);
                         }
+                        keys.count(ui, people.len() + group_mention_count(&teams));
                     });
                     if let Some(id) = picked {
                         self.chat.channel.picked.push(id);
@@ -4655,6 +4667,9 @@ impl App {
                 let docs = super::nav::doc_word(&self.chat.composer(thread).text)
                     .map(|q| self.doc_choices(q, 8));
                 let text = &mut self.chat.composer_mut(thread).text;
+                // Up, Down and Enter go to an open @ list before the box
+                let mention_popup = egui::Id::new(("reply_mention_popup", thread));
+                let keys = list_keys(ui, mention_popup, id);
                 let enter = take_enter(ui, id);
                 format_keys(ui, id, text);
                 let r = capped(ui, id, |ui| {
@@ -4709,11 +4724,9 @@ impl App {
                 typed = r.changed() && !text.trim().is_empty();
                 // typing "@" at the start of a word offers the people to
                 // mention, as in the channel's box
-                let mention_popup = egui::Id::new(("reply_mention_popup", thread));
-                if r.changed()
-                    && mention_at_cursor(ui.ctx(), id, text).is_some_and(|m| m.1.is_empty())
-                {
-                    ui.memory_mut(|m| m.open_popup(mention_popup));
+                if r.changed() {
+                    let typed = mention_at_cursor(ui.ctx(), id, text).map(|m| m.1);
+                    mention_list_follows(ui, mention_popup, typed);
                 }
                 let mut pick = false;
                 let mut voice = false;
@@ -4752,21 +4765,23 @@ impl App {
                             };
                             ui.label(RichText::new(why).color(t.text3));
                         }
-                        for m in &people {
-                            if menu_row(ui, &t, m.shown(), false, |p, c| {
+                        for (i, m) in people.iter().enumerate() {
+                            if menu_row(ui, &t, m.shown(), keys.lit(i), |p, c| {
                                 paint_avatar(p, c, 8.0, m, t.card)
                             })
                             .clicked()
+                                || keys.picked(i)
                             {
                                 insert = Some(format!("@{} ", m.shown()));
                                 picked = Some(m.id);
                                 close_popup(ui);
                             }
                         }
-                        if let Some(g) = group_mention_rows(ui, &t, &teams) {
+                        if let Some(g) = group_mention_rows(ui, &t, &teams, &keys, people.len()) {
                             insert = Some(g);
                             close_popup(ui);
                         }
+                        keys.count(ui, people.len() + group_mention_count(&teams));
                     });
                     if formats {
                         format_buttons(ui, &t, id, text, "reply ");
@@ -6957,9 +6972,21 @@ pub(super) fn put_mention_at(text: &mut String, start: usize, end: usize, pick: 
     start + pick.len() + if spaced { 1 } else { 0 }
 }
 
+/// The @ list `list` of a text box whose text just changed, following what
+/// is typed at its cursor (`typed`: the letters after an "@" there): an "@"
+/// starting a word opens it, and it shuts once no name is being typed there
+/// any more (a space after it), so Enter sends again.
+pub(super) fn mention_list_follows(ui: &Ui, list: egui::Id, typed: Option<&str>) {
+    match typed {
+        Some("") => ui.memory_mut(|m| m.open_popup(list)),
+        None if ui.memory(|m| m.is_popup_open(list)) => close_popup(ui),
+        _ => {}
+    }
+}
+
 /// `people` narrowed to the names starting with `query`, as the task
 /// comments' @ list does.
-fn mention_matches(people: Vec<Member>, query: &str) -> Vec<Member> {
+pub(super) fn mention_matches(people: Vec<Member>, query: &str) -> Vec<Member> {
     let q = query.to_lowercase();
     people
         .into_iter()

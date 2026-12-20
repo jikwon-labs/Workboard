@@ -35,13 +35,6 @@ impl App {
             .unwrap_or((n, n))
     }
 
-    /// The character just typed in the post's text is an "@" starting a word.
-    fn typed_at_sign(&self, ctx: &egui::Context) -> bool {
-        let (at, _) = self.post_cursor(ctx);
-        let chars: Vec<char> = self.post.body.chars().collect();
-        at > 0 && chars[at - 1] == '@' && (at == 1 || chars[at - 2].is_whitespace())
-    }
-
     /// Put `s` in the post's text at the cursor, in place of what is
     /// selected; a picked @name takes the place of an "@" typed just before
     /// and starts a word. The box gets the keyboard back, the cursor after it.
@@ -217,6 +210,9 @@ impl App {
                         let mut lay = |ui: &Ui, s: &str, w: f32| {
                             crate::app::chat::mention_layout(ui, s, w, &names, &t)
                         };
+                        // Up, Down and Enter go to an open @ list before the box
+                        let list = egui::Id::new(POST_MENTIONS);
+                        let keys = list_keys(ui, list, egui::Id::new(POST_TEXT));
                         let r = ui.add(
                             egui::TextEdit::multiline(&mut self.post.body)
                                 .id(egui::Id::new(POST_TEXT))
@@ -227,9 +223,16 @@ impl App {
                                 .layouter(&mut lay),
                         );
                         name_field(&r, "Post text");
-                        // "@" typed at the start of a word lists the people
-                        if r.changed() && self.typed_at_sign(ui.ctx()) {
-                            ui.memory_mut(|m| m.open_popup(egui::Id::new(POST_MENTIONS)));
+                        // "@" typed at the start of a word lists the people,
+                        // the letters after it narrow them
+                        let typed_at = crate::app::chat::mention_at_cursor(
+                            ui.ctx(),
+                            egui::Id::new(POST_TEXT),
+                            &self.post.body,
+                        )
+                        .map(|m| m.1.to_string());
+                        if r.changed() {
+                            crate::app::chat::mention_list_follows(ui, list, typed_at.as_deref());
                         }
                         // Cmd+Enter in the title or the text posts, as
                         // it sends a comment (Enter is a new line)
@@ -241,6 +244,9 @@ impl App {
                             // as in a channel's box: "@" lists the people to
                             // mention, the smile the emoji, put in at the cursor
                             let mut insert: Option<String> = None;
+                            // an @name picked: in place of the "@" and the
+                            // letters typed after it
+                            let mut mention: Option<String> = None;
                             let at = ui
                                 .add(ghost(egui::Button::new(RichText::new("@").color(t.text2))))
                                 .on_hover_text(tr("Mention someone"));
@@ -253,31 +259,56 @@ impl App {
                                 .filter(|m| !m.invited && m.id != me)
                                 .cloned()
                                 .collect();
+                            let nobody = people.is_empty();
+                            let people = crate::app::chat::mention_matches(
+                                people,
+                                typed_at.as_deref().unwrap_or(""),
+                            );
                             let teams = self.team_names();
-                            popup(ui, &at, egui::Id::new(POST_MENTIONS), 210.0, |ui| {
+                            popup(ui, &at, list, 210.0, |ui| {
                                 if people.is_empty() {
-                                    ui.label(
-                                        RichText::new(tr("No one else here yet")).color(t.text3),
-                                    );
+                                    let why = if nobody {
+                                        tr("No one else here yet")
+                                    } else {
+                                        tr("No one by that name")
+                                    };
+                                    ui.label(RichText::new(why).color(t.text3));
                                 }
-                                for m in &people {
-                                    if menu_row(ui, &t, m.shown(), false, |p, c| {
+                                for (i, m) in people.iter().enumerate() {
+                                    if menu_row(ui, &t, m.shown(), keys.lit(i), |p, c| {
                                         paint_avatar(p, c, 8.0, m, t.card)
                                     })
                                     .clicked()
+                                        || keys.picked(i)
                                     {
-                                        insert = Some(format!("@{} ", m.shown()));
+                                        mention = Some(format!("@{} ", m.shown()));
                                         self.post.picked.push(m.id);
                                         close_popup(ui);
                                     }
                                 }
-                                if let Some(g) =
-                                    crate::app::chat::group_mention_rows(ui, &t, &teams)
-                                {
-                                    insert = Some(g);
+                                if let Some(g) = crate::app::chat::group_mention_rows(
+                                    ui,
+                                    &t,
+                                    &teams,
+                                    &keys,
+                                    people.len(),
+                                ) {
+                                    mention = Some(g);
                                     close_popup(ui);
                                 }
+                                keys.count(
+                                    ui,
+                                    people.len() + crate::app::chat::group_mention_count(&teams),
+                                );
                             });
+                            if let Some(m) = mention {
+                                crate::app::chat::put_mention(
+                                    ui.ctx(),
+                                    egui::Id::new(POST_TEXT),
+                                    &mut self.post.body,
+                                    &m,
+                                );
+                            }
                             let em = icon_button(ui, &t, Icon::Smile, "", "Emoji", false)
                                 .on_hover_text(tr("Emoji"));
                             popup(ui, &em, egui::Id::new("post_emoji"), 248.0, |ui| {

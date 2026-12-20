@@ -514,3 +514,82 @@ pub fn assignee_menu(ui: &mut Ui, t: &Theme, data: &Data, current: &mut Vec<u64>
     }
     changed
 }
+
+/// The keyboard of a list that opens under a text box as one types in it
+/// (the @ people): Up and Down move a highlight through its rows and Enter
+/// or Tab picks the highlighted one. See `list_keys`.
+#[derive(Clone, Copy, Debug)]
+pub struct ListKeys {
+    /// the highlighted row (None: the list is shut or the box lost the keyboard)
+    pub at: Option<usize>,
+    /// Enter or Tab was pressed on it this pass
+    pub pick: bool,
+    rows: egui::Id,
+    lit: egui::Id,
+}
+
+impl ListKeys {
+    /// Row `i` is the highlighted one.
+    pub fn lit(&self, i: usize) -> bool {
+        self.at == Some(i)
+    }
+
+    /// Row `i` was picked with the keyboard this pass.
+    pub fn picked(&self, i: usize) -> bool {
+        self.pick && self.lit(i)
+    }
+
+    /// How many rows the list showed, for the keys of the next pass. Other
+    /// rows than before (a letter more typed) put the highlight back on top.
+    pub fn count(&self, ui: &Ui, n: usize) {
+        ui.data_mut(|d| {
+            if d.get_temp::<usize>(self.rows) != Some(n) {
+                d.remove::<usize>(self.lit);
+            }
+            d.insert_temp(self.rows, n);
+        });
+    }
+}
+
+/// Takes the keys meant for the open list `list` while text box `box_id`
+/// has the keyboard, before the box sees them: Up and Down move the
+/// highlight (going round at either end), Enter or Tab picks the row. So
+/// they neither move the box's cursor, start a new line nor send. A list
+/// with no rows leaves the keys to the box. The list draws its rows lit
+/// with `ListKeys::lit` and tells how many there were with `count`.
+pub fn list_keys(ui: &Ui, list: egui::Id, box_id: egui::Id) -> ListKeys {
+    let rows_id = list.with("__rows");
+    let at_id = list.with("__lit");
+    let mut out = ListKeys {
+        rows: rows_id,
+        lit: at_id,
+        at: None,
+        pick: false,
+    };
+    if !ui.memory(|m| m.is_popup_open(list)) {
+        // opened again, it starts at the top
+        ui.data_mut(|d| {
+            d.remove::<usize>(at_id);
+            d.remove::<usize>(rows_id);
+        });
+        return out;
+    }
+    let rows: usize = ui.data(|d| d.get_temp(rows_id)).unwrap_or(0);
+    if rows == 0 || !ui.memory(|m| m.has_focus(box_id)) {
+        return out;
+    }
+    let mut at: usize = ui.data(|d| d.get_temp(at_id)).unwrap_or(0).min(rows - 1);
+    ui.input_mut(|i| {
+        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+            at = (at + 1) % rows;
+        }
+        if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+            at = (at + rows - 1) % rows;
+        }
+        out.pick = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+            || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+    });
+    ui.data_mut(|d| d.insert_temp(at_id, at));
+    out.at = Some(at);
+    out
+}

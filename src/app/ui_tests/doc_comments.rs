@@ -562,3 +562,38 @@ fn a_new_comment_mentions_the_person_picked() {
     assert_eq!(c.text, "@Alex Kim is this ok?");
     assert_eq!(c.mentions, vec![2]);
 }
+
+/// Up, Down and Enter pick from a comment box's @ list; Enter does not post
+/// the comment while the list is open.
+#[test]
+fn arrow_keys_and_enter_pick_from_a_comments_at_list() {
+    let mut h = Ui1::new();
+    let id = h.new_doc_focused();
+    h.type_text("Ship it Friday");
+    for _ in 0.."Friday".len() {
+        h.key_with(egui::Key::ArrowLeft, egui::Modifiers::SHIFT);
+    }
+    h.settle();
+    h.click("Comment");
+    h.type_text("@");
+    h.key(egui::Key::ArrowDown);
+    h.key(egui::Key::ArrowUp);
+    h.key(egui::Key::ArrowDown);
+    h.key(egui::Key::Enter);
+    assert!(
+        doc(&h, id).comments.is_empty(),
+        "Enter picked, it did not post"
+    );
+    h.type_text("ok?");
+    h.click("Post doc comment");
+    let c = &doc(&h, id).comments[0];
+    assert_eq!(c.mentions.len(), 1);
+    let name = h
+        .app
+        .data
+        .member(c.mentions[0])
+        .unwrap()
+        .shown()
+        .to_string();
+    assert_eq!(c.text, format!("@{} ok?", name));
+}

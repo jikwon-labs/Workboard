@@ -4496,6 +4496,82 @@ fn an_at_put_before_written_words_offers_the_people() {
     );
 }
 
+/// With the @ list open, Up and Down move through it and Enter picks the
+/// row lit; they used to move the cursor and start a new line in the box.
+/// Once a space ends the name the list shuts and Enter sends again.
+#[test]
+fn arrow_keys_and_enter_pick_from_the_at_list() {
+    let mut h = Ui1::new();
+    let me = h.app.data.me;
+    let people: Vec<String> = h
+        .app
+        .data
+        .members
+        .iter()
+        .filter(|m| !m.invited && m.id != me)
+        .map(|m| m.shown().to_string())
+        .collect();
+    let last_group = h.app.team_names().last().cloned().unwrap_or("here".into());
+    let general = h.channel_id("general");
+    let sent = |h: &Ui1| {
+        h.app
+            .data
+            .channels
+            .iter()
+            .find(|c| c.id == general)
+            .unwrap()
+            .messages
+            .len()
+    };
+    h.click("general");
+    let before = sent(&h);
+    h.click("Message composer");
+    h.type_text("hi @");
+    h.key(egui::Key::ArrowDown);
+    h.key(egui::Key::Enter);
+    assert_eq!(h.app.chat.channel.text, format!("hi @{} ", people[1]));
+    assert_eq!(sent(&h), before, "Enter picked, it did not send");
+    // Up from the top goes round to the last row
+    h.type_text("@");
+    h.key(egui::Key::ArrowUp);
+    h.key(egui::Key::Tab);
+    assert_eq!(
+        h.app.chat.channel.text,
+        format!("hi @{} @{} ", people[1], last_group)
+    );
+    // a space after the name shuts the list: Enter sends
+    h.type_text("@Al");
+    h.type_text(" ");
+    h.key(egui::Key::Enter);
+    assert_eq!(sent(&h), before + 1, "Enter sends once the name is done");
+
+    // the thread's reply box
+    h.click("1 reply");
+    h.click("Reply composer");
+    h.type_text("@");
+    h.key(egui::Key::ArrowDown);
+    h.key(egui::Key::Enter);
+    assert_eq!(h.app.chat.thread.text, format!("@{} ", people[1]));
+
+    // a task's comment box lists me too
+    let mut h = Ui1::new();
+    let all: Vec<String> = h
+        .app
+        .data
+        .members
+        .iter()
+        .filter(|m| !m.invited)
+        .map(|m| m.shown().to_string())
+        .collect();
+    open_design_task(&mut h);
+    h.click("Comment box");
+    h.type_text("@");
+    h.key(egui::Key::ArrowDown);
+    h.key(egui::Key::ArrowDown);
+    h.key(egui::Key::Enter);
+    assert_eq!(h.app.comment.text, format!("@{} ", all[2]));
+}
+
 /// The thread's box and a task's comment box do the same.
 #[test]
 fn an_at_before_written_words_in_a_reply_or_a_comment() {

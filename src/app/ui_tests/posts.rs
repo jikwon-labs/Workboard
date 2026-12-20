@@ -680,11 +680,12 @@ fn the_post_box_buttons_work_as_in_a_channels_box() {
     let alex = h.rect_in("Alex Kim", list).center();
     h.click_at(alex);
     h.settle();
-    assert_eq!(h.app.post.body, "Hello @Alex Kim  world", "at the cursor");
-    h.type_text("x");
+    // as in a channel's box: the space already after the cursor is not doubled
+    assert_eq!(h.app.post.body, "Hello @Alex Kim world", "at the cursor");
+    h.type_text("x ");
     assert_eq!(
         h.app.post.body, "Hello @Alex Kim x world",
-        "the box keeps the keyboard"
+        "the box keeps the keyboard, the cursor after the space"
     );
 
     // typing "@" at the start of a word opens the list
@@ -1282,4 +1283,17 @@ fn a_post_cards_header_and_the_filters_fit_a_narrow_window() {
             assert!(open.right() <= w, "{}: {:?}", what, open);
         }
     }
+}
+
+/// Letters after "@" in a post narrow the @ list, and Enter picks the row
+/// lit in place of what was typed (Enter used to start a new line).
+#[test]
+fn enter_picks_from_a_posts_at_list() {
+    let mut h = posts_page();
+    h.click("Post text");
+    h.type_text("hi @");
+    h.type_text("Jo");
+    h.settle();
+    h.key(egui::Key::Enter);
+    assert_eq!(h.app.post.body, "hi @Jordan Park ");
 }

@@ -217,12 +217,13 @@ struct Who {
 }
 
 /// What a box did this frame.
-#[derive(Default)]
 struct BoxSaid {
     /// Enter was pressed on something to send.
     send: bool,
     /// Its text changed.
     changed: bool,
+    /// the keys its open @ list took (`mention_button`)
+    keys: ListKeys,
 }
 
 /// A box for a comment or reply, its @mentions tinted as they will be once
@@ -237,6 +238,8 @@ fn talk_box(
     who: &Who,
 ) -> BoxSaid {
     let mut lay = |ui: &Ui, s: &str, w: f32| super::chat::mention_layout(ui, s, w, &who.names, t);
+    // Up, Down and Enter go to an open @ list before the box
+    let keys = list_keys(ui, mention_list(id), id);
     let resp = ui.add(
         egui::TextEdit::multiline(text)
             .id(id)
@@ -255,7 +258,13 @@ fn talk_box(
             && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift)
             && !text.trim().is_empty(),
         changed: resp.changed(),
+        keys,
     }
+}
+
+/// The id of the @ list of box `box_id`.
+fn mention_list(box_id: egui::Id) -> egui::Id {
+    box_id.with("mention_list")
 }
 
 /// The "@" at the end of a box's row of buttons and the people it lists.
@@ -267,11 +276,12 @@ fn mention_button(
     t: &Theme,
     box_id: egui::Id,
     text: &mut String,
-    changed: bool,
+    said: &BoxSaid,
     who: &Who,
     picked: &mut Vec<u64>,
 ) {
-    let list = box_id.with("mention_list");
+    let (changed, keys) = (said.changed, said.keys);
+    let list = mention_list(box_id);
     let typed = super::chat::mention_at_cursor(ui.ctx(), box_id, text).map(|m| m.1.to_lowercase());
     // typing a name opens it; a space after the name (no name being typed
     // any more) closes it
@@ -299,11 +309,13 @@ fn mention_button(
         if shown.is_empty() {
             ui.label(RichText::new(tr("No one by that name")).color(t.text3));
         }
-        for m in shown {
-            if menu_row(ui, t, m.shown(), false, |p, c| {
+        keys.count(ui, shown.len());
+        for (i, m) in shown.into_iter().enumerate() {
+            if menu_row(ui, t, m.shown(), keys.lit(i), |p, c| {
                 paint_avatar(p, c, 8.0, m, t.card)
             })
             .clicked()
+                || keys.picked(i)
             {
                 pick = Some((m.id, m.shown().to_string()));
                 close_popup(ui);
@@ -381,7 +393,7 @@ fn edit_box(ui: &mut Ui, t: &Theme, talk: &mut DocTalk, who: &Who, acts: &mut Ve
             acts.push(DocAct::CancelEdit);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            mention_button(ui, t, box_id, text, said.changed, who, &mut talk.named);
+            mention_button(ui, t, box_id, text, &said, who, &mut talk.named);
         });
     });
 }
@@ -777,7 +789,7 @@ impl App {
                                 &t,
                                 box_id,
                                 &mut talk.text,
-                                said.changed,
+                                &said,
                                 &who,
                                 &mut talk.named,
                             );
@@ -953,7 +965,7 @@ impl App {
                                     &t,
                                     reply_id,
                                     &mut talk.reply,
-                                    said.changed,
+                                    &said,
                                     &who,
                                     &mut talk.named,
                                 );

@@ -258,10 +258,71 @@ mod served {
 #[cfg(all(unix, not(target_os = "ios"), not(test)))]
 pub use served::{listen, take};
 
-#[cfg(not(all(unix, not(target_os = "ios"), not(test))))]
+/// The web app: the page's own scripts ask, through `WbControl(tool,
+/// args)` (a JSON text in, a promise of the answer's JSON text out). It is
+/// how the web app is tested by name, as the Mac app is through its
+/// socket; nothing outside the page reaches it.
+#[cfg(all(target_arch = "wasm32", not(test)))]
+mod served {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use wasm_bindgen::prelude::*;
+
+    thread_local! {
+        static QUEUE: RefCell<VecDeque<Request>> = const { RefCell::new(VecDeque::new()) };
+    }
+
+    pub fn take() -> Option<Request> {
+        QUEUE.with(|q| q.borrow_mut().pop_front())
+    }
+
+    pub fn listen(ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        let ask = Closure::<dyn FnMut(String, String) -> js_sys::Promise>::new(
+            move |tool: String, args: String| {
+                let args = serde_json::from_str::<Value>(&args).unwrap_or_else(|_| json!({}));
+                let (req, rx) = Request::new(&tool, args);
+                QUEUE.with(|q| q.borrow_mut().push_back(req));
+                let ctx = ctx.clone();
+                wasm_bindgen_futures::future_to_promise(async move {
+                    let started = web_time::Instant::now();
+                    loop {
+                        if let Ok(v) = rx.try_recv() {
+                            return Ok(JsValue::from_str(&v.to_string()));
+                        }
+                        if started.elapsed().as_secs() >= ANSWER_SECS {
+                            return Ok(JsValue::from_str(
+                                &json!({ "error": "Workboard did not answer in time. Its tab may be hidden: bring it back and try again." })
+                                    .to_string(),
+                            ));
+                        }
+                        ctx.request_repaint();
+                        crate::bg::web::pause(16).await;
+                    }
+                })
+            },
+        );
+        if let Some(window) = web_sys::window() {
+            let _ = js_sys::Reflect::set(&window, &"WbControl".into(), ask.as_ref());
+        }
+        ask.forget();
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", not(test)))]
+pub use served::{listen, take};
+
+#[cfg(not(any(
+    all(unix, not(target_os = "ios"), not(test)),
+    all(target_arch = "wasm32", not(test))
+)))]
 pub fn listen(_ctx: &egui::Context) {}
 
-#[cfg(not(all(unix, not(target_os = "ios"), not(test))))]
+#[cfg(not(any(
+    all(unix, not(target_os = "ios"), not(test)),
+    all(target_arch = "wasm32", not(test))
+)))]
 pub fn take() -> Option<Request> {
     None
 }

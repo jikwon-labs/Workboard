@@ -299,6 +299,18 @@ pub(super) fn linked(answer: &str, name: &dyn Fn(&str, u64, u64) -> Option<Strin
             };
             // a link written as [text](url) is the answer's own
             let own_link = tail[end + 1..].starts_with('(');
+            // one going nowhere a click can open ("[ERD](the ERD)") shows
+            // as its text
+            if let Some(close) = tail[end + 1..].find(')').filter(|_| own_link) {
+                let to = &tail[end + 2..end + 1 + close];
+                let opens = !to.contains(char::is_whitespace)
+                    && (to.contains("://") || to.starts_with("mailto:"));
+                if !opens && !inner.trim().is_empty() && !inner.contains('[') {
+                    out.push_str(inner);
+                    rest = &tail[end + 2 + close..];
+                    continue;
+                }
+            }
             match marker {
                 Some((kind, a, b)) if !own_link => {
                     if let Some(label) = name(kind, a, b) {
@@ -2673,6 +2685,14 @@ mod tests {
             "[x] done, [task:abc], [link](https://a.b)"
         );
         assert_eq!(linked("a [ b", &name), "a [ b");
+        // a link to no address shows as its text
+        assert_eq!(
+            linked(
+                "**see [the ERD](the ERD) and [Plan](Plan)**, [m](mailto:a@b.c)",
+                &name
+            ),
+            "**see the ERD and Plan**, [m](mailto:a@b.c)"
+        );
         assert_eq!(linked("#hashtag stays", &name), "#hashtag stays");
         assert_eq!(
             linked("- [ ] Book\n  - [x] Room", &name),

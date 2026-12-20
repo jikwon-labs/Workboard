@@ -178,6 +178,92 @@ fn the_ai_page_answers_about_the_workspace_and_links_what_it_cites() {
         .contains("Question: Which tasks are overdue?"));
 }
 
+/// Where the middle of `part` is painted, in a text that also holds `within`.
+fn text_at(h: &Ui1, within: &str, part: &str, end: bool) -> Pos2 {
+    let mut at = None;
+    each_text(&h.shapes, |ts, _| {
+        let text = ts.galley.text();
+        if at.is_some() || !text.contains(within) {
+            return;
+        }
+        if let Some(b) = text.find(part) {
+            let c = text[..b].chars().count() + if end { part.chars().count() } else { 0 };
+            let r = ts
+                .galley
+                .pos_from_cursor(&ts.galley.from_ccursor(egui::text::CCursor::new(c)));
+            at = Some(ts.pos + r.center().to_vec2());
+        }
+    });
+    at.unwrap_or_else(|| panic!("no {:?} painted in {:?}", part, within))
+}
+
+/// An answer's sentence in **bold** shows the link inside it by its name,
+/// as a link (no Markdown left over), and a click on it opens the task. A
+/// link to no address shows as its words. The answer's text, links and
+/// all, is selected by dragging over it and copied.
+#[test]
+fn a_link_in_a_bold_answer_opens_and_the_answer_can_be_selected() {
+    let (mut h, _server, fake) = on_ai_server("");
+    let tid = h
+        .app
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.parent.is_none() && !t.archived)
+        .map(|t| t.id)
+        .unwrap();
+    *fake.answer.lock().unwrap() = format!(
+        "**Bora said in [the launch task](workboard://task/{}) that [the ERD](the ERD) is the base.** Then ship it.",
+        tid
+    );
+    h.click("Rail AI");
+    h.click("Ask AI");
+    h.type_text("Which one do we use?");
+    h.key(egui::Key::Enter);
+    h.net_until("the answer", |h| answered(h, 1));
+    h.settle();
+    let shown = shown_containing(&h, "is the base").expect("the answer");
+    assert_eq!(
+        shown,
+        "Bora said in the launch task that the ERD is the base. Then ship it."
+    );
+    // the link is coloured and underlined as one, in bold
+    let primary = h.app.t().primary;
+    let mut styled = None;
+    each_text(&h.shapes, |ts, _| {
+        let g = &ts.galley;
+        if styled.is_some() || !g.text().contains("is the base") {
+            return;
+        }
+        let at = g.text().find("the launch task").unwrap();
+        styled = g
+            .job
+            .sections
+            .iter()
+            .find(|s| s.byte_range.contains(&at))
+            .map(|s| (s.format.color, s.format.underline.width > 0.0));
+    });
+    assert_eq!(styled, Some((primary, true)), "styled as a link");
+    // a click on it opens the task
+    click_text(&mut h, "is the base", "the launch task");
+    h.settle();
+    assert_eq!(h.app.open_task, Some(tid));
+    h.key(egui::Key::Escape);
+    h.settle();
+    assert_eq!(h.app.open_task, None);
+
+    // dragging from "Bora" to the end of "base" selects that much
+    let from = text_at(&h, "is the base", "Bora", false);
+    let to = text_at(&h, "is the base", "base.", true);
+    h.drag_by(from, to);
+    assert_eq!(h.app.open_task, None, "a drag over a link doesn't open it");
+    h.frame(vec![egui::Event::Copy]);
+    assert_eq!(
+        h.copied.as_deref(),
+        Some("Bora said in the launch task that the ERD is the base.")
+    );
+}
+
 /// A failed answer says why and can be asked again in its place.
 #[test]
 fn a_failed_answer_can_be_asked_again() {

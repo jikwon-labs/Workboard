@@ -55,6 +55,13 @@ impl Rich {
 
     /// One line's inline marks, on top of `base`.
     fn inline(&mut self, line: &str, base: Look) {
+        self.inline_to(line, base, None);
+    }
+
+    /// `inline`, every run going to `url` when it is a link's text. The
+    /// text of a style or a link is read for marks again: a link or `code`
+    /// in **bold** shows as one, as it does outside it.
+    fn inline_to(&mut self, line: &str, base: Look, url: Option<&str>) {
         let runs = inline_spans(line);
         // "2 * 3 * 4": marks with a space inside them are plain text
         let loose = |k: usize| {
@@ -66,35 +73,39 @@ impl Rich {
         for (i, (span, t)) in runs.iter().enumerate() {
             let mut look = base;
             if loose(i) || (*span == Span::Marker && (loose(i + 1) || (i > 0 && loose(i - 1)))) {
-                self.push(t, base, None);
+                self.push(t, base, url);
                 continue;
             }
             match span {
                 Span::Marker => continue,
                 Span::Text => {}
-                Span::Bold => look.bold = true,
-                Span::Italic => look.italic = true,
-                Span::Strike => look.strike = true,
                 Span::Code => look.code = true,
+                Span::Bold | Span::Italic | Span::Strike => {
+                    look.bold |= *span == Span::Bold;
+                    look.italic |= *span == Span::Italic;
+                    look.strike |= *span == Span::Strike;
+                    self.inline_to(t, look, url);
+                    continue;
+                }
                 Span::Link => {
                     // the url is in the marker run after the text: "](url)"
-                    let url = runs
+                    let to = runs
                         .get(i + 1)
                         .map(|m| m.1)
                         .filter(|m| m.len() > 3)
                         .map(|m| &m[2..m.len() - 1])
                         .unwrap_or("");
                     look.link = true;
-                    self.push(t, look, Some(url));
+                    self.inline_to(t, look, Some(to));
                     continue;
                 }
                 Span::Url => {
                     look.link = true;
-                    self.push(t, look, Some(t));
+                    self.push(t, look, url.or(Some(t)));
                     continue;
                 }
             }
-            self.push(t, look, None);
+            self.push(t, look, url);
         }
     }
 }
@@ -514,6 +525,41 @@ mod tests {
         assert_eq!(r.links[0].2, "https://example.com/x");
         let start = r.text.find("https").unwrap();
         assert_eq!(r.links[0].0, r.text[..start].chars().count());
+    }
+
+    /// Marks inside **bold**, *italic* and ~~strike~~ (and a link's text)
+    /// show as they do outside them: a link in bold is a bold link.
+    #[test]
+    fn marks_inside_styles_are_shown_too() {
+        let r = rich("**Use [the plan](workboard://task/7) and `cargo`**, *see https://a.io* ~~[x **y**](https://b.io)~~");
+        assert_eq!(r.text, "Use the plan and cargo, see https://a.io x y");
+        let l = looks(&r);
+        let bold = Look {
+            bold: true,
+            ..Default::default()
+        };
+        assert!(l.contains(&("Use ", bold)));
+        assert!(l.contains(&("the plan", Look { link: true, ..bold })));
+        assert!(l.contains(&("cargo", Look { code: true, ..bold })));
+        assert!(l.contains(&(
+            "y",
+            Look {
+                bold: true,
+                strike: true,
+                link: true,
+                ..Default::default()
+            }
+        )));
+        let at = |s: &str| r.text[..r.text.find(s).unwrap()].chars().count();
+        assert_eq!(
+            r.links,
+            vec![
+                (at("the plan"), at(" and"), "workboard://task/7".to_string()),
+                (at("https"), at(" x"), "https://a.io".to_string()),
+                (at("x y"), at("x y") + 2, "https://b.io".to_string()),
+                (at("x y") + 2, at("x y") + 3, "https://b.io".to_string()),
+            ]
+        );
     }
 
     #[test]

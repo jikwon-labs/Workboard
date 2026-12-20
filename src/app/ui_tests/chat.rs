@@ -2965,7 +2965,9 @@ fn a_long_message_folds_under_show_more() {
         h.tree
             .iter()
             .map(|(n, _)| n.clone())
-            .filter(|n| n.starts_with("line 1\n"))
+            // (the text is selectable: each of its lines is read on its
+            // own too)
+            .filter(|n| n.starts_with("line 1\n") && n != "line 1\n")
             .collect()
     };
     let folded = |h: &Ui1| {

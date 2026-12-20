@@ -203,6 +203,48 @@ fn link_under(
         .map(|l| l.2.clone())
 }
 
+/// Paints `galley` at `pos` as a selectable `egui::Label` does: dragging
+/// over it (`resp`) selects its text and Cmd+C copies it.
+fn selectable_galley(
+    ui: &Ui,
+    resp: &egui::Response,
+    pos: egui::Pos2,
+    galley: &std::sync::Arc<egui::Galley>,
+    color: Color32,
+) {
+    if !ui.is_rect_visible(resp.rect) {
+        return;
+    }
+    if ui.style().interaction.selectable_labels {
+        egui::text_selection::LabelSelectionState::label_text_selection(
+            ui,
+            resp,
+            pos,
+            galley.clone(),
+            color,
+            Stroke::NONE,
+        );
+    } else {
+        ui.painter().galley(pos, galley.clone(), color);
+    }
+}
+
+/// What a piece of selectable text senses, as `egui::Label` has it:
+/// `base`, and dragging to select (not on a touch screen, where a drag
+/// scrolls).
+fn select_sense(ui: &Ui, base: Sense) -> Sense {
+    if !ui.style().interaction.selectable_labels {
+        return base;
+    }
+    let mut s = if ui.input(|i| i.has_touch_screen()) {
+        Sense::click()
+    } else {
+        Sense::click_and_drag()
+    };
+    s -= Sense::FOCUSABLE;
+    base.union(s)
+}
+
 /// Over a link (`over` says which is at a point of `resp`): the pointing
 /// hand and where it goes. A web address clicked opens in the browser; a
 /// workboard:// one comes back to be opened here.
@@ -2027,7 +2069,8 @@ impl App {
                 Sense::click()
             })
             .layout_in_ui(ui);
-        ui.painter().galley(pos, galley.clone(), t.text);
+        // its text can be selected and copied, links and all
+        selectable_galley(ui, &resp, pos, &galley, t.text);
         // what shows of a folded text is what a screen reader reads
         let said: String = galley
             .rows
@@ -2131,19 +2174,12 @@ impl App {
                     *n -= lines;
                 }
                 let h = row.iter().map(|(g, _)| g.size().y).fold(0.0, f32::max) + 2.0 * CELL_PAD.y;
-                let has_links = row.iter().any(|(_, s)| !s.links.is_empty());
-                let sense = if has_links {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                };
-                let (rect, resp) = ui.allocate_exact_size(vec2(total, h), sense);
+                let (rect, resp) = ui.allocate_exact_size(vec2(total, h), Sense::hover());
                 if r == 0 {
                     ui.painter().rect_filled(rect, 0.0, t.column_bg);
                 }
                 let mut x = rect.left();
-                let mut at = vec![];
-                for (w, (g, _)) in lay.widths.iter().zip(row) {
+                for (k, (w, (g, shown))) in lay.widths.iter().zip(row).enumerate() {
                     let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(*w, h));
                     // Middle: neighbours share one line instead of drawing two
                     ui.painter().rect_stroke(
@@ -2153,22 +2189,24 @@ impl App {
                         egui::StrokeKind::Middle,
                     );
                     let pos = cell.min + CELL_PAD;
-                    ui.painter().galley(pos, g.clone(), t.text);
-                    at.push((cell, pos));
+                    // each cell's text can be selected, and its links clicked
+                    let base = if shown.links.is_empty() {
+                        Sense::hover()
+                    } else {
+                        Sense::click()
+                    };
+                    let c = ui.interact(cell, resp.id.with(k), select_sense(ui, base));
+                    selectable_galley(ui, &c, pos, g, t.text);
+                    if !shown.links.is_empty() {
+                        let l = follow_link(ui, &c, |p| link_under(shown, g, pos, p));
+                        link = link.take().or(l);
+                    }
                     x += w;
                 }
                 let words: Vec<String> = row.iter().map(|(g, _)| g.text().to_string()).collect();
                 resp.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::WidgetType::Label, true, words.join(" | "))
                 });
-                if has_links {
-                    let over = |p: egui::Pos2| {
-                        let k = at.iter().position(|(c, _)| c.contains(p))?;
-                        link_under(&row[k].1, &row[k].0, at[k].1, p)
-                    };
-                    let l = follow_link(ui, &resp, over);
-                    link = link.take().or(l);
-                }
             }
         });
         link

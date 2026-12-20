@@ -313,6 +313,11 @@ fn huddle_shares_a_screen_and_shows_others_screens_large() {
     let big = h.rect(&format!("Screen of {}", other.name));
     let small = h.rect(&format!("Video of {}", other.name));
     assert!(big.width() > small.width() * 3.0, "{:?} {:?}", big, small);
+    // the buttons stay under the stage, clear of the screen and of the
+    // people's tiles under it
+    let mute = h.rect("Mute");
+    assert!(small.top() >= big.bottom(), "{:?} {:?}", small, big);
+    assert!(mute.top() >= small.bottom(), "{:?} {:?}", mute, small);
     let views = h.app.huddle.views.clone();
     assert_eq!(views.len(), 2, "{:?}", views);
     assert_eq!(

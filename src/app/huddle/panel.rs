@@ -295,7 +295,13 @@ impl App {
                     Rect::from_min_size(pos2(inner.center().x - w / 2.0, y), vec2(w, w * aspect));
                 drawn.insert(key.clone(), w * ppp);
                 if *screen {
-                    let img = ui.put(r, egui::Image::new((tex.id(), r.size())).corner_radius(8));
+                    // painted in place: `ui.put` would move the layout up
+                    // to the picture's bottom, and the buttons under the
+                    // stage would land on the people's tiles
+                    egui::Image::new((tex.id(), r.size()))
+                        .corner_radius(8)
+                        .paint_at(ui, r);
+                    let img = ui.interact(r, ui.id().with(("screen_picture", key)), Sense::hover());
                     let access = if mine {
                         "Your screen".to_string()
                     } else {

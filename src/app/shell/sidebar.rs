@@ -534,7 +534,9 @@ impl App {
     /// Favorites: the favourite places, then the favourite tasks.
     /// AI Chats: the row that starts a new chat (the one way in; a "..."
     /// on the heading opened the same page), then the chats, newest first:
-    /// mine, kept on this computer, and the ones teammates shared.
+    /// mine, kept on this computer, and the ones teammates shared. A new
+    /// chat whose first answer is still coming is listed on top; a chat
+    /// being answered shows a spinner in place of its bubble.
     fn sidebar_ai_chats(&mut self, ui: &mut Ui) {
         const FEW: usize = 5;
         let (folded, _) = self.side_header(ui, "AI Chats", &[], 0);
@@ -545,41 +547,61 @@ impl App {
             self.ai_open_chat(None);
         }
         let me = self.data.me;
-        let chats: Vec<(u64, String, Option<String>)> = self
-            .ai_chats_listed()
-            .into_iter()
-            .filter(|c| self.matches_search(&c.title))
-            .map(|c| {
-                let note = if c.by != me {
-                    Some(
-                        self.data
-                            .member(c.by)
-                            .map_or(String::new(), |m| m.shown().to_string()),
-                    )
-                } else if !c.personal {
-                    Some(tr("Shared").to_string())
-                } else {
-                    None
-                };
-                (c.id, c.title.clone(), note)
-            })
+        let answering = self.ai_chats_answering();
+        let mut chats: Vec<(u64, String, Option<String>)> = answering
+            .iter()
+            .filter(|(id, title)| self.ai_chat(*id).is_none() && self.matches_search(title))
+            .map(|(id, title)| (*id, title.clone(), None))
             .collect();
+        chats.extend(
+            self.ai_chats_listed()
+                .into_iter()
+                .filter(|c| self.matches_search(&c.title))
+                .map(|c| {
+                    let note = if c.by != me {
+                        Some(
+                            self.data
+                                .member(c.by)
+                                .map_or(String::new(), |m| m.shown().to_string()),
+                        )
+                    } else if !c.personal {
+                        Some(tr("Shared").to_string())
+                    } else {
+                        None
+                    };
+                    (c.id, c.title.clone(), note)
+                }),
+        );
         let all = self.side.ai_all || self.side_searching();
         let t = self.t();
         let n = chats.len();
         for (id, title, note) in chats.into_iter().take(if all { usize::MAX } else { FEW }) {
             let sel = self.section == Section::Ai && self.ai.open == Some(id);
             let col = t.text3;
+            let busy = answering.iter().any(|a| a.0 == id);
             let r = self.side_row(
                 ui,
                 0.0,
                 sel,
-                |p, c| super::icons::line_icon_scaled(p, Icon::Chat, c, col, 0.8),
+                |p, c| {
+                    if !busy {
+                        super::icons::line_icon_scaled(p, Icon::Chat, c, col, 0.8)
+                    }
+                },
                 &title,
                 note.as_deref(),
                 None,
                 true,
             );
+            if busy {
+                // where the bubble goes (`side_row_at`); it asks for the
+                // next frame itself, so it turns while the answer comes
+                let c = pos2(r.rect.left() + 16.0, r.rect.center().y);
+                egui::Spinner::new()
+                    .size(14.0)
+                    .color(col)
+                    .paint_at(ui, Rect::from_center_size(c, vec2(14.0, 14.0)));
+            }
             if r.clicked() {
                 self.ai_open_chat(Some(id));
             }

@@ -1441,3 +1441,78 @@ fn a_narrow_ai_header_keeps_its_buttons_off_the_title() {
     }
     set_lang(Lang::En);
 }
+
+/// Whether a spinner turns where the bubble of the sidebar row named
+/// `name` goes: egui's spinner is an open line of 20 points.
+fn spins_in_sidebar(h: &Ui1, name: &str) -> bool {
+    let row = h
+        .tree
+        .iter()
+        .filter(|(n, _)| n == name)
+        .map(|(_, r)| *r)
+        .min_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap_or_else(|| panic!("no sidebar row {:?}", name));
+    let lead = Rect::from_min_size(row.min, vec2(32.0, row.height()));
+    !h.shapes_where(|s| match s {
+        egui::Shape::Path(p)
+            if !p.closed && p.points.len() == 20 && p.points.iter().all(|q| lead.contains(*q)) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .is_empty()
+}
+
+/// A chat whose answer is still coming spins in the sidebar, in place of
+/// its bubble, after the AI page is left: a new chat is listed there from
+/// its question on, and one asked again spins too. The app keeps drawing
+/// while it spins; once the answer is in the bubble is back.
+#[test]
+fn a_chat_being_answered_spins_in_the_sidebar() {
+    let (mut h, _server, fake) = on_ai_server("Nothing new.");
+    fake.hold.store(true, Ordering::SeqCst);
+    h.click_side("Ask, Build, Create", false);
+    h.click("Ask AI");
+    h.type_text("Anything I missed?");
+    h.key(egui::Key::Enter);
+    h.net_until("the first piece", |h| {
+        h.app.ai.jobs.values().any(|j| !j.text.is_empty())
+    });
+    h.click("Rail Home");
+    assert_ne!(h.app.section, Section::Ai, "left the AI page");
+    assert!(h.app.data.extra.ai_chats.is_empty(), "not answered yet");
+    assert!(
+        spins_in_sidebar(&h, "Anything I missed?"),
+        "a new chat spins while answered"
+    );
+    assert_eq!(h.repaint_delay, std::time::Duration::ZERO, "keeps drawing");
+
+    fake.hold.store(false, Ordering::SeqCst);
+    h.net_until("the answer", |h| !h.app.data.extra.ai_chats.is_empty());
+    h.settle();
+    assert!(h.has("Anything I missed?"), "kept in the sidebar");
+    assert!(
+        !spins_in_sidebar(&h, "Anything I missed?"),
+        "done: the bubble"
+    );
+
+    // asked again in the kept chat, then left: spins again
+    fake.hold.store(true, Ordering::SeqCst);
+    h.click_side("Anything I missed?", false);
+    assert_eq!(h.app.section, Section::Ai);
+    h.click("Ask AI");
+    h.type_text("And today?");
+    h.key(egui::Key::Enter);
+    h.net_until("the first piece", |h| {
+        h.app.ai.jobs.values().any(|j| !j.text.is_empty())
+    });
+    h.click("Rail Home");
+    assert!(spins_in_sidebar(&h, "Anything I missed?"), "asked again");
+    fake.hold.store(false, Ordering::SeqCst);
+    h.net_until("the second answer", |h| {
+        h.app.data.extra.ai_chats[0].turns.len() == 2
+    });
+    h.settle();
+    assert!(!spins_in_sidebar(&h, "Anything I missed?"));
+}

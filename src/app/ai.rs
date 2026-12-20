@@ -831,6 +831,25 @@ impl App {
         v
     }
 
+    /// The chats with an answer still coming, newest first: (id, the
+    /// title it goes by until its first answer is kept). The sidebar shows
+    /// a spinner on them, so a question left behind is seen still working.
+    pub(super) fn ai_chats_answering(&self) -> Vec<(u64, String)> {
+        let mut v: Vec<(u64, String)> = vec![];
+        for q in &self.ai.chat {
+            let going = self
+                .ai
+                .jobs
+                .get(&q.job)
+                .is_some_and(|j| j.state == AiState::Going);
+            if going && !v.iter().any(|c| c.0 == q.chat) {
+                v.push((q.chat, chat_title(&q.question)));
+            }
+        }
+        v.reverse();
+        v
+    }
+
     /// Opens chat `id` on the AI page (None: a new chat).
     pub(super) fn ai_open_chat(&mut self, id: Option<u64>) {
         self.ai.open = id;

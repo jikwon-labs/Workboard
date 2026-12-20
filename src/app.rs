@@ -7274,6 +7274,16 @@ pub(crate) fn setup_fonts(ctx: &egui::Context) {
     }
     line_up_baselines(&mut fonts);
     add_windows_bold(&mut fonts);
+    // The web app's text font is Pretendard, which lacks the small triangles
+    // and box lines the app draws in menus and tables (a Mac's system font
+    // has them): they come from the built-in monospace font, tried last.
+    if cfg!(target_arch = "wasm32") {
+        for list in fonts.families.values_mut() {
+            if !list.iter().any(|f| f == "Hack") {
+                list.push("Hack".into());
+            }
+        }
+    }
     ctx.set_fonts(fonts);
     // egui draws glyphs in one color; emoji get color pictures over them
     crate::emoji::install(ctx);

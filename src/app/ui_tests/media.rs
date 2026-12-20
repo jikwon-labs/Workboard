@@ -554,6 +554,16 @@ fn pictures_dropped_on_a_task_attach_and_can_be_removed() {
     assert!(h.app.task_files.is_empty());
     h.settle();
     assert!(h.has("Attachment mockup.png"));
+    // well inside the task window, whose lower edge the page's own
+    // scrolling doesn't know
+    let at = h.rect("Attachment mockup.png").center();
+    h.frame(vec![egui::Event::PointerMoved(pos2(at.x, h.size.y / 2.0))]);
+    h.frame(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -240.0),
+        modifiers: Default::default(),
+    }]);
+    h.settle();
     h.click("Remove attachment mockup.png");
     h.app.apply_actions();
     assert!(h.app.task(id).unwrap().attachments.is_empty());

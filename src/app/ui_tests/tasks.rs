@@ -2147,19 +2147,35 @@ fn attachment_tile_names_fit_the_tile() {
 
 /// The texts in `area` painted on the task window (after its frame), not
 /// the page's under it.
+/// How far under the middle of the app's window the task window's middle
+/// is, for the `margin` it leaves at the sides: on a Mac it starts under
+/// the top bar (task_window.rs).
+fn lower(margin: f32) -> f32 {
+    if cfg!(target_os = "macos") {
+        (crate::app::shell::HEADER_H - margin / 2.0).max(0.0) / 2.0
+    } else {
+        0.0
+    }
+}
+
 fn window_texts(h: &Ui1, area: Rect) -> Vec<(String, Rect)> {
     let close = h.rect("Close task");
     let mut on_window = false;
     let mut out = vec![];
     each_shape(&h.shapes, |s, clip| match s {
+        // the last such rect: in a narrow window the page under it is a
+        // card of the same size
         egui::Shape::Rect(r)
-            if !on_window
-                && r.rect.contains(close.center())
-                // centred in the window, the same margin all round
-                && (r.rect.center() - h.size.to_pos2() / 2.0).length() < 1.0
+            if r.rect.contains(close.center())
+                // centred across the window; on a Mac it starts under the
+                // top bar, so its middle is a little lower
+                && (r.rect.center().x - h.size.x / 2.0).abs() < 1.0
+                && (r.rect.center().y - h.size.y / 2.0 - lower(h.size.x - r.rect.width())).abs()
+                    < 1.0
                 && (8.0..=50.0).contains(&(h.size.x - r.rect.width())) =>
         {
             on_window = true;
+            out.clear();
         }
         egui::Shape::Text(ts) if on_window => {
             let r = ts.visual_bounding_rect().intersect(clip);

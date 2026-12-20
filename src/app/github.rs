@@ -30,7 +30,7 @@ impl App {
     fn ask_github(&mut self) {
         if let Some(net) = &self.sync_rt.net {
             net.send(wb_net::Msg::GithubGet);
-            self.sync_rt.github_asked = Some(std::time::Instant::now());
+            self.sync_rt.github_asked = Some(web_time::Instant::now());
         }
     }
 
@@ -65,7 +65,7 @@ impl App {
     pub(super) fn github_body(&mut self, ui: &mut Ui, t: &Theme) -> bool {
         if let Some(url) = self.sync_rt.github_open.take() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(&url));
-            self.sync_rt.github_wait = Some(std::time::Instant::now());
+            self.sync_rt.github_wait = Some(web_time::Instant::now());
             self.toast(tr("Sign in on GitHub in your browser"));
         }
         if let Some(since) = self.sync_rt.github_wait {

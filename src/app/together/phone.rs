@@ -6,7 +6,7 @@
 // so the phone needs nothing else.
 
 use super::*;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// A code from the server and when it stops working.
 pub struct PhoneLink {

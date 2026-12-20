@@ -4,13 +4,29 @@
 // library. Every call blocks; the
 // app runs them on its own thread and reports progress through a callback.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::conn::{self, Conn};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{is_secure, server_url};
 use sha2::{Digest, Sha256};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::Read;
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
+// the web app's files are the browser's (wb-fs)
+#[cfg(target_arch = "wasm32")]
+use wb_fs::File;
+
+// the web app's requests: the browser's own (web_http.rs)
+#[cfg(target_arch = "wasm32")]
+#[path = "web_http.rs"]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::*;
 
 /// A file name the server's /files route uses: 64 lowercase hex digits (a
 /// sha256). Names come from synced data another member wrote, so anything
@@ -80,6 +96,7 @@ pub fn sha256_file(path: &Path) -> std::io::Result<(String, u64)> {
     ))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Head {
     status: u16,
     len: Option<u64>,
@@ -90,6 +107,7 @@ struct Head {
 }
 
 /// Reads a chunked body as the bytes it carries.
+#[cfg(not(target_arch = "wasm32"))]
 struct Chunked<R> {
     inner: R,
     /// Bytes left in the current chunk.
@@ -97,6 +115,7 @@ struct Chunked<R> {
     done: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<R: BufRead> Chunked<R> {
     fn new(inner: R) -> Self {
         Chunked {
@@ -115,6 +134,7 @@ impl<R: BufRead> Chunked<R> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<R: BufRead> Read for Chunked<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.done || buf.is_empty() {
@@ -147,6 +167,7 @@ impl<R: BufRead> Read for Chunked<R> {
 }
 
 /// The body after `head`, whichever way it comes.
+#[cfg(not(target_arch = "wasm32"))]
 fn body<'a, R: BufRead>(r: &'a mut R, head: &Head) -> Box<dyn Read + 'a> {
     if head.chunked {
         Box::new(Chunked::new(r))
@@ -157,6 +178,7 @@ fn body<'a, R: BufRead>(r: &'a mut R, head: &Head) -> Box<dyn Read + 'a> {
 
 /// A connection to the server of `addr`, the Host header to send, and
 /// what paths of the workspace start with (`workspace_prefix`).
+#[cfg(not(target_arch = "wasm32"))]
 fn open(addr: &str) -> Result<(Conn, String, String), FileError> {
     let (host, port, url) = server_url(addr).map_err(FileError::Other)?;
     let secure = is_secure(&url);
@@ -176,6 +198,7 @@ fn open(addr: &str) -> Result<(Conn, String, String), FileError> {
     ))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn request(
     s: &mut Conn,
     method: &str,
@@ -203,6 +226,7 @@ fn request(
 
 /// One header or chunk-size line, at most 8 KB (an endless line from a
 /// broken or hostile server would otherwise fill memory).
+#[cfg(not(target_arch = "wasm32"))]
 fn read_line(r: &mut impl BufRead, line: &mut String) -> std::io::Result<usize> {
     let n = r.take(8 << 10).read_line(line)?;
     if n == 8 << 10 && !line.ends_with('\n') {
@@ -214,6 +238,7 @@ fn read_line(r: &mut impl BufRead, line: &mut String) -> std::io::Result<usize> 
     Ok(n)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_head(r: &mut impl BufRead) -> Result<Head, FileError> {
     let mut line = String::new();
     read_line(r, &mut line).map_err(|e| FileError::Net(e.to_string()))?;
@@ -253,6 +278,7 @@ fn read_head(r: &mut impl BufRead) -> Result<Head, FileError> {
     Ok(head)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_text(r: &mut impl BufRead, head: &Head) -> String {
     let mut text = String::new();
     let limit = if head.chunked {
@@ -282,6 +308,7 @@ fn fail(status: u16, body: &str) -> FileError {
 }
 
 /// The size of a file on the server, or None when it isn't there.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn remote_size(addr: &str, auth: &Auth, sha: &str) -> Result<Option<u64>, FileError> {
     if !name_ok(sha) {
         return Err(FileError::Other(
@@ -302,6 +329,7 @@ pub fn remote_size(addr: &str, auth: &Auth, sha: &str) -> Result<Option<u64>, Fi
 
 /// Put a local file on the server under its sha256. `progress(done, total)`
 /// returns false to stop. Nothing is sent when the server already has it.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn upload(
     addr: &str,
     auth: &Auth,
@@ -398,6 +426,7 @@ pub fn upload(
 /// Fetch a file from the server into `dest`. It arrives in `dest` + ".part"
 /// first, so a broken download continues where it stopped next time; the
 /// contents are checked against the sha256 before the file takes its name.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn download(
     addr: &str,
     auth: &Auth,
@@ -491,6 +520,7 @@ pub fn download(
 
 /// A file name the server's /updates route serves: plain (no folders, not
 /// hidden), letters, digits and `._-` only.
+#[cfg(not(target_arch = "wasm32"))]
 fn update_name_ok(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
@@ -501,6 +531,7 @@ fn update_name_ok(name: &str) -> bool {
 
 /// Ask for a file in the server's /updates folder (open to anyone, outside
 /// any workspace). None when the server hasn't got it.
+#[cfg(not(target_arch = "wasm32"))]
 fn get_update(addr: &str, name: &str) -> Result<Option<(BufReader<Conn>, Head)>, FileError> {
     if !update_name_ok(name) {
         return Err(FileError::Other(format!("{} isn't an update file.", name)));
@@ -526,6 +557,7 @@ fn get_update(addr: &str, name: &str) -> Result<Option<(BufReader<Conn>, Head)>,
 
 /// A small text file from the server's /updates folder (at most 64 KB), as
 /// the Windows app reads appcast-windows.xml. None when it isn't there.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn update_text(addr: &str, name: &str) -> Result<Option<String>, FileError> {
     let Some((mut r, head)) = get_update(addr, name)? else {
         return Ok(None);
@@ -542,6 +574,7 @@ pub fn update_text(addr: &str, name: &str) -> Result<Option<String>, FileError> 
 /// `dest` + ".part", which takes the name once all of it is here).
 /// `progress` hears bytes so far and the whole size (0 when unknown) and
 /// stops the download by answering false.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn download_update(
     addr: &str,
     name: &str,
@@ -590,9 +623,15 @@ pub fn download_update(
 /// Ask the server to email a password-reset code (POST /auth/forgot).
 /// Ok(true): a code is on its way if that email has an account. Ok(false):
 /// this server can't send email.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn forgot_password(addr: &str, email: &str) -> Result<bool, String> {
     let payload = serde_json::json!({ "email": email.trim() });
     let (status, json) = post_json(addr, "/auth/forgot", None, &payload)?;
+    forgot_answer(status, &json)
+}
+
+/// What the server's answer to POST /auth/forgot means.
+fn forgot_answer(status: u16, json: &str) -> Result<bool, String> {
     let v: Option<serde_json::Value> = serde_json::from_str(json.trim()).ok();
     // the server's reason ("error"; "message" from older servers): a
     // deleted workspace (410), one that never was (404)
@@ -616,6 +655,7 @@ pub fn forgot_password(addr: &str, email: &str) -> Result<bool, String> {
 
 /// POST `payload` to `path` below the workspace of `addr`; the status and
 /// the body as text.
+#[cfg(not(target_arch = "wasm32"))]
 fn post_json(
     addr: &str,
     path: &str,
@@ -625,6 +665,7 @@ fn post_json(
     send_json("POST", addr, path, auth, payload)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn send_json(
     method: &str,
     addr: &str,
@@ -683,12 +724,18 @@ pub struct NewWorkspace {
 /// the person signed in with `auth` to the workspace at `addr`. The app
 /// then sets it up as an empty server, signing in with that person's email
 /// and the key.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn create_workspace(addr: &str, auth: &Auth) -> Result<NewWorkspace, String> {
     let base = crate::server_part(addr);
     // the token is checked against every workspace on the server
     let (status, json) = post_json(&base, "/workspaces", Some(auth), &serde_json::json!({}))?;
+    created_answer(addr, status, &json)
+}
+
+/// What the server's answer to POST /workspaces means.
+fn created_answer(addr: &str, status: u16, json: &str) -> Result<NewWorkspace, String> {
     if status != 200 {
-        return Err(answer_error(status, &json));
+        return Err(answer_error(status, json));
     }
     let v = serde_json::from_str::<serde_json::Value>(json.trim()).unwrap_or_default();
     let id = v
@@ -711,11 +758,17 @@ pub fn create_workspace(addr: &str, auth: &Auth) -> Result<NewWorkspace, String>
 /// Delete the workspace at `addr` from its server (DELETE /w/<id>), as its
 /// owner signed in with `auth`. The server keeps it for a while
 /// (`workboard-server undelete`), but everyone's apps lose it now.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn delete_workspace(addr: &str, auth: &Auth) -> Result<(), String> {
     if !addr.contains("/w/") {
         return Err("The server's first workspace can't be deleted.".into());
     }
     let (status, json) = send_json("DELETE", addr, "", Some(auth), &serde_json::json!({}))?;
+    deleted_answer(status, &json)
+}
+
+/// What the server's answer to DELETE /w/<id> means.
+fn deleted_answer(status: u16, json: &str) -> Result<(), String> {
     match status {
         200 => Ok(()),
         // already gone
@@ -724,13 +777,14 @@ pub fn delete_workspace(addr: &str, auth: &Auth) -> Result<(), String> {
         404 | 405 if !json.trim_start().starts_with('{') => {
             Err("This server can't delete workspaces yet. Update workboard-server first.".into())
         }
-        _ => Err(answer_error(status, &json)),
+        _ => Err(answer_error(status, json)),
     }
 }
 
 /// The workspaces an email and password sign in to on the server `addr` is
 /// on (POST /auth/workspaces): (address, name). An older server that keeps
 /// one workspace answers with just `addr`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn list_workspaces(
     addr: &str,
     email: &str,
@@ -739,11 +793,16 @@ pub fn list_workspaces(
     let base = crate::server_part(addr);
     let payload = serde_json::json!({ "email": email.trim(), "password": password });
     let (status, json) = post_json(&base, "/auth/workspaces", None, &payload)?;
+    listed_answer(addr, status, &json)
+}
+
+/// What the server's answer to POST /auth/workspaces means.
+fn listed_answer(addr: &str, status: u16, json: &str) -> Result<Vec<(String, String)>, String> {
     if status == 404 || status == 405 {
         return Ok(vec![(addr.trim().to_string(), String::new())]);
     }
     if status != 200 {
-        return Err(answer_error(status, &json));
+        return Err(answer_error(status, json));
     }
     let v: serde_json::Value =
         serde_json::from_str(json.trim()).map_err(|_| "The server's answer didn't make sense.")?;
@@ -761,7 +820,7 @@ pub fn list_workspaces(
         .unwrap_or_default())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

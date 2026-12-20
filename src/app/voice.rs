@@ -44,10 +44,10 @@ fn recordings_dir() -> PathBuf {
 }
 
 fn clear_old_recordings(dir: &Path) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let Ok(rd) = wb_fs::read_dir(dir) else {
         return;
     };
-    let now = std::time::SystemTime::now();
+    let now = web_time::SystemTime::now();
     for e in rd.flatten() {
         let old = e
             .metadata()
@@ -56,7 +56,7 @@ fn clear_old_recordings(dir: &Path) {
             .and_then(|m| now.duration_since(m).ok())
             .is_some_and(|d| d.as_secs() > 24 * 3600);
         if old {
-            let _ = std::fs::remove_file(e.path());
+            let _ = wb_fs::remove_file(e.path());
         }
     }
 }

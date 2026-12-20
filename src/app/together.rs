@@ -16,7 +16,7 @@
 use super::*;
 use crate::sync::{self, SharedCfg};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use web_time::SystemTime;
 mod dialogs;
 mod folder_io;
 mod forms;
@@ -221,7 +221,7 @@ pub struct SyncRt {
     pub(super) taken_bad: bool,
     /// When the server's copy was last asked for to keep, and how many
     /// welcomes and updates had been taken in when it was last kept.
-    pub(super) known_asked: Option<std::time::Instant>,
+    pub(super) known_asked: Option<web_time::Instant>,
     pub(super) known_kept: u64,
     /// the count of welcomes and updates last asked about, while its answer
     /// hasn't come (known.rs)
@@ -259,9 +259,9 @@ pub struct SyncRt {
     pub(super) github: Option<wb_net::GithubInfo>,
     /// Connect GitHub was pressed: since when the window waits for the
     /// browser's sign-in to come back.
-    pub(super) github_wait: Option<std::time::Instant>,
+    pub(super) github_wait: Option<web_time::Instant>,
     /// When the window last asked the server how GitHub is.
-    pub(super) github_asked: Option<std::time::Instant>,
+    pub(super) github_asked: Option<web_time::Instant>,
     /// The GitHub sign-in page the server gave, for the window to open.
     pub(super) github_open: Option<String>,
     /// My MCP keys (None until the server answered; older servers don't).
@@ -277,7 +277,7 @@ pub struct SyncRt {
     /// the server answered; older servers don't; crashes.rs).
     pub(super) crashes: Option<Vec<wb_net::CrashGroup>>,
     /// When the Crashes page last asked for them.
-    pub(super) crashes_asked: Option<std::time::Instant>,
+    pub(super) crashes_asked: Option<web_time::Instant>,
     /// The crash opened on that page, and its reports once they came.
     pub(super) crash_open: Option<(String, Option<Vec<wb_net::CrashReport>>)>,
     /// My scheduled messages the server keeps (None until it answered).
@@ -296,7 +296,7 @@ pub struct SyncRt {
     pub(super) told_old_app: bool,
     /// When a request other than joining a huddle last went to the server
     /// (see huddle_denied_unnamed).
-    pub(super) other_asked: Option<std::time::Instant>,
+    pub(super) other_asked: Option<web_time::Instant>,
     /// The members connected to the server, as it last said (None until it
     /// says, or after the connection drops; older servers never say).
     pub(super) online: Option<Vec<u64>>,
@@ -311,11 +311,11 @@ pub struct SyncRt {
     pub(super) typing: Vec<super::typing::Typist>,
     /// The conversation (and thread) I last told the server I'm typing in,
     /// and when.
-    pub(super) typed: Option<(u64, Option<u64>, std::time::Instant)>,
+    pub(super) typed: Option<(u64, Option<u64>, web_time::Instant)>,
     /// A code that signs my phone in, while Work together shows it.
     pub(super) phone: Option<PhoneLink>,
     /// When the server was asked for a new one that hasn't come yet.
-    pub(super) phone_asked: Option<std::time::Instant>,
+    pub(super) phone_asked: Option<web_time::Instant>,
     /// "Show code" was pressed: the code shows under the QR code.
     pub(super) phone_code_shown: bool,
     /// The server keeps my reading state for my other devices (it sent
@@ -481,7 +481,7 @@ impl App {
     pub(super) fn export_doc(&self, id: u64) -> Option<PathBuf> {
         let d = self.data.docs.iter().find(|d| d.id == id)?;
         let dir = self.archive_dir();
-        std::fs::create_dir_all(&dir).ok()?;
+        wb_fs::create_dir_all(&dir).ok()?;
         let safe: String = d
             .title
             .chars()
@@ -528,7 +528,7 @@ impl App {
             }
         }
         subs(&self.data.docs, d.id, 2, &mut text, &mut vec![d.id]);
-        std::fs::write(&path, text).ok()?;
+        wb_fs::write(&path, text).ok()?;
         Some(path)
     }
 

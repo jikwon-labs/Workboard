@@ -34,6 +34,7 @@ use super::*;
 use crate::media;
 use std::collections::BTreeMap;
 use std::path::Path;
+use wb_fs::PathFs;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SlackUser {
@@ -166,22 +167,22 @@ fn s(v: &serde_json::Value, path: &[&str]) -> String {
 }
 
 fn read(p: &Path) -> Result<serde_json::Value, String> {
-    let text = std::fs::read_to_string(p).map_err(|e| e.to_string())?;
+    let text = wb_fs::read_to_string(p).map_err(|e| e.to_string())?;
     serde_json::from_str(&text).map_err(|e| format!("{}: {}", p.display(), e))
 }
 
 /// The folder in an unpacked export that holds channels.json (the zip may
 /// have everything inside one folder).
 fn export_root(dir: &Path) -> Option<PathBuf> {
-    let has = |d: &Path| d.join("channels.json").is_file() || d.join("groups.json").is_file();
+    let has = |d: &Path| d.join("channels.json").fs_is_file() || d.join("groups.json").fs_is_file();
     if has(dir) {
         return Some(dir.to_path_buf());
     }
-    std::fs::read_dir(dir)
+    wb_fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n == "__MACOSX"))
+        .filter(|p| p.fs_is_dir() && !p.file_name().is_some_and(|n| n == "__MACOSX"))
         .find(|p| has(p))
 }
 
@@ -224,7 +225,7 @@ pub(super) fn read_export(dir: &Path) -> Result<(Vec<SlackUser>, Vec<SlackChanne
             if name.is_empty() || name.contains('/') || name.contains("..") {
                 continue;
             }
-            let mut days: Vec<PathBuf> = std::fs::read_dir(root.join(&name))
+            let mut days: Vec<PathBuf> = wb_fs::read_dir(root.join(&name))
                 .map(|rd| {
                     rd.flatten()
                         .map(|e| e.path())
@@ -514,14 +515,14 @@ pub(super) fn plan(data: &Data, users: Vec<SlackUser>, channels: Vec<SlackChanne
 /// Unpack a Slack export .zip into a new folder.
 pub(super) fn unzip(zip: &Path) -> Result<PathBuf, String> {
     let dest = std::env::temp_dir().join(format!("wb-slack-{:x}", wb_sync::random_u64()));
-    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    wb_fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     // names that would land outside `dest` ("../x", "C:\x") are refused
-    let out = std::fs::File::open(zip)
+    let out = wb_fs::File::open(zip)
         .map_err(|e| e.to_string())
         .and_then(|f| zip::ZipArchive::new(f).map_err(|e| e.to_string()))
         .and_then(|mut a| a.extract(&dest).map_err(|e| e.to_string()));
     if out.is_err() {
-        let _ = std::fs::remove_dir_all(&dest);
+        let _ = wb_fs::remove_dir_all(&dest);
         return Err("That file couldn't be opened as a .zip.".into());
     }
     Ok(dest)
@@ -532,7 +533,7 @@ pub(super) fn unzip(zip: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 pub(crate) fn zip_folder(dir: &Path, zip: &Path, keep_parent: bool) {
     use std::io::Write;
-    let mut w = zip::ZipWriter::new(std::fs::File::create(zip).unwrap());
+    let mut w = zip::ZipWriter::new(wb_fs::File::create(zip).unwrap());
     let opts = zip::write::SimpleFileOptions::default();
     let top = if keep_parent {
         dir.parent().unwrap()
@@ -541,7 +542,7 @@ pub(crate) fn zip_folder(dir: &Path, zip: &Path, keep_parent: bool) {
     };
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(&d)
+        let mut entries: Vec<_> = wb_fs::read_dir(&d)
             .unwrap()
             .map(|e| e.unwrap().path())
             .collect();
@@ -554,12 +555,12 @@ pub(crate) fn zip_folder(dir: &Path, zip: &Path, keep_parent: bool) {
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            if p.is_dir() {
+            if p.fs_is_dir() {
                 w.add_directory(name, opts).unwrap();
                 todo.push(p);
             } else {
                 w.start_file(name, opts).unwrap();
-                w.write_all(&std::fs::read(&p).unwrap()).unwrap();
+                w.write_all(&wb_fs::read(&p).unwrap()).unwrap();
             }
         }
     }
@@ -574,7 +575,7 @@ type Export = (Vec<SlackUser>, Vec<SlackChannel>);
 fn read_zip(zip: &Path) -> Result<Export, String> {
     let dir = unzip(zip)?;
     let read = read_export(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = wb_fs::remove_dir_all(&dir);
     read
 }
 

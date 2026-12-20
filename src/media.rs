@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use wb_fs::PathFs;
 
 /// Picture, video or any other file (stored in each attachment).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -470,14 +471,14 @@ mod test_mic {
     }
     pub struct Recorder {
         dir: PathBuf,
-        started: std::time::Instant,
+        started: web_time::Instant,
     }
     impl Recorder {
         pub fn start(dir: &Path) -> Result<Recorder, String> {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            wb_fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             Ok(Recorder {
                 dir: dir.to_path_buf(),
-                started: std::time::Instant::now(),
+                started: web_time::Instant::now(),
             })
         }
         pub fn secs(&self) -> f32 {
@@ -492,9 +493,9 @@ mod test_mic {
             // a folder of its own: tests running together record in the
             // same second, under the same name
             let dir = self.dir.join(format!("{:x}", wb_sync::random_u64()));
-            std::fs::create_dir_all(&dir).ok()?;
+            wb_fs::create_dir_all(&dir).ok()?;
             let path = dir.join(voice_name("wav"));
-            std::fs::write(&path, silent_wav(self.secs())).ok()?;
+            wb_fs::write(&path, silent_wav(self.secs())).ok()?;
             Some(path)
         }
         pub fn cancel(self) {}
@@ -599,11 +600,11 @@ mod other {
         match kind {
             MediaKind::File => Ok((0, 0, 0.0)),
             MediaKind::Video => {
-                std::fs::File::open(path).map_err(|_| "That video can't be opened.")?;
+                wb_fs::File::open(path).map_err(|_| "That video can't be opened.")?;
                 Ok((0, 0, 0.0))
             }
             MediaKind::Audio => {
-                let bytes = std::fs::read(path).map_err(|_| "That sound can't be opened.")?;
+                let bytes = wb_fs::read(path).map_err(|_| "That sound can't be opened.")?;
                 Ok((0, 0, super::wav_secs(&bytes).unwrap_or(0.0)))
             }
             MediaKind::Image => {
@@ -635,7 +636,7 @@ mod other {
     /// decoder doesn't read (CMYK, 16 bit): `open` reads it whole.
     pub(super) fn small_jpeg(path: &Path, max: u32) -> Option<image::DynamicImage> {
         use std::io::{Read, Seek};
-        let mut f = std::fs::File::open(path).ok()?;
+        let mut f = wb_fs::File::open(path).ok()?;
         let mut magic = [0u8; 3];
         f.read_exact(&mut magic).ok()?;
         if magic != [0xFF, 0xD8, 0xFF] {
@@ -1387,7 +1388,7 @@ mod mac {
     pub struct Recorder {
         rec: *mut Object,
         path: PathBuf,
-        started: std::time::Instant,
+        started: web_time::Instant,
     }
 
     /// Whether the microphone may be used. The first time, the system asks
@@ -1412,7 +1413,7 @@ mod mac {
     impl Recorder {
         /// Start recording into a new file in `dir`.
         pub fn start(dir: &Path) -> Result<Recorder, String> {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            wb_fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             let path = dir.join(voice_name("m4a"));
             // iPad: the app's sound has to be allowed to record first (and
             // still come out of the speaker, not the earpiece)
@@ -1450,7 +1451,7 @@ mod mac {
                 Ok(Recorder {
                     rec,
                     path,
-                    started: std::time::Instant::now(),
+                    started: web_time::Instant::now(),
                 })
             })
         }
@@ -1488,7 +1489,7 @@ mod mac {
             unsafe {
                 let _: () = msg_send![self.rec, stop];
             }
-            self.path.exists().then(|| self.path.clone())
+            self.path.fs_exists().then(|| self.path.clone())
         }
 
         /// Stop and throw the recording away.
@@ -1497,7 +1498,7 @@ mod mac {
                 let _: () = msg_send![self.rec, stop];
                 let _: BOOL = msg_send![self.rec, deleteRecording];
             }
-            let _ = std::fs::remove_file(&self.path);
+            let _ = wb_fs::remove_file(&self.path);
         }
     }
 
@@ -2072,7 +2073,7 @@ fn the_next_video_frame_is_waited_for() {
 #[test]
 fn a_decoded_picture_written_again_reads_back() {
     let dir = std::env::temp_dir().join(format!("wb-picture-file-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    wb_fs::create_dir_all(&dir).unwrap();
     let (w, h) = (40u32, 30u32);
     let solid = Rgba {
         w,
@@ -2082,7 +2083,7 @@ fn a_decoded_picture_written_again_reads_back() {
     let bytes = picture_file(&solid).expect("written");
     assert_eq!(&bytes[..2], &[0xFF, 0xD8], "a JPEG");
     let p = dir.join("solid");
-    std::fs::write(&p, &bytes).unwrap();
+    wb_fs::write(&p, &bytes).unwrap();
     let back = thumbnail(&p, MediaKind::Image, 720).expect("read back");
     assert_eq!((back.w, back.h), (w, h), "not enlarged");
     let c = &back.px[(15 * w as usize + 20) * 4..][..4];
@@ -2099,11 +2100,11 @@ fn a_decoded_picture_written_again_reads_back() {
     let bytes = picture_file(&clear).expect("written");
     assert_eq!(&bytes[1..4], b"PNG");
     let p = dir.join("clear");
-    std::fs::write(&p, &bytes).unwrap();
+    wb_fs::write(&p, &bytes).unwrap();
     let back = thumbnail(&p, MediaKind::Image, 720).expect("read back");
     let c = &back.px[..4];
     assert!(c[0].abs_diff(128) <= 2 && c[3].abs_diff(128) <= 2, "{c:?}");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = wb_fs::remove_dir_all(&dir);
 }
 
 /// A photo from the camera goes as a JPEG of the same size, whatever the
@@ -2125,13 +2126,13 @@ fn a_camera_photo_becomes_a_jpeg_of_its_size() {
     // three bytes a pixel, rows padded to 188 bytes
     assert_eq!(bmp.len(), 54 + 188 * 40);
     let dir = std::env::temp_dir().join(format!("wb-media-bmp-{:x}", wb_sync::random_u64()));
-    std::fs::create_dir_all(&dir).unwrap();
+    wb_fs::create_dir_all(&dir).unwrap();
     let p = dir.join("Photo.bmp");
-    std::fs::write(&p, &bmp).unwrap();
+    wb_fs::write(&p, &bmp).unwrap();
     let (jpeg, ext) = converted_for_sending(&p).expect("converted");
     assert_eq!(ext, "jpg");
     let j = dir.join("Photo.jpg");
-    std::fs::write(&j, jpeg).unwrap();
+    wb_fs::write(&j, jpeg).unwrap();
     assert_eq!(probe(&j, MediaKind::Image).unwrap(), (w, h, 0.0));
     // red at the top left only: neither upside down nor mirrored
     let t = thumbnail(&j, MediaKind::Image, w).unwrap();
@@ -2140,7 +2141,7 @@ fn a_camera_photo_becomes_a_jpeg_of_its_size() {
     for (x, y) in [(5, 35), (55, 5), (55, 35)] {
         assert!(at(x, y)[2] > 170 && at(x, y)[0] < 90, "{:?}", at(x, y));
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = wb_fs::remove_dir_all(&dir);
 }
 
 #[cfg(all(test, not(target_os = "macos")))]
@@ -2149,7 +2150,7 @@ mod other_tests {
 
     fn temp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
-        std::fs::create_dir_all(&d).unwrap();
+        wb_fs::create_dir_all(&d).unwrap();
         d
     }
 
@@ -2218,10 +2219,10 @@ mod other_tests {
         );
         // not a picture at all
         let bad = dir.join("bad.png");
-        std::fs::write(&bad, b"not a picture").unwrap();
+        wb_fs::write(&bad, b"not a picture").unwrap();
         assert!(probe(&bad, MediaKind::Image).is_err());
         assert!(thumbnail(&bad, MediaKind::Image, 100).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     /// `jpeg` with an Exif block saying how it is turned (`o`, 1 to 8).
@@ -2263,7 +2264,7 @@ mod other_tests {
             .encode(&img, 1600, 1200, image::ExtendedColorType::Rgb8)
             .unwrap();
         let plain = dir.join("plain.jpg");
-        std::fs::write(&plain, &jpeg).unwrap();
+        wb_fs::write(&plain, &jpeg).unwrap();
         let small = other::small_jpeg(&plain, 200).expect("decoded small");
         assert_eq!((small.width(), small.height()), (200, 150));
         let t = thumbnail(&plain, MediaKind::Image, 200).unwrap();
@@ -2275,7 +2276,7 @@ mod other_tests {
         assert!(at(&t, 20, 75)[0] > 180 && at(&t, 180, 75)[2] > 180);
         // filmed turned (Exif 6: turn a quarter clockwise to show it)
         let turned = dir.join("turned.jpg");
-        std::fs::write(&turned, with_orientation(&jpeg, 6)).unwrap();
+        wb_fs::write(&turned, with_orientation(&jpeg, 6)).unwrap();
         assert_eq!(probe(&turned, MediaKind::Image).unwrap(), (1200, 1600, 0.0));
         let t = thumbnail(&turned, MediaKind::Image, 200).unwrap();
         assert_eq!((t.w, t.h), (150, 200), "upright");
@@ -2288,7 +2289,7 @@ mod other_tests {
         let png = dir.join("pic.png");
         img.save(&png).unwrap();
         assert!(other::small_jpeg(&png, 200).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2313,7 +2314,7 @@ mod other_tests {
         let png = dir.join("clear.png");
         img.save(&png).unwrap();
         assert!(converted_for_sending(&png).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2325,21 +2326,21 @@ mod other_tests {
             .unwrap();
         let t = thumbnail(&p, MediaKind::Image, 64).unwrap();
         assert_eq!(&t.px[..4], &[100, 50, 25, 128]);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn videos_go_as_they_are_without_a_size_or_still() {
         let dir = temp("vid");
         let v = dir.join("clip.mp4");
-        std::fs::write(&v, b"any video bytes").unwrap();
+        wb_fs::write(&v, b"any video bytes").unwrap();
         assert_eq!(kind_of(&v), MediaKind::Video);
         assert_eq!(probe(&v, MediaKind::Video).unwrap(), (0, 0, 0.0));
         assert!(thumbnail(&v, MediaKind::Video, 100).is_none());
         assert!(video_still_jpeg(&v, STILL).is_none());
         assert!(Player::new(&v, 160, 120).is_none());
         assert!(probe(&dir.join("gone.mp4"), MediaKind::Video).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2363,7 +2364,7 @@ mod tests {
 
     fn temp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("wb-media-{}-{:x}", tag, wb_sync::random_u64()));
-        std::fs::create_dir_all(&d).unwrap();
+        wb_fs::create_dir_all(&d).unwrap();
         d
     }
 
@@ -2419,9 +2420,9 @@ mod tests {
         assert_eq!(probe(&jpg, MediaKind::Image).unwrap(), (400, 300, 0.0));
         // not a picture at all
         let bad = dir.join("bad.png");
-        std::fs::write(&bad, b"not a picture").unwrap();
+        wb_fs::write(&bad, b"not a picture").unwrap();
         assert!(probe(&bad, MediaKind::Image).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2443,7 +2444,7 @@ mod tests {
         assert_eq!(ext, "jpg");
         assert!(bytes.starts_with(&[0xFF, 0xD8, 0xFF]));
         let jpg = dir.join("out.jpg");
-        std::fs::write(&jpg, &bytes).unwrap();
+        wb_fs::write(&jpg, &bytes).unwrap();
         assert_eq!(probe(&jpg, MediaKind::Image).unwrap(), (400, 300, 0.0));
         let t = thumbnail(&jpg, MediaKind::Image, 100).unwrap();
         let at =
@@ -2453,13 +2454,13 @@ mod tests {
         // than asked
         let (small, _) = converted(&heic, 100).unwrap();
         let s = dir.join("small.jpg");
-        std::fs::write(&s, small).unwrap();
+        wb_fs::write(&s, small).unwrap();
         let (w, h, _) = probe(&s, MediaKind::Image).unwrap();
         assert!(w == 100 && (75..=76).contains(&h), "{}x{}", w, h);
         // PNG, JPEG, GIF and WebP go as they are
         assert!(converted_for_sending(&png).is_none());
         assert!(converted_for_sending(&jpg).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2476,7 +2477,7 @@ mod tests {
             .save(&solid)
             .unwrap();
         assert_eq!(converted(&solid, 4096).unwrap().1, "jpg");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2521,16 +2522,16 @@ mod tests {
         // playback is checked in examples/player.rs: AVPlayer needs the main thread
         // something AVFoundation can't read
         let bad = dir.join("bad.mp4");
-        std::fs::write(&bad, b"not a video").unwrap();
+        wb_fs::write(&bad, b"not a video").unwrap();
         assert!(probe(&bad, MediaKind::Video).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     fn which(name: &str) -> Result<PathBuf, ()> {
         ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
             .iter()
             .map(|d| Path::new(d).join(name))
-            .find(|p| p.exists())
+            .find(|p| p.fs_exists())
             .ok_or(())
     }
 

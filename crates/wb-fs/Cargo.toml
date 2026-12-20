@@ -1,0 +1,30 @@
+[package]
+name = "wb-fs"
+version = "0.1.0"
+edition = "2021"
+
+# no doc examples to run: skips an empty doctest pass on every cargo test
+[lib]
+doctest = false
+
+# The web app (a browser has no files): the same calls as std::fs, kept in
+# memory and saved in the browser's IndexedDB (src/web.rs)
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-time = "1"
+web-sys = { version = "0.3", features = [
+    "DomException",
+    "Event",
+    "IdbDatabase",
+    "IdbFactory",
+    "IdbObjectStore",
+    "IdbOpenDbRequest",
+    "IdbRequest",
+    "IdbTransaction",
+    "IdbTransactionMode",
+    "IdbCursorWithValue",
+    "IdbKeyRange",
+    "Window",
+] }

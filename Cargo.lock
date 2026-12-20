@@ -5902,17 +5902,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "wb-fs"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
 name = "wb-net"
 version = "0.1.1"
 dependencies = [
  "chrono",
+ "js-sys",
  "rustls",
  "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2",
  "tungstenite 0.30.0",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wb-fs",
  "wb-sync",
+ "web-sys",
+ "web-time",
  "webpki-roots 1.0.12",
 ]
 
@@ -5939,6 +5956,14 @@ dependencies = [
  "wb-net",
  "wb-sync",
  "workboard-server",
+]
+
+[[package]]
+name = "wb-voice-web"
+version = "0.1.0"
+dependencies = [
+ "epaint",
+ "wb-net",
 ]
 
 [[package]]
@@ -6594,6 +6619,7 @@ dependencies = [
  "flate2",
  "image",
  "jpeg-decoder",
+ "js-sys",
  "memmap2",
  "objc",
  "qrcode",
@@ -6606,9 +6632,15 @@ dependencies = [
  "serde_json",
  "tokio",
  "ttf-parser",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wb-fs",
  "wb-net",
  "wb-sync",
  "wb-voice",
+ "wb-voice-web",
+ "web-sys",
+ "web-time",
  "wgpu",
  "windows 0.58.0",
  "winit",

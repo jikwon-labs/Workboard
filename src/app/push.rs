@@ -35,7 +35,7 @@ const WAIT_FOR_SECS: u64 = 120;
 
 #[derive(Default)]
 pub struct PushRt {
-    started: Option<std::time::Instant>,
+    started: Option<web_time::Instant>,
     /// what the open workspace's connection was last sent (cleared by each
     /// welcome)
     pub(super) sent: Option<String>,
@@ -146,9 +146,9 @@ impl App {
         if self.push_rt.started.is_none() {
             self.push_rt.off = !Data::push_while_quit();
             crate::notifier::start_push();
-            self.push_rt.started = Some(std::time::Instant::now());
+            self.push_rt.started = Some(web_time::Instant::now());
         }
-        let started = self.push_rt.started.unwrap_or_else(std::time::Instant::now);
+        let started = self.push_rt.started.unwrap_or_else(web_time::Instant::now);
         let Some(token) = crate::notifier::push_token() else {
             if started.elapsed().as_secs() < WAIT_FOR_SECS {
                 if let Some(ctx) = ctx {

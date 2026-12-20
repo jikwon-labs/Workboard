@@ -19,6 +19,7 @@ use super::together::{server_text, Form, Mode};
 use super::*;
 use crate::sync::SharedCfg;
 use egui::Response;
+use wb_fs::PathFs;
 
 /// Which step of the sign-in screen shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,7 +78,7 @@ impl LoginScreen {
 const LAST_SERVER: &str = "last-server";
 
 pub(super) fn last_server() -> String {
-    std::fs::read_to_string(Data::dir().join(LAST_SERVER))
+    wb_fs::read_to_string(Data::dir().join(LAST_SERVER))
         .map(|s| s.trim().to_string())
         .unwrap_or_default()
 }
@@ -698,7 +699,7 @@ impl App {
             return vec![];
         }
         let mut list = Data::workspaces();
-        if !list.iter().any(|w| w.file == "data.json") && Data::path().is_file() {
+        if !list.iter().any(|w| w.file == "data.json") && Data::path().fs_is_file() {
             list.push(WsEntry {
                 name: String::new(),
                 file: "data.json".into(),
@@ -771,7 +772,7 @@ impl App {
             self.save_due.set(None);
             Data::finish_saving();
             for f in &gone {
-                let _ = std::fs::remove_file(super::watch::ws_path(f));
+                let _ = wb_fs::remove_file(super::watch::ws_path(f));
             }
             let mut list = Data::workspaces();
             list.retain(|w| !gone.contains(&w.file.as_str()));

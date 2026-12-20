@@ -38,7 +38,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use wb_fs::PathFs;
+use web_time::{Duration, Instant, SystemTime};
 
 /// Longer side of a picture in the chat.
 pub(super) const THUMB: u32 = 720;
@@ -1282,8 +1283,8 @@ impl Files {
     /// Wait until background work settles (tests).
     #[cfg(test)]
     pub fn settle(&mut self, remote: &Remote, until: impl Fn(&Files) -> bool) {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while std::time::Instant::now() < end {
+        let end = web_time::Instant::now() + std::time::Duration::from_secs(20);
+        while web_time::Instant::now() < end {
             self.tick(None, remote);
             if until(self) {
                 return;
@@ -1406,7 +1407,7 @@ impl Files {
 
 /// The waiting uploads saved in the cache folder.
 fn load_backlog(dir: &Path) -> Vec<Waiting> {
-    std::fs::read_to_string(dir.join(BACKLOG))
+    wb_fs::read_to_string(dir.join(BACKLOG))
         .ok()
         .and_then(|s| serde_json::from_str::<Vec<Waiting>>(&s).ok())
         .unwrap_or_default()
@@ -1418,7 +1419,7 @@ fn load_backlog(dir: &Path) -> Vec<Waiting> {
 fn save_backlog(dir: &Path, list: &[Waiting]) {
     let path = dir.join(BACKLOG);
     if list.is_empty() {
-        let _ = std::fs::remove_file(path);
+        let _ = wb_fs::remove_file(path);
         return;
     }
     if let Ok(s) = serde_json::to_string(list) {
@@ -1429,7 +1430,7 @@ fn save_backlog(dir: &Path, list: &[Waiting]) {
 /// Mark a cached file as just used (the cleaning keeps the most recently
 /// used ones).
 fn touch(p: &Path) {
-    if let Ok(f) = std::fs::File::options().write(true).open(p) {
+    if let Ok(f) = wb_fs::File::options().write(true).open(p) {
         let _ = f.set_modified(SystemTime::now());
     }
 }
@@ -1441,7 +1442,7 @@ const EMPTY_SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991
 /// broken copy (`with_ext` could once empty a cached video): it counts as
 /// missing, so the file is fetched or copied again.
 fn holds_file(p: &Path, sha: &str) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && (m.len() > 0 || sha == EMPTY_SHA))
+    wb_fs::metadata(p).is_ok_and(|m| m.is_file() && (m.len() > 0 || sha == EMPTY_SHA))
 }
 
 /// "mov" for "Clip.MOV"; empty without one.
@@ -1518,19 +1519,19 @@ pub(super) fn with_ext(dir: &Path, sha: &str, ext: &str) -> PathBuf {
         return plain;
     }
     let named = dir.join(format!("{}.{}", sha, ext));
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+    let size = |p: &Path| wb_fs::metadata(p).map(|m| m.len()).ok();
     // there already, unless it's left over from an emptied copy
     let have = size(&named);
     if have.is_some() && have == size(&plain) {
         return named;
     }
     let tmp = dir.join(format!(".copy-{:x}", wb_sync::random_u64()));
-    if std::fs::hard_link(&plain, &tmp).is_ok() || std::fs::copy(&plain, &tmp).is_ok() {
-        let _ = std::fs::rename(&tmp, &named);
+    if wb_fs::hard_link(&plain, &tmp).is_ok() || wb_fs::copy(&plain, &tmp).is_ok() {
+        let _ = wb_fs::rename(&tmp, &named);
     }
     // gone when renamed; still there when the rename failed or did nothing
     // (both names already the same file, after the other thread's rename)
-    let _ = std::fs::remove_file(&tmp);
+    let _ = wb_fs::remove_file(&tmp);
     named
 }
 
@@ -1576,7 +1577,7 @@ pub(super) fn decode_for_screen(
     let file = dir.join(sha);
     touch(&file);
     let keep = max <= KEEP_DECODED_MAX
-        && std::fs::metadata(&file).is_ok_and(|m| m.len() >= KEEP_DECODED_MIN_BYTES);
+        && wb_fs::metadata(&file).is_ok_and(|m| m.len() >= KEEP_DECODED_MIN_BYTES);
     let kept = kept_path(dir, sha, max);
     if keep {
         if let Some(img) = media::thumbnail(&kept, MediaKind::Image, max) {
@@ -1587,10 +1588,10 @@ pub(super) fn decode_for_screen(
     if keep {
         if let Some(bytes) = media::picture_file(&img) {
             let tmp = dir.join(format!(".kept-{:x}", wb_sync::random_u64()));
-            if std::fs::write(&tmp, bytes).is_ok() {
-                let _ = std::fs::rename(&tmp, &kept);
+            if wb_fs::write(&tmp, bytes).is_ok() {
+                let _ = wb_fs::rename(&tmp, &kept);
             }
-            let _ = std::fs::remove_file(&tmp);
+            let _ = wb_fs::remove_file(&tmp);
         }
     }
     Some(img)
@@ -1624,20 +1625,20 @@ fn store(dir: &Path, from: &Path, sha: &str) -> Result<(), String> {
     if !holds_file(from, sha) {
         return Err("the file is empty".into());
     }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    wb_fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!(".copy-{:x}", wb_sync::random_u64()));
-    std::fs::copy(from, &tmp).map_err(|e| e.to_string())?;
+    wb_fs::copy(from, &tmp).map_err(|e| e.to_string())?;
     touch(&tmp);
-    std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())
+    wb_fs::rename(&tmp, &dest).map_err(|e| e.to_string())
 }
 
 /// A video's still: made, put in the cache (and the shared folder) under
 /// its own hash. None when the video gives no picture.
 fn make_still(dir: &Path, video: &Path, folder: Option<&Path>) -> Option<String> {
     let jpeg = media::video_still_jpeg(video, media::STILL)?;
-    std::fs::create_dir_all(dir).ok()?;
+    wb_fs::create_dir_all(dir).ok()?;
     let tmp = dir.join(format!(".still-{:x}.jpg", wb_sync::random_u64()));
-    std::fs::write(&tmp, jpeg).ok()?;
+    wb_fs::write(&tmp, jpeg).ok()?;
     let out = (|| {
         let (sha, _) = wb_net::sha256_file(&tmp).ok()?;
         store(dir, &tmp, &sha).ok()?;
@@ -1646,7 +1647,7 @@ fn make_still(dir: &Path, video: &Path, folder: Option<&Path>) -> Option<String>
         }
         Some(sha)
     })();
-    let _ = std::fs::remove_file(&tmp);
+    let _ = wb_fs::remove_file(&tmp);
     out
 }
 
@@ -1661,7 +1662,7 @@ fn prepare(
     let (src, tmp) = match (path, png) {
         (Some(p), _) => (p.to_path_buf(), None),
         (None, Some(bytes)) => {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            wb_fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             // a pasted PNG, or a photo kept as a BMP (made a JPEG below)
             let ext = Path::new(name)
                 .extension()
@@ -1683,14 +1684,14 @@ fn prepare(
                 bytes
             };
             let t = dir.join(format!(".paste-{:x}.{}", wb_sync::random_u64(), ext));
-            std::fs::write(&t, bytes).map_err(|e| e.to_string())?;
+            wb_fs::write(&t, bytes).map_err(|e| e.to_string())?;
             (t.clone(), Some(t))
         }
         (None, None) => return Err("Nothing to send.".into()),
     };
     let out = (|| {
         let kind = media::kind_of(&src);
-        let meta = std::fs::metadata(&src).map_err(|_| format!("{} can't be read.", name))?;
+        let meta = wb_fs::metadata(&src).map_err(|_| format!("{} can't be read.", name))?;
         if meta.is_dir() {
             return Err(format!("{} is a folder.", name));
         }
@@ -1745,7 +1746,7 @@ fn prepare(
         })
     })();
     if let Some(t) = tmp {
-        let _ = std::fs::remove_file(t);
+        let _ = wb_fs::remove_file(t);
     }
     out
 }
@@ -1757,9 +1758,9 @@ fn converted_copy(dir: &Path, src: &Path, name: &mut String) -> Result<Option<Te
     let Some((bytes, ext)) = media::converted_for_sending(src) else {
         return Ok(None);
     };
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    wb_fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let t = dir.join(format!(".convert-{:x}.{}", wb_sync::random_u64(), ext));
-    std::fs::write(&t, bytes).map_err(|e| e.to_string())?;
+    wb_fs::write(&t, bytes).map_err(|e| e.to_string())?;
     *name = Path::new(name.as_str())
         .with_extension(ext)
         .to_string_lossy()
@@ -1770,21 +1771,21 @@ fn converted_copy(dir: &Path, src: &Path, name: &mut String) -> Result<Option<Te
 /// A copy of a picture or video with its personal details taken out, in
 /// `dir`; None when there was nothing to take out. Removed when dropped.
 fn scrubbed_copy(dir: &Path, src: &Path, name: &str) -> Result<Option<TempFile>, String> {
-    let bytes = std::fs::read(src).map_err(|_| format!("{} can't be read.", name))?;
+    let bytes = wb_fs::read(src).map_err(|_| format!("{} can't be read.", name))?;
     let Some(clean) = crate::scrub::scrub(&bytes) else {
         return Ok(None);
     };
     if clean == bytes {
         return Ok(None);
     }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    wb_fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     // the same ending, so the kind and content type stay
     let ext = src
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
     let t = dir.join(format!(".scrub-{:x}{}", wb_sync::random_u64(), ext));
-    std::fs::write(&t, clean).map_err(|e| e.to_string())?;
+    wb_fs::write(&t, clean).map_err(|e| e.to_string())?;
     Ok(Some(TempFile(t)))
 }
 
@@ -1793,7 +1794,7 @@ struct TempFile(PathBuf);
 
 impl Drop for TempFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = wb_fs::remove_file(&self.0);
     }
 }
 
@@ -3976,7 +3977,7 @@ fn save_copy(from: &Path, name: &str) -> Result<PathBuf, String> {
     } else {
         crate::os::downloads_dir()
     };
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    wb_fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let p = Path::new(name);
     let stem = p
         .file_stem()
@@ -3988,11 +3989,11 @@ fn save_copy(from: &Path, name: &str) -> Result<PathBuf, String> {
         .unwrap_or_default();
     let mut dest = dir.join(format!("{}{}", stem, ext));
     let mut n = 2;
-    while dest.exists() {
+    while dest.fs_exists() {
         dest = dir.join(format!("{} {}{}", stem, n, ext));
         n += 1;
     }
-    std::fs::copy(from, &dest).map_err(|e| e.to_string())?;
+    wb_fs::copy(from, &dest).map_err(|e| e.to_string())?;
     Ok(dest)
 }
 
@@ -4137,15 +4138,15 @@ fn hex_words(text: &str) -> HashSet<String> {
 /// files it refers to (and which of those only its Trash does).
 pub(super) fn workspaces_on_disk(dir: &Path) -> Vec<SpaceRefs> {
     let mut out = vec![];
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let Ok(rd) = wb_fs::read_dir(dir) else {
         return out;
     };
     for e in rd.flatten() {
         let p = e.path();
-        if p.extension().is_none_or(|x| x != "json") || !p.is_file() {
+        if p.extension().is_none_or(|x| x != "json") || !p.fs_is_file() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(&p) else {
+        let Ok(text) = wb_fs::read_to_string(&p) else {
             continue;
         };
         match serde_json::from_str::<serde_json::Value>(&text) {
@@ -4165,7 +4166,7 @@ pub(super) fn workspaces_on_disk(dir: &Path) -> Vec<SpaceRefs> {
 pub(super) fn folder_refs(folder: &Path) -> Option<HashSet<String>> {
     let mut refs = HashSet::new();
     let mut any = false;
-    for e in std::fs::read_dir(folder).ok()?.flatten() {
+    for e in wb_fs::read_dir(folder).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         if !name.ends_with(wb_sync::FILE_SUFFIX) || name.starts_with('.') {
             continue;
@@ -4184,7 +4185,7 @@ fn cache_base(name: &str) -> Option<&str> {
     wb_server_name_ok(base).then_some(base)
 }
 
-fn age(m: &std::fs::Metadata, now: SystemTime) -> Duration {
+fn age(m: &wb_fs::Metadata, now: SystemTime) -> Duration {
     m.modified()
         .ok()
         .and_then(|t| now.duration_since(t).ok())
@@ -4208,7 +4209,7 @@ pub(super) fn clean_cache(
     grace: Duration,
     cap: u64,
 ) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let Ok(rd) = wb_fs::read_dir(dir) else {
         return vec![];
     };
     let used: HashSet<&String> = spaces.iter().flat_map(|s| &s.all).collect();
@@ -4242,7 +4243,7 @@ pub(super) fn clean_cache(
                 && name != super::taskfields::TASK_FILES
                 && age(&m, now) > Duration::from_secs(24 * 3600)
             {
-                let _ = std::fs::remove_file(e.path());
+                let _ = wb_fs::remove_file(e.path());
             }
             continue;
         }
@@ -4265,14 +4266,14 @@ pub(super) fn clean_cache(
             links.entry(base).or_default().push(path);
         } else if old > Duration::from_secs(24 * 3600) {
             // a download given up on long ago: it starts over if wanted
-            let _ = std::fs::remove_file(path);
+            let _ = wb_fs::remove_file(path);
         }
     }
     let mut removed = vec![];
     let drop_file = |sha: &str, removed: &mut Vec<String>| {
-        let _ = std::fs::remove_file(dir.join(sha));
+        let _ = wb_fs::remove_file(dir.join(sha));
         for l in links.get(sha).into_iter().flatten() {
-            let _ = std::fs::remove_file(l);
+            let _ = wb_fs::remove_file(l);
         }
         removed.push(sha.to_string());
     };
@@ -4280,7 +4281,7 @@ pub(super) fn clean_cache(
     for (base, paths) in &links {
         if !bases.contains_key(base) {
             for p in paths {
-                let _ = std::fs::remove_file(p);
+                let _ = wb_fs::remove_file(p);
             }
         }
     }
@@ -4338,10 +4339,10 @@ pub(super) fn clean_shared_folder(
     let Some(refs) = refs else {
         return vec![];
     };
-    let Ok(rd) = std::fs::read_dir(files) else {
+    let Ok(rd) = wb_fs::read_dir(files) else {
         return vec![];
     };
-    let entries: Vec<std::fs::DirEntry> = rd.flatten().collect();
+    let entries: Vec<wb_fs::DirEntry> = rd.flatten().collect();
     let secs = now
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -4355,7 +4356,7 @@ pub(super) fn clean_shared_folder(
             .map(|n| (n, secs))
             .collect()
     };
-    let mut last: HashMap<String, i64> = match std::fs::read(&record) {
+    let mut last: HashMap<String, i64> = match wb_fs::read(&record) {
         // there but unreadable (cut short, or a sync conflict): start again
         Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|_| all_now()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => all_now(),
@@ -4377,31 +4378,31 @@ pub(super) fn clean_shared_folder(
         }
         if name.starts_with(".copy-") || name.starts_with(".still-") || name.starts_with(".named-")
         {
-            let _ = std::fs::remove_file(e.path());
+            let _ = wb_fs::remove_file(e.path());
             continue;
         }
         if wb_server_name_ok(&name)
             && !refs.contains(&name)
             && !named_lately(&name)
-            && std::fs::remove_file(e.path()).is_ok()
+            && wb_fs::remove_file(e.path()).is_ok()
         {
             removed.push(name);
         }
     }
     // remember only files still here
-    last.retain(|n, _| files.join(n).is_file());
+    last.retain(|n, _| files.join(n).fs_is_file());
     let sorted: std::collections::BTreeMap<&String, &i64> = last.iter().collect();
     if let Ok(text) = serde_json::to_string(&sorted) {
         let tmp = files.join(format!(".named-{:x}", wb_sync::random_u64()));
-        let ok = std::fs::File::create(&tmp).and_then(|mut f| {
+        let ok = wb_fs::File::create(&tmp).and_then(|mut f| {
             use std::io::Write;
             f.write_all(text.as_bytes())?;
             f.sync_all()
         });
         if ok.is_ok() {
-            let _ = std::fs::rename(&tmp, &record);
+            let _ = wb_fs::rename(&tmp, &record);
         } else {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = wb_fs::remove_file(&tmp);
         }
     }
     removed

@@ -14,6 +14,7 @@ use super::*;
 use crate::media;
 use crate::widgets::{AvatarTextures, AVATAR_TEXTURES};
 use std::path::Path;
+use wb_fs::PathFs;
 
 /// Side of the square photo kept, in pixels.
 pub(super) const PHOTO_PX: u32 = 512;
@@ -714,18 +715,18 @@ pub(super) fn share_photos(
     folder: &Path,
     done: &mut HashSet<String>,
 ) {
-    if photos.is_empty() || std::fs::create_dir_all(folder).is_err() {
+    if photos.is_empty() || wb_fs::create_dir_all(folder).is_err() {
         return;
     }
     for (sha, from) in photos {
         let to = folder.join(format!("{}.png", sha));
         let tmp = folder.join(format!(".{}.part", sha));
-        let ok = to.exists()
-            || (std::fs::copy(from, &tmp).is_ok() && std::fs::rename(&tmp, &to).is_ok());
+        let ok =
+            to.fs_exists() || (wb_fs::copy(from, &tmp).is_ok() && wb_fs::rename(&tmp, &to).is_ok());
         if ok {
             done.insert(sha.clone());
         } else {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = wb_fs::remove_file(&tmp);
         }
     }
 }

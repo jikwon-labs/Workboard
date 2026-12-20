@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/wb-sync", "crates/wb-net", "crates/wb-voice", "server"]
+members = [".", "crates/wb-sync", "crates/wb-net", "crates/wb-voice", "crates/wb-fs", "crates/wb-voice-web", "server"]
 resolver = "2"
 
 [package]
@@ -10,7 +10,12 @@ edition = "2021"
 [dependencies]
 wb-sync = { path = "crates/wb-sync" }
 wb-net = { path = "crates/wb-net" }
-wb-voice = { path = "crates/wb-voice" }
+# the app's files: std::fs on a computer, the browser's storage in the web
+# app (crates/wb-fs)
+wb-fs = { path = "crates/wb-fs" }
+# the clock: std's on a computer, the browser's in the web app (std's
+# Instant and SystemTime panic there)
+web-time = "1"
 # eframe's default features, less glow: iOS has no OpenGL for it, so glow is
 # turned on below for every other system
 eframe = { version = "0.31", default-features = false, features = [
@@ -35,9 +40,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # the QR code that signs a phone in (src/app/together/phone.rs); drawn by egui
 qrcode = { version = "0.14", default-features = false }
-# the system fonts, mapped into memory instead of read (setup_fonts); the
-# version winit already uses on Linux
-memmap2 = "0.9"
 # text files previewed in the app that aren't UTF-8: the Korean Windows code
 # page Excel saves CSV files in (src/preview.rs)
 encoding_rs = "0.8"
@@ -47,12 +49,39 @@ cfb = "0.10"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # .svg files previewed in the app, drawn without a browser (src/preview.rs)
 resvg = "0.45"
-# the Windows update's Ed25519 signature (src/updater.rs); the version
-# rustls already uses through wb-net
-ring = "0.17"
 # video frames handed to egui as they are (media::Rgba::into_color_image);
 # egui's Color32 is bytemuck's Pod through wb-voice's epaint feature
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+
+# Everything but the web app (a browser): huddles on LiveKit's Rust client,
+# and what reads the computer's own files
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wb-voice = { path = "crates/wb-voice" }
+# the system fonts, mapped into memory instead of read (setup_fonts); the
+# version winit already uses on Linux
+memmap2 = "0.9"
+# the Windows update's Ed25519 signature (src/updater.rs); the version
+# rustls already uses through wb-net
+ring = "0.17"
+
+# The web app: the same egui app in a browser (docs/web.md). Huddles on the
+# browser's WebRTC, under the same crate name
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# (its library is named wb_voice, so the app's code says the same on both)
+wb-voice-web = { path = "crates/wb-voice-web" }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "Location",
+    "Navigator",
+    "Storage",
+    "Window",
+] }
 
 [dev-dependencies]
 # tests run the real server; it is not part of the app build
@@ -146,6 +175,9 @@ winresource = "0.1"
 # and NSPasteboard instead)
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+
+# (the web app copies and pastes through the browser)
+[target.'cfg(not(any(target_os = "macos", target_arch = "wasm32")))'.dependencies]
 arboard = "3"
 
 # JPEG photos decoded at 1/2, 1/4 or 1/8 of their size while decoding, for

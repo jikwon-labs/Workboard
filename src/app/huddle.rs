@@ -93,7 +93,7 @@ pub struct HuddleRt {
     /// Asked the server for a token, waiting for it.
     pub(super) waiting: bool,
     /// When the token was asked for (gives up after HUDDLE_JOIN_SECS).
-    pub(super) asked: Option<std::time::Instant>,
+    pub(super) asked: Option<web_time::Instant>,
     /// Started here: post "Started a huddle" once the server lets us in.
     pub(super) announce: bool,
     pub(super) token: Option<Join>,
@@ -101,7 +101,7 @@ pub struct HuddleRt {
     pub(super) joined: bool,
     /// When the huddle began, on this computer's clock (set on joining):
     /// its timer counts from here.
-    pub(super) since: Option<std::time::Instant>,
+    pub(super) since: Option<web_time::Instant>,
     pub(super) muted: bool,
     /// The others' sound is off (Turn off sound); the microphone goes off
     /// with it and back to `muted_before_deafen` when it comes back on.
@@ -153,7 +153,7 @@ pub struct HuddleRt {
     /// Your hand is raised.
     pub(super) hand: bool,
     /// Reactions showing over their sender's tile: (tile key, emoji, when).
-    pub(super) reactions: Vec<(String, String, std::time::Instant)>,
+    pub(super) reactions: Vec<(String, String, web_time::Instant)>,
     /// The menu open over the buttons, if any.
     pub(super) menu: Option<HuddleMenu>,
     /// The microphones and speakers the call listed, and the ones picked
@@ -173,7 +173,7 @@ pub struct HuddleRt {
     pub(super) recording: bool,
     /// Record or Stop recording was pressed and the recorder hasn't come or
     /// gone yet: what was asked for, and when.
-    pub(super) record_want: Option<(bool, std::time::Instant)>,
+    pub(super) record_want: Option<(bool, web_time::Instant)>,
 }
 
 /// How long Record or Stop recording shows as pressed without the server's
@@ -267,8 +267,8 @@ impl HuddleRt {
 pub(super) fn began_at(
     started_ms: Option<i64>,
     now_ms: i64,
-    now: std::time::Instant,
-) -> std::time::Instant {
+    now: web_time::Instant,
+) -> web_time::Instant {
     let ago = started_ms.map_or(0, |t| (now_ms - t).max(0)) as u64;
     now.checked_sub(std::time::Duration::from_millis(ago))
         .unwrap_or(now)
@@ -430,7 +430,7 @@ impl App {
         self.huddle = HuddleRt {
             channel: Some(ch),
             waiting: true,
-            asked: Some(std::time::Instant::now()),
+            asked: Some(web_time::Instant::now()),
             audio,
             video,
             screen_env,
@@ -485,7 +485,7 @@ impl App {
     }
 
     fn add_reaction(&mut self, key: String, emoji: String) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         self.huddle
             .reactions
             .retain(|(_, _, at)| now.duration_since(*at).as_secs_f32() < REACTION_SECS);
@@ -692,7 +692,7 @@ impl App {
                     self.huddle.joined = true;
                     let now_ms = chrono::Utc::now().timestamp_millis();
                     self.huddle.since =
-                        Some(began_at(started_ms, now_ms, std::time::Instant::now()));
+                        Some(began_at(started_ms, now_ms, web_time::Instant::now()));
                 }
                 VoiceEvent::People(p) => self.huddle_people(p),
                 VoiceEvent::Trouble(why) => {
@@ -759,7 +759,7 @@ impl App {
         // reactions move until they are gone: a slow rise and fade, smooth
         // at 30 frames a second (not at every frame the screen could show)
         if !self.huddle.reactions.is_empty() {
-            let now = std::time::Instant::now();
+            let now = web_time::Instant::now();
             self.huddle
                 .reactions
                 .retain(|(_, _, at)| now.duration_since(*at).as_secs_f32() < REACTION_SECS);
@@ -1178,7 +1178,7 @@ impl App {
             return;
         };
         let lang = if crate::i18n::is_ko() { "ko" } else { "en" };
-        self.huddle.record_want = Some((on, std::time::Instant::now()));
+        self.huddle.record_want = Some((on, web_time::Instant::now()));
         self.access_request(wb_net::Msg::CallRecord {
             channel,
             on,

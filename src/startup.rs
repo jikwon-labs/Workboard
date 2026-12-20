@@ -31,10 +31,10 @@ pub fn failed(error: &str, quiet: bool) {
 /// Write `text` to the log; where it went.
 fn save(text: &str) -> Option<std::path::PathBuf> {
     let dir = crate::model::Data::dir();
-    std::fs::create_dir_all(&dir).ok()?;
+    wb_fs::create_dir_all(&dir).ok()?;
     let path = dir.join(LOG);
     let when = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    std::fs::write(&path, format!("{when}\n{text}\n")).ok()?;
+    wb_fs::write(&path, format!("{when}\n{text}\n")).ok()?;
     Some(path)
 }
 

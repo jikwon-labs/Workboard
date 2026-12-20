@@ -77,7 +77,7 @@ fn prefs_path() -> std::path::PathBuf {
 /// View settings saved on this computer (they are personal, so they stay
 /// out of the shared workspace file).
 pub(super) fn load_prefs() -> HashMap<String, ViewPrefs> {
-    std::fs::read_to_string(prefs_path())
+    wb_fs::read_to_string(prefs_path())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()

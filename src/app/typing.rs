@@ -9,7 +9,7 @@
 // server, or until that person's message arrives.
 
 use super::*;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// How often the app says its person is still typing.
 pub(super) const TYPING_EVERY: Duration = Duration::from_secs(3);

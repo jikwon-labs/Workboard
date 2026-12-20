@@ -2662,11 +2662,11 @@ mod ios {
                 }
                 // a folder each, so the name stays as it is
                 let to = dir.join(format!("{}-{}", now_ns(), i));
-                if std::fs::create_dir_all(&to).is_err() {
+                if wb_fs::create_dir_all(&to).is_err() {
                     continue;
                 }
                 let to = to.join(name);
-                if std::fs::write(&to, std::slice::from_raw_parts(bytes, len)).is_ok() {
+                if wb_fs::write(&to, std::slice::from_raw_parts(bytes, len)).is_ok() {
                     out.push(to);
                 }
             }
@@ -2892,7 +2892,7 @@ mod ios {
         }
         let done = std::sync::Arc::new(done);
         let dir = std::env::temp_dir().join(folder);
-        let _ = std::fs::create_dir_all(&dir);
+        let _ = wb_fs::create_dir_all(&dir);
         let left = std::sync::Arc::new(std::sync::Mutex::new((n, vec![None; n])));
         for (i, (provider, kind)) in providers.into_iter().enumerate() {
             let (left, dir, done) = (left.clone(), dir.clone(), done.clone());
@@ -2927,9 +2927,9 @@ mod ios {
                     ns_string(from).zip(name).and_then(|(from, name)| {
                         // a folder each, so the name stays as it is
                         let to = dir.join(format!("{}-{}", now_ns(), i));
-                        std::fs::create_dir_all(&to).ok()?;
+                        wb_fs::create_dir_all(&to).ok()?;
                         let to = to.join(name);
-                        std::fs::copy(&from, &to).ok().map(|_| to)
+                        wb_fs::copy(&from, &to).ok().map(|_| to)
                     })
                 };
                 let mut l = left.lock().unwrap();
@@ -3162,7 +3162,7 @@ mod ios {
     static A11Y_VISIBLE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
     /// When iOS last asked the view for its elements: something reads
     /// the screen (VoiceOver, Switch Control, Voice Control, a test).
-    static ASKED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    static ASKED_AT: std::sync::Mutex<Option<web_time::Instant>> = std::sync::Mutex::new(None);
     static A11Y_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     pub fn follow_screen_reader(ctx: &egui::Context, native_ppp: f32) {
@@ -3225,7 +3225,7 @@ mod ios {
     }
 
     extern "C" fn view_elements(_this: &Object, _: Sel) -> *mut Object {
-        let was = ASKED_AT.lock().unwrap().replace(std::time::Instant::now());
+        let was = ASKED_AT.lock().unwrap().replace(web_time::Instant::now());
         if was.is_none() || !A11Y_ON.load(Ordering::SeqCst) {
             // the next frame makes the tree
             wake();
@@ -3445,8 +3445,8 @@ mod ios {
     }
 
     fn now_ns() -> u128 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or_default()
     }
@@ -3612,7 +3612,7 @@ mod ios {
     /// The scene's orientation last frame (UIInterfaceOrientation; 0 unknown).
     static ORIENTATION: AtomicU32 = AtomicU32::new(0);
     /// When to bring the keyboard back after a turn.
-    static REFOCUS_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    static REFOCUS_AT: std::sync::Mutex<Option<web_time::Instant>> = std::sync::Mutex::new(None);
 
     /// In a scene the keyboard keeps the shape it came up in when the iPad
     /// turns, over the app turned the other way. So it goes down at the
@@ -3631,7 +3631,7 @@ mod ios {
             }
             let view: *mut Object = msg_send![root, view];
             let mut at = REFOCUS_AT.lock().unwrap();
-            if at.is_some_and(|t| std::time::Instant::now() >= t) {
+            if at.is_some_and(|t| web_time::Instant::now() >= t) {
                 *at = None;
                 let _: bool = msg_send![view, becomeFirstResponder];
             }
@@ -3644,7 +3644,7 @@ mod ios {
             if first || at.is_some() {
                 let _: bool = msg_send![view, resignFirstResponder];
                 let wait = std::time::Duration::from_millis(500);
-                *at = Some(std::time::Instant::now() + wait);
+                *at = Some(web_time::Instant::now() + wait);
             }
         }
     }
@@ -3655,7 +3655,7 @@ mod ios {
         REFOCUS_AT
             .lock()
             .unwrap()
-            .map(|t| t.saturating_duration_since(std::time::Instant::now()))
+            .map(|t| t.saturating_duration_since(web_time::Instant::now()))
     }
 
     pub fn keyboard_cover(ctx: &egui::Context) -> f32 {

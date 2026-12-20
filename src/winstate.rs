@@ -88,7 +88,7 @@ pub fn to_keep(now: WinState, maximized: bool, before: Option<WinState>) -> WinS
 
 /// What was kept, if it makes a usable window.
 pub fn load() -> Option<WinState> {
-    let s = std::fs::read_to_string(path()).ok()?;
+    let s = wb_fs::read_to_string(path()).ok()?;
     let st: WinState = serde_json::from_str(&s).ok()?;
     let ok = [st.w, st.h, st.x, st.y].iter().all(|v| v.is_finite())
         && st.w >= MIN_SIZE[0]

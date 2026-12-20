@@ -583,7 +583,7 @@ impl App {
             );
         }
         // reactions rise from the bottom of the tile and fade
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         for (n, (_, emoji, at)) in self
             .huddle
             .reactions

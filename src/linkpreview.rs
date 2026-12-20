@@ -8,7 +8,7 @@
 
 use crate::model::LinkPreview;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// How much of a page is read for its <head>.
 const MAX_BYTES: usize = 512 * 1024;

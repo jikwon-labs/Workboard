@@ -12,7 +12,8 @@
 use super::*;
 use serde::Deserialize;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use wb_fs::PathFs;
+use web_time::{Duration, SystemTime};
 
 /// The inbox's folder in the app group folder.
 const INBOX: &str = "ShareInbox";
@@ -146,14 +147,14 @@ pub(super) fn item_id(url: &str) -> Option<String> {
 /// are there under plain names.
 pub(super) fn read_item(inbox: &Path, id: &str) -> Option<(PathBuf, Shared)> {
     let dir = inbox.join(id);
-    let text = std::fs::read_to_string(dir.join(ITEM)).ok()?;
+    let text = wb_fs::read_to_string(dir.join(ITEM)).ok()?;
     let mut shared: Shared = serde_json::from_str(&text).ok()?;
     shared.files.retain(|f| {
         let plain = !f.is_empty()
             && f != ITEM
             && !f.starts_with('.')
             && Path::new(f).file_name().is_some_and(|n| n == f.as_str());
-        plain && dir.join(f).is_file()
+        plain && dir.join(f).fs_is_file()
     });
     Some((dir, shared))
 }
@@ -161,15 +162,15 @@ pub(super) fn read_item(inbox: &Path, id: &str) -> Option<(PathBuf, Shared)> {
 /// Removes the inbox's old items: handled ones (no item.json) after
 /// HANDLED_KEEP, the others after UNHANDLED_KEEP.
 pub(super) fn sweep(inbox: &Path, now: SystemTime) {
-    let Ok(entries) = std::fs::read_dir(inbox) else {
+    let Ok(entries) = wb_fs::read_dir(inbox) else {
         return;
     };
     for e in entries.flatten() {
         let dir = e.path();
-        if !dir.is_dir() {
+        if !dir.fs_is_dir() {
             continue;
         }
-        let handled = !dir.join(ITEM).exists();
+        let handled = !dir.join(ITEM).fs_exists();
         let keep = if handled {
             HANDLED_KEEP
         } else {
@@ -182,7 +183,7 @@ pub(super) fn sweep(inbox: &Path, now: SystemTime) {
             .and_then(|t| now.duration_since(t).ok())
             .unwrap_or_default();
         if age >= keep {
-            let _ = std::fs::remove_dir_all(&dir);
+            let _ = wb_fs::remove_dir_all(&dir);
         }
     }
 }
@@ -191,9 +192,9 @@ pub(super) fn sweep(inbox: &Path, now: SystemTime) {
 /// folder goes once its files have been copied (at once without files).
 fn handled(dir: &Path, has_files: bool) {
     if has_files {
-        let _ = std::fs::remove_file(dir.join(ITEM));
+        let _ = wb_fs::remove_file(dir.join(ITEM));
     } else {
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = wb_fs::remove_dir_all(dir);
     }
 }
 
@@ -310,7 +311,7 @@ impl App {
             return true;
         }
         if cancel.clicked() {
-            let _ = std::fs::remove_dir_all(&d.dir);
+            let _ = wb_fs::remove_dir_all(&d.dir);
             return true;
         }
         false
@@ -471,9 +472,9 @@ mod tests {
     fn an_item_is_read_with_only_its_own_files() {
         let inbox = workboard_server::testing::temp_home("share-inbox-read");
         let dir = inbox.join("one");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.txt"), b"a").unwrap();
-        std::fs::write(
+        wb_fs::create_dir_all(&dir).unwrap();
+        wb_fs::write(dir.join("a.txt"), b"a").unwrap();
+        wb_fs::write(
             dir.join(ITEM),
             r#"{"title":"Page","url":"https://x.test","files":["a.txt","../b.txt","gone.png","item.json"]}"#,
         )
@@ -519,21 +520,21 @@ mod tests {
         let inbox = workboard_server::testing::temp_home("share-inbox-sweep");
         let handled_dir = inbox.join("handled");
         let waiting = inbox.join("waiting");
-        std::fs::create_dir_all(&handled_dir).unwrap();
-        std::fs::create_dir_all(&waiting).unwrap();
-        std::fs::write(waiting.join(ITEM), "{}").unwrap();
+        wb_fs::create_dir_all(&handled_dir).unwrap();
+        wb_fs::create_dir_all(&waiting).unwrap();
+        wb_fs::write(waiting.join(ITEM), "{}").unwrap();
         // now: both are new
         sweep(&inbox, SystemTime::now());
-        assert!(handled_dir.exists() && waiting.exists());
+        assert!(handled_dir.fs_exists() && waiting.fs_exists());
         // an hour on: the handled one's files have long been copied
         sweep(&inbox, SystemTime::now() + Duration::from_secs(3600));
-        assert!(!handled_dir.exists());
-        assert!(waiting.exists());
+        assert!(!handled_dir.fs_exists());
+        assert!(waiting.fs_exists());
         // two days on: nobody is going to handle the other one
         sweep(
             &inbox,
             SystemTime::now() + Duration::from_secs(2 * 24 * 3600),
         );
-        assert!(!waiting.exists());
+        assert!(!waiting.fs_exists());
     }
 }

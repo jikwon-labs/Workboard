@@ -311,7 +311,7 @@ impl Setting {
 
     /// This computer's setting (never sent to the team).
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::path())
+        wb_fs::read_to_string(Self::path())
             .map(|s| Self::parse(&s))
             .unwrap_or_default()
     }

@@ -837,7 +837,7 @@ impl App {
         match &self.sync_rt.net {
             Some(n) if self.sync_rt.net_status == Some(NetStatus::Connected) => {
                 if !matches!(msg, NetMsg::CallJoin { .. }) {
-                    self.sync_rt.other_asked = Some(std::time::Instant::now());
+                    self.sync_rt.other_asked = Some(web_time::Instant::now());
                 }
                 n.send(msg)
             }

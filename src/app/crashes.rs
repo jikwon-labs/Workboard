@@ -67,7 +67,7 @@ impl App {
             if let Some((id, _)) = &self.sync_rt.crash_open {
                 net.send(Msg::CrashGet { id: id.clone() });
             }
-            self.sync_rt.crashes_asked = Some(std::time::Instant::now());
+            self.sync_rt.crashes_asked = Some(web_time::Instant::now());
         }
     }
 

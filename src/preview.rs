@@ -21,6 +21,8 @@
 // (tags, attributes, text and entities are all they need). Big files are cut
 // short (MAX_* below) rather than read whole.
 
+#[allow(unused_imports)]
+use wb_fs::PathFs;
 mod hwp;
 
 use crate::media::Rgba;
@@ -162,7 +164,7 @@ pub enum Block {
 /// Reads the file at `path` as `kind`. The error is for people ("This PDF
 /// has a password").
 pub fn load(path: &Path, kind: Kind) -> Result<Content, String> {
-    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let size = wb_fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > MAX_FILE {
         return Err("This file is too large to preview.".into());
     }
@@ -254,7 +256,7 @@ mod svg {
     }
 
     pub fn open(path: &Path) -> Result<usvg::Tree, String> {
-        let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let f = wb_fs::File::open(path).map_err(|e| e.to_string())?;
         let mut bytes = vec![];
         f.take(MAX_PART)
             .read_to_end(&mut bytes)
@@ -306,7 +308,7 @@ mod svg {
 // ------------------------------------------------------------------ text
 
 fn read_text(path: &Path) -> Result<(String, bool), String> {
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let f = wb_fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = vec![];
     f.take(MAX_TEXT as u64 + 1)
         .read_to_end(&mut bytes)
@@ -674,10 +676,10 @@ fn read_zip_list(path: &Path) -> Result<Content, String> {
 
 // ------------------------------------------------------------------ Office files
 
-type Zip = zip::ZipArchive<std::fs::File>;
+type Zip = zip::ZipArchive<wb_fs::File>;
 
 fn open_zip(path: &Path) -> Result<Zip, String> {
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let f = wb_fs::File::open(path).map_err(|e| e.to_string())?;
     zip::ZipArchive::new(f).map_err(|_| "This file is damaged or isn't what its name says.".into())
 }
 
@@ -1772,18 +1774,18 @@ pub(crate) mod tests {
         let d = std::env::temp_dir().join(format!(
             "wb-preview-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir_all(&d).unwrap();
+        wb_fs::create_dir_all(&d).unwrap();
         d
     }
 
     /// An Office file (a zip) of `parts`.
     pub(crate) fn office(path: &Path, parts: &[(&str, &str)]) {
-        let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let mut w = zip::ZipWriter::new(wb_fs::File::create(path).unwrap());
         let opts = zip::write::SimpleFileOptions::default();
         for (name, body) in parts {
             w.start_file(*name, opts).unwrap();
@@ -1795,7 +1797,7 @@ pub(crate) mod tests {
     #[test]
     fn an_svg_is_one_page_drawn_on_white_without_outside_pictures() {
         let p = dir().join("box.svg");
-        std::fs::write(
+        wb_fs::write(
             &p,
             r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100">
             <rect x="0" y="0" width="100" height="100" fill="#ff0000"/>
@@ -1824,7 +1826,7 @@ pub(crate) mod tests {
             "white, no outside picture"
         );
         assert!(doc.page(1, 400).is_none(), "one page");
-        std::fs::write(dir().join("bad.svg"), "not svg").unwrap();
+        wb_fs::write(dir().join("bad.svg"), "not svg").unwrap();
         assert!(load(&dir().join("bad.svg"), Kind::Svg).is_err());
     }
 
@@ -1906,7 +1908,7 @@ pub(crate) mod tests {
     fn long_text_is_cut_and_says_so() {
         let d = dir();
         let p = d.join("big.txt");
-        std::fs::write(&p, "a".repeat(MAX_TEXT + 10)).unwrap();
+        wb_fs::write(&p, "a".repeat(MAX_TEXT + 10)).unwrap();
         match load(&p, Kind::Text).unwrap() {
             Content::Text { text, cut } => {
                 assert!(cut);
@@ -1915,7 +1917,7 @@ pub(crate) mod tests {
             c => panic!("{:?}", c),
         }
         let p = d.join("small.md");
-        std::fs::write(&p, "# Hi\n- one").unwrap();
+        wb_fs::write(&p, "# Hi\n- one").unwrap();
         assert_eq!(
             load(&p, Kind::Markdown).unwrap(),
             Content::Text {
@@ -1929,7 +1931,7 @@ pub(crate) mod tests {
     fn csv_and_tsv_become_tables() {
         let d = dir();
         let p = d.join("a.csv");
-        std::fs::write(&p, "name,note\n\"Kim, J\",\"says \"\"hi\"\"\"\n").unwrap();
+        wb_fs::write(&p, "name,note\n\"Kim, J\",\"says \"\"hi\"\"\"\n").unwrap();
         let Content::Sheets(s) = load(&p, Kind::Table).unwrap() else {
             panic!()
         };
@@ -1938,7 +1940,7 @@ pub(crate) mod tests {
             vec![vec!["name", "note"], vec!["Kim, J", "says \"hi\""]]
         );
         let p = d.join("a.tsv");
-        std::fs::write(&p, "a\tb\n1\t2").unwrap();
+        wb_fs::write(&p, "a\tb\n1\t2").unwrap();
         let Content::Sheets(s) = load(&p, Kind::Table).unwrap() else {
             panic!()
         };
@@ -2146,11 +2148,11 @@ pub(crate) mod tests {
     fn a_file_that_isnt_what_its_name_says_is_an_error_not_a_crash() {
         let d = dir();
         let p = d.join("fake.xlsx");
-        std::fs::write(&p, "not a zip").unwrap();
+        wb_fs::write(&p, "not a zip").unwrap();
         assert!(load(&p, Kind::Sheet).is_err());
         assert!(load(&p, Kind::Word).is_err());
         let p2 = d.join("fake.pdf");
-        std::fs::write(&p2, "not a pdf").unwrap();
+        wb_fs::write(&p2, "not a pdf").unwrap();
         assert!(load(&p2, Kind::Pdf).is_err());
     }
 
@@ -2207,7 +2209,7 @@ pub(crate) mod tests {
     fn pdf_pages_are_drawn_on_white() {
         let d = dir();
         let p = d.join("tiny.pdf");
-        std::fs::write(&p, tiny_pdf()).unwrap();
+        wb_fs::write(&p, tiny_pdf()).unwrap();
         assert_eq!(
             load(&p, Kind::Pdf).unwrap(),
             Content::Pdf {

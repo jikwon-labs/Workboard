@@ -30,7 +30,7 @@ fn token_file() -> Option<PathBuf> {
 
 #[cfg(not(test))]
 fn read_token_file(p: &Path) -> std::collections::BTreeMap<String, String> {
-    std::fs::read_to_string(p)
+    wb_fs::read_to_string(p)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()

@@ -74,7 +74,7 @@ impl App {
         }
         let Some(net) = &rt.net else { return };
         net.known(rt.taken);
-        self.sync_rt.known_asked = Some(std::time::Instant::now());
+        self.sync_rt.known_asked = Some(web_time::Instant::now());
         self.sync_rt.known_open = Some(self.sync_rt.taken);
     }
 
@@ -118,7 +118,7 @@ impl App {
         if !self.persist || self.sync_rt.joining.is_some() || self.sync_rt.resign.is_some() {
             return None;
         }
-        let bytes = std::fs::read(Data::known_path(&self.ws_file)).ok()?;
+        let bytes = wb_fs::read(Data::known_path(&self.ws_file)).ok()?;
         let kept: Kept = serde_json::from_slice(&bytes).ok()?;
         (kept.number == number
             && Some(&kept.addr) == cfg.server.as_ref()
@@ -150,8 +150,8 @@ fn new_number() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos(),
     );

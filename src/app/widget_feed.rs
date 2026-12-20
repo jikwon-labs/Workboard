@@ -17,6 +17,7 @@
 
 use super::*;
 use serde::Serialize;
+use wb_fs::PathFs;
 
 /// What the widgets show (WidgetSnapshot in WorkboardKit). The fields are
 /// in the order Swift writes them (sorted), so both write the same bytes.
@@ -67,7 +68,7 @@ const HUDDLE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
 pub(crate) struct WidgetRt {
     /// A huddle a Shortcut asked for before the server was connected, and
     /// since when (`shortcut_tick`).
-    huddle: Option<(u64, std::time::Instant)>,
+    huddle: Option<(u64, web_time::Instant)>,
     /// What the summary was made from last: unchanged, it isn't made again.
     key: Option<(u64, usize, bool, NaiveDate, String)>,
     /// What was written last: an unchanged summary isn't written again.
@@ -91,8 +92,8 @@ impl WidgetSnapshot {
     /// that moment sees the old file or the new one, never half).
     pub(super) fn write(&self, folder: &std::path::Path) -> std::io::Result<()> {
         let tmp = folder.join(format!("{}.tmp", FILE_NAME));
-        std::fs::write(&tmp, self.to_json())?;
-        std::fs::rename(&tmp, folder.join(FILE_NAME))
+        wb_fs::write(&tmp, self.to_json())?;
+        wb_fs::rename(&tmp, folder.join(FILE_NAME))
     }
 }
 
@@ -188,7 +189,7 @@ impl App {
             if self.on_server() && !self.huddles_on_server() {
                 // the app was just opened by the Shortcut: the connection
                 // comes in a moment
-                self.widget_feed.huddle = Some((ch, std::time::Instant::now()));
+                self.widget_feed.huddle = Some((ch, web_time::Instant::now()));
             } else {
                 self.start_huddle(ch);
             }
@@ -302,7 +303,7 @@ fn reload_widgets() {
             .parent()?
             .parent()?
             .join("Frameworks/libWorkboardWidgetCenter.dylib");
-        if !lib.exists() {
+        if !lib.fs_exists() {
             return None;
         }
         let path = std::ffi::CString::new(lib.to_str()?).ok()?;
@@ -458,11 +459,11 @@ mod tests {
         let json = r##"{"conversations":[{"id":301,"name":"# general"}],"signedIn":true,"tasks":[{"due":"2026-12-08","id":202,"name":"Late","time":"14:30"},{"due":"2026-12-10","id":201,"name":"Today"}],"unread":2,"workspace":"Acme"}"##;
         assert_eq!(s.to_json(), json);
         let dir = std::env::temp_dir().join(format!("wb-widget-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        wb_fs::create_dir_all(&dir).unwrap();
         s.write(&dir).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join(FILE_NAME)).unwrap(), json);
-        assert!(!dir.join("widget.json.tmp").exists());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(wb_fs::read_to_string(dir.join(FILE_NAME)).unwrap(), json);
+        assert!(!dir.join("widget.json.tmp").fs_exists());
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -470,22 +471,22 @@ mod tests {
     fn written_when_it_changes() {
         let mut a = app();
         let dir = std::env::temp_dir().join(format!("wb-widget-tick-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        wb_fs::create_dir_all(&dir).unwrap();
         a.widget_feed.folder = Some(Some(dir.clone()));
         a.widget_tick(1);
         let file = dir.join(FILE_NAME);
-        let first = std::fs::read_to_string(&file).unwrap();
+        let first = wb_fs::read_to_string(&file).unwrap();
         assert!(first.contains("\"unread\":1"), "{}", first);
         // unchanged: not written again
-        std::fs::remove_file(&file).unwrap();
+        wb_fs::remove_file(&file).unwrap();
         a.widget_tick(1);
-        assert!(!file.exists());
+        assert!(!file.fs_exists());
         // a new task of mine due today: written with it
         task(&mut a, "Fresh from the app", Some(today()), true);
         a.data_changed();
         a.widget_tick(1);
-        let next = std::fs::read_to_string(&file).unwrap();
+        let next = wb_fs::read_to_string(&file).unwrap();
         assert!(next.contains("Fresh from the app"), "{}", next);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&dir);
     }
 }

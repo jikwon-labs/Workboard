@@ -18,6 +18,7 @@
 use super::together::{load_token, server_text};
 use super::*;
 use crate::sync::SharedCfg;
+use wb_fs::PathFs;
 
 /// How a workspace can be deleted from here, and by whom.
 #[derive(Clone, Debug, PartialEq)]
@@ -261,7 +262,7 @@ impl App {
             self.save_due.set(None);
         }
         Data::finish_saving();
-        let _ = std::fs::remove_file(path);
+        let _ = wb_fs::remove_file(path);
         let mut list = Data::workspaces();
         list.retain(|w| w.file != file);
         Data::save_workspaces(&list);
@@ -309,9 +310,10 @@ impl App {
             Data::workspaces()
                 .into_iter()
                 .map(|w| w.file)
-                .find(|f| *f != file && Data::dir().join(f).is_file())
+                .find(|f| *f != file && Data::dir().join(f).fs_is_file())
                 .or_else(|| {
-                    (file != "data.json" && Data::path().is_file()).then(|| "data.json".to_string())
+                    (file != "data.json" && Data::path().fs_is_file())
+                        .then(|| "data.json".to_string())
                 })
         } else {
             None
@@ -417,8 +419,8 @@ mod tests {
             },
         };
         let dir = a.files.dir().to_path_buf();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
+        wb_fs::create_dir_all(&dir).unwrap();
+        wb_fs::write(
             dir.join(TASK_FILES),
             serde_json::to_string(&[entry(gone), entry(&kept)]).unwrap(),
         )
@@ -451,9 +453,9 @@ mod tests {
         let mut a = App::build(None, Some(Data::seed()));
         let (gone, other) = ("127.0.0.1:1/w/gone-up", "127.0.0.1:1/w/other-up");
         let dir = a.files.dir().to_path_buf();
-        std::fs::create_dir_all(&dir).unwrap();
+        wb_fs::create_dir_all(&dir).unwrap();
         let sha = "e".repeat(64);
-        std::fs::write(dir.join(&sha), b"picture").unwrap();
+        wb_fs::write(dir.join(&sha), b"picture").unwrap();
         let att = Attachment {
             file: sha.clone(),
             name: "a.png".into(),
@@ -500,9 +502,9 @@ mod tests {
             server: Some(addr.into()),
         });
         let dir = a.files.dir().to_path_buf();
-        std::fs::create_dir_all(&dir).unwrap();
+        wb_fs::create_dir_all(&dir).unwrap();
         let sha = "d".repeat(64);
-        std::fs::write(dir.join(&sha), b"picture").unwrap();
+        wb_fs::write(dir.join(&sha), b"picture").unwrap();
         let att = Attachment {
             file: sha.clone(),
             name: "a.png".into(),

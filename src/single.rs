@@ -55,10 +55,10 @@ pub fn start() -> Start {
 
 #[cfg(not(windows))]
 mod lock {
-    use std::fs::{File, OpenOptions};
     use std::io::{Read, Seek, Write};
     use std::path::Path;
     use std::sync::Mutex;
+    use wb_fs::{File, OpenOptions};
 
     /// The lock this copy holds, kept open until it ends.
     static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
@@ -76,7 +76,7 @@ mod lock {
 
     /// Hold the lock for the data folder `dir`, or say who does.
     pub fn claim(dir: &Path) -> Claim {
-        let _ = std::fs::create_dir_all(dir);
+        let _ = wb_fs::create_dir_all(dir);
         let Ok(mut f) = OpenOptions::new()
             .read(true)
             .write(true)
@@ -95,12 +95,12 @@ mod lock {
                 HELD.lock().unwrap_or_else(|e| e.into_inner()).push(f);
                 Claim::First
             }
-            Err(std::fs::TryLockError::WouldBlock) => {
+            Err(wb_fs::TryLockError::WouldBlock) => {
                 let mut s = String::new();
                 let _ = f.read_to_string(&mut s);
                 Claim::Taken(s.trim().parse().ok())
             }
-            Err(std::fs::TryLockError::Error(_)) => Claim::NoLock,
+            Err(wb_fs::TryLockError::Error(_)) => Claim::NoLock,
         }
     }
 
@@ -211,11 +211,11 @@ fn decode(body: &[u8]) -> Vec<String> {
 #[cfg(windows)]
 mod pipe {
     use super::Start;
-    use std::fs::File;
     use std::io::{self, Read, Write};
     use std::os::windows::io::{AsRawHandle, FromRawHandle};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use wb_fs::File;
+    use web_time::{Duration, Instant};
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{
         ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
@@ -360,11 +360,7 @@ mod pipe {
     fn send(name: &str, args: &[String]) -> io::Result<()> {
         let until = Instant::now() + Duration::from_secs(3);
         let mut f = loop {
-            match std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(name)
-            {
+            match wb_fs::OpenOptions::new().read(true).write(true).open(name) {
                 Ok(f) => break f,
                 Err(e)
                     if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32)
@@ -402,8 +398,8 @@ mod pipe {
             let name = format!(
                 r"\\.\pipe\workboard-test-{}-{}",
                 std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
+                web_time::SystemTime::now()
+                    .duration_since(web_time::UNIX_EPOCH)
                     .unwrap()
                     .as_nanos()
             );
@@ -485,8 +481,8 @@ mod tests {
         lock::release();
         assert_eq!(lock::claim(&dir), lock::Claim::First, "free once it ends");
         lock::release();
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&other);
+        let _ = wb_fs::remove_dir_all(&dir);
+        let _ = wb_fs::remove_dir_all(&other);
     }
 
     #[test]

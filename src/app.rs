@@ -12,6 +12,7 @@ use chrono::{Datelike, Duration, NaiveDate};
 use egui::{pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, Ui};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use wb_fs::PathFs;
 
 #[cfg(test)]
 mod account_tests;
@@ -708,7 +709,7 @@ pub struct App {
     persist: bool,
     /// Changes not saved yet: when the first and the latest of them were
     /// made (see `save_tick`).
-    save_due: std::cell::Cell<Option<(std::time::Instant, std::time::Instant)>>,
+    save_due: std::cell::Cell<Option<(web_time::Instant, web_time::Instant)>>,
     /// Goes up when the workspace changes (`data_changed`).
     data_gen: std::cell::Cell<u64>,
     /// Goes up when a doc is typed in (`doc_dirty`), which leaves
@@ -6345,11 +6346,7 @@ impl App {
             });
             if !evs.is_empty() {
                 use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&p)
-                {
+                if let Ok(mut f) = wb_fs::OpenOptions::new().create(true).append(true).open(&p) {
                     for e in evs {
                         let _ = writeln!(f, "{}", e);
                     }
@@ -6540,15 +6537,15 @@ impl App {
         if std::env::var("WORKBOARD_HOME").map_or(false, |v| !v.is_empty()) {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
             let req = Data::dir().join("snap-request");
-            if req.exists() {
-                let _ = std::fs::remove_file(&req);
+            if req.fs_exists() {
+                let _ = wb_fs::remove_file(&req);
                 pressed = true;
             }
             // and a `crash-request` file crashes it, to see its report
             // reach Settings > Crashes
             let req = Data::dir().join("crash-request");
-            if req.exists() {
-                let _ = std::fs::remove_file(&req);
+            if req.fs_exists() {
+                let _ = wb_fs::remove_file(&req);
                 panic!("crash-request in {}", Data::dir().display());
             }
         }
@@ -6583,7 +6580,7 @@ impl App {
                 .unwrap_or_else(|| Data::dir().join("snapshot.png"));
             if let Some(im) = image::RgbaImage::from_raw(w as u32, h as u32, buf) {
                 if let Some(dir) = path.parent() {
-                    let _ = std::fs::create_dir_all(dir);
+                    let _ = wb_fs::create_dir_all(dir);
                 }
                 let saved = im.save(&path);
                 if asked.is_some() {
@@ -6629,7 +6626,7 @@ impl App {
                 buf.extend_from_slice(&[p.r(), p.g(), p.b(), 255]);
             }
             if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
+                let _ = wb_fs::create_dir_all(dir);
             }
             if let Some(im) = image::RgbaImage::from_raw(w as u32, h as u32, buf) {
                 let _ = im.save(&path);
@@ -6754,7 +6751,7 @@ impl App {
         if !self.persist {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         let first = self.save_due.get().map_or(now, |(first, _)| first);
         self.save_due.set(Some((first, now)));
     }
@@ -7323,7 +7320,7 @@ fn font_file(path: &str) -> Option<&'static [u8]> {
     if let Some(b) = mapped.get(path) {
         return Some(b);
     }
-    let file = std::fs::File::open(path).ok()?;
+    let file = wb_fs::File::open(path).ok()?;
     // SAFETY: these are the system's own font files, which nothing changes
     // while the app runs (on macOS they're on the read-only system volume);
     // the mapping is kept, never unmapped

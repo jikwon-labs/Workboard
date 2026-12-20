@@ -13,6 +13,8 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
+#[allow(unused_imports)]
+use wb_fs::PathFs;
 
 mod ko_account;
 mod ko_ai;
@@ -546,15 +548,15 @@ mod tests {
         let mut out = vec![];
         let mut stack = vec![dir.to_path_buf()];
         while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d).unwrap().flatten() {
+            for e in wb_fs::read_dir(&d).unwrap().flatten() {
                 let p = e.path();
-                if p.is_dir() {
+                if p.fs_is_dir() {
                     if p.file_name().is_some_and(|n| n != "i18n") {
                         stack.push(p);
                     }
                 } else if p.extension().is_some_and(|x| x == "rs") {
                     let name = p.file_name().unwrap().to_string_lossy().to_string();
-                    out.push((name, std::fs::read_to_string(&p).unwrap()));
+                    out.push((name, wb_fs::read_to_string(&p).unwrap()));
                 }
             }
         }

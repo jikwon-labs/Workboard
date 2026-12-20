@@ -33,6 +33,8 @@
 // Everything here must be called from the main thread (the egui frame).
 
 /// A banner handed to macOS ahead of time (`schedule`).
+#[allow(unused_imports)]
+use wb_fs::PathFs;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Planned {
     /// the notice's key (src/app/notify.rs), unique among the planned
@@ -123,7 +125,7 @@ pub fn push_env() -> &'static str {
         let profile = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(|d| d.join("embedded.mobileprovision")))
-            .and_then(|p| std::fs::read(p).ok());
+            .and_then(|p| wb_fs::read(p).ok());
         if let Some(bytes) = profile {
             if aps_environment(&String::from_utf8_lossy(&bytes)) == Some("development") {
                 return "development";
@@ -376,7 +378,7 @@ mod apple {
         if can != YES {
             return None;
         }
-        let image: *mut Object = match from.photo.as_ref().and_then(|p| std::fs::read(p).ok()) {
+        let image: *mut Object = match from.photo.as_ref().and_then(|p| wb_fs::read(p).ok()) {
             Some(bytes) if !bytes.is_empty() => {
                 let data: *mut Object =
                     msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()];
@@ -432,8 +434,8 @@ mod apple {
         if !on_main_thread() || !center_ok() {
             return;
         }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
         // how many macOS hasn't confirmed yet
@@ -492,10 +494,10 @@ mod apple {
             // macOS answers on its own queue; quitting before it has them
             // would lose them
             let (lock, cv) = &*pending;
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+            let deadline = web_time::Instant::now() + std::time::Duration::from_millis(1500);
             let mut n = lock.lock().unwrap_or_else(|e| e.into_inner());
             while *n > 0 {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                let left = deadline.saturating_duration_since(web_time::Instant::now());
                 if left.is_zero() {
                     break;
                 }
@@ -992,9 +994,9 @@ mod win {
     fn register() {
         let key = format!(r"HKCU\Software\Classes\AppUserModelId\{}", AUMID);
         let icon = crate::model::Data::dir().join("notification-icon.png");
-        if !icon.exists() {
-            let _ = std::fs::create_dir_all(crate::model::Data::dir());
-            let _ = std::fs::write(&icon, include_bytes!("../Resources/AppIcon-256.png"));
+        if !icon.fs_exists() {
+            let _ = wb_fs::create_dir_all(crate::model::Data::dir());
+            let _ = wb_fs::write(&icon, include_bytes!("../Resources/AppIcon-256.png"));
         }
         let icon = icon.display().to_string();
         for args in [

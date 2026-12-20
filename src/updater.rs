@@ -22,6 +22,8 @@
 // one inside and starts again (see `own`).
 
 use std::cell::Cell;
+#[allow(unused_imports)]
+use wb_fs::PathFs;
 
 thread_local! {
     /// A newer version is on the server. Set from Sparkle's answers, which
@@ -173,6 +175,8 @@ pub mod own {
     //!
     //! State lives per thread like the rest of the interface (each UI test
     //! has its own); the background work reports through `Shared`.
+    #[allow(unused_imports)]
+    use wb_fs::PathFs;
 
     use super::Unavailable;
     use crate::i18n::tr;
@@ -180,7 +184,7 @@ pub mod own {
     use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
+    use web_time::{Duration, Instant};
 
     /// The Windows update information on the team's server, beside the
     /// Mac's appcast.xml (which only Sparkle reads).
@@ -540,10 +544,10 @@ pub mod own {
                 // can only go once it has stopped running)
                 if o.target.borrow().is_none() {
                     if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::fs::remove_file(exe.with_extension("old.exe"));
+                        let _ = wb_fs::remove_file(exe.with_extension("old.exe"));
                     }
                 }
-                let _ = std::fs::remove_dir_all(work_dir());
+                let _ = wb_fs::remove_dir_all(work_dir());
             }
             let restarting = {
                 let mut s = o.shared.lock().unwrap();
@@ -675,7 +679,7 @@ pub mod own {
             let shared = o.shared.clone();
             std::thread::spawn(move || {
                 let result = download_and_replace(&addr, &release, &dir, &target, &shared);
-                let _ = std::fs::remove_dir_all(&dir);
+                let _ = wb_fs::remove_dir_all(&dir);
                 update(&shared, |s| match result {
                     Ok(()) => {
                         s.installed = Some(target);
@@ -694,7 +698,7 @@ pub mod own {
         target: &Path,
         shared: &Mutex<Shared>,
     ) -> Result<(), Problem> {
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = wb_fs::remove_dir_all(dir);
         let zip = dir.join(&r.file);
         let mut shown = 0u64;
         let got = wb_net::download_update(addr, &r.file, &zip, &mut |done, _| {
@@ -725,7 +729,7 @@ pub mod own {
         if sha != r.sha256 || len != r.length {
             return Err(Problem::Damaged);
         }
-        let bytes = std::fs::read(&zip).map_err(|_| Problem::Damaged)?;
+        let bytes = wb_fs::read(&zip).map_err(|_| Problem::Damaged)?;
         if !r.signature.as_ref().is_some_and(|sig| signed(&bytes, sig)) {
             eprintln!("workboard: {} isn't signed by the update key", r.file);
             return Err(Problem::Damaged);
@@ -779,16 +783,16 @@ pub mod own {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         let into = zip.with_extension("unpacked");
-        let _ = std::fs::remove_dir_all(&into);
-        std::fs::create_dir_all(&into).map_err(|_| Problem::Damaged)?;
+        let _ = wb_fs::remove_dir_all(&into);
+        wb_fs::create_dir_all(&into).map_err(|_| Problem::Damaged)?;
         if !unzip(zip, &into) {
             return Err(Problem::Damaged);
         }
         let new = into.join("workboard.exe");
-        if !new.is_file() {
+        if !new.fs_is_file() {
             return Err(Problem::Damaged);
         }
-        let carries = std::fs::read(&new).ok().and_then(|b| program_version(&b));
+        let carries = wb_fs::read(&new).ok().and_then(|b| program_version(&b));
         if carries.as_deref() != Some(version) {
             eprintln!(
                 "workboard: the update's program is version {:?}, not {}",
@@ -797,23 +801,23 @@ pub mod own {
             return Err(Problem::Damaged);
         }
         let old = target.with_extension("old.exe");
-        let _ = std::fs::remove_file(&old);
-        if let Err(e) = std::fs::rename(target, &old) {
+        let _ = wb_fs::remove_file(&old);
+        if let Err(e) = wb_fs::rename(target, &old) {
             eprintln!("workboard: moving {} aside: {}", target.display(), e);
             return Err(Problem::CantReplace(folder));
         }
         // a copy, not a rename: the temporary folder can be on another drive
-        if let Err(e) = std::fs::copy(&new, target) {
+        if let Err(e) = wb_fs::copy(&new, target) {
             eprintln!(
                 "workboard: putting the new {} in place: {}",
                 target.display(),
                 e
             );
-            let _ = std::fs::remove_file(target);
-            let _ = std::fs::rename(&old, target);
+            let _ = wb_fs::remove_file(target);
+            let _ = wb_fs::rename(&old, target);
             return Err(Problem::CantReplace(folder));
         }
-        let _ = std::fs::remove_dir_all(&into);
+        let _ = wb_fs::remove_dir_all(&into);
         Ok(())
     }
 
@@ -851,7 +855,7 @@ pub mod own {
     pub fn remove_when_free(file: &Path, wait: Duration) -> bool {
         let end = Instant::now() + wait;
         loop {
-            match std::fs::remove_file(file) {
+            match wb_fs::remove_file(file) {
                 Ok(()) => return true,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
                 Err(_) if Instant::now() >= end => return false,
@@ -960,6 +964,8 @@ pub mod own {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[allow(unused_imports)]
+        use wb_fs::PathFs;
 
         /// A build carries its version in its program, where the updater
         /// finds it in a downloaded workboard.exe.
@@ -1106,9 +1112,9 @@ pub mod own {
         #[test]
         fn installing_swaps_the_program_and_keeps_the_old_one_aside() {
             let dir = workboard_server::testing::temp_home("swap");
-            std::fs::create_dir_all(dir.join("build")).unwrap();
+            wb_fs::create_dir_all(dir.join("build")).unwrap();
             let program = b"new program\nworkboard-version:9.0.0\nmore".to_vec();
-            std::fs::write(dir.join("build/workboard.exe"), &program).unwrap();
+            wb_fs::write(dir.join("build/workboard.exe"), &program).unwrap();
             let zip = dir.join("Workboard-9.0.0-windows-x64.zip");
             let made = std::process::Command::new(tar())
                 .current_dir(dir.join("build"))
@@ -1119,19 +1125,19 @@ pub mod own {
                 .unwrap();
             assert!(made.success());
             let target = dir.join("app").join("workboard.exe");
-            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-            std::fs::write(&target, b"old program").unwrap();
+            wb_fs::create_dir_all(target.parent().unwrap()).unwrap();
+            wb_fs::write(&target, b"old program").unwrap();
 
             // passed off as another version: nothing changes
             assert_eq!(
                 replace_from_zip(&zip, &target, "9.1.0"),
                 Err(Problem::Damaged)
             );
-            assert_eq!(std::fs::read(&target).unwrap(), b"old program");
+            assert_eq!(wb_fs::read(&target).unwrap(), b"old program");
             replace_from_zip(&zip, &target, "9.0.0").unwrap();
-            assert_eq!(std::fs::read(&target).unwrap(), program);
+            assert_eq!(wb_fs::read(&target).unwrap(), program);
             assert_eq!(
-                std::fs::read(dir.join("app/workboard.old.exe")).unwrap(),
+                wb_fs::read(dir.join("app/workboard.old.exe")).unwrap(),
                 b"old program"
             );
 
@@ -1140,10 +1146,10 @@ pub mod own {
                 &dir.join("app/workboard.old.exe"),
                 Duration::from_secs(1)
             ));
-            assert!(!dir.join("app/workboard.old.exe").exists());
+            assert!(!dir.join("app/workboard.old.exe").fs_exists());
 
             // a zip without workboard.exe changes nothing
-            std::fs::write(dir.join("build/readme.txt"), b"hi").unwrap();
+            wb_fs::write(dir.join("build/readme.txt"), b"hi").unwrap();
             let bad = dir.join("bad.zip");
             std::process::Command::new(tar())
                 .current_dir(dir.join("build"))
@@ -1156,8 +1162,8 @@ pub mod own {
                 replace_from_zip(&bad, &target, "9.0.0"),
                 Err(Problem::Damaged)
             );
-            assert_eq!(std::fs::read(&target).unwrap(), program);
-            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(wb_fs::read(&target).unwrap(), program);
+            let _ = wb_fs::remove_dir_all(&dir);
         }
     }
 }
@@ -1172,7 +1178,9 @@ mod mac {
     use std::ffi::{CStr, CString};
     use std::ptr::null_mut;
     use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    #[allow(unused_imports)]
+    use wb_fs::PathFs;
+    use web_time::{Duration, Instant};
 
     /// The appcast address handed to Sparkle each time it checks.
     static FEED: Mutex<Option<String>> = Mutex::new(None);
@@ -1301,7 +1309,7 @@ mod mac {
             return null_mut();
         };
         let path = format!("{}/Sparkle.framework", frameworks);
-        if !std::path::Path::new(&path).is_dir() {
+        if !std::path::Path::new(&path).fs_is_dir() {
             return null_mut();
         }
         let bundle: *mut Object = msg_send![class!(NSBundle), bundleWithPath: ns(&path)];

@@ -645,7 +645,7 @@ impl App {
         if folder.is_empty() {
             return Err(tr("Choose a folder first.").into());
         }
-        std::fs::create_dir_all(folder).map_err(|e| trf!("Couldn't use that folder: {}", e))?;
+        wb_fs::create_dir_all(folder).map_err(|e| trf!("Couldn't use that folder: {}", e))?;
         self.data.extra.shared = Some(Self::new_cfg(folder));
         self.data.extra.sync = Default::default();
         self.sync_note_change();

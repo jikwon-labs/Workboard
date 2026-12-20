@@ -68,7 +68,7 @@ impl Data {
     /// would leave only that one in it.
     pub fn workspaces() -> Vec<WsEntry> {
         let p = Self::dir().join("workspaces.json");
-        let list = match std::fs::read_to_string(&p) {
+        let list = match wb_fs::read_to_string(&p) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
             Err(e) => Err(e.to_string()),
             Ok(s) => serde_json::from_str(&s).map_err(|e| e.to_string()),
@@ -88,7 +88,7 @@ impl Data {
 
     /// The workspace file open when the app last ran.
     pub fn last_workspace() -> Option<String> {
-        let f = std::fs::read_to_string(Self::dir().join("last-workspace"))
+        let f = wb_fs::read_to_string(Self::dir().join("last-workspace"))
             .ok()?
             .trim()
             .to_string();
@@ -98,7 +98,7 @@ impl Data {
 
     /// The interface language picked on this computer.
     pub fn language() -> crate::i18n::Choice {
-        let s = std::fs::read_to_string(Self::dir().join("language")).unwrap_or_default();
+        let s = wb_fs::read_to_string(Self::dir().join("language")).unwrap_or_default();
         crate::i18n::choice_from_key(&s)
     }
 
@@ -112,7 +112,7 @@ impl Data {
     /// Whether this computer is notified while the app is quit (Settings >
     /// Notifications, src/app/push.rs): on unless turned off here.
     pub fn push_while_quit() -> bool {
-        std::fs::read_to_string(Self::dir().join("push-while-quit"))
+        wb_fs::read_to_string(Self::dir().join("push-while-quit"))
             .map_or(true, |s| s.trim() != "off")
     }
 
@@ -127,7 +127,7 @@ impl Data {
     /// channels (Settings > Notifications, src/app/spotlight.rs): on unless
     /// turned off here.
     pub fn show_in_spotlight() -> bool {
-        std::fs::read_to_string(Self::dir().join("show-in-spotlight"))
+        wb_fs::read_to_string(Self::dir().join("show-in-spotlight"))
             .map_or(true, |s| s.trim() != "off")
     }
 
@@ -141,8 +141,7 @@ impl Data {
     /// Whether the Mac's menu bar shows Workboard's icon (Settings >
     /// Notifications, src/menubar.rs): on unless turned off here.
     pub fn menu_bar_icon() -> bool {
-        std::fs::read_to_string(Self::dir().join("menu-bar-icon"))
-            .map_or(true, |s| s.trim() != "off")
+        wb_fs::read_to_string(Self::dir().join("menu-bar-icon")).map_or(true, |s| s.trim() != "off")
     }
 
     pub fn set_menu_bar_icon(on: bool) {
@@ -156,7 +155,7 @@ impl Data {
     /// goes in it): read back on the next start. Never sent to the team.
     pub fn workspace_spots<T: serde::de::DeserializeOwned>() -> std::collections::HashMap<String, T>
     {
-        std::fs::read_to_string(Self::dir().join("workspace-spots.json"))
+        wb_fs::read_to_string(Self::dir().join("workspace-spots.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
@@ -220,7 +219,7 @@ impl Data {
     fn read_saved(file: &str, p: &Path) -> Option<String> {
         let mut tries = 0;
         let bytes = loop {
-            match std::fs::read(p) {
+            match wb_fs::read(p) {
                 Ok(b) => break b,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
                 Err(_) if tries < 10 => {
@@ -235,7 +234,7 @@ impl Data {
                     );
                     super::keep_off(p);
                     let copy = Self::unreadable_copy(file);
-                    if std::fs::copy(p, &copy).is_ok() {
+                    if wb_fs::copy(p, &copy).is_ok() {
                         eprintln!("workboard: a copy is kept at {}", copy.display());
                     }
                     *UNREADABLE.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -447,7 +446,7 @@ impl Data {
             file,
             p.display()
         );
-        let note = if std::fs::write(&p, text).is_ok() {
+        let note = if wb_fs::write(&p, text).is_ok() {
             Unreadable::Copied(p)
         } else {
             let original = Self::file_path(file);
@@ -500,15 +499,15 @@ impl Data {
                         let wrote = (|| -> std::io::Result<()> {
                             use std::io::Write;
                             if let Some(dir) = p.parent() {
-                                std::fs::create_dir_all(dir)?;
+                                wb_fs::create_dir_all(dir)?;
                             }
-                            let mut f = std::fs::File::create(&tmp)?;
+                            let mut f = wb_fs::File::create(&tmp)?;
                             f.write_all(&bytes)?;
                             f.sync_all()?;
-                            std::fs::rename(&tmp, &p)
+                            wb_fs::rename(&tmp, &p)
                         })();
                         if wrote.is_err() {
-                            let _ = std::fs::remove_file(&tmp);
+                            let _ = wb_fs::remove_file(&tmp);
                         }
                     }
                 });
@@ -655,7 +654,7 @@ impl Data {
                     }
                 }
                 if !d.extra.demo_removed {
-                    let _ = std::fs::write(
+                    let _ = wb_fs::write(
                         Self::dir().join(format!("data-before-cleanup-{}.json", now_ts())),
                         &s,
                     );

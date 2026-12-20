@@ -1420,7 +1420,7 @@ pub(super) struct TaskFileEntry {
 }
 
 pub(super) fn read_task_files(dir: &std::path::Path) -> Vec<TaskFileEntry> {
-    std::fs::read_to_string(dir.join(TASK_FILES))
+    wb_fs::read_to_string(dir.join(TASK_FILES))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
@@ -1440,7 +1440,7 @@ pub(super) fn forget_task_files(dir: &std::path::Path, file: &str) {
 fn write_task_files(dir: &std::path::Path, list: &[TaskFileEntry]) {
     let path = dir.join(TASK_FILES);
     if list.is_empty() {
-        let _ = std::fs::remove_file(path);
+        let _ = wb_fs::remove_file(path);
         return;
     }
     if let Ok(s) = serde_json::to_string(list) {

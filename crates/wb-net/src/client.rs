@@ -1,15 +1,29 @@
 // The app's side of the connection: a thread that signs in, keeps the
 // line alive, sends what the app queues and hands back what the server says.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::bell::Bell;
 use crate::*;
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::ErrorKind;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::Sender;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+#[cfg(not(target_arch = "wasm32"))]
 use tungstenite::protocol::WebSocketConfig;
+#[cfg(not(target_arch = "wasm32"))]
 use tungstenite::{Message, WebSocket};
+// (std's clock, or the browser's in the web app)
+use web_time::{Duration, Instant};
+
+// the web app's connection: the browser's WebSocket (web_client.rs)
+#[cfg(target_arch = "wasm32")]
+#[path = "web_client.rs"]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::Client;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -273,6 +287,7 @@ impl SignIn {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum Cmd {
     Push(Value),
     Send(Msg),
@@ -285,6 +300,7 @@ enum Cmd {
 }
 
 /// The app's connection. Dropping it closes the connection and ends the thread.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Client {
     tx: Sender<Cmd>,
     rx: Receiver<Event>,
@@ -297,6 +313,7 @@ type KnownSlot = Arc<std::sync::Mutex<Option<(u64, Known)>>>;
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Client {
     /// Start connecting in the background. `wake` is called after each event
     /// so the window can redraw. Reconnects by itself until dropped or refused.
@@ -368,6 +385,7 @@ impl Client {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.tx.send(Cmd::Stop);
@@ -397,12 +415,14 @@ impl Line {
 /// How long a send may make no progress before the connection counts as
 /// lost: after a network change a big push could otherwise sit in a send
 /// for minutes, with no pings and the app still showing it connected.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WRITE_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_secs(2)
 } else {
     Duration::from_secs(15)
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn connect(addr: &str) -> Result<WebSocket<Conn>, End> {
     let (host, port, url) = server_url(addr).map_err(End::Lost)?;
     let mut stream =
@@ -511,8 +531,8 @@ fn luck() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos(),
     );
@@ -520,6 +540,7 @@ fn luck() -> u64 {
 }
 
 /// Wait before trying again; false when the app asked to stop.
+#[cfg(not(target_arch = "wasm32"))]
 fn wait(
     line: &Line,
     crx: &Receiver<Cmd>,
@@ -531,6 +552,7 @@ fn wait(
 }
 
 /// While the app is away (away.rs): false when the app asked to stop.
+#[cfg(not(target_arch = "wasm32"))]
 fn wait_back(
     line: &Line,
     crx: &Receiver<Cmd>,
@@ -545,6 +567,7 @@ fn wait_back(
     true
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn wait_until(
     line: &Line,
     crx: &Receiver<Cmd>,
@@ -574,6 +597,7 @@ fn wait_until(
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) enum End {
     Stop,
     /// the app went away (away.rs): hang up until it is back
@@ -584,6 +608,7 @@ pub(crate) enum End {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(target_arch = "wasm32"))]
 fn run(
     addr: String,
     mut sign_in: SignIn,
@@ -674,6 +699,7 @@ fn run(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn session(
     ws: &mut WebSocket<Conn>,
     line: &Line,
@@ -717,6 +743,7 @@ fn session(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(target_arch = "wasm32"))]
 fn session_on(
     ws: &mut WebSocket<Conn>,
     line: &Line,
@@ -842,7 +869,13 @@ fn session_on(
         let res: Result<(), End> = match ws.read() {
             Ok(Message::Text(t)) => {
                 last_heard = Instant::now();
-                on_server_msg(Msg::parse(t.as_str()), ws, line, sign_in, st)
+                on_server_msg(
+                    Msg::parse(t.as_str()),
+                    &mut |m| send(ws, m),
+                    line,
+                    sign_in,
+                    st,
+                )
             }
             Ok(Message::Close(_)) => Err(End::Lost("The server closed the connection.".into())),
             Ok(_) => {
@@ -866,6 +899,7 @@ fn session_on(
 }
 
 /// Send a message to the server.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn send(ws: &mut WebSocket<Conn>, m: &Msg) -> Result<(), String> {
     ws.send(Message::text(m.to_json()))
         .map_err(|e| e.to_string())
@@ -960,7 +994,8 @@ impl Synced {
 /// session.
 fn on_server_msg(
     m: Option<Msg>,
-    ws: &mut WebSocket<Conn>,
+    // sends a message to the server
+    out: &mut dyn FnMut(&Msg) -> Result<(), String>,
     line: &Line,
     sign_in: &mut SignIn,
     st: &mut Synced,
@@ -1018,7 +1053,7 @@ fn on_server_msg(
                     // a part for a copy this connection didn't ask about:
                     // the whole copy instead
                     part = None;
-                    send(ws, &Msg::Resync).map_err(End::Lost)?;
+                    out(&Msg::Resync).map_err(End::Lost)?;
                 }
             }
             // sign in the same way next time: with the token, not the password
@@ -1066,7 +1101,7 @@ fn on_server_msg(
             // (this part still merges fine meanwhile)
             let missing = base > st.rev;
             let asked = if missing {
-                send(ws, &Msg::Resync).map_err(End::Lost)
+                out(&Msg::Resync).map_err(End::Lost)
             } else {
                 Ok(())
             };
@@ -1158,7 +1193,7 @@ fn on_server_msg(
             at,
             say,
         }),
-        Some(Msg::Ping) => send(ws, &Msg::Pong).map_err(End::Lost),
+        Some(Msg::Ping) => out(&Msg::Pong).map_err(End::Lost),
         Some(Msg::Error {
             message,
             code,

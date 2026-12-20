@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+#[allow(unused_imports)]
+use wb_fs::PathFs;
 use wb_net::CrashReport;
 
 const DIR: &str = "crashes";
@@ -112,18 +114,18 @@ fn still_here(file: PathBuf) {
 fn lived(file: &Path) {
     let Some(mut w) = read(file) else { return };
     w.report.survived = true;
-    let _ = std::fs::write(file, serde_json::to_vec(&w).unwrap_or_default());
+    let _ = wb_fs::write(file, serde_json::to_vec(&w).unwrap_or_default());
 }
 
 fn keep(dir: &Path, w: &Waiting) -> Option<PathBuf> {
-    std::fs::create_dir_all(dir).ok()?;
+    wb_fs::create_dir_all(dir).ok()?;
     let file = dir.join(format!("{}.json", w.report.id));
-    std::fs::write(&file, serde_json::to_vec(w).ok()?).ok()?;
+    wb_fs::write(&file, serde_json::to_vec(w).ok()?).ok()?;
     Some(file)
 }
 
 fn read(file: &Path) -> Option<Waiting> {
-    serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+    serde_json::from_slice(&wb_fs::read(file).ok()?).ok()
 }
 
 /// Whether reports came since this was last asked.
@@ -135,7 +137,7 @@ pub fn take_new() -> bool {
 /// waits until it is known whether the app lives through it. Those too old
 /// or too many are removed.
 pub fn waiting(dir: &Path, now: i64) -> Vec<CrashReport> {
-    let mut all: Vec<(PathBuf, Waiting)> = std::fs::read_dir(dir)
+    let mut all: Vec<(PathBuf, Waiting)> = wb_fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -148,7 +150,7 @@ pub fn waiting(dir: &Path, now: i64) -> Vec<CrashReport> {
     let mut out = vec![];
     for (i, (file, w)) in all.into_iter().enumerate() {
         if i < too_many || w.report.at < now - KEEP_DAYS * DAY_MS {
-            let _ = std::fs::remove_file(file);
+            let _ = wb_fs::remove_file(file);
         } else if w.pid != std::process::id() || w.report.survived {
             out.push(w.report);
         }
@@ -160,7 +162,7 @@ pub fn waiting(dir: &Path, now: i64) -> Vec<CrashReport> {
 pub fn sent(dir: &Path, id: &str) {
     // (the id names a file: only one this app could have made)
     if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        let _ = std::fs::remove_file(dir.join(format!("{}.json", id)));
+        let _ = wb_fs::remove_file(dir.join(format!("{}.json", id)));
     }
 }
 
@@ -205,11 +207,11 @@ pub fn read_system_soon() {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn read_system(from: &Path, dir: &Path, now: i64) -> bool {
     const LOOK_BACK: i64 = 14 * DAY_MS;
-    let mut seen: Seen = std::fs::read(dir.join(SEEN))
+    let mut seen: Seen = wb_fs::read(dir.join(SEEN))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+    for f in wb_fs::read_dir(dir).into_iter().flatten().flatten() {
         if let Some(w) = read(&f.path()).filter(|w| w.pid != 0 && !w.report.survived) {
             let one = (w.pid, w.report.at);
             if !seen.panics.contains(&one) {
@@ -222,12 +224,12 @@ fn read_system(from: &Path, dir: &Path, now: i64) -> bool {
     let mut any = false;
     // (the system moves the ones it passed on to Apple into Retired)
     for folder in [from.to_path_buf(), from.join("Retired")] {
-        for f in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        for f in wb_fs::read_dir(folder).into_iter().flatten().flatten() {
             let name = f.file_name().to_string_lossy().into_owned();
             if !name.starts_with("Workboard") || !name.ends_with(".ips") {
                 continue;
             }
-            let Some(w) = std::fs::read_to_string(f.path())
+            let Some(w) = wb_fs::read_to_string(f.path())
                 .ok()
                 .and_then(|t| parse_ips(&t))
             else {
@@ -247,8 +249,8 @@ fn read_system(from: &Path, dir: &Path, now: i64) -> bool {
             }
         }
     }
-    let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(
+    let _ = wb_fs::create_dir_all(dir);
+    let _ = wb_fs::write(
         dir.join(SEEN),
         serde_json::to_vec(&seen).unwrap_or_default(),
     );
@@ -381,7 +383,7 @@ mod tests {
         // just now, in this run: not known yet whether the app lives
         let mine = keep(&dir, &one("mine", NOW, std::process::id())).unwrap();
         assert_eq!(ids(waiting(&dir, NOW)), ["a", "b"]);
-        assert!(!dir.join("old.json").exists());
+        assert!(!dir.join("old.json").fs_exists());
         lived(&mine);
         let all = waiting(&dir, NOW);
         assert!(all[2].survived);
@@ -393,7 +395,7 @@ mod tests {
             keep(&dir, &one(&format!("n{}", i), NOW + 1 + i, 7)).unwrap();
         }
         assert_eq!(waiting(&dir, NOW).len(), WAITING, "the newest");
-        assert!(!dir.join("b.json").exists());
+        assert!(!dir.join("b.json").fs_exists());
     }
 
     /// A report as macOS writes it, cut to what is read.
@@ -452,9 +454,9 @@ mod tests {
     fn the_macs_reports_are_taken_once_and_not_for_a_noted_panic() {
         let home = temp_home("crashlog-ips");
         let (from, dir) = (home.join("reports"), home.join("crashes"));
-        std::fs::create_dir_all(from.join("Retired")).unwrap();
+        wb_fs::create_dir_all(from.join("Retired")).unwrap();
         let app = "local.workboard.app";
-        let put = |f: &str, t: String| std::fs::write(from.join(f), t).unwrap();
+        let put = |f: &str, t: String| wb_fs::write(from.join(f), t).unwrap();
         put(
             "Workboard-1.ips",
             ips("new", app, 1, "2027-01-15 16:00:00.00 +0900"),

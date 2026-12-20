@@ -257,11 +257,11 @@ const CTRL_SKIPPED: [u32; 6] = [
     ctrl_id(b"memo"),
 ];
 
-type Cfb = cfb::CompoundFile<std::fs::File>;
+type Cfb = cfb::CompoundFile<wb_fs::File>;
 
 pub(super) fn read_hwp(path: &Path) -> Result<Vec<Block>, String> {
     let damaged = || "This file is damaged or isn't what its name says.".to_string();
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let f = wb_fs::File::open(path).map_err(|e| e.to_string())?;
     let mut cfb = cfb::CompoundFile::open(f).map_err(|_| damaged())?;
     let header = stream(&mut cfb, "/FileHeader", false).ok_or_else(damaged)?;
     if header.len() < 40 || !header.starts_with(b"HWP Document File") {
@@ -655,7 +655,7 @@ pub(crate) mod tests {
         body.extend(para(2, 0, "쪽 번호"));
         body.extend(para(0, 0, "끝"));
         let pack = |b: Vec<u8>| if props & 1 != 0 { deflate(&b) } else { b };
-        let mut c = cfb::CompoundFile::create(std::fs::File::create(path).unwrap()).unwrap();
+        let mut c = cfb::CompoundFile::create(wb_fs::File::create(path).unwrap()).unwrap();
         use std::io::Write;
         c.create_stream("/FileHeader")
             .unwrap()
@@ -689,7 +689,7 @@ pub(crate) mod tests {
     #[test]
     fn an_hwp_file_reads_outlines_text_and_tables_not_footers() {
         let d = std::env::temp_dir().join(format!("wb-hwp-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        wb_fs::create_dir_all(&d).unwrap();
         for props in [0, 1] {
             let p = d.join(format!("doc{}.hwp", props));
             hwp(&p, props);
@@ -701,14 +701,14 @@ pub(crate) mod tests {
         let p = d.join("dist.hwp");
         hwp(&p, 0b101);
         assert!(read_hwp(&p).unwrap_err().contains("distribution"));
-        std::fs::write(d.join("not.hwp"), b"hello").unwrap();
+        wb_fs::write(d.join("not.hwp"), b"hello").unwrap();
         assert!(read_hwp(&d.join("not.hwp")).is_err());
     }
 
     #[test]
     fn an_hwpx_file_reads_outlines_text_and_tables_not_footers() {
         let d = std::env::temp_dir().join(format!("wb-hwpx-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        wb_fs::create_dir_all(&d).unwrap();
         let p = d.join("doc.hwpx");
         let header = r#"<hh:head xmlns:hh="h"><hh:paraProperties>
             <hh:paraPr id="0"><hh:heading type="NONE" idRef="0" level="0"/></hh:paraPr>

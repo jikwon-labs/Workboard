@@ -26,14 +26,29 @@
 // over from a whole copy. A server from before `follow` sends only notes.
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::bell::Bell;
-use crate::client::{connect, send, End, Known, STEADY_SECS};
+use crate::client::Known;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::client::{connect, send, End, STEADY_SECS};
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::ErrorKind;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+#[cfg(not(target_arch = "wasm32"))]
 use tungstenite::{Message, WebSocket};
+#[cfg(not(target_arch = "wasm32"))]
+use web_time::{Duration, Instant};
+
+// the web app's watcher: the browser's WebSocket (web_watch.rs)
+#[cfg(target_arch = "wasm32")]
+#[path = "web_watch.rs"]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::Watcher;
 
 /// How long to wait before asking a server from before `watch` again.
 const OLD_SERVER_SECS: u64 = 10 * 60;
@@ -203,6 +218,7 @@ pub enum Watch {
 }
 
 /// What the watch thread is told.
+#[cfg(not(target_arch = "wasm32"))]
 enum Ctl {
     Stop,
     /// Send this `push_token` now and after each connect.
@@ -212,12 +228,14 @@ enum Ctl {
 }
 
 /// A watch connection on its own thread. Dropping it hangs up.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct Watcher {
     stop: Sender<Ctl>,
     rx: Receiver<Watch>,
     held: Arc<Mutex<Held>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Watcher {
     /// Start watching the workspace at `addr` as `device` (signed in with
     /// `token`). `wake` is called after each event.
@@ -337,6 +355,7 @@ impl Watcher {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Watcher {
     fn drop(&mut self) {
         let _ = self.stop.send(Ctl::Stop);
@@ -363,6 +382,7 @@ impl Heard {
 }
 
 /// How one watch session ended.
+#[cfg(not(target_arch = "wasm32"))]
 enum Ended {
     Stop,
     /// try again after this many seconds (None: the usual backoff)
@@ -372,6 +392,7 @@ enum Ended {
 }
 
 /// Wait `secs`; false when asked to stop.
+#[cfg(not(target_arch = "wasm32"))]
 fn pause(srx: &Receiver<Ctl>, secs: u64, push: &mut Option<Msg>) -> bool {
     let until = Instant::now() + Duration::from_secs(secs);
     loop {
@@ -385,6 +406,7 @@ fn pause(srx: &Receiver<Ctl>, secs: u64, push: &mut Option<Msg>) -> bool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn watch_run(addr: String, sign_in: SignIn, srx: Receiver<Ctl>, ring: Sender<Ctl>, line: Heard) {
     let mut tries: u32 = 0;
     let mut push = None;
@@ -444,6 +466,7 @@ fn watch_run(addr: String, sign_in: SignIn, srx: Receiver<Ctl>, ring: Sender<Ctl
 
 /// One connection; `watching_at` says when the server answered `watching`.
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(target_arch = "wasm32"))]
 fn watch_session(
     ws: &mut WebSocket<Conn>,
     sign_in: &SignIn,

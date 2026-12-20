@@ -1,0 +1,15 @@
+[package]
+name = "wb-voice-web"
+version = "0.1.0"
+edition = "2021"
+
+# The web app's huddles: what crates/wb-voice is on a computer, with the
+# browser's own WebRTC (LiveKit's JavaScript client) underneath. The app
+# depends on one or the other under the name wb_voice.
+[lib]
+name = "wb_voice"
+doctest = false
+
+[dependencies]
+wb-net = { path = "../wb-net" }
+epaint = { version = "0.31", default-features = false, features = ["bytemuck"] }

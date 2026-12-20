@@ -29,6 +29,7 @@
 
 use super::notify::{Kind, Note};
 use super::*;
+use wb_fs::PathFs;
 
 /// How often the list of workspaces is read again.
 const LOOK_SECS: u64 = 30;
@@ -55,7 +56,7 @@ pub struct WatchRt {
     on: HashMap<String, Watching>,
     /// what the list was worked out for: (open workspace, token generation)
     looked: Option<(String, u64)>,
-    looked_at: Option<std::time::Instant>,
+    looked_at: Option<web_time::Instant>,
     /// each workspace file's server and device (None: not on a server);
     /// files not open don't change, so this is read once per file
     cfgs: HashMap<String, Option<(String, String)>>,
@@ -65,7 +66,7 @@ pub struct WatchRt {
     /// a click for another workspace: (that workspace's file, what to open
     /// once it's open there); dropped once another one is open (ids
     /// repeat between workspaces)
-    then_open: Option<(String, String, std::time::Instant)>,
+    then_open: Option<(String, String, web_time::Instant)>,
     /// how many notes came in (makes keys unique)
     count: u64,
     /// workspace file -> notes heard from it since it was last open
@@ -123,7 +124,7 @@ pub(super) fn ws_path(file: &str) -> std::path::PathBuf {
 }
 
 /// A file's size and when it last changed: what `shared_in` goes by.
-type Stamp = (Option<std::time::SystemTime>, u64);
+type Stamp = (Option<web_time::SystemTime>, u64);
 
 /// `extra.shared` of each workspace file read so far, by path, with the
 /// file's stamp then.
@@ -132,7 +133,7 @@ static SHARED: std::sync::Mutex<
 > = std::sync::Mutex::new(None);
 
 fn stamp(path: &std::path::Path) -> Option<Stamp> {
-    let m = std::fs::metadata(path).ok()?;
+    let m = wb_fs::metadata(path).ok()?;
     Some((m.modified().ok(), m.len()))
 }
 
@@ -155,7 +156,7 @@ pub(super) fn shared_in(file: &str) -> Option<serde_json::Value> {
         return known;
     }
     let before = stamp(&path)?;
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = wb_fs::read_to_string(&path).ok()?;
     let shared = serde_json::from_str::<Only>(&text)
         .ok()
         .and_then(|o| o.extra?.shared);
@@ -276,9 +277,9 @@ impl App {
             }
         }
         self.watch_rt.looked = Some(key);
-        self.watch_rt.looked_at = Some(std::time::Instant::now());
+        self.watch_rt.looked_at = Some(web_time::Instant::now());
         let mut list = Data::workspaces();
-        if !list.iter().any(|w| w.file == "data.json") && Data::path().is_file() {
+        if !list.iter().any(|w| w.file == "data.json") && Data::path().fs_is_file() {
             list.push(WsEntry {
                 name: String::new(),
                 file: "data.json".into(),
@@ -423,7 +424,7 @@ impl App {
         self.watch_rt.then_open = Some((
             file.to_string(),
             target.to_string(),
-            std::time::Instant::now(),
+            web_time::Instant::now(),
         ));
         self.watch_open_pending();
     }
@@ -462,17 +463,17 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let home = workboard_server::testing::temp_home("shared-in");
-        std::fs::create_dir_all(&home).unwrap();
+        wb_fs::create_dir_all(&home).unwrap();
         crate::app::tests::point_home(&home);
-        std::fs::create_dir_all(Data::dir()).unwrap();
+        wb_fs::create_dir_all(Data::dir()).unwrap();
         let path = Data::dir().join("workspace-x.json");
         let write = |shared: &str, at: u64| {
             let text = format!(
                 r#"{{"workspace":"X","channels":[{{"id":1,"messages":[{{"text":"hi"}}]}}],"extra":{{"theme":"dark","shared":{shared}}}}}"#
             );
-            std::fs::write(&path, text).unwrap();
-            let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+            wb_fs::write(&path, text).unwrap();
+            let f = wb_fs::OpenOptions::new().write(true).open(&path).unwrap();
+            f.set_modified(web_time::UNIX_EPOCH + std::time::Duration::from_secs(at))
                 .unwrap();
         };
         write(
@@ -496,6 +497,6 @@ mod tests {
         write("null", 3_000);
         assert_eq!(shared_in("workspace-x.json"), None);
         assert_eq!(shared_in("workspace-gone.json"), None);
-        let _ = std::fs::remove_dir_all(home);
+        let _ = wb_fs::remove_dir_all(home);
     }
 }

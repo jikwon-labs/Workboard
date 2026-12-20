@@ -17,9 +17,11 @@ static AWAY: AtomicBool = AtomicBool::new(false);
 /// made would stay in the list.
 type Ring = Box<dyn Fn() -> bool + Send>;
 static RINGS: Mutex<Vec<(u64, Ring)>> = Mutex::new(Vec::new());
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 static NEXT_RING: AtomicU64 = AtomicU64::new(0);
 
 /// A bell in `RINGS`, taken out when this is dropped (its thread ended).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) struct Rung(pub(crate) u64);
 
 impl Drop for Rung {
@@ -45,6 +47,7 @@ pub fn is_away() -> bool {
 
 /// A connection thread's bell (it wakes the thread to look at `is_away`),
 /// until the thread drops what this gives back.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn ring_me(ring: Ring) -> Rung {
     let id = NEXT_RING.fetch_add(1, Ordering::Relaxed);
     RINGS

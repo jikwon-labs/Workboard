@@ -28,24 +28,32 @@
 
 mod addr;
 mod away;
+#[cfg(not(target_arch = "wasm32"))]
 mod bell;
 mod client;
+#[cfg(not(target_arch = "wasm32"))]
 mod conn;
 pub mod crash;
 mod http;
+// the web app: the browser's WebSocket (web.rs)
 pub mod notice;
 mod protocol;
 mod watch;
+#[cfg(target_arch = "wasm32")]
+mod web;
 pub use addr::*;
 pub use away::{is_away, set_away};
 pub use client::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use conn::{trust_certificate, Conn};
 pub use crash::{CrashGroup, CrashReport};
 pub use http::{
-    create_workspace, delete_workspace, download, download_update, forgot_password,
-    list_workspaces, name_ok, remote_size, sha256_file, update_text, upload, Auth, FileError,
-    NewWorkspace,
+    create_workspace, delete_workspace, download, forgot_password, list_workspaces, name_ok,
+    remote_size, sha256_file, upload, Auth, FileError, NewWorkspace,
 };
+// the app's own updates: not in a browser, which loads the newest page
+#[cfg(not(target_arch = "wasm32"))]
+pub use http::{download_update, update_text};
 pub use protocol::*;
 pub use watch::{Caught, Watch, Watcher};
 

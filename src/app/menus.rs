@@ -11,6 +11,7 @@ use super::icons::{icon_button, icon_button_ex, line_icon};
 use super::more::GoalDraft;
 use super::*;
 use egui::Response;
+use wb_fs::PathFs;
 
 mod fields;
 mod items;
@@ -731,7 +732,7 @@ impl App {
     /// (`workspace_keys`) open them in this order.
     pub(super) fn workspace_order(&self) -> Vec<WsEntry> {
         let mut all = workspaces_kept();
-        let own = !self.persist || Data::path().is_file() || self.ws_file == "data.json";
+        let own = !self.persist || Data::path().fs_is_file() || self.ws_file == "data.json";
         if own && !all.iter().any(|w| w.file == "data.json") {
             all.insert(
                 0,
@@ -2240,7 +2241,7 @@ impl App {
     }
 
     pub(super) fn import_csv(&mut self, path: &str) -> String {
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let Ok(text) = wb_fs::read_to_string(path) else {
             return crate::trf!("Couldn't read {}", path);
         };
         let Some(list) = self.default_list() else {
@@ -2324,9 +2325,9 @@ impl App {
     pub(super) fn export_csv(&self) -> String {
         let out = self.csv_text();
         let dir = crate::os::downloads_dir();
-        let _ = std::fs::create_dir_all(&dir);
+        let _ = wb_fs::create_dir_all(&dir);
         let path = dir.join(format!("tasks-{}.csv", today()));
-        match std::fs::write(&path, out) {
+        match wb_fs::write(&path, out) {
             // iPad: the full path is the app's hidden container
             Ok(_) if cfg!(target_os = "ios") => crate::trf!(
                 "Saved {} in Files",
@@ -3060,13 +3061,13 @@ fn emails_in(s: &str) -> Vec<String> {
 /// or size): the Inbox and the workspace menu ask on every frame, and
 /// reading and parsing it each time showed in the frame time.
 fn workspaces_kept() -> Vec<WsEntry> {
-    type Seen = (std::path::PathBuf, Option<(std::time::SystemTime, u64)>);
+    type Seen = (std::path::PathBuf, Option<(web_time::SystemTime, u64)>);
     thread_local! {
         static KEPT: std::cell::RefCell<Option<(Seen, Vec<WsEntry>)>> =
             const { std::cell::RefCell::new(None) };
     }
     let path = Data::dir().join("workspaces.json");
-    let stamp = std::fs::metadata(&path)
+    let stamp = wb_fs::metadata(&path)
         .ok()
         .and_then(|m| Some((m.modified().ok()?, m.len())));
     let seen = (path, stamp);

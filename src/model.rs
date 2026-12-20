@@ -114,7 +114,7 @@ pub fn write_private_file_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> 
 fn write_atomic(p: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        let _ = wb_fs::create_dir_all(dir);
     }
     let name = p
         .file_name()
@@ -122,11 +122,11 @@ fn write_atomic(p: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
         .unwrap_or_default();
     let tmp = p.with_file_name(format!(".{}.{:x}.tmp", name, wb_sync::random_u64()));
     let written = (|| -> std::io::Result<()> {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = wb_fs::File::create(&tmp)?;
         #[cfg(unix)]
         if private {
             use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f.set_permissions(wb_fs::Permissions::from_mode(0o600))?;
         }
         #[cfg(not(unix))]
         let _ = private;
@@ -135,7 +135,7 @@ fn write_atomic(p: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     })();
     let moved = written.and_then(|()| writer::rename(&tmp, p));
     if moved.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = wb_fs::remove_file(&tmp);
     }
     moved
 }
@@ -414,11 +414,11 @@ mod writer {
             panic!("a test's panic while saving");
         }
         if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            let _ = wb_fs::create_dir_all(dir);
         }
         let tmp = p.with_extension("json.tmp");
         let written = (|| -> std::io::Result<()> {
-            let f = std::fs::File::create(&tmp)?;
+            let f = wb_fs::File::create(&tmp)?;
             let mut out = std::io::BufWriter::with_capacity(1 << 16, f);
             serde_json::to_writer(&mut out, v)?;
             let f = out.into_inner().map_err(|e| e.into_error())?;
@@ -426,13 +426,13 @@ mod writer {
         })();
         let moved = written.and_then(|()| rename(&tmp, p));
         if let Err(e) = moved {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = wb_fs::remove_file(&tmp);
             return Err(e.to_string());
         }
         Ok(())
     }
 
-    /// `std::fs::rename`, tried again for a moment on Windows, where a
+    /// `wb_fs::rename`, tried again for a moment on Windows, where a
     /// virus scanner, search indexing or OneDrive can hold the file open
     /// for a moment and the move fails with a sharing violation.
     pub(super) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -440,7 +440,7 @@ mod writer {
         {
             let mut tries = 0;
             loop {
-                match std::fs::rename(from, to) {
+                match wb_fs::rename(from, to) {
                     Err(e) if tries < 20 && busy(&e) => {
                         tries += 1;
                         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -450,7 +450,7 @@ mod writer {
             }
         }
         #[cfg(not(windows))]
-        std::fs::rename(from, to)
+        wb_fs::rename(from, to)
     }
 
     /// Windows' "in use by another program" (ERROR_ACCESS_DENIED,

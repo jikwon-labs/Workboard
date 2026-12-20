@@ -20,8 +20,8 @@
 
 use super::*;
 use egui::Pos2;
-use std::time::{Duration, Instant};
 use wb_net::{HerePage, Msg, SAY_MAX};
+use web_time::{Duration, Instant};
 
 /// How long a bubble stays up after Enter.
 pub(super) const SAY_SHOWS: Duration = Duration::from_secs(5);

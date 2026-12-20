@@ -11,7 +11,7 @@ use super::*;
 use crate::i18n::DateText;
 use crate::spotlight::{Item, Op};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// How soon after a change Spotlight is told again (typing a task's name
 /// changes it on every key).

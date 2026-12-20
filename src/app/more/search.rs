@@ -497,9 +497,19 @@ impl App {
         };
         let t = self.t();
         let mut open = true;
+        // another page opened since the last frame (a menu bar pick, a
+        // link, a notification): the search doesn't stay over it
+        let page_id = egui::Id::new("palette_page");
+        let page = (self.section, self.loc);
+        let pass = ctx.cumulative_pass_nr();
+        let last: Option<(u64, (Section, Location))> = ctx.data(|d| d.get_temp(page_id));
+        ctx.data_mut(|d| d.insert_temp(page_id, (pass, page)));
+        if last.is_some_and(|(p, was)| p + 1 == pass && was != page) {
+            return;
+        }
         // a narrow window: as wide as fits, with a margin each side
         let pw = 620.0f32.min(ctx.screen_rect().width() - 40.0);
-        egui::Window::new("search_palette")
+        let shown = egui::Window::new("search_palette")
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -715,6 +725,19 @@ impl App {
                     open = false;
                 }
             });
+        // a press anywhere outside it closes it (a page in the sidebar
+        // still opens: the press goes on to what is under it)
+        if let Some(w) = shown {
+            let outside = ctx.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer
+                        .press_origin()
+                        .is_some_and(|p| !w.response.rect.contains(p))
+            });
+            if outside {
+                open = false;
+            }
+        }
         if open {
             self.palette = Some(q);
         }

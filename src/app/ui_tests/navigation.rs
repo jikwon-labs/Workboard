@@ -75,6 +75,74 @@ fn click_search_and_open_result() {
     assert_eq!(h.app.task(id).unwrap().name, "Renew passport");
 }
 
+/// A click outside the search closes it; one inside it (a kind tab, a
+/// result) works as before.
+#[test]
+fn a_click_outside_the_search_closes_it() {
+    let mut h = Ui1::new();
+    h.click("Search");
+    h.type_text("passport");
+    h.settle();
+    let pal = h.rect("search_palette");
+    // its own empty edge under the results: still open
+    h.click_at(pos2(pal.center().x, pal.bottom() - 3.0));
+    h.settle();
+    assert_eq!(h.app.palette.as_deref(), Some("passport"), "a click inside");
+    // the empty page below it
+    h.click_at(pos2(1300.0, 860.0));
+    h.settle();
+    assert!(h.app.palette.is_none(), "closed");
+    assert!(!h.has("Search box"));
+    // opened again, a result still opens
+    h.click("Search");
+    h.type_text("passport");
+    h.settle();
+    h.click("Renew passport");
+    let id = h.app.open_task.expect("the result opens");
+    assert_eq!(h.app.task(id).unwrap().name, "Renew passport");
+    assert!(h.app.palette.is_none());
+}
+
+/// A page picked in the sidebar while the search is open opens, and the
+/// search closes.
+#[test]
+fn a_page_picked_in_the_sidebar_closes_the_search() {
+    let mut h = Ui1::new();
+    // an icon in the bar on the left
+    h.click("Search");
+    h.type_text("passport");
+    h.settle();
+    assert!(h.app.palette.is_some());
+    h.click("Rail Teams");
+    h.settle();
+    assert_eq!(h.app.section, Section::Teams, "the page opened");
+    assert!(h.app.palette.is_none(), "the search closed");
+    assert!(!h.has("Search box"));
+    // a page in the sidebar beside it
+    h.click("Rail Home");
+    assert_ne!(h.app.loc, Location::Inbox);
+    h.click("Search");
+    h.settle();
+    assert!(h.app.palette.is_some());
+    h.click("Inbox");
+    h.settle();
+    assert_eq!(h.app.loc, Location::Inbox, "the Inbox opened");
+    assert!(h.app.palette.is_none(), "the search closed");
+}
+
+/// Another page opened from outside the window (the menu bar's Inbox, a
+/// link) while the search is open closes it too.
+#[test]
+fn a_page_opened_from_elsewhere_closes_the_search() {
+    let mut h = Ui1::new();
+    h.click("Search");
+    h.settle();
+    assert!(h.app.palette.is_some());
+    h.app.section = Section::People;
+    h.settle();
+    assert!(h.app.palette.is_none());
+}
+
 /// The colour of each glyph of the painted text `text` (the first one
 /// found), as the screen shows it: (letter, colour).
 fn glyph_colors(h: &Ui1, text: &str) -> Vec<(char, Color32)> {

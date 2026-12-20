@@ -1420,7 +1420,7 @@ fn the_web_app_is_served_from_the_web_folder() {
     std::fs::write(home.join("web/index.html"), "<html>app</html>").unwrap();
     std::fs::write(home.join("web/workboard_bg.wasm"), [0u8, 97, 115, 109]).unwrap();
     std::fs::write(home.join("web/fonts/Pretendard-Regular.otf"), [1u8, 2]).unwrap();
-    std::fs::write(home.join("web/notes.txt"), "no").unwrap();
+    std::fs::write(home.join("web/notes.doc"), "no").unwrap();
     std::fs::write(home.join("server-secret.html"), "no").unwrap();
     // the server's address alone, and /app, lead to the page
     let (head, _) = http_get(server.port, "/");
@@ -1459,7 +1459,7 @@ fn the_web_app_is_served_from_the_web_folder() {
     assert!(body.is_empty());
     // nothing else in the folder, nothing outside it
     for path in [
-        "/app/notes.txt",
+        "/app/notes.doc",
         "/app/../server-secret.html",
         "/app/..%2Fserver-secret.html",
         "/app/%2e%2e/server-secret.html",

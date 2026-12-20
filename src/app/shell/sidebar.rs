@@ -294,6 +294,7 @@ impl App {
                     .hint_text(tr("Search the sidebar"))
                     .desired_width(f32::INFINITY),
             );
+            name_field(&r, "Sidebar search");
             if std::mem::take(&mut self.side.search_focus) {
                 r.request_focus();
             }
@@ -920,6 +921,7 @@ impl App {
                     vec2(20.0, 20.0),
                 );
                 let sresp = ui.interact(sr, ui.id().with(("dmset", id)), Sense::click());
+                name_it(&sresp, &format!("DM settings {}", name));
                 if r.hovered() || sresp.hovered() {
                     ui.painter().rect_filled(
                         sr,

@@ -462,6 +462,7 @@ impl App {
         });
         let icon = Rect::from_center_size(r.rect.left_center() + vec2(16.0, 0.0), vec2(20.0, 20.0));
         let ir = ui.interact(icon, ui.id().with(("sicon", s.id)), Sense::click());
+        name_it(&ir, &format!("Toggle space {}", s.name));
         if ir.hovered() {
             ui.painter().rect_filled(icon, 5.0, t.sidebar);
             paint_triangle(ui.painter(), icon.center(), expanded, t.text2);
@@ -603,6 +604,7 @@ impl App {
             let ficon =
                 Rect::from_center_size(fr.rect.left_center() + vec2(30.0, 0.0), vec2(20.0, 20.0));
             let fir = ui.interact(ficon, ui.id().with(("ficon", f.id)), Sense::click());
+            name_it(&fir, &format!("Toggle folder {}", f.name));
             if fir.hovered() {
                 ui.painter().rect_filled(ficon, 5.0, t.sidebar);
                 paint_triangle(ui.painter(), ficon.center(), fexp, t.text2);

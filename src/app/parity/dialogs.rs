@@ -220,8 +220,9 @@ impl App {
         ui.add_space(8.0);
         ui.label(RichText::new(tr("Color")).color(t.text2));
         ui.horizontal_wrapped(|ui| {
-            for c in STATUS_PALETTE.iter().skip(1) {
+            for (i, c) in STATUS_PALETTE.iter().skip(1).enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                name_it(&resp, &format!("Space color {}", i + 1));
                 ui.painter().circle_filled(r.center(), 9.0, rgb(*c));
                 hover_ring(ui, &resp, r.shrink(1.0), 10.0);
                 if *color == *c {

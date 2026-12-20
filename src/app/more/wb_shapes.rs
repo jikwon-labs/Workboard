@@ -889,7 +889,7 @@ impl App {
                         .margin(egui::Margin::ZERO)
                         .desired_width(er.width()),
                 );
-                name_it(&te, "Table row");
+                name_field(&te, "Table row");
                 let mut text_changed = te.changed();
                 if text_changed {
                     wb_erd::type_arrows(&ctx, id, &mut lines[row]);
@@ -967,7 +967,7 @@ impl App {
                         .desired_width(area.width())
                         .desired_rows(1),
                 );
-                name_it(&te, "Shape text");
+                name_field(&te, "Shape text");
                 if te.changed() {
                     wb_erd::type_arrows(&ctx, text_id, &mut s.text);
                     if kind == ShapeKind::Text {
@@ -1750,7 +1750,7 @@ impl App {
                     .desired_width(w - 12.0)
                     .hint_text(tr("Words on the line")),
             );
-            name_it(&te, "Line words");
+            name_field(&te, "Line words");
             if te.changed() {
                 wb_erd::type_arrows(ui.ctx(), tid, &mut text);
                 self.data.extra.whiteboards[wi].lines[li].text = text;

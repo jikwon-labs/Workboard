@@ -441,6 +441,7 @@ pub(super) fn find_bar(
             // Enter stays in it: it goes to the next match
             .return_key(None),
     );
+    name_field(&r, "Find box");
     if let Some(tip) = tip {
         r = r.on_hover_text(tip);
     }
@@ -4262,13 +4263,14 @@ impl App {
                         let (r, icon) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                         line_icon(ui.painter(), Icon::Megaphone, r.center(), t.primary);
                         name_it(&icon, "Post mode");
-                        ui.add(
+                        let title = ui.add(
                             egui::TextEdit::singleline(&mut self.chat.post_title)
                                 .hint_text(tr("Title"))
                                 .font(FontId::proportional(15.0))
                                 .frame(false)
                                 .desired_width(f32::INFINITY),
                         );
+                        name_field(&title, "Announcement title");
                     });
                 }
                 let hint = if self.composer_mode == ComposerMode::Post {
@@ -5667,7 +5669,7 @@ impl App {
                 .desired_rows(2)
                 .desired_width(f32::INFINITY),
         );
-        name_it(&n, "Forward note");
+        name_field(&n, "Forward note");
         ui.add_space(8.0);
         let mut close = false;
         ui.horizontal(|ui| {

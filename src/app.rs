@@ -4931,6 +4931,7 @@ impl App {
                             }
                             TableCol::Status => {
                                 let sr = ui.interact(cell, id.with("s"), Sense::click());
+                                name_it(&sr, &format!("Status of {}", task.name));
                                 hover_bg(ui, &sr, cell.shrink(2.0), 4.0);
                                 let mut child = ui.new_child(
                                     egui::UiBuilder::new()
@@ -4947,6 +4948,7 @@ impl App {
                             }
                             TableCol::Assignee => {
                                 let ar = ui.interact(cell, id.with("a"), Sense::click());
+                                name_it(&ar, &format!("Assignee of {}", task.name));
                                 hover_bg(ui, &ar, cell.shrink(2.0), 4.0);
                                 paint_avatars(
                                     ui.painter(),
@@ -4965,6 +4967,7 @@ impl App {
                             }
                             TableCol::Due => {
                                 let dr = ui.interact(cell, id.with("d"), Sense::click());
+                                name_it(&dr, &format!("Due date of {}", task.name));
                                 hover_bg(ui, &dr, cell.shrink(2.0), 4.0);
                                 if let Some(d) = fmt_due(task) {
                                     ui.painter().text(
@@ -4991,6 +4994,7 @@ impl App {
                             }
                             TableCol::Priority => {
                                 let pr = ui.interact(cell, id.with("p"), Sense::click());
+                                name_it(&pr, &format!("Priority of {}", task.name));
                                 hover_bg(ui, &pr, cell.shrink(2.0), 4.0);
                                 if task.priority > 0 {
                                     paint_flag(
@@ -5901,6 +5905,7 @@ impl App {
                 |_, ui| {
                     ui.add_space(10.0);
                     let r = ui.add(field(&mut name).desired_width(f32::INFINITY));
+                    name_field(&r, "Rename entry");
                     r.request_focus();
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         done = true;
@@ -5995,13 +6000,15 @@ impl App {
                         let key = keys[i];
                         ui.horizontal(|ui| {
                             let (r, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+                            name_it(&resp, &format!("Color of status {}", st.name));
                             hover_bg(ui, &resp, r, 10.0);
                             paint_status_circle(ui.painter(), r.center(), 7.0, st);
                             let pid = ui.id().with(("stc", key));
                             popup(ui, &resp, pid, 170.0, |ui| {
                                 ui.horizontal_wrapped(|ui| {
-                                    for c in STATUS_PALETTE {
+                                    for (ci, c) in STATUS_PALETTE.into_iter().enumerate() {
                                         let (rr, cr) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+                                        name_it(&cr, &format!("Status color {}", ci + 1));
                                         ui.painter().circle_filled(rr.center(), 8.0, rgb(c));
                                         hover_ring(ui, &cr, rr.shrink(1.0), 9.0);
                                         if cr.clicked() {
@@ -6020,6 +6027,7 @@ impl App {
                                     .id(egui::Id::new(("status name", sid, key)))
                                     .desired_width(name_w),
                             );
+                            name_field(&name_edit, "Status name");
                             if name_edit.changed() {
                                 changed = true;
                             }
@@ -6202,6 +6210,7 @@ impl App {
                                 .hint_text(tr("Search or add tags..."))
                                 .desired_width(f32::INFINITY),
                         );
+                        name_field(&tag_r, "Quick add tag");
                         focus_once(ui, &tag_r);
                         if tag_r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             let tag = qa.tag_text.trim().to_lowercase();
@@ -6297,6 +6306,8 @@ impl App {
         // a thread or profile that just closed, sliding away
         crate::motion::paint_leaving(ctx);
         self.ui_frame_inner(ctx);
+        // what was painted, for an AI tool reading the screen (control.rs)
+        self.control_capture(ctx);
         self.kept.end_pass();
         crate::widgets::pointer_over_clickables(ctx);
         // what this frame copied, on the iPad's clipboard

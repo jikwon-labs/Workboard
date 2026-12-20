@@ -362,7 +362,7 @@ impl App {
     fn share_task_fields(&mut self, ui: &mut Ui, t: &Theme, d: &mut ShareDraft) -> bool {
         field_label(ui, t, tr("Task name"));
         let n = ui.add(field(&mut d.name).desired_width(f32::INFINITY));
-        name_it(&n, "Shared task name");
+        name_field(&n, "Shared task name");
         ui.add_space(6.0);
         field_label(ui, t, tr("List"));
         let lists = self.all_list_paths();

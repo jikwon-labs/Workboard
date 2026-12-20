@@ -1594,15 +1594,14 @@ impl App {
                     ui.disable();
                 }
                 let tm = &mut self.data.extra.teams[ti];
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut tm.name)
-                            .font(FontId::proportional(24.0))
-                            .frame(false)
-                            .desired_width(400.0f32.min(ui.available_width())),
-                    )
-                    .changed()
-                {
+                let name = ui.add(
+                    egui::TextEdit::singleline(&mut tm.name)
+                        .font(FontId::proportional(24.0))
+                        .frame(false)
+                        .desired_width(400.0f32.min(ui.available_width())),
+                );
+                name_field(&name, "Team name");
+                if name.changed() {
                     self.dirty = true;
                 }
                 // the colours wrap in a narrow window
@@ -2540,7 +2539,7 @@ impl App {
                             );
                             let st =
                                 ui.add(field(&mut ed.at).hint_text("09:00").desired_width(54.0));
-                            name_it(&st, "Entry start");
+                            name_field(&st, "Entry start");
                             let hr = ui.add(
                                 egui::DragValue::new(&mut ed.hours)
                                     .range(0.0..=24.0)

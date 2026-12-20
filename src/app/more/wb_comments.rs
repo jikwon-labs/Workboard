@@ -106,7 +106,7 @@ fn short_box(
             .hint_text(hint)
             .desired_width(w),
     );
-    name_it(&resp, name);
+    name_field(&resp, name);
     ui.label(
         RichText::new(format!("{}/{}", used, WB_COMMENT_MAX))
             .size(11.0)

@@ -640,7 +640,7 @@ impl App {
                                 .hint_text(RichText::new(hint).color(ink.gamma_multiply(0.7)))
                                 .desired_width((w + 6.0).clamp(60.0, 260.0)),
                         );
-                        name_it(&r, "Cursor chat");
+                        name_field(&r, "Cursor chat");
                         if std::mem::take(&mut b.focus) {
                             r.request_focus();
                         } else if r.lost_focus() {

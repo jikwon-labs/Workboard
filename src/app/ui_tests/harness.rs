@@ -16,6 +16,8 @@ pub(super) struct Ui1 {
     /// the accessibility node of each name in `tree`, for actions a screen
     /// reader or keyboard activation sends (`accessibility_click`)
     pub(super) nodes: Vec<(String, egui::accesskit::NodeId)>,
+    /// every accessibility node with a place, named or not (ax_audit.rs)
+    pub(super) ax: Vec<AxNode>,
     pub(super) size: egui::Vec2,
     pub(super) shapes: Vec<egui::epaint::ClippedShape>,
     /// files dropped on the window in the next frame
@@ -102,6 +104,7 @@ impl Ui1 {
             time: 0.0,
             tree: vec![],
             nodes: vec![],
+            ax: vec![],
             size: vec2(w, h),
             shapes: vec![],
             dropped: vec![],
@@ -188,12 +191,20 @@ impl Ui1 {
             );
             self.tree.clear();
             self.nodes.clear();
+            self.ax.clear();
             for (id, node) in update.nodes {
                 let Some(b) = node.bounds() else { continue };
                 let rect = Rect::from_min_max(
                     pos2(b.x0 as f32, b.y0 as f32),
                     pos2(b.x1 as f32, b.y1 as f32),
                 );
+                self.ax.push(AxNode {
+                    rect,
+                    role: node.role(),
+                    click: node.supports_action(egui::accesskit::Action::Click),
+                    label: node.label().unwrap_or("").to_string(),
+                    value: node.value().unwrap_or("").to_string(),
+                });
                 for name in [node.label(), node.placeholder(), node.value()]
                     .into_iter()
                     .flatten()
@@ -1095,6 +1106,17 @@ pub(super) fn each_text(
             f(ts, clip)
         }
     });
+}
+
+/// A widget as the accessibility tree has it (what VoiceOver and the AI
+/// tools of src/control.rs are told).
+pub(super) struct AxNode {
+    pub(super) rect: Rect,
+    pub(super) role: egui::accesskit::Role,
+    /// it takes the accessibility "click"
+    pub(super) click: bool,
+    pub(super) label: String,
+    pub(super) value: String,
 }
 
 /// Which painted texts `Ui1::texts_in` takes, and how.

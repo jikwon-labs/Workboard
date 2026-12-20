@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 impl Ui1 {
     /// One call, with frames drawn until the app answers.
-    fn call(&mut self, tool: &str, args: Value) -> Result<Value, String> {
+    pub(super) fn call(&mut self, tool: &str, args: Value) -> Result<Value, String> {
         let rx = self.app.control_call(tool, args);
         for _ in 0..200 {
             self.frame(vec![]);
@@ -279,4 +279,102 @@ fn heavy_list(h: &mut Ui1) {
     h.app.loc = Location::List(list);
     h.app.view = ViewKind::List;
     h.settle();
+}
+
+fn entry<'a>(screen: &'a Value, name: &str) -> Option<&'a Value> {
+    screen["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+}
+
+#[test]
+fn cells_and_arrows_of_a_list_row_have_names_and_say_what_they_hold() {
+    // the assignee, priority and status cells of a row, the arrow of a
+    // group and the + of the columns were clickable squares with no name
+    let mut h = Ui1::new();
+    let s = h.call("get_screen", json!({})).unwrap();
+    let task = h.app.data.tasks[0].name.clone();
+    for cell in ["Assignee of", "Priority of", "Due date of", "Status of"] {
+        let name = format!("{} {}", cell, task);
+        let c = entry(&s, &name).unwrap_or_else(|| panic!("{} in {:?}", name, names(&s)));
+        assert_eq!(c["role"], "button");
+    }
+    assert!(entry(&s, "Add column").is_some());
+    assert!(names(&s).iter().any(|n| n.starts_with("Toggle group ")));
+    // no control on the page is left without a name
+    assert!(names(&s).iter().all(|n| !n.trim().is_empty()));
+    assert!(h.app.control_gaps(&h.ctx).is_empty());
+}
+
+#[test]
+fn words_only_painted_are_read_and_pressed_where_they_are() {
+    // what the app paints itself (not a label widget) is in no
+    // accessibility tree: it comes as text without an id, and pressing it
+    // is a click at its place
+    let mut h = Ui1::new();
+    let s = h.call("get_screen", json!({})).unwrap();
+    let painted: Vec<&Value> = s["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c.get("id").is_none())
+        .collect();
+    assert!(!painted.is_empty(), "{:?}", names(&s));
+    assert!(painted.iter().all(|c| c["role"] == "text"));
+    let first = painted[0]["name"].as_str().unwrap().to_string();
+    let nth = names(&s).iter().filter(|n| **n == first).count();
+    let args = if nth > 1 {
+        json!({"name": first, "nth": 1})
+    } else {
+        json!({"name": first})
+    };
+    h.call("press", args).unwrap();
+}
+
+#[test]
+fn what_a_dialog_covers_is_not_listed_and_its_field_is_a_field() {
+    let mut h = Ui1::new();
+    let before = names(&h.call("get_screen", json!({})).unwrap());
+    let s = h
+        .call("press_key", json!({"key": "K", "modifiers": ["cmd"]}))
+        .unwrap();
+    assert!(h.app.palette.is_some());
+    // what the search window covers can't be pressed, so it isn't listed
+    let after = names(&s);
+    let gone: Vec<&String> = before.iter().filter(|n| !after.contains(n)).collect();
+    assert!(gone.iter().any(|n| n.starts_with("Task ")), "{:?}", gone);
+    // asked for, it comes marked
+    let all = h.call("get_screen", json!({"offscreen": true})).unwrap();
+    for n in gone.iter().filter(|n| n.starts_with("Task ")) {
+        assert_eq!(entry(&all, n).unwrap()["hidden"], true, "{}", n);
+    }
+    assert!(entry(&all, "Search box").unwrap().get("hidden").is_none());
+    // a field has its name and is typed into by it
+    assert_eq!(entry(&s, "Search box").unwrap()["role"], "field");
+    let s = h
+        .call(
+            "type_text",
+            json!({"name": "Search box", "text": "landing"}),
+        )
+        .unwrap();
+    assert_eq!(entry(&s, "Search box").unwrap()["value"], "landing");
+}
+
+#[test]
+fn a_field_named_like_a_button_is_still_typed_into() {
+    // fields that got their name the way buttons do said "button" and
+    // type_text refused them
+    let mut h = Ui1::new();
+    let s = h.call("open", json!({"link": "settings"})).unwrap();
+    let fields: Vec<String> = s["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["role"] == "field")
+        .map(|c| c["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!fields.is_empty(), "{:?}", names(&s));
+    assert!(fields.iter().all(|n| !n.is_empty()));
 }

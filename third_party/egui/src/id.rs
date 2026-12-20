@@ -79,6 +79,13 @@ impl Id {
         self.0.get()
     }
 
+    /// Workboard patch: the [`Id`] whose [`Self::value`] is `value` (an
+    /// accessibility node's id is its widget's), to look the widget up
+    /// with [`crate::Context::read_response`]. `None` for 0.
+    pub fn from_value(value: u64) -> Option<Self> {
+        NonZeroU64::new(value).map(Self)
+    }
+
     #[cfg(feature = "accesskit")]
     pub(crate) fn accesskit_id(&self) -> accesskit::NodeId {
         self.value().into()

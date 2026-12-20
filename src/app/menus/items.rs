@@ -69,10 +69,10 @@ impl App {
             // a gap before each name, so it reads with the field below it
             ui.add_space(6.0);
             ui.label(tr("Topic"));
-            if ui
-                .add(field(&mut self.data.channels[ci].topic).desired_width(f32::INFINITY))
-                .changed()
-            {
+            let topic =
+                ui.add(field(&mut self.data.channels[ci].topic).desired_width(f32::INFINITY));
+            name_field(&topic, "Channel topic");
+            if topic.changed() {
                 self.dirty = true;
             }
             // anyone may join or leave; only who may delete it changes others

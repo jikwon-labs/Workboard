@@ -153,7 +153,7 @@ impl App {
                     .hint_text(tr("Name, like Claude Code on my MacBook"))
                     .desired_width(260.0),
             );
-            name_it(&n, "MCP key name");
+            name_field(&n, "MCP key name");
         });
         ui.horizontal(|ui| {
             let r = radio(ui, !self.sync_rt.mcp_form.write, tr("Reads only"));

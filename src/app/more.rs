@@ -495,7 +495,7 @@ impl App {
                 // a long name wraps instead of running out of the page; it
                 // stays one line of text (Return ends the editing)
                 let te = ui.add(egui::TextEdit::multiline(&mut m.title).font(FontId::proportional(26.0)).frame(false).desired_rows(1).desired_width(f32::INFINITY));
-                name_it(&te, "Meeting name");
+                name_field(&te, "Meeting name");
                 if te.changed() {
                     if m.title.contains('\n') {
                         m.title = m.title.replace('\n', "");
@@ -515,7 +515,7 @@ impl App {
                     }
                     ui.label(tr("at"));
                     let te = ui.add(field(&mut m.time).desired_width(60.0));
-                    name_it(&te, "Meeting time");
+                    name_field(&te, "Meeting time");
                     ch |= te.changed();
                     // typed as "9", "9:30" or "2pm": kept as 09:00, 09:30, 14:00
                     // so the list orders by the clock and the notice can tell when

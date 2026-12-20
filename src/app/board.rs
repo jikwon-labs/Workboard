@@ -324,6 +324,7 @@ impl App {
                         .hint_text(tr("Task Name"))
                         .desired_width(f32::INFINITY),
                 );
+                name_field(&r, "New task name");
                 focus_once(ui, &r);
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     submit = true;

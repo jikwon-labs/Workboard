@@ -224,6 +224,16 @@ impl GraphicLayers {
         self.0.iter_mut().flat_map(|m| m.values_mut())
     }
 
+    /// Workboard patch: every layer with its [`PaintList`], to read what
+    /// was painted where (`src/app/control.rs` tells AI tools the words on
+    /// the screen).
+    pub fn all_layers_mut(&mut self) -> impl Iterator<Item = (LayerId, &mut PaintList)> {
+        self.0.iter_mut().enumerate().flat_map(|(i, m)| {
+            m.iter_mut()
+                .map(move |(id, list)| (LayerId::new(Order::ALL[i], *id), list))
+        })
+    }
+
     /// Get the [`PaintList`] for the given [`LayerId`].
     pub fn get_mut(&mut self, layer_id: LayerId) -> Option<&mut PaintList> {
         self.0[layer_id.order as usize].get_mut(&layer_id.id)

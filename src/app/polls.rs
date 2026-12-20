@@ -61,7 +61,7 @@ impl App {
                 .hint_text(tr("Ask something..."))
                 .desired_width(f32::INFINITY),
         );
-        name_it(&r, "Poll question");
+        name_field(&r, "Poll question");
         ui.add_space(8.0);
         field_label(ui, t, tr("Choices"));
         let mut remove = None;

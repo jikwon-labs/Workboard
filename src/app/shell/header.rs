@@ -303,6 +303,7 @@ impl App {
                 }
                 if let Some(menu) = crumb_menu.filter(|_| last) {
                     let (cr, chev) = ui.allocate_exact_size(vec2(10.0, 16.0), sense);
+                    name_it(&chev, "Location menu arrow");
                     // one target for the icon, the name and the arrow
                     let resp = (icon_resp | name_resp | chev)
                         .on_hover_cursor(egui::CursorIcon::PointingHand)

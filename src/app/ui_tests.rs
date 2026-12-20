@@ -12,6 +12,7 @@ mod ai;
 mod apps;
 mod archived;
 mod audit_sweep;
+mod ax_audit;
 mod channel_order;
 mod chat;
 mod comments;

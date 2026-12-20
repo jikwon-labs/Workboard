@@ -38,6 +38,18 @@
 - `WB_VERIFY_ALL=1` 이면 전부(워크스페이스 전체와 `swift test`) 돌린다.
 - 재생 테스트(`examples/player.rs`)는 AVPlayer 가 메인 스레드를 써야 해서 harness 없이 따로 도는 example 이다(`test = true` 라 `cargo test` 가 돌린다). `tests/` 에 두면 `cargo test` 때마다 앱 실행 파일을 한 번 더 빌드하게 돼서 옮겼다.
 
+### AI 가 읽는 화면 점검
+
+AI 도구는 `get_screen`(`docs/app-control.md`)이 주는 이름으로 버튼을 누르고 칸에 글을 넣는다. 이름이 없는 버튼·입력 칸이 있는지 화면 전부(레이아웃 점검과 같은 338개)를 열어 찾는 점검이 있다. 평소 테스트에는 들어 있지 않고 직접 돌린다.
+
+    WB_AX_OUT=/tmp/ax cargo test --release --bin workboard ax_audit -- --ignored --nocapture
+
+- `screens.txt` 화면 목록, `opened.tsv` 화면마다 읽힌 개수와 걸린 개수, `hits.tsv` 걸린 것(화면, 종류, 크기와 가까운 이름들, 자리).
+- 걸리는 것: 보이고 누를 수 있는데 이름도 그 위에 그려진 글자도 없는 것(unnamed control), 이름도 안내 글도 없는 빈 입력 칸(unnamed field).
+- 고치는 법: 버튼은 `name_it(&resp, "...")`, 입력 칸은 `name_field(&resp, "...")`. 입력 칸에 `name_it` 을 쓰면 버튼으로 읽히니 쓰지 않는다. 이름은 영어 그대로 두고 번역하지 않는다.
+- `WB_AX_ONLY=이름,이름` 으로 그 글자가 든 화면만 돌린다.
+- 새 화면을 만들었으면 `layout_audit_screens.rs` 에 더하고 이 점검이 0건인지 본다.
+
 ## Mac mini 에서 손으로 확인하기
 
 실제 팀 데이터와 실제 서버를 건드리지 않는다.

@@ -651,7 +651,7 @@ impl App {
                 .hint_text(tr("sk-ant-\u{2026}"))
                 .desired_width(f32::INFINITY),
         );
-        name_it(&r, "AI key");
+        name_field(&r, "AI key");
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(8.0);
         let ok = !self.ai.key_draft.trim().is_empty();

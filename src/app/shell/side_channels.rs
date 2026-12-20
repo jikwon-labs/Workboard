@@ -162,6 +162,7 @@ impl App {
                         .hint_text(tr("channel-name"))
                         .desired_width(170.0),
                 );
+                name_field(&r, "New channel name");
                 // focus once when the field appears, not every frame,
                 // and bring it into view: it sits at the end of the
                 // channel list, often below the bottom of the sidebar
@@ -281,6 +282,7 @@ impl App {
         }
         let sr = Rect::from_center_size(r.rect.right_center() - vec2(14.0, 0.0), vec2(20.0, 20.0));
         let sresp = ui.interact(sr, ui.id().with(("chset", id)), Sense::click());
+        name_it(&sresp, &format!("Channel settings {}", name));
         if r.hovered() || sresp.hovered() {
             ui.painter().rect_filled(
                 sr,

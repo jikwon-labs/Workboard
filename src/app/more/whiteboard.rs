@@ -939,22 +939,22 @@ impl App {
                     .max_rect(inner),
             );
             child.set_clip_rect(inner.intersect(rect));
-            if typable
-                && child
-                    .add(
-                        egui::TextEdit::multiline(&mut n.text)
-                            .id(text_id)
-                            .frame(false)
-                            .font(FontId::proportional(13.0 * z))
-                            .desired_width((wh[0] - 16.0) * z)
-                            .desired_rows((((wh[1] - 26.0) / 18.0) as usize).max(1))
-                            // with Space or the middle button down a
-                            // drag over the text moves the board
-                            .interactive(!space && !middle_down),
-                    )
-                    .changed()
-            {
-                self.dirty = true;
+            if typable {
+                let note = child.add(
+                    egui::TextEdit::multiline(&mut n.text)
+                        .id(text_id)
+                        .frame(false)
+                        .font(FontId::proportional(13.0 * z))
+                        .desired_width((wh[0] - 16.0) * z)
+                        .desired_rows((((wh[1] - 26.0) / 18.0) as usize).max(1))
+                        // with Space or the middle button down a
+                        // drag over the text moves the board
+                        .interactive(!space && !middle_down),
+                );
+                name_field(&note, "Note text");
+                if note.changed() {
+                    self.dirty = true;
+                }
             }
             if !typable {
                 // too small to type in: the text is only drawn

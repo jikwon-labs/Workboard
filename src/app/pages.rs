@@ -183,6 +183,7 @@ impl App {
                             vec2(14.0, 14.0),
                         );
                         let x = ui.interact(xr, ui.id().with(("trayx", id)), Sense::click());
+                        name_it(&x, &format!("Remove {} from recent", task.name));
                         if resp.hovered() || x.hovered() {
                             ui.painter().text(
                                 xr.center(),
@@ -689,7 +690,7 @@ impl App {
                                         .frame(false)
                                         .desired_width(240.0),
                                     );
-                                    name_it(&r, "Dashboard name");
+                                    name_field(&r, "Dashboard name");
                                     if r.changed() {
                                         self.dirty = true;
                                     }

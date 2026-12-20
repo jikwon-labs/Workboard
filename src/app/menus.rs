@@ -1380,6 +1380,7 @@ impl App {
                 .hint_text(tr("Describe anything to create"))
                 .desired_width(f32::INFINITY),
         );
+        name_field(&r, "Describe what to create");
         if r.lost_focus()
             && ui.input(|i| i.key_pressed(egui::Key::Enter))
             && !self.create_text.trim().is_empty()

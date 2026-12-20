@@ -63,5 +63,12 @@ the egui contributors) so text boxes edit like the Mac. Used through
   of the selection, so a doc read as many labels (`src/app/docs.rs`) knows
   which stretch of its text was dragged over for a comment.
 
+- `src/id.rs` (`Id::from_value`) and `src/layers.rs`
+  (`GraphicLayers::all_layers_mut`): the widget behind an accessibility
+  node's id, and every layer with what was painted on it, so
+  `src/app/control.rs` can tell AI tools what is really in sight (not under
+  a dialog, not scrolled out of a list) and the words painted on a control
+  that has no name.
+
 When egui is upgraded, check whether upstream already does these, carry over
 what it does not, and update this file.

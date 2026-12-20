@@ -33,7 +33,7 @@ Codex 는 `~/.codex/config.toml` 에:
 
 ## 도구
 
-- `get_screen`: 지금 페이지(`page`, 그 페이지의 `workboard://` 링크), 열린 작업(`task`), 대화상자가 떠 있는지(`dialog`), 알림 줄(`notice`), 언어, 창 크기, 그리고 화면에 있는 것들(`controls`)을 위에서 아래로. 하나마다 `id`, `role`(button, field, checkbox, radio, text, link...), `name`, 있으면 `value`(입력 칸의 글)·`on`(켜짐)·`disabled`·`focused`. `find` 로 이름에 그 글자가 든 것만, `offscreen` 으로 스크롤 밖의 것까지.
+- `get_screen`: 지금 페이지(`page`, 그 페이지의 `workboard://` 링크), 열린 작업(`task`), 대화상자가 떠 있는지(`dialog`), 알림 줄(`notice`), 언어, 창 크기, 그리고 화면에 있는 것들(`controls`)을 위에서 아래로. 하나마다 `id`, `role`(button, field, checkbox, radio, text, link...), `name`, 있으면 `value`(입력 칸의 글)·`on`(켜짐)·`disabled`·`focused`. `find` 로 이름에 그 글자가 든 것만. 스크롤 밖에 있거나 대화상자·메뉴에 가려 누를 수 없는 것은 빼고 주며, `offscreen` 을 주면 그것들도 `hidden: true` 를 달아 준다. 앱이 직접 그린 글자(위젯이 아닌 것)는 `id` 없는 `text` 로 나오고, 이름 붙은 칸 위에 그려진 글자는 그 칸의 `value` 가 된다("Priority of 작업 이름" 의 `value` 가 "Low"). `id` 없는 글자를 `press` 하면 그 자리를 클릭한다.
 - `open`: `workboard://` 링크로 페이지 열기(앞의 `workboard://` 는 빼도 된다). 아래 "링크".
 - `press`: `id` 나 `name` 으로 고른 것을 누른다. 이름은 똑같은 것, 대소문자만 다른 것, 그 글자가 든 하나뿐인 것 순서로 찾는다. 같은 이름이 여럿이면 어떤 것들이 있는지 알려 주고, `nth`(위에서부터 0)나 `role` 로 고른다. `right`(오른쪽 클릭, 메뉴 열기)·`double`·`pointer`(접근성 동작 대신 실제 클릭)도 된다.
 - `type_text`: 입력 칸(`id`/`name`, 없으면 지금 커서가 있는 칸)에 글을 넣는다. 한글도 입력기 없이 그대로 들어간다. `replace` 로 있던 글을 지우고, `submit` 으로 Enter.
@@ -66,6 +66,5 @@ id 는 서버 MCP 의 도구들이 주는 것과 같다. `get_screen` 의 `page`
 ## 없는 것
 
 - Windows, iPad, iPhone.
-- 화면에 그리기만 하고 접근성 트리에 없는 글자는 `get_screen` 에 나오지 않는다. 화면마다 빠진 것을 찾는 점검은 `docs/testing.md` 의 "AI 가 읽는 화면 점검".
+- 그림만 있고 글자가 없는 것(아이콘, 사진, 차트)은 이름이 붙은 것만 나온다. 이름이 빠진 버튼·입력 칸을 화면마다 찾는 점검은 `docs/testing.md` 의 "AI 가 읽는 화면 점검".
 - 끌어서 옮기기(드래그), 파일 고르기 창 같은 macOS 의 창.
-- 입력 칸의 회색 안내 글(placeholder)은 이름으로 나오지 않는다(egui 가 트리에 넣지 않는다).

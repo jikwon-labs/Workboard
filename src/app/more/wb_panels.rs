@@ -240,7 +240,7 @@ impl App {
                 .desired_width(name_w)
                 .hint_text(tr("Untitled whiteboard")),
         );
-        name_it(&resp, "Whiteboard name");
+        name_field(&resp, "Whiteboard name");
         if resp.changed() {
             self.dirty = true;
         }

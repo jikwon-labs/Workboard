@@ -106,6 +106,7 @@ impl App {
         if nsub > 0 {
             let ar = Rect::from_center_size(pos2(x, rect.center().y), vec2(16.0, 16.0));
             let a = ui.interact(ar, id.with("exp"), Sense::click());
+            name_it(&a, &format!("Toggle subtasks of {}", task.name));
             let open = self.prefs.subtasks_open || self.expanded_tasks.contains(&task.id);
             if a.hovered() || resp.hovered() || open {
                 paint_triangle(
@@ -284,6 +285,7 @@ impl App {
         let icon_col = Color32::from_rgb(160, 160, 160);
         // assignee
         let ar = ui.interact(cols.assignee, id.with("as"), Sense::click());
+        name_it(&ar, &format!("Assignee of {}", task.name));
         let used = paint_avatars(
             &ui.painter_at(cols.assignee),
             cols.assignee.left_center(),
@@ -351,6 +353,7 @@ impl App {
         }
         // priority
         let pr = ui.interact(cols.priority, id.with("pr"), Sense::click());
+        name_it(&pr, &format!("Priority of {}", task.name));
         hover_bg(ui, &pr, cell_hover_rect(cols.priority), 4.0);
         if !apps.priorities {
             // Priorities are turned off in Apps
@@ -385,6 +388,7 @@ impl App {
         }
         // status pill column
         let sr = ui.interact(cols.status, id.with("stcol"), Sense::click());
+        name_it(&sr, &format!("Status pill of {}", task.name));
         hover_bg(ui, &sr, cell_hover_rect(cols.status), 4.0);
         if cols.status.width() > 0.0 {
             let mut child = ui.new_child(

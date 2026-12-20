@@ -250,6 +250,7 @@ impl App {
             let plus = Rect::from_center_size(r.right_center() - vec2(12.0, 0.0), vec2(18.0, 18.0));
             let add = can_edit.then(|| {
                 let pr = ui.interact(plus, ui.id().with(("subpage", id)), Sense::click());
+                name_it(&pr, &format!("Add sub page to {}", title));
                 if resp.hovered() || pr.hovered() {
                     crate::app::icons::paint_plus(ui.painter(), plus.center(), 14.0, t.text2);
                 }

@@ -38,12 +38,47 @@ struct Node {
     click: bool,
     disabled: bool,
     on: Option<bool>,
+    /// The part of it that shows (what a scrolling list or the window's
+    /// edge leaves of it).
+    vis: Rect,
+    /// A person looking at the window sees it: it isn't scrolled out of
+    /// its list, nor under a dialog or a menu.
+    seen: bool,
+    layer: Option<egui::LayerId>,
+    /// A text field: by its role, or because it holds a text field's
+    /// letters (a field given its name as if it were a button; a label
+    /// holds letters too and is not one).
+    typing: bool,
+}
+
+/// Words painted on the window (most of the app is painted, not built
+/// from labels, so the tree alone doesn't have them all).
+#[derive(Clone)]
+struct Painted {
+    text: String,
+    rect: Rect,
+    layer: egui::LayerId,
+}
+
+/// Something that takes a click or typing and that nobody could name: no
+/// accessibility name and no words painted on it (app/ui_tests/ax_audit.rs
+/// lists them).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct Gap {
+    pub field: bool,
+    pub rect: Rect,
+}
+
+fn squash(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 impl Node {
     fn field(&self) -> bool {
-        use accesskit::Role::*;
-        matches!(self.role, TextInput | MultilineTextInput | PasswordInput)
+        self.typing
     }
 
     /// Words on the page (egui's labels take a click too, to be selected,
@@ -54,6 +89,9 @@ impl Node {
 
     fn role_name(&self) -> &'static str {
         use accesskit::Role::*;
+        if self.typing {
+            return "field";
+        }
         match self.role {
             Button => "button",
             CheckBox => "checkbox",
@@ -72,9 +110,12 @@ impl Node {
         }
     }
 
-    fn json(&self, focused: u64, screen: Rect) -> Value {
+    fn json(&self, focused: u64) -> Value {
         let mut m = serde_json::Map::new();
-        m.insert("id".into(), json!(self.id.to_string()));
+        // (words that are only painted have no node to give an id)
+        if self.id != 0 {
+            m.insert("id".into(), json!(self.id.to_string()));
+        }
         m.insert("role".into(), json!(self.role_name()));
         m.insert("name".into(), json!(self.name));
         if !self.value.is_empty() {
@@ -89,11 +130,11 @@ impl Node {
         if self.disabled {
             m.insert("disabled".into(), json!(true));
         }
-        if self.id == focused {
+        if self.id == focused && self.id != 0 {
             m.insert("focused".into(), json!(true));
         }
-        if !screen.intersects(self.rect) {
-            m.insert("offscreen".into(), json!(true));
+        if !self.seen {
+            m.insert("hidden".into(), json!(true));
         }
         Value::Object(m)
     }
@@ -108,9 +149,11 @@ struct Seen {
     wanted: bool,
     focused: u64,
     nodes: Vec<Node>,
+    /// What the same pass painted (`control_capture`).
+    texts: Vec<Painted>,
 }
 
-fn node_of(id: accesskit::NodeId, n: &accesskit::Node) -> Option<Node> {
+fn node_of(id: accesskit::NodeId, n: &accesskit::Node, runs: &[accesskit::NodeId]) -> Option<Node> {
     use accesskit::Role;
     let b = n.bounds()?;
     let role = n.role();
@@ -133,16 +176,24 @@ fn node_of(id: accesskit::NodeId, n: &accesskit::Node) -> Option<Node> {
     } else {
         (label, value)
     };
+    let rect = Rect::from_min_max(
+        pos2(b.x0 as f32, b.y0 as f32),
+        pos2(b.x1 as f32, b.y1 as f32),
+    );
     Some(Node {
         id: id.0,
         role,
         name,
         value,
         hint: n.placeholder().unwrap_or("").to_string(),
-        rect: Rect::from_min_max(
-            pos2(b.x0 as f32, b.y0 as f32),
-            pos2(b.x1 as f32, b.y1 as f32),
-        ),
+        rect,
+        vis: rect,
+        seen: true,
+        layer: None,
+        typing: matches!(
+            role,
+            Role::TextInput | Role::MultilineTextInput | Role::PasswordInput
+        ) || (role != Role::Label && n.children().iter().any(|c| runs.contains(c))),
         click: n.supports_action(accesskit::Action::Click),
         disabled: n.is_disabled(),
         on: match n.toggled() {
@@ -207,7 +258,7 @@ fn top_down(a: &&Node, b: &&Node) -> std::cmp::Ordering {
 }
 
 /// The control `t` means among `nodes`, or what to tell the caller.
-fn pick<'a>(nodes: &'a [Node], t: &Target, want: Want, screen: Rect) -> Result<&'a Node, String> {
+fn pick<'a>(nodes: &'a [Node], t: &Target, want: Want) -> Result<&'a Node, String> {
     if let Some(id) = t.id {
         return nodes.iter().find(|n| n.id == id).ok_or_else(|| {
             format!(
@@ -239,6 +290,7 @@ fn pick<'a>(nodes: &'a [Node], t: &Target, want: Want, screen: Rect) -> Result<&
     if found.is_empty() || name.trim().is_empty() {
         let mut names: Vec<&str> = named
             .iter()
+            .filter(|n| n.seen)
             .filter(|n| !n.text())
             .map(|n| {
                 if n.name.is_empty() {
@@ -278,7 +330,7 @@ fn pick<'a>(nodes: &'a [Node], t: &Target, want: Want, screen: Rect) -> Result<&
         Want::Any => {}
     }
     narrow(&mut found, &|n| !n.disabled);
-    narrow(&mut found, &|n| screen.intersects(n.rect));
+    narrow(&mut found, &|n| n.seen);
     found.sort_by(top_down);
     if let Some(i) = t.nth {
         return found
@@ -567,10 +619,17 @@ impl App {
                 return;
             }
             s.focused = u.focus.0;
+            // the letters of the text fields, by which a field is known
+            let runs: Vec<accesskit::NodeId> = u
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == accesskit::Role::TextRun)
+                .map(|(id, _)| *id)
+                .collect();
             s.nodes = u
                 .nodes
                 .iter()
-                .filter_map(|(id, n)| node_of(*id, n))
+                .filter_map(|(id, n)| node_of(*id, n, &runs))
                 .collect();
         })));
     }
@@ -684,13 +743,13 @@ impl App {
                     }
                 }
                 Step::Click(t) => {
-                    let s = self.control.seen.lock().unwrap();
-                    let n = pick(&s.nodes, t, Want::Press, screen)?;
+                    let (nodes, _) = self.control_items(ctx);
+                    let n = pick(&nodes, t, Want::Press)?;
                     if n.disabled {
                         return Err(format!("{:?} is turned off right now.", n.name));
                     }
                     job.said.insert("pressed".into(), json!(n.name));
-                    if n.click {
+                    if n.click && n.id != 0 {
                         raw.events.push(egui::Event::AccessKitActionRequest(
                             accesskit::ActionRequest {
                                 action: accesskit::Action::Click,
@@ -699,9 +758,15 @@ impl App {
                             },
                         ));
                     } else {
-                        // nothing takes the action: a pointer click instead
-                        let at = n.rect.center();
-                        drop(s);
+                        // nothing takes the action (words that are only
+                        // painted, on a row that is): a pointer click there
+                        if !n.seen {
+                            return Err(format!(
+                                "{:?} is out of sight: scroll to it first.",
+                                n.name
+                            ));
+                        }
+                        let at = n.vis.center();
                         job.steps.pop_front();
                         let b = egui::PointerButton::Primary;
                         for step in [
@@ -717,16 +782,16 @@ impl App {
                     }
                 }
                 Step::PointerTo(t) => {
-                    let s = self.control.seen.lock().unwrap();
-                    let n = pick(&s.nodes, t, Want::Press, screen)?;
-                    if !screen.contains(n.rect.center()) {
+                    let (nodes, _) = self.control_items(ctx);
+                    let n = pick(&nodes, t, Want::Press)?;
+                    if !n.seen {
                         return Err(format!(
                             "{:?} is out of sight: scroll to it first, or press it without pointer.",
                             n.name
                         ));
                     }
                     job.said.insert("pressed".into(), json!(n.name));
-                    job.pos = n.rect.center();
+                    job.pos = n.vis.center();
                     raw.events.push(egui::Event::PointerMoved(job.pos));
                 }
                 Step::PointerAt(at) => {
@@ -749,8 +814,8 @@ impl App {
                     }
                 }
                 Step::Focus(Some(t)) => {
-                    let s = self.control.seen.lock().unwrap();
-                    let n = pick(&s.nodes, t, Want::Field, screen)?;
+                    let (nodes, _) = self.control_items(ctx);
+                    let n = pick(&nodes, t, Want::Field)?;
                     if !n.field() {
                         return Err(format!(
                             "{:?} is a {}, not a field to type in.",
@@ -758,7 +823,7 @@ impl App {
                             n.role_name()
                         ));
                     }
-                    job.field = Some((n.id, n.rect.center()));
+                    job.field = Some((n.id, n.vis.center()));
                     job.said.insert(
                         "typed_into".into(),
                         json!(if n.name.is_empty() { &n.hint } else { &n.name }),
@@ -805,9 +870,13 @@ impl App {
                 Step::Wheel(t, delta) => {
                     let at = match t {
                         Some(t) => {
-                            let s = self.control.seen.lock().unwrap();
-                            let n = pick(&s.nodes, t, Want::Any, screen)?;
-                            n.rect.intersect(screen).center()
+                            let (nodes, _) = self.control_items(ctx);
+                            let n = pick(&nodes, t, Want::Any)?;
+                            if n.seen {
+                                n.vis.center()
+                            } else {
+                                screen.center()
+                            }
                         }
                         None => screen.center(),
                     };
@@ -848,6 +917,268 @@ impl App {
         }
     }
 
+    /// At the end of a frame: the words it painted, kept beside the tree
+    /// the same pass makes, while a call is being answered.
+    pub(super) fn control_capture(&self, ctx: &egui::Context) {
+        if !self.control.attached {
+            return;
+        }
+        let mut s = self.control.seen.lock().unwrap();
+        if !s.wanted {
+            return;
+        }
+        fn walk(shape: &egui::Shape, clip: Rect, layer: egui::LayerId, out: &mut Vec<Painted>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|x| walk(x, clip, layer, out)),
+                egui::Shape::Text(t) => {
+                    let text = t.galley.text().trim();
+                    let rect = t.visual_bounding_rect().intersect(clip);
+                    if !text.is_empty() && rect.is_positive() {
+                        out.push(Painted {
+                            text: text.to_string(),
+                            rect,
+                            layer,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut texts = vec![];
+        ctx.graphics_mut(|g| {
+            for (layer, list) in g.all_layers_mut() {
+                for cs in list.shapes_mut().iter() {
+                    walk(&cs.shape, cs.clip_rect, layer, &mut texts);
+                }
+            }
+        });
+        s.texts = texts;
+    }
+
+    /// What a person looking at the window could use or read, from the
+    /// last tree and what was painted with it:
+    /// - every node of the tree, marked `seen` when it really shows (not
+    ///   scrolled out of its list, not under a dialog or a menu);
+    /// - a control with no name is called by the words painted on it (a
+    ///   row drawn by hand: "Dec 1 Website Redesign Fix the header");
+    /// - words painted that no node says come as texts of their own, with
+    ///   no id (pressing one clicks where it is).
+    /// And what stays without a name (`Gap`).
+    fn control_items(&self, ctx: &egui::Context) -> (Vec<Node>, Vec<Gap>) {
+        let screen = ctx.screen_rect();
+        let (mut nodes, texts) = {
+            let s = self.control.seen.lock().unwrap();
+            (s.nodes.clone(), s.texts.clone())
+        };
+        // the layer on top at a point is the one a click there reaches;
+        // tooltips and the like are above it without taking clicks
+        let on_top = |layer: egui::LayerId, at: Pos2| match ctx.layer_id_at(at) {
+            None => true,
+            Some(top) => top == layer || layer.order > top.order,
+        };
+        for n in &mut nodes {
+            match egui::Id::from_value(n.id).and_then(|id| ctx.read_response(id)) {
+                Some(r) => {
+                    n.vis = r.interact_rect.intersect(screen);
+                    n.layer = Some(r.layer_id);
+                    // (a sliver at the window's edge isn't in sight)
+                    n.seen = n.vis.width() >= 4.0
+                        && n.vis.height() >= 4.0
+                        && on_top(r.layer_id, n.vis.center());
+                }
+                // a node made without a widget
+                None => {
+                    n.vis = n.rect.intersect(screen);
+                    n.seen = n.vis.is_positive();
+                }
+            }
+        }
+        let texts: Vec<Painted> = texts
+            .into_iter()
+            .filter(|t| screen.contains(t.rect.center()) && on_top(t.layer, t.rect.center()))
+            .collect();
+        let mut used = vec![false; texts.len()];
+        let mut gaps = vec![];
+        let mut drop_node = vec![false; nodes.len()];
+        // small things first: a cell takes the words on it before the row
+        // it is in does
+        let mut order: Vec<usize> = (0..nodes.len()).collect();
+        order.sort_by(|a, b| {
+            nodes[*a]
+                .vis
+                .area()
+                .partial_cmp(&nodes[*b].vis.area())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for i in order {
+            let n = &nodes[i];
+            if !n.seen {
+                continue;
+            }
+            let inside: Vec<usize> = texts
+                .iter()
+                .enumerate()
+                .filter(|(j, t)| {
+                    !used[*j] && Some(t.layer) == n.layer && n.vis.contains(t.rect.center())
+                })
+                .map(|(j, _)| j)
+                .collect();
+            // what holds other controls is a frame around them (a menu's
+            // background, a row with its cells), not one thing to read
+            let holds = nodes.iter().enumerate().any(|(j, m)| {
+                j != i
+                    && m.seen
+                    && m.click
+                    && !m.text()
+                    && m.layer == n.layer
+                    && m.vis.area() < n.vis.area()
+                    && n.vis.contains(m.vis.center())
+            });
+            if !n.name.is_empty() {
+                // what is painted on a control and its name doesn't say is
+                // what it holds now: "Priority of Fix the header" - "Low"
+                if n.text() || n.field() || !n.click || !n.value.is_empty() || holds {
+                    continue;
+                }
+                let name = squash(&n.name);
+                let more: Vec<&str> = inside
+                    .iter()
+                    .map(|j| texts[*j].text.as_str())
+                    .filter(|t| t.chars().any(char::is_alphanumeric) && !name.contains(&squash(t)))
+                    .collect();
+                if !more.is_empty() {
+                    let mut value = more.join(" ");
+                    if value.chars().count() > 80 {
+                        value = value.chars().take(80).collect::<String>() + "…";
+                    }
+                    nodes[i].value = value;
+                }
+                for j in inside {
+                    used[j] = true;
+                }
+                continue;
+            }
+            if n.field() {
+                // an empty field shows its grey words; a filled one its text
+                if n.value.is_empty() && n.hint.is_empty() {
+                    let hint: Vec<&str> = inside.iter().map(|j| texts[*j].text.as_str()).collect();
+                    if !hint.is_empty() {
+                        for j in &inside {
+                            used[*j] = true;
+                        }
+                        nodes[i].hint = hint.join(" ");
+                        continue;
+                    }
+                }
+                gaps.push(Gap {
+                    field: true,
+                    rect: n.vis,
+                });
+                continue;
+            }
+            if !n.click || !n.value.is_empty() {
+                continue;
+            }
+            // something with a name in the same place stands for it
+            let twin = nodes.iter().any(|m| {
+                m.seen
+                    && !m.name.is_empty()
+                    && m.layer == n.layer
+                    && (m.vis.min - n.vis.min).length() < 3.0
+                    && (m.vis.max - n.vis.max).length() < 3.0
+            });
+            // what dims the page behind a dialog and closes it on a click
+            let backdrop = n.vis.area() > 0.8 * screen.area();
+            if twin || holds || backdrop {
+                drop_node[i] = true;
+                continue;
+            }
+            // cut by a list's edge: its words may be in the part out of sight
+            let whole = n.vis.area() >= 0.6 * n.rect.area();
+            let mut on_it: Vec<usize> = inside;
+            on_it.sort_by(|a, b| {
+                let (a, b) = (texts[*a].rect, texts[*b].rect);
+                (a.top(), a.left())
+                    .partial_cmp(&(b.top(), b.left()))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let words: Vec<&str> = on_it
+                .iter()
+                .map(|j| texts[*j].text.as_str())
+                .filter(|t| t.chars().any(char::is_alphanumeric))
+                .collect();
+            if words.is_empty() {
+                if whole {
+                    gaps.push(Gap {
+                        field: false,
+                        rect: n.vis,
+                    });
+                }
+                continue;
+            }
+            let mut name = words.join(" ");
+            if name.chars().count() > 160 {
+                name = name.chars().take(160).collect::<String>() + "…";
+            }
+            for j in on_it {
+                used[j] = true;
+            }
+            nodes[i].name = name;
+            nodes[i].role = accesskit::Role::Button;
+        }
+        let mut keep = drop_node.iter().map(|d| !d);
+        nodes.retain(|_| keep.next().unwrap_or(true));
+        // words nothing says yet
+        let said: Vec<(Option<egui::LayerId>, Rect, String)> = nodes
+            .iter()
+            .filter(|n| n.seen)
+            .map(|n| {
+                (
+                    n.layer,
+                    n.rect.expand(2.0),
+                    squash(&format!("{} {} {}", n.name, n.value, n.hint)),
+                )
+            })
+            .collect();
+        let mut extra: Vec<Node> = vec![];
+        for (j, t) in texts.iter().enumerate() {
+            if used[j] || !t.text.chars().any(char::is_alphanumeric) {
+                continue;
+            }
+            let words = squash(&t.text);
+            let read = said.iter().any(|(layer, r, s)| {
+                *layer == Some(t.layer) && r.intersects(t.rect) && s.contains(&words)
+            }) || extra
+                .iter()
+                .any(|e| e.name == t.text && e.rect.intersects(t.rect));
+            if !read {
+                extra.push(Node {
+                    id: 0,
+                    role: accesskit::Role::Label,
+                    name: t.text.clone(),
+                    value: String::new(),
+                    hint: String::new(),
+                    rect: t.rect,
+                    click: false,
+                    disabled: false,
+                    on: None,
+                    vis: t.rect,
+                    seen: true,
+                    layer: Some(t.layer),
+                    typing: false,
+                });
+            }
+        }
+        nodes.extend(extra);
+        (nodes, gaps)
+    }
+
+    /// What on the screen now nobody could name (after a get_screen call).
+    #[cfg(test)]
+    pub(crate) fn control_gaps(&self, ctx: &egui::Context) -> Vec<Gap> {
+        self.control_items(ctx).1
+    }
+
     /// Where the app is and what is on the page, as get_screen answers.
     /// The filters (`find`, `offscreen`) are get_screen's own: the other
     /// tools answer with what is in sight.
@@ -860,12 +1191,12 @@ impl App {
             .filter(|_| filters)
             .map(|s| s.to_lowercase())
             .filter(|s| !s.is_empty());
-        let s = self.control.seen.lock().unwrap();
-        let mut nodes: Vec<&Node> = s
-            .nodes
+        let (items, _) = self.control_items(ctx);
+        let focused = self.control.seen.lock().unwrap().focused;
+        let mut nodes: Vec<&Node> = items
             .iter()
             .filter(|n| !n.name.is_empty() || n.field())
-            .filter(|n| offscreen || screen.intersects(n.rect))
+            .filter(|n| offscreen || n.seen)
             .filter(|n| {
                 find.as_deref().is_none_or(|f| {
                     n.name.to_lowercase().contains(f)
@@ -907,7 +1238,7 @@ impl App {
         );
         m.insert(
             "controls".into(),
-            nodes.iter().map(|n| n.json(s.focused, screen)).collect(),
+            nodes.iter().map(|n| n.json(focused)).collect(),
         );
         Value::Object(m)
     }

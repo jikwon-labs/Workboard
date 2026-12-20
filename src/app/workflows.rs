@@ -298,7 +298,7 @@ impl App {
                     .hint_text(tr("any message"))
                     .desired_width(140.0),
             );
-            name_it(&k, "Workflow keyword");
+            name_field(&k, "Workflow keyword");
         });
         ui.horizontal(|ui| {
             ui.label(tr("then"));
@@ -360,7 +360,7 @@ impl App {
                     .hint_text(tr("Message, like: {user} said {text}"))
                     .desired_width(f32::INFINITY),
             );
-            name_it(&x, "Workflow message");
+            name_field(&x, "Workflow message");
         }
         let ready = form.channel.is_some()
             && match form.action.as_str() {

@@ -93,7 +93,7 @@ pub fn tools() -> Vec<Value> {
             "What the Workboard window shows now: the page (with its workboard:// link), whether a dialog is open, and what is on it, top to bottom, with id, role (button, field, checkbox, text...), name, value and state. Start here.",
             json!({
                 "find": { "type": "string", "description": "Only what has this in its name or value (any case)." },
-                "offscreen": { "type": "boolean", "description": "Also what is scrolled out of sight. Default false." },
+                "offscreen": { "type": "boolean", "description": "Also what is scrolled out of sight or covered by a dialog, marked hidden. Default false." },
             }),
             &[],
             true,

@@ -1114,7 +1114,7 @@ fn keywords(ui: &mut Ui, t: &Theme, tn: &Tones, n: &mut NotifySettings) -> bool 
                                 .min_size(vec2(0.0, 26.0))
                                 .vertical_align(Align::Center),
                         );
-                        name_it(&resp, "Notification keywords");
+                        name_field(&resp, "Notification keywords");
                         let entered = resp.lost_focus();
                         // a comma ends a word as it is typed; Enter or
                         // leaving the field ends the last one

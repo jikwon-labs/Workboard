@@ -214,7 +214,8 @@ impl App {
         let mut close = false;
         let mut getting_ready = false;
         field_label(ui, t, tr("Workspace name"));
-        ui.add(field(name).desired_width(f32::INFINITY));
+        let name_box = ui.add(field(name).desired_width(f32::INFINITY));
+        name_field(&name_box, "Workspace name entry");
         ui.add_space(8.0);
         field_label(ui, t, tr("Workspace color"));
         // the current colour first when it isn't one of these (the
@@ -225,8 +226,9 @@ impl App {
             colors.insert(0, current);
         }
         ui.horizontal_wrapped(|ui| {
-            for c in colors.iter() {
+            for (i, c) in colors.iter().enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                name_it(&resp, &format!("Workspace color {}", i + 1));
                 ui.painter().rect_filled(r.shrink(2.0), 5.0, rgb(*c));
                 hover_ring(ui, &resp, r.shrink(1.0), 6.0);
                 if self.data.extra.workspace_color == *c {

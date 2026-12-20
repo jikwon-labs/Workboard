@@ -227,6 +227,7 @@ impl App {
                             .return_key(None)
                             .desired_width(f32::INFINITY),
                     );
+                    name_field(&title, "Task title");
                     if title.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         title.surrender_focus();
                     }
@@ -962,6 +963,7 @@ impl App {
             let st = self.data.status_of(s);
             let cr = Rect::from_center_size(r.left_center() + vec2(14.0, 0.0), vec2(18.0, 18.0));
             let c = ui.interact(cr, win_id.with(("subst", s.id)), Sense::click());
+            name_it(&c, &format!("Status of {}", s.name));
             paint_status_circle(ui.painter(), cr.center(), 7.0, &st);
             let mut se = s.clone();
             let mut sub_changed = false;

@@ -249,7 +249,7 @@ fn talk_box(
             .desired_width(f32::INFINITY)
             .layouter(&mut lay),
     );
-    name_it(&resp, name);
+    name_field(&resp, name);
     BoxSaid {
         send: resp.has_focus()
             && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift)

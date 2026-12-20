@@ -520,6 +520,7 @@ impl App {
                         .font(FontId::proportional(16.0))
                         .desired_width(f32::INFINITY),
                 );
+                name_field(&r, "Search box");
                 r.request_focus();
                 let kid = egui::Id::new("palette_kind");
                 let mut kind: u8 = ui.data(|d| d.get_temp(kid)).unwrap_or(0);

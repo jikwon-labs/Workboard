@@ -127,6 +127,7 @@ fn without_accesskit(data: Data) -> Ui1 {
         time: 0.0,
         tree: vec![],
         nodes: vec![],
+        ax: vec![],
         size: vec2(1440.0, 900.0),
         shapes: vec![],
         dropped: vec![],

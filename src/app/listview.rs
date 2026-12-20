@@ -904,6 +904,7 @@ impl App {
         crate::app::icons::paint_plus(p, plus.center(), 13.0, t.bg);
         p.hline(hr.x_range(), hr.bottom(), Stroke::new(1.0_f32, t.border));
         let add_col = ui.interact(plus.expand(4.0), ui.id().with("add_column"), Sense::click());
+        name_it(&add_col, "Add column");
         hover_bg(ui, &add_col, add_col.rect, 5.0);
         if add_col
             .on_hover_text(tr("Add a column (Custom Field)"))
@@ -1059,9 +1060,11 @@ impl App {
         let collapsed = self.collapsed.contains(&g.key);
         let w = ui.available_width();
         let (hr, hresp) = ui.allocate_exact_size(vec2(w, 32.0), Sense::click());
+        name_it(&hresp, &format!("Group {}", g.label));
         hresp.context_menu(|ui| self.group_menu(ui, g));
         let arrow = Rect::from_center_size(hr.left_center() + vec2(14.0, 0.0), vec2(18.0, 18.0));
         let ar = ui.interact(arrow, ui.id().with(("garrow", &g.key)), Sense::click());
+        name_it(&ar, &format!("Toggle group {}", g.label));
         paint_triangle(
             ui.painter(),
             arrow.center(),
@@ -1152,6 +1155,7 @@ impl App {
                         .hint_text(tr("Task Name"))
                         .desired_width(add_field_w(ui, &t, w - 36.0, (w - 240.0).max(200.0))),
                 );
+                name_field(&r, "New task name");
                 focus_once(ui, &r);
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     submit = true;

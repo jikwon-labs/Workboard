@@ -304,7 +304,7 @@ impl App {
                     .hint_text(tr("Name, like CI"))
                     .desired_width(180.0),
             );
-            name_it(&n, "Incoming webhook name");
+            name_field(&n, "Incoming webhook name");
             let b = ui.button(tr("Add incoming webhook"));
             name_it(&b, "Add incoming webhook");
             if b.clicked() {
@@ -345,19 +345,19 @@ impl App {
                     .hint_text(tr("Name"))
                     .desired_width(100.0),
             );
-            name_it(&n, "Outgoing webhook name");
+            name_field(&n, "Outgoing webhook name");
             let u = ui.add(
                 field(&mut form.out_url)
                     .hint_text(URL_EXAMPLE)
                     .desired_width(200.0),
             );
-            name_it(&u, "Outgoing webhook address");
+            name_field(&u, "Outgoing webhook address");
             let w = ui.add(
                 field(&mut form.out_trigger)
                     .hint_text(tr("Trigger word"))
                     .desired_width(90.0),
             );
-            name_it(&w, "Outgoing webhook trigger");
+            name_field(&w, "Outgoing webhook trigger");
             let b = ui.button(tr("Add"));
             name_it(&b, "Add outgoing webhook");
             if b.clicked() {
@@ -398,19 +398,19 @@ impl App {
                     .hint_text(COMMAND_EXAMPLE)
                     .desired_width(90.0),
             );
-            name_it(&n, "Command name");
+            name_field(&n, "Command name");
             let u = ui.add(
                 field(&mut form.cmd_url)
                     .hint_text(URL_EXAMPLE)
                     .desired_width(200.0),
             );
-            name_it(&u, "Command address");
+            name_field(&u, "Command address");
             let d = ui.add(
                 field(&mut form.cmd_desc)
                     .hint_text(tr("What it does"))
                     .desired_width(120.0),
             );
-            name_it(&d, "Command description");
+            name_field(&d, "Command description");
             let b = ui.button(tr("Add"));
             name_it(&b, "Add command");
             if b.clicked() {

@@ -426,11 +426,24 @@ impl App {
         ui.horizontal(|ui| {
             let enter = super::chat::take_enter(ui, id);
             let send_w = 34.0;
+            let box_w = (ui.available_width() - send_w - 6.0).max(60.0);
+            // room around the words, and grey words that stay on one line
+            // (a long channel name ends in "…" instead of wrapping out of
+            // the box)
+            let pad = egui::Margin::symmetric(10, 8);
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let hint = crate::widgets::fit_text(
+                ui.painter(),
+                &trf!("Message {}", label),
+                &font,
+                box_w - 2.0 * pad.left as f32 - 2.0,
+            );
             let r = ui.add_sized(
-                vec2((ui.available_width() - send_w - 6.0).max(60.0), 34.0),
+                vec2(box_w, 34.0),
                 egui::TextEdit::multiline(&mut self.mini.text)
                     .id(id)
-                    .hint_text(trf!("Message {}", label))
+                    .hint_text(hint)
+                    .margin(pad)
                     .desired_rows(1),
             );
             r.widget_info(|| {

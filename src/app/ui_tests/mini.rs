@@ -597,3 +597,33 @@ fn small_window_shows_who_is_typing_under_its_box() {
     h.settle();
     assert!(!h.has(&line));
 }
+
+#[test]
+fn small_window_box_keeps_a_long_name_on_one_line() {
+    let mut h = Ui1::new();
+    h.click("general");
+    let cid = h.app.chat.open.unwrap();
+    h.click("Open in a small window");
+    let short = h.rect("Small window message box");
+    h.click("Close small window");
+    // a name far wider than the box: its hint is cut, not wrapped
+    if let Some(c) = h.app.data.channels.iter_mut().find(|c| c.id == cid) {
+        c.name = "a-very-long-channel-name-for-the-design-team-launch-room".into();
+    }
+    h.settle();
+    h.click("Open in a small window");
+    let long = h.rect("Small window message box");
+    assert!(
+        (long.height() - short.height()).abs() < 0.5,
+        "{:?} {:?}",
+        long,
+        short
+    );
+    assert!(
+        h.texts()
+            .iter()
+            .any(|t| t.starts_with("Message ") && t.ends_with('\u{2026}')),
+        "{:?}",
+        h.texts()
+    );
+}

@@ -794,6 +794,15 @@ fn ai_chats_are_kept_on_this_computer_and_shared_only_when_asked() {
     assert_eq!(b.app.ai.open, Some(chat));
     assert!(shown_containing(&b, "The launch is on Friday.").is_some());
     assert!(shown_containing(&b, "shared this chat").is_some());
+    // the note under the box is still inside the window, below that line
+    let note = text_at(&b, "can be wrong", "wrong", true);
+    let window = b.ctx.screen_rect();
+    assert!(
+        note.y + 8.0 <= window.bottom(),
+        "the note under the box is cut off: {:?} in {:?}",
+        note,
+        window
+    );
     assert!(!b.has("Share chat") && !b.has("Stop sharing chat") && !b.has("Delete chat"));
     // what B asks goes on in B's own chat, with A's turns along
     *fake.answer.lock().unwrap() = "Bora leads it.".into();

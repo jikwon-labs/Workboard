@@ -2006,7 +2006,9 @@ impl App {
             ui.data_mut(|d| d.insert_temp(group_id, h));
         } else {
             // the conversation, scrolled anywhere on the page, above the box
-            let foot_h = 150.0;
+            // (a teammate's chat has a line above the box: the note under
+            // the box still has to fit in the window)
+            let foot_h = if owner.is_some() { 172.0 } else { 150.0 };
             let list = Rect::from_min_max(
                 body.min + vec2(0.0, 4.0),
                 pos2(

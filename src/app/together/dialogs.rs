@@ -431,71 +431,83 @@ impl App {
                 close = true;
             }
         } else {
-            ui.label(tr(
-                "Work on this workspace with other people, without a server.",
-            ));
-            ui.label(RichText::new(tr("Pick a folder that a sync app shares with your teammates (iCloud Drive, Dropbox, Google Drive, OneDrive or Syncthing). Everyone opens Workboard on their own computer and points it at the same folder.")).color(t.text2));
-            ui.label(RichText::new(tr(FOLDER_PRIVACY)).small().color(t.text2));
-            ui.add_space(8.0);
-            let sugg = sync::suggested_folders();
-            if !sugg.is_empty() {
-                ui.label(
-                    RichText::new(tr("Found on this computer"))
-                        .small()
-                        .color(t.text3),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    for (name, p) in &sugg {
-                        if ui.button(name).on_hover_text(p).clicked() {
-                            *path = p.clone();
-                        }
-                    }
-                });
-            }
-            ui.label(RichText::new(tr("Folder")).color(t.text2));
-            let named = ui.add(
-                field(path)
-                    .hint_text(if sugg.is_empty() {
-                        tr("Paste a folder path")
-                    } else {
-                        tr("Paste a folder path, or pick one above")
-                    })
-                    .desired_width(f32::INFINITY),
-            );
-            name_field(&named, "Folder path");
-            let n = folder_people(path);
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if n > 0 {
-                    ui.label(RichText::new(if n == 1 { tr("A shared workspace is already here (1 person).").to_string() } else { trf!("A shared workspace is already here ({} people).", n) }).color(t.text2));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if primary_button(ui, t, tr("Join this workspace")).clicked() {
-                            match self.join_shared(path) {
-                                Ok(()) => {
-                                    self.modal = Some(Modal::WhoAmI { name: String::new(), email: String::new() });
-                                }
-                                Err(e) => *result = e,
-                            }
-                        }
-                    });
-                } else {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if primary_button(ui, t, tr("Share this workspace here")).clicked() {
-                            match self.share_here(path) {
-                                Ok(()) => {
-                                    self.toast(tr("Shared. Now share the folder with your teammates in your sync app."));
-                                    close = true;
-                                }
-                                Err(e) => *result = e,
+            // a browser has no folder a sync app could share: the web app
+            // works with others through a team server only
+            let folders = !cfg!(target_arch = "wasm32");
+            if folders {
+                ui.label(tr(
+                    "Work on this workspace with other people, without a server.",
+                ));
+                ui.label(RichText::new(tr("Pick a folder that a sync app shares with your teammates (iCloud Drive, Dropbox, Google Drive, OneDrive or Syncthing). Everyone opens Workboard on their own computer and points it at the same folder.")).color(t.text2));
+                ui.label(RichText::new(tr(FOLDER_PRIVACY)).small().color(t.text2));
+                ui.add_space(8.0);
+                let sugg = sync::suggested_folders();
+                if !sugg.is_empty() {
+                    ui.label(
+                        RichText::new(tr("Found on this computer"))
+                            .small()
+                            .color(t.text3),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, p) in &sugg {
+                            if ui.button(name).on_hover_text(p).clicked() {
+                                *path = p.clone();
                             }
                         }
                     });
                 }
-            });
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(4.0);
-            ui.label(RichText::new(tr("Or connect to your team's server")).strong());
+                ui.label(RichText::new(tr("Folder")).color(t.text2));
+                let named = ui.add(
+                    field(path)
+                        .hint_text(if sugg.is_empty() {
+                            tr("Paste a folder path")
+                        } else {
+                            tr("Paste a folder path, or pick one above")
+                        })
+                        .desired_width(f32::INFINITY),
+                );
+                name_field(&named, "Folder path");
+                let n = folder_people(path);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if n > 0 {
+                        ui.label(RichText::new(if n == 1 { tr("A shared workspace is already here (1 person).").to_string() } else { trf!("A shared workspace is already here ({} people).", n) }).color(t.text2));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if primary_button(ui, t, tr("Join this workspace")).clicked() {
+                                match self.join_shared(path) {
+                                    Ok(()) => {
+                                        self.modal = Some(Modal::WhoAmI { name: String::new(), email: String::new() });
+                                    }
+                                    Err(e) => *result = e,
+                                }
+                            }
+                        });
+                    } else {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if primary_button(ui, t, tr("Share this workspace here")).clicked() {
+                                match self.share_here(path) {
+                                    Ok(()) => {
+                                        self.toast(tr("Shared. Now share the folder with your teammates in your sync app."));
+                                        close = true;
+                                    }
+                                    Err(e) => *result = e,
+                                }
+                            }
+                        });
+                    }
+                });
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(4.0);
+            }
+            ui.label(
+                RichText::new(if folders {
+                    tr("Or connect to your team's server")
+                } else {
+                    tr("Connect to your team's server")
+                })
+                .strong(),
+            );
             ui.label(RichText::new(tr("A Workboard server (for example https://wb.example.com). Sign in with your email and password, or join with the invite code you were given. Setting up a new, empty server? This workspace goes up and you become its owner.")).color(t.text2));
             let _ = code;
             self.server_form(

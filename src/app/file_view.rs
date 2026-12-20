@@ -514,7 +514,7 @@ impl App {
                         {
                             close = true;
                         }
-                        if let Some(path) = &local {
+                        if let Some(path) = local.as_ref().filter(|_| crate::os::can_reveal()) {
                             if icon_button(ui, &t, Icon::Folder, "", "Show in Finder", false)
                                 .on_hover_text(reveal_label())
                                 .clicked()
@@ -1051,16 +1051,17 @@ fn tray_row(ui: &mut Ui, t: &Theme, s: &Saved, single: Option<(&str, &mut bool)>
                     *close = true;
                 }
             }
-            if icon_button(
-                ui,
-                t,
-                Icon::Folder,
-                "",
-                &format!("Show {} in Finder", s.name),
-                false,
-            )
-            .on_hover_text(reveal_label())
-            .clicked()
+            if crate::os::can_reveal()
+                && icon_button(
+                    ui,
+                    t,
+                    Icon::Folder,
+                    "",
+                    &format!("Show {} in Finder", s.name),
+                    false,
+                )
+                .on_hover_text(reveal_label())
+                .clicked()
             {
                 asked = Some(Tray::Reveal);
             }

@@ -1155,6 +1155,11 @@ impl App {
             (Icon::Help, "Help"),
         ];
         for (icon, label) in rows {
+            // the web app is always the version its server has: reloading
+            // the page is its update
+            if label == "Check for updates" && cfg!(target_arch = "wasm32") {
+                continue;
+            }
             let resp = menu_item(ui, &t, icon, tr(label));
             if label == "Check for updates" && crate::updater::update_available() {
                 // a newer version is waiting on the team's server

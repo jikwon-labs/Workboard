@@ -3615,7 +3615,7 @@ impl App {
                                     tr("Show in File Explorer"),
                                     tr("Share"),
                                 );
-                                if b(ui, reveal).clicked() {
+                                if crate::os::can_reveal() && b(ui, reveal).clicked() {
                                     crate::os::reveal_path(path);
                                 }
                                 // a video the app can't play (every video

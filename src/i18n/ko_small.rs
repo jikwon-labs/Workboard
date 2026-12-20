@@ -214,6 +214,7 @@ pub const T: &[(&str, &str)] = &[
     ("Share this workspace here", "여기에 이 워크스페이스 공유"),
     ("Shared. Now share the folder with your teammates in your sync app.", "공유했습니다. 이제 동기화 앱에서 팀원과 폴더를 공유하세요."),
     ("Or connect to your team's server", "또는 팀 서버에 연결"),
+    ("Connect to your team's server", "팀 서버에 연결"),
     ("Server", "서버"),
     ("Connect", "연결"),
     // together: who am I

@@ -887,6 +887,13 @@ pub fn main_screen() -> Option<[f32; 4]> {
     None
 }
 
+/// Whether a saved file can be shown where it is (Finder, File Explorer, the
+/// iPad's share sheet). A browser saves a download itself and doesn't say
+/// where, so the web app has nothing to show.
+pub fn can_reveal() -> bool {
+    !cfg!(target_arch = "wasm32")
+}
+
 /// Show a file selected in Finder (macOS) or File Explorer (Windows); on
 /// iPad, which has no such thing for an app's files, offer it to share
 /// (save to Files, AirDrop, another app); on other systems open its folder.

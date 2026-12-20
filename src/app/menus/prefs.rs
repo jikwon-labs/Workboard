@@ -189,17 +189,24 @@ impl App {
 
     /// The Help dialog. Returns true when it should close.
     pub(super) fn help_body(&mut self, ui: &mut Ui, t: &Theme) -> bool {
+        // the web app keeps its copy in the browser, which has no folder to
+        // name
+        let web = cfg!(target_arch = "wasm32");
         ui.label(match &self.data.extra.shared {
+            None if web => tr("This is your own copy of the work manager. Everything is saved in this browser."),
             None => tr("This is your own copy of the work manager. Everything is saved on this computer."),
+            Some(c) if c.server.is_some() && web => tr("This workspace is on your team's server. A copy is kept in this browser, so you can keep working while the server can't be reached."),
             Some(c) if c.server.is_some() => tr("This workspace is on your team's server. A copy is kept on this computer, so you can keep working while the server can't be reached."),
             Some(_) => tr("This workspace is shared through a folder your sync app keeps in step. Your copy is saved on this computer and in that folder."),
         });
         ui.add_space(6.0);
-        ui.label(
-            RichText::new(crate::trf!("Saved in: {}", Data::dir().display()))
-                .small()
-                .color(t.text2),
-        );
+        if !web {
+            ui.label(
+                RichText::new(crate::trf!("Saved in: {}", Data::dir().display()))
+                    .small()
+                    .color(t.text2),
+            );
+        }
         ui.label(
             RichText::new(tr(
                 "Tip: right-click spaces, lists and tasks for more options.",

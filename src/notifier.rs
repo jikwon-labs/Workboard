@@ -951,6 +951,7 @@ fn badge_pixels(label: &str, size: usize) -> Option<Vec<u8>> {
 mod win {
     use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::{mpsc, Mutex, OnceLock};
+    use wb_fs::PathFs;
     use windows::core::{HSTRING, PCWSTR};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;

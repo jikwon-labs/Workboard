@@ -56,6 +56,21 @@ pub fn parse_join(text: &str) -> JoinLink {
     out
 }
 
+/// The link that opens the app at a web link of a workspace
+/// (https://wb.example.com/w/ab12/open/task/42): unlike workboard://task/42
+/// it says which workspace the task is in.
+pub fn web_app_link(url: &str) -> String {
+    format!("workboard://web?url={}", pct_encode(url))
+}
+
+/// The web link in a `web_app_link` link; None for any other link, or when
+/// what is in it isn't a web link to a place in a workspace.
+pub fn parse_web_app_link(link: &str) -> Option<String> {
+    let url = pct_decode(link.trim().strip_prefix("workboard://web?url=")?);
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    (web && url.contains("/open/")).then_some(url)
+}
+
 /// Percent-encode for a URL query value: everything but letters, digits
 /// and `-._~` becomes %XX.
 pub fn pct_encode(s: &str) -> String {

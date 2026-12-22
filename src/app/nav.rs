@@ -1241,7 +1241,7 @@ impl App {
                 self.link_pending = Some(url);
                 return;
             }
-            if !known && since.elapsed().as_secs() < most {
+            if parse_link(&url).is_some() && !known && since.elapsed().as_secs() < most {
                 self.link_pending = Some(url);
                 return;
             }
@@ -1250,13 +1250,25 @@ impl App {
         self.open_link(&url);
     }
 
-    /// Web links of this workspace clicked anywhere in the app (a message,
-    /// a doc, a comment) open here instead of in a browser.
+    /// Web links of this workspace, or another one of mine, clicked anywhere
+    /// in the app (a message, a doc, a comment) open here instead of in a
+    /// browser.
     pub(super) fn catch_own_links(&mut self, ctx: &egui::Context) {
+        let clicked = ctx.output(|o| {
+            o.commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::OpenUrl(u) if u.url.contains("/open/")))
+        });
+        if !clicked {
+            return;
+        }
+        let others = self.other_team_workspaces();
+        let mine =
+            |url: &str| parse_web_link(url) || others.iter().any(|w| is_link_on(&w.addr, url));
         let mut own = None;
         ctx.output_mut(|o| {
             o.commands.retain(|c| match c {
-                egui::OutputCommand::OpenUrl(u) if parse_web_link(&u.url) => {
+                egui::OutputCommand::OpenUrl(u) if mine(&u.url) => {
                     own = Some(u.url.clone());
                     false
                 }
@@ -1264,7 +1276,8 @@ impl App {
             })
         });
         if let Some(url) = own {
-            self.link_since = None;
+            // (one of another workspace: that one opens first)
+            self.link_since = (!parse_web_link(&url)).then(web_time::Instant::now);
             self.link_pending = Some(url);
             ctx.request_repaint();
         }

@@ -3375,6 +3375,20 @@ fn a_copied_link_opens_the_app_and_offers_the_browser() {
         page
     );
     assert!(body_of(server.port, "/open/inbox", "").contains("workboard://inbox"));
+    // once an app that knows them is published, the link says which
+    // workspace it is for; for each computer's own app, and not on a phone
+    let updates = home.join("updates");
+    std::fs::create_dir_all(&updates).unwrap();
+    let with_place = r#"href="workboard://web?url=http%3A%2F%2Fx%2Fopen%2Ftask%2F42""#;
+    std::fs::write(updates.join("Workboard-0.1.54-arm64.zip"), "old").unwrap();
+    assert!(!body_of(server.port, "/open/task/42", "").contains(with_place));
+    std::fs::write(updates.join("Workboard-0.1.55-arm64.zip"), "new").unwrap();
+    let page = body_of(server.port, "/open/task/42", "");
+    assert!(page.contains(with_place), "{}", page);
+    let windows = "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\n";
+    assert!(!body_of(server.port, "/open/task/42", windows).contains(with_place));
+    let phone = "User-Agent: Mozilla/5.0 (iPhone) Mobile/15E148\r\n";
+    assert!(!body_of(server.port, "/open/task/42", phone).contains(with_place));
     // only places: nothing that does something, and nothing made up
     for path in [
         "/open/quick-add",

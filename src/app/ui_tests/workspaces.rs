@@ -1312,8 +1312,28 @@ fn a_web_link_opens_the_workspace_it_is_for() {
     crate::links::arrived(format!("http://127.0.0.1:1/w/other/open/doc/{}", doc));
     h.settle();
     assert_eq!(h.app.ws_file, was);
-    crate::links::arrived(format!("http://127.0.0.1:1/w/side/open/doc/{}", doc));
-    h.settle();
-    assert_eq!(h.app.ws_file, side);
-    assert_eq!((h.app.section, h.app.doc_open), (Section::Docs, Some(doc)));
+    assert_eq!(
+        h.app.toast.as_ref().map(|t| t.0.as_str()),
+        Some("This link can't be opened in this Workspace"),
+        "said at once: nothing to wait for"
+    );
+    let link = format!("http://127.0.0.1:1/w/side/open/doc/{}", doc);
+    // from a browser (the web app; and the link's page, handing it to the
+    // app), and clicked in a message
+    for way in 0..3 {
+        h.app.switch_workspace(&was);
+        h.app.section = Section::Home;
+        h.app.doc_open = None;
+        h.settle();
+        h.opened = None;
+        match way {
+            0 => crate::links::arrived(link.clone()),
+            1 => crate::links::arrived(wb_net::web_app_link(&link)),
+            _ => h.ctx.open_url(egui::OpenUrl::new_tab(&link)),
+        }
+        h.settle();
+        assert_eq!(h.app.ws_file, side, "{}", way);
+        assert_eq!((h.app.section, h.app.doc_open), (Section::Docs, Some(doc)));
+        assert_eq!(h.opened, None);
+    }
 }

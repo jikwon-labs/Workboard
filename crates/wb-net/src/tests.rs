@@ -1510,3 +1510,21 @@ fn what_was_written_last_is_sent_though_the_server_is_talking() {
     }
     assert_eq!(lost, 0, "of {ROUNDS}");
 }
+
+#[test]
+fn a_web_link_goes_to_the_app_with_its_workspace() {
+    let url = "https://wb.example.com/w/ab12/open/task/42";
+    let link = web_app_link(url);
+    assert_eq!(
+        link,
+        "workboard://web?url=https%3A%2F%2Fwb.example.com%2Fw%2Fab12%2Fopen%2Ftask%2F42"
+    );
+    assert_eq!(parse_web_app_link(&link).as_deref(), Some(url));
+    for other in [
+        "workboard://task/42",
+        "workboard://web?url=file%3A%2F%2F%2Fopen%2Fx",
+        "workboard://web?url=https%3A%2F%2Fexample.com",
+    ] {
+        assert_eq!(parse_web_app_link(other), None, "{}", other);
+    }
+}

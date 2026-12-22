@@ -6456,6 +6456,8 @@ impl App {
         // Taken before the pending links open so it opens in this frame, and
         // drawn again at once: no input may follow to wake the app up.
         if let Some(url) = crate::links::take() {
+            // a copied link's page: a web link, handed on to the app
+            let url = wb_net::parse_web_app_link(&url).unwrap_or(url);
             if url.starts_with("workboard://join") {
                 self.open_join_link(&url);
             } else if url.starts_with("workboard://share") {

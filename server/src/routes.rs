@@ -175,9 +175,23 @@ pub(crate) async fn open_route(
     }
     let ko = wants_korean(&headers);
     let say = |en: &'static str, kr: &'static str| if ko { kr } else { en };
+    // which workspace the link is for goes along, for the apps that know
+    // such links (a phone's doesn't)
+    let plain = format!("workboard://{}", path);
+    let link = match reached_at(&headers) {
+        Some(at) if !on_phone(&headers) && app_knows_web_links(&hub, &headers).await => {
+            let base = if at.contains("://") {
+                at
+            } else {
+                format!("http://{}", at)
+            };
+            wb_net::web_app_link(&format!("{}{}/open/{}", base, hub.prefix(), path))
+        }
+        _ => plain.clone(),
+    };
     let mut buttons = button(
         "button",
-        &format!("workboard://{}", path),
+        &link,
         say("Open in the Workboard app", "Workboard 앱에서 열기"),
     );
     if web_app_there(&hub) && !on_phone(&headers) {
@@ -197,8 +211,10 @@ pub(crate) async fn open_route(
 <script>
 // Chrome, Edge and Firefox on a computer ask before opening the app and do
 // nothing without it; Safari shows an error then, so there it waits for a click
-var u = navigator.userAgent;
-if (/Chrome\/|Firefox\//.test(u) && !/Mobile|Android/.test(u)) location.href = "workboard://{path}";
+var u = navigator.userAgent, a = document.querySelector("a.button");
+// (an iPad says it is a Mac; its app takes the plain link)
+if (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)) a.href = "{plain}";
+if (/Chrome\/|Firefox\//.test(u) && !/Mobile|Android/.test(u)) location.href = a.href;
 </script>"#,
         intro = say(
             "The app opens if it is on this computer. No app? The browser works too, with nothing to install.",
@@ -230,14 +246,22 @@ fn on_phone(h: &axum::http::HeaderMap) -> bool {
         })
 }
 
-/// Whether the web app has been put on this server (it is in the first
-/// workspace's folder; the others' are in workspaces/ below it).
+/// Whether the web app has been put on this server.
 fn web_app_there(hub: &Hub) -> bool {
-    let root = match hub.id {
-        Some(_) => hub.home.parent().and_then(|p| p.parent()),
-        None => Some(hub.home.as_path()),
-    };
-    root.is_some_and(|r| r.join(WEB_DIR).join("index.html").is_file())
+    server_folder(hub)
+        .join(WEB_DIR)
+        .join("index.html")
+        .is_file()
+}
+
+/// The server's own folder: the first workspace's; the others' are in
+/// workspaces/ below it.
+fn server_folder(hub: &Hub) -> &Path {
+    let up = hub.home.parent().and_then(|p| p.parent());
+    match (&hub.id, up) {
+        (Some(_), Some(up)) => up,
+        _ => &hub.home,
+    }
 }
 
 /// Which workspace a link into the web app is for ("" for the first).
@@ -585,6 +609,42 @@ where
         .map(|(_, n)| n)
 }
 
+/// The files in the updates folder of the server's folder `home`.
+async fn published(home: &Path) -> Vec<String> {
+    let mut names = vec![];
+    if let Ok(mut dir) = tokio::fs::read_dir(home.join(UPDATES_DIR)).await {
+        while let Ok(Some(e)) = dir.next_entry().await {
+            if e.file_type().await.is_ok_and(|t| t.is_file()) {
+                names.extend(e.file_name().to_str().map(|n| n.to_string()));
+            }
+        }
+    }
+    names
+}
+
+/// The last app that didn't know `wb_net::web_app_link` links, which say
+/// which workspace they are for.
+const LAST_WITHOUT_WEB_LINKS: &str = "0.1.54";
+
+/// Whether the newest app published here for the asking computer opens
+/// those links. Until then a copied link's page gives the app the older
+/// kind, which opens in whichever workspace is open.
+async fn app_knows_web_links(hub: &Hub, h: &axum::http::HeaderMap) -> bool {
+    let windows = h
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("Windows"));
+    let suffixes = if windows {
+        "-windows-x64.zip"
+    } else {
+        "-arm64.zip"
+    };
+    let mut names = published(server_folder(hub)).await;
+    let last = format!("Workboard-{}{}", LAST_WITHOUT_WEB_LINKS, suffixes);
+    names.push(last.clone());
+    latest_download(&names, &[suffixes]).is_some_and(|n| n != last)
+}
+
 /// GET /download/mac and /download/windows: always the newest app, for
 /// people who don't have Workboard yet (invite mails and /join link here).
 /// It sends the browser on to /updates/<file>, so the download keeps the
@@ -596,14 +656,7 @@ pub(crate) async fn download_route(
     let Some((suffixes, label)) = download_suffix(&os) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mut names = vec![];
-    if let Ok(mut dir) = tokio::fs::read_dir(hub.home.join(UPDATES_DIR)).await {
-        while let Ok(Some(e)) = dir.next_entry().await {
-            if e.file_type().await.is_ok_and(|t| t.is_file()) {
-                names.extend(e.file_name().to_str().map(|n| n.to_string()));
-            }
-        }
-    }
+    let names = published(&hub.home).await;
     // never cached: the newest file changes with each release
     match latest_download(&names, suffixes) {
         Some(name) => (

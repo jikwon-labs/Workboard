@@ -17,5 +17,12 @@ cd "$(dirname "$0")/.."
 scripts/web-build --release
 # the page first, the big file last: a visit in between gets the old app
 # whole or the new one whole
-rsync -av --delete-after target/web/ "$WEB_DEST/"
+# (a space in a path on another computer needs a backslash, as in
+# publish-update.sh)
+case "$WEB_DEST" in
+    /*|.*) dest="$WEB_DEST" ;;
+    *:*) dest="${WEB_DEST%%:*}:$(printf '%s' "${WEB_DEST#*:}" | sed 's/ /\\ /g')" ;;
+    *) dest="$WEB_DEST" ;;
+esac
+rsync -avz --delete-after target/web/ "$dest/"
 echo "web-publish: copied to $WEB_DEST"

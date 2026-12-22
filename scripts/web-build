@@ -33,4 +33,14 @@ wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name workboard 
 cp web/index.html web/*.js web/*.txt "$out/"
 cp web/fonts/*.otf "$out/fonts/"
 cp Resources/AppIcon-256.png "$out/icon.png"
+# Name each build's scripts in the page: Cloudflare, in front of the team's
+# server, has browsers keep .js files for hours whatever the server says, and
+# an old workboard.js can't run a new workboard_bg.wasm.
+v=$(cat "$out/workboard.js" "$out/workboard_bg.wasm" "$out/media.js" | shasum -a 256 | cut -c1-12)
+sed -e "s|src=\"media.js\"|src=\"media.js?v=$v\"|" -e "s|\"./workboard.js\"|\"./workboard.js?v=$v\"|" \
+    web/index.html > "$out/index.html"
+if [ "$(grep -c "?v=$v" "$out/index.html")" != 2 ]; then
+    echo "web-build: web/index.html no longer loads media.js and ./workboard.js the way this script expects" >&2
+    exit 1
+fi
 echo "web-build: $out ($(du -sh "$out/workboard_bg.wasm" | cut -f1) of wasm)"

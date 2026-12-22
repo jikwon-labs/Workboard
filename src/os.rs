@@ -389,6 +389,34 @@ pub fn mac_or_pc<T>(mac: T, pc: T) -> T {
     }
 }
 
+/// Whether this is the web app (in the tests, whether one plays it).
+pub fn in_browser() -> bool {
+    #[cfg(test)]
+    return PLAY_BROWSER.with(|b| b.get()).is_some();
+    #[cfg(not(test))]
+    cfg!(target_arch = "wasm32")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test plays the web app, on this kind of computer ("mac",
+    /// "windows", or "" for one without a Workboard app).
+    pub static PLAY_BROWSER: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The app the web app can offer the computer its browser is on: what the
+/// server's /download/ calls it. None in the apps themselves, on phones
+/// and on computers without one.
+pub fn app_to_get() -> Option<&'static str> {
+    #[cfg(test)]
+    return PLAY_BROWSER.with(|b| b.get()).filter(|s| !s.is_empty());
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    return crate::web::computer();
+    #[cfg(not(any(target_arch = "wasm32", test)))]
+    None
+}
+
 /// As `mac_or_pc`, with the iPad's own text ("this iPad", "Share" where
 /// the Mac shows a file in Finder).
 pub fn mac_pc_or_ipad<T>(mac: T, pc: T, ipad: T) -> T {

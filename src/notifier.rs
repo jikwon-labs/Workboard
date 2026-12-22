@@ -156,6 +156,14 @@ fn aps_environment(profile: &str) -> Option<&str> {
 }
 
 /// What banners the person clicked since the last call (their targets).
+/// Whether the browser the web app is in was told to show its banners.
+pub fn browser_allows() -> bool {
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    return crate::web::notify::allowed() == Some(true);
+    #[cfg(not(all(target_arch = "wasm32", not(test))))]
+    crate::os::in_browser()
+}
+
 pub fn take_clicked() -> Vec<String> {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     return apple::take_clicked();

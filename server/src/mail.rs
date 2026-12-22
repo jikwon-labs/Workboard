@@ -171,7 +171,7 @@ pub fn invite_mail(
     );
     if let Some(s) = server {
         body.push_str(&format!(
-            "Open this link on a computer or phone that can reach your team's server:\n\n  {}/join?code={}&email={}\n\nOr open Workboard, choose \"Join my team\" and type:\n\n  Server:       {}\n  Invite code:  {}\n",
+            "Open this link to join. On a computer you can start right in your browser, with nothing to install:\n\n  {}/join?code={}&email={}\n\nOr open the Workboard app, choose \"Join my team\" and type:\n\n  Server:       {}\n  Invite code:  {}\n",
             web_base(s),
             code,
             wb_net::pct_encode(to),
@@ -180,7 +180,7 @@ pub fn invite_mail(
         ));
         let root = server_root(s);
         body.push_str(&format!(
-            "\nDon't have Workboard yet? Install it first, then open the link above:\n\n  Mac:      {}/download/mac\n  Windows:  {}/download/windows\n",
+            "\nPrefer the app? Install it first, then open the link above:\n\n  Mac:      {}/download/mac\n  Windows:  {}/download/windows\n",
             root, root
         ));
     } else {

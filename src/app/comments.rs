@@ -32,11 +32,11 @@ pub(super) enum Seg<'a> {
     Link(&'a str, Link),
 }
 
-/// Reads a workboard:// link (any kind `nav::parse_link` knows) at the
+/// Reads a link to a place here (any kind `nav::parse_link` knows) at the
 /// start of `s`; returns where it points and how many bytes it takes
 /// (trailing punctuation such as "," or "." is not part of it).
 pub(super) fn parse_link(s: &str) -> Option<(Link, usize)> {
-    if !s.starts_with("workboard://") {
+    if !s.starts_with("workboard://") && !s.starts_with("http") {
         return None;
     }
     let word = &s[..s.find(char::is_whitespace).unwrap_or(s.len())];

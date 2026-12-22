@@ -128,4 +128,5 @@ pub const T: &[(&str, &str)] = &[
     ("Show Workboard in the menu bar", "메뉴 막대에 Workboard 보기"),
     ("Unread count, tasks due today and the huddle you're in", "읽지 않은 수, 오늘 마감인 작업, 참여 중인 허들"),
     ("{} replied to a comment on {}", "{}님이 {}의 댓글에 답글을 남겼습니다"),
+    ("Notifications come while this tab is open. To get them always, get the app from the profile menu.", "알림은 이 탭이 열려 있을 때만 옵니다. 항상 받으려면 프로필 메뉴에서 앱을 받으세요."),
 ];

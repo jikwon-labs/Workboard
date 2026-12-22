@@ -3322,6 +3322,74 @@ fn the_join_page_opens_the_app_with_the_invite() {
         !String::from_utf8(body).unwrap().contains("<script>"),
         "what's typed into the link is escaped"
     );
+    // no web app on this server: no button that leads nowhere
+    assert!(!body_of(server.port, "/join?code=ABCD", "").contains("/app/"));
+    std::fs::create_dir_all(home.join("web")).unwrap();
+    std::fs::write(home.join("web/index.html"), "<html>app</html>").unwrap();
+    let page = body_of(
+        server.port,
+        "/join?code=ABCD-EFGH-JKMN&email=bo%40team.io",
+        "",
+    );
+    let web = page
+        .find(r#"href="/app/?code=ABCD-EFGH-JKMN&amp;email=bo%40team.io""#)
+        .expect("a way in without the app");
+    assert!(
+        web < page.find("workboard://join").unwrap(),
+        "which comes first: {}",
+        page
+    );
+    // a phone has the app only, and Korean browsers get Korean
+    let phone = "User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 27_0) Mobile/15E148\r\n";
+    assert!(!body_of(server.port, "/join?code=ABCD", phone).contains("/app/"));
+    let ko = "Accept-Language: ko-KR,ko;q=0.9,en;q=0.8\r\n";
+    assert!(body_of(server.port, "/join?code=ABCD", ko).contains("브라우저에서 바로 시작"));
+    server.stop();
+}
+
+/// The page at `path`, asked for with these header lines too.
+fn body_of(port: u16, path: &str, headers: &str) -> String {
+    let (head, body) = http_get_with(port, path, &format!("Host: x\r\n{}", headers));
+    assert!(head.starts_with("HTTP/1.1 200"), "{} -> {}", path, head);
+    String::from_utf8(body).unwrap()
+}
+
+#[test]
+fn a_copied_link_opens_the_app_and_offers_the_browser() {
+    let home = TempHome::new("open-page");
+    let server = Server::start_at(&home, 0);
+    let page = body_of(server.port, "/open/task/42", "");
+    assert!(page.contains(r#"href="workboard://task/42""#), "{}", page);
+    assert!(!page.contains("/app/"), "no web app here yet: {}", page);
+    std::fs::create_dir_all(home.join("web")).unwrap();
+    std::fs::write(home.join("web/index.html"), "<html>app</html>").unwrap();
+    let page = body_of(server.port, "/open/channel/3/77", "");
+    assert!(
+        page.contains(r#"href="workboard://channel/3/77""#),
+        "{}",
+        page
+    );
+    assert!(
+        page.contains(r#"href="/app/?open=channel/3/77""#),
+        "{}",
+        page
+    );
+    assert!(body_of(server.port, "/open/inbox", "").contains("workboard://inbox"));
+    // only places: nothing that does something, and nothing made up
+    for path in [
+        "/open/quick-add",
+        "/open/huddle/3",
+        "/open/join",
+        "/open/share",
+        "/open/task/x",
+        "/open/task/1/2",
+        "/open/task/1%22%3E%3Cscript%3E",
+        "/open/",
+        "/w/nosuch/open/task/1",
+    ] {
+        let (head, _) = http_get(server.port, path);
+        assert!(head.starts_with("HTTP/1.1 404"), "{} -> {}", path, head);
+    }
     server.stop();
 }
 

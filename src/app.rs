@@ -908,6 +908,9 @@ pub struct App {
     reminder_about: (Option<u64>, Option<(u64, u64)>),
     /// A workboard:// link clicked in a message, opened after the pass.
     link_pending: Option<String>,
+    /// When the pending link came from outside as a web link: it may have
+    /// to wait (`open_pending_links`).
+    link_since: Option<web_time::Instant>,
     /// Something shared from another Mac app (its inbox item's id) waiting
     /// for the Share window (share_in.rs).
     share_wait: Option<String>,
@@ -1685,6 +1688,7 @@ impl App {
             lang_choice,
             reminder_about: (None, None),
             link_pending: None,
+            link_since: None,
             share_wait: None,
             widget_feed: Default::default(),
         };
@@ -6330,6 +6334,11 @@ impl App {
     }
 
     fn ui_frame_inner(&mut self, ctx: &egui::Context) {
+        let server = self.data.extra.shared.as_ref();
+        if nav::set_team_address(server.and_then(|c| c.server.as_deref())) {
+            // (texts kept as shown name the links that were this workspace's)
+            self.kept.forget_texts();
+        }
         self.menu_was_open = any_menu_was_open(ctx);
         // what this pass changes in docs is mine (sync comes after it)
         let doc_times = self.doc_times();
@@ -6455,11 +6464,17 @@ impl App {
             } else if self.open_shortcut_link(&url) {
                 // a Shortcuts action (widget_feed.rs)
             } else {
+                self.link_since = url.starts_with("http").then(web_time::Instant::now);
                 self.link_pending = Some(url);
             }
             ctx.request_repaint();
         }
+        self.catch_own_links(ctx);
         self.open_pending_links();
+        if self.link_pending.is_some() {
+            // (the one waiting)
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
         self.share_in_tick(signing_in);
         self.previews_tick(ctx);
         self.slack_load_tick(ctx);
@@ -6530,6 +6545,8 @@ impl App {
         // after the dialogs: answers nothing shows any more are stopped
         self.ai_tick();
         self.handle_screenshot(ctx);
+        // (clicked in what was drawn since: the small window, the huddle)
+        self.catch_own_links(ctx);
         self.chat.shown = self.chat.drawn_pass == ctx.cumulative_pass_nr();
         // read at the end of the pass: egui drops the focus on Escape before
         // the next pass reaches our code

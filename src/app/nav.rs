@@ -61,18 +61,68 @@ pub(crate) fn settings_key(tab: SettingsTab) -> String {
     tab.label().to_ascii_lowercase().replace(' ', "-")
 }
 
+thread_local! {
+    /// The web address of the team server's workspace open now
+    /// ("https://wb.example.com", with /w/ID for one of its others).
+    static TEAM: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Which team server's links are this workspace's own. True when that
+/// changed.
+pub(crate) fn set_team_address(server: Option<&str>) -> bool {
+    let base = server.and_then(|s| wb_net::http_address(s, ""));
+    TEAM.with(|t| {
+        let changed = *t.borrow() != base;
+        if changed {
+            *t.borrow_mut() = base;
+        }
+        changed
+    })
+}
+
+/// The workboard:// link a web link of this workspace stands for
+/// (https://wb.example.com/open/task/42, what Copy link gives); None for
+/// any other address.
+pub(crate) fn from_web_link(url: &str) -> Option<String> {
+    TEAM.with(|t| {
+        let t = t.borrow();
+        let place = url
+            .trim()
+            .strip_prefix(t.as_deref()?)?
+            .strip_prefix("/open/")?;
+        Some(format!("workboard://{}", place))
+    })
+}
+
+/// The web link of a workboard:// one: it opens in the app or in a browser,
+/// wherever it is pasted. None without a team server, or with one only its
+/// own network reaches (a plain address), whose links stay the app's.
+pub(crate) fn to_web_link(link: &str) -> Option<String> {
+    let place = link.strip_prefix("workboard://")?;
+    TEAM.with(|t| {
+        let t = t.borrow();
+        let base = t.as_deref()?;
+        // (the web app has only web links to give: nothing on the computer
+        // may take the other kind)
+        (base.starts_with("https://") || crate::os::in_browser())
+            .then(|| format!("{}/open/{}", base, place))
+    })
+}
+
 /// Reads a workboard:// link: workboard://task/ID, doc/ID, whiteboard/ID,
 /// channel/ID, channel/ID/MESSAGE, list/ID, folder/ID, space/ID, the fixed
 /// pages (home, inbox, replies, assigned, my-tasks, today, everything), also
 /// as open/PAGE (what the widgets link to, written for the iPhone app), a
 /// section's page (chat, docs, planner... `SECTION_LINKS`) and a Settings
 /// page (settings, settings/TAB). Spaces around the link and a trailing
-/// slash or punctuation are ignored.
+/// slash or punctuation are ignored. This workspace's web links
+/// (`from_web_link`) read the same.
 pub(crate) fn parse_link(s: &str) -> Option<Link> {
     let s = s
         .trim()
         .trim_end_matches(|c: char| matches!(c, '/' | '.' | ',' | ')' | '>' | '"' | '\''));
-    let rest = s.strip_prefix("workboard://")?;
+    let own = from_web_link(s);
+    let rest = own.as_deref().unwrap_or(s).strip_prefix("workboard://")?;
     let mut parts = rest.split('/');
     let kind = parts.next()?.to_ascii_lowercase();
     let id = parts.next();
@@ -122,6 +172,11 @@ pub(crate) fn parse_link(s: &str) -> Option<Link> {
     })
 }
 
+/// Whether this is a web link to a place in this workspace.
+pub(crate) fn parse_web_link(url: &str) -> bool {
+    from_web_link(url).is_some() && parse_link(url).is_some()
+}
+
 /// The workboard:// link of a place (read back by `parse_link`).
 pub(crate) fn location_link(loc: Location) -> String {
     match loc {
@@ -161,12 +216,18 @@ pub(crate) fn doc_word(text: &str) -> Option<&str> {
     (!w.contains("]]") && !w.contains('\n')).then_some(w)
 }
 
-/// The workboard:// links in a text that `parse_link` can read, with the
-/// character range each one takes (start, end), in order.
+/// The links in a text that `parse_link` can read (workboard:// ones and
+/// this workspace's web links), with the character range each one takes
+/// (start, end), in order.
 pub(crate) fn find_links(text: &str) -> Vec<(usize, usize, String)> {
     let mut out = vec![];
     // (most texts have none: a word with one means the text has one)
-    if !text.contains("workboard://") {
+    let team = TEAM.with(|t| t.borrow().as_ref().map(|b| format!("{}/open/", b)));
+    let find = |s: &str| {
+        let web = team.as_deref().and_then(|t| s.find(t));
+        s.find("workboard://").into_iter().chain(web).min()
+    };
+    if find(text).is_none() {
         return out;
     }
     let mut start = 0;
@@ -176,7 +237,7 @@ pub(crate) fn find_links(text: &str) -> Vec<(usize, usize, String)> {
         if i == chars.len() || chars[i].is_whitespace() {
             if i > start {
                 let word: String = chars[start..i].iter().collect();
-                if let Some(at) = word.find("workboard://") {
+                if let Some(at) = find(&word) {
                     let lead = word[..at].chars().count();
                     let link: String = word[at..].to_string();
                     if parse_link(&link).is_some() {
@@ -309,9 +370,10 @@ pub(super) struct InboxCache {
 }
 
 impl App {
-    /// Copies a workboard:// link (Copy link in the menus) and says so.
+    /// Copies the link of a place, given as its workboard:// one (Copy link
+    /// in the menus), and says so: on a team server its web link.
     pub(crate) fn copy_link(&mut self, ui: &Ui, link: String) {
-        ui.ctx().copy_text(link);
+        ui.ctx().copy_text(to_web_link(&link).unwrap_or(link));
         self.toast(tr("Link copied"));
     }
 
@@ -1146,9 +1208,46 @@ impl App {
 
     /// Links waiting to be opened: clicked in a message, or sent by macOS.
     pub(super) fn open_pending_links(&mut self) {
-        let urls: Vec<String> = self.link_pending.take().into_iter().collect();
-        for u in urls {
-            self.open_link(&u);
+        let Some(url) = self.link_pending.take() else {
+            return;
+        };
+        // a web link the page was opened with: it waits for the person to
+        // sign in, and for what is new on the server to arrive
+        if let Some(since) = self.link_since {
+            let known = parse_link(&url).is_some_and(|l| self.link_shown(l).is_some());
+            let connected = self.sync_rt.net_status == Some(wb_net::Status::Connected);
+            let most = if connected { 3 } else { 10 };
+            if self.login.is_some() {
+                self.link_since = Some(web_time::Instant::now());
+                self.link_pending = Some(url);
+                return;
+            }
+            if !known && since.elapsed().as_secs() < most {
+                self.link_pending = Some(url);
+                return;
+            }
+        }
+        self.link_since = None;
+        self.open_link(&url);
+    }
+
+    /// Web links of this workspace clicked anywhere in the app (a message,
+    /// a doc, a comment) open here instead of in a browser.
+    pub(super) fn catch_own_links(&mut self, ctx: &egui::Context) {
+        let mut own = None;
+        ctx.output_mut(|o| {
+            o.commands.retain(|c| match c {
+                egui::OutputCommand::OpenUrl(u) if parse_web_link(&u.url) => {
+                    own = Some(u.url.clone());
+                    false
+                }
+                _ => true,
+            })
+        });
+        if let Some(url) = own {
+            self.link_since = None;
+            self.link_pending = Some(url);
+            ctx.request_repaint();
         }
     }
 

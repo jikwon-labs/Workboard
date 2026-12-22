@@ -149,6 +149,11 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    /// The messages' texts are worked out again when next asked for.
+    pub(super) fn forget_texts(&self) {
+        self.texts.borrow_mut().1.clear();
+    }
+
     pub(super) fn start_pass(&self, nr: u64) {
         self.pass.set(nr.wrapping_add(1));
     }
@@ -385,13 +390,19 @@ impl App {
         }
         let mut r = super::chatfmt::rich(src);
         let mut links = r.links.clone();
-        // a workboard:// link typed as is shows the name of what it points to
+        // a link to a place here typed as is shows the name of what it
+        // points to (a web one is among the links already)
         let mut named = vec![];
         for l in super::nav::find_links(&r.text) {
-            if !links.iter().any(|x| x.0 < l.1 && l.0 < x.1) {
-                if let Some(name) = super::nav::parse_link(&l.2).and_then(|k| self.link_title(k)) {
-                    named.push((l.0, l.1, name));
-                }
+            let over = links.iter().find(|x| x.0 < l.1 && l.0 < x.1);
+            if over.is_some_and(|x| (x.0, x.1) != (l.0, l.1) || x.2 != l.2) {
+                continue;
+            }
+            let there = over.is_some();
+            if let Some(name) = super::nav::parse_link(&l.2).and_then(|k| self.link_title(k)) {
+                named.push((l.0, l.1, name));
+            }
+            if !there {
                 links.push(l);
             }
         }

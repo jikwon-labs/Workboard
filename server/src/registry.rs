@@ -618,6 +618,17 @@ async fn w_join(
     }
 }
 
+async fn w_open(
+    State(r): State<Arc<Registry>>,
+    UrlPath((id, path)): UrlPath<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    match r.hub(&id) {
+        Some(h) => open_route(UrlPath(path), State(h), headers).await,
+        None => r.missing(&id),
+    }
+}
+
 async fn w_hook(
     State(r): State<Arc<Registry>>,
     UrlPath((id, token)): UrlPath<(String, String)>,
@@ -662,6 +673,7 @@ pub(crate) fn routes(r: Arc<Registry>) -> Router {
         .route("/w/{id}/files/{file}", get(w_get_file).put(w_put_file))
         .route("/w/{id}/auth/forgot", axum::routing::post(w_forgot))
         .route("/w/{id}/join", get(w_join))
+        .route("/w/{id}/open/{*path}", get(w_open))
         .route("/w/{id}/health", get(w_health))
         .route("/w/{id}/hooks/{token}", axum::routing::post(w_hook))
         .route(

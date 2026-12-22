@@ -67,6 +67,7 @@ mod voice;
 mod wb_comments;
 mod wb_erd;
 mod wb_images;
+mod web_links;
 mod whiteboard;
 mod wording_tests;
 mod workspaces;

@@ -73,6 +73,14 @@ impl LoginScreen {
     }
 }
 
+/// What the web app's way to the app is called, for `os::app_to_get`.
+pub(super) fn get_app_label(app: &str) -> &'static str {
+    match app {
+        "windows" => "Get the Windows app",
+        _ => "Get the Mac app",
+    }
+}
+
 /// The team server this computer last signed in to, so the sign-in screen
 /// after logging out (or at the next start) has it filled in.
 const LAST_SERVER: &str = "last-server";
@@ -243,6 +251,22 @@ impl App {
         // starts on this Mac
         if !done && self.login.is_none() {
             self.login = Some(login);
+        }
+    }
+
+    /// The web app: the app for this computer, from the server.
+    pub(super) fn get_app(&self, ctx: &egui::Context) {
+        let Some(app) = crate::os::app_to_get() else {
+            return;
+        };
+        let server = self.data.extra.shared.as_ref();
+        let addr = server
+            .and_then(|c| c.server.clone())
+            .unwrap_or_else(last_server);
+        // (the downloads are the server's, not one workspace's)
+        let root = addr.split("/w/").next().unwrap_or_default();
+        if let Some(url) = wb_net::http_address(root, &format!("/download/{}", app)) {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
         }
     }
 
@@ -516,6 +540,23 @@ impl App {
         }
         // the way without an account, under the first two steps
         if matches!(login.page, LoginPage::Server | LoginPage::SignIn)
+            && self.sync_rt.joining.is_none()
+            && self.sync_rt.listing.is_none()
+            && self.sync_rt.choices.is_none()
+            && self.sync_rt.form.mode != Mode::Forgot
+            && crate::os::in_browser()
+        {
+            // a browser's copy alone would be a poor place to keep one's
+            // work: the app is offered instead
+            if let Some(app) = crate::os::app_to_get() {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    if ui.link(tr(get_app_label(app))).clicked() {
+                        self.get_app(ui.ctx());
+                    }
+                });
+            }
+        } else if matches!(login.page, LoginPage::Server | LoginPage::SignIn)
             && self.sync_rt.joining.is_none()
             && self.sync_rt.listing.is_none()
             && self.sync_rt.choices.is_none()

@@ -57,6 +57,21 @@ pub fn on_apple() -> bool {
     })
 }
 
+/// The kind of computer the browser is on that has a Workboard app, as the
+/// server's /download/ names it. An iPad says it is a Mac, but has a touch
+/// screen.
+pub fn computer() -> Option<&'static str> {
+    let nav = web_sys::window()?.navigator();
+    let platform = nav.platform().unwrap_or_default();
+    if platform.starts_with("Mac") && nav.max_touch_points() < 2 {
+        Some("mac")
+    } else if platform.starts_with("Win") {
+        Some("windows")
+    } else {
+        None
+    }
+}
+
 /// The team server the page came from ("https://wb.example.com"): the web
 /// app is served at /app/ of one. Empty when the page came from somewhere
 /// else (a build being tried); `?server=<address>` names one then.

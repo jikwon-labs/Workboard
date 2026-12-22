@@ -1126,7 +1126,48 @@
     } catch (_) {}
   }
 
+  // What the page was opened with: /app/?open=task/42 (a copied link,
+  // "Continue in your browser") or /app/?code=...&email=... (an invite), with
+  // at=/w/<id> for a workspace other than the server's first. It leaves the
+  // address, so a reload doesn't open it again and the code isn't kept there.
+  let startLink = (() => {
+    const q = new URLSearchParams(location.search);
+    const at = /^\/w\/[A-Za-z0-9_-]+$/.test(q.get("at") || "") ? q.get("at") : "";
+    const [open, code, email] = [q.get("open"), q.get("code"), q.get("email")];
+    if (!open && !code) return null;
+    for (const k of ["open", "code", "email", "at"]) q.delete(k);
+    const rest = q.toString();
+    history.replaceState(null, "", location.pathname + (rest ? "?" + rest : ""));
+    const base = location.origin + at;
+    if (code) {
+      const e = email ? "&email=" + encodeURIComponent(email) : "";
+      return "workboard://join?server=" + encodeURIComponent(base) + "&code=" + encodeURIComponent(code) + e;
+    }
+    return /^[a-z-]+(\/[0-9]+){0,2}$/.test(open) ? base + "/open/" + open : null;
+  })();
+
+  // one tab runs the app (web/index.html); a link opened in another goes to it
+  const tabs = "BroadcastChannel" in globalThis ? new BroadcastChannel("workboard-links") : null;
+  function takeLinks() {
+    if (startLink) clicked.push(startLink);
+    if (tabs) {
+      tabs.onmessage = (e) => {
+        if (typeof e.data !== "string") return;
+        clicked.push(e.data);
+        appWake();
+      };
+    }
+  }
+  function handOver() {
+    if (!startLink || !tabs) return false;
+    tabs.postMessage(startLink);
+    startLink = null;
+    return true;
+  }
+
   globalThis.WbMedia = {
+    takeLinks,
+    handOver,
     setWake: (f) => {
       appWake = f;
     },

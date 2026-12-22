@@ -738,3 +738,60 @@ fn log_out_signs_out_of_the_other_team_workspaces_too() {
     h.settle();
     assert!(h.app.watch_rt.files().is_empty(), "nothing watched");
 }
+
+/// Plays the web app on this kind of computer until dropped.
+struct Browser;
+
+impl Browser {
+    fn on(computer: &'static str) -> Self {
+        crate::os::PLAY_BROWSER.with(|b| b.set(Some(computer)));
+        Browser
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        crate::os::PLAY_BROWSER.with(|b| b.set(None));
+    }
+}
+
+#[test]
+fn the_web_app_offers_the_app_instead_of_working_alone() {
+    let alone = "Use it on this Mac without an account";
+    let mut h = Ui1::new();
+    sign_in_screen(&mut h, "https://wb.example.com");
+    assert!(!h.has("Get the Mac app"), "only in a browser");
+    let playing = Browser::on("mac");
+    h.settle();
+    assert!(h.has("Get the Mac app") && !h.has(alone));
+    drop(playing);
+    let playing = Browser::on("windows");
+    h.settle();
+    assert!(h.has("Get the Windows app"));
+    drop(playing);
+    // a computer without an app (or a phone): neither
+    let _playing = Browser::on("");
+    h.settle();
+    assert!(!h.has("Get the Mac app") && !h.has("Get the Windows app") && !h.has(alone));
+}
+
+#[test]
+fn the_web_apps_profile_menu_has_the_app() {
+    let mut h = Ui1::new();
+    h.click("Profile menu");
+    assert!(!h.has("Get the Mac app"), "only in a browser");
+    h.key(egui::Key::Escape);
+    let _playing = Browser::on("mac");
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev-web".into(),
+        tag: 5,
+        server: Some("https://wb.example.com/w/ab12".into()),
+    });
+    h.click("Profile menu");
+    h.click("Get the Mac app");
+    assert_eq!(
+        h.opened.as_deref(),
+        Some("https://wb.example.com/download/mac")
+    );
+}

@@ -1154,6 +1154,13 @@ impl App {
             (Icon::Refresh, "Check for updates"),
             (Icon::Help, "Help"),
         ];
+        // the web app: the app does more (notifications with no tab open)
+        if let Some(app) = crate::os::app_to_get() {
+            if menu_item(ui, &t, Icon::Download, tr(super::login::get_app_label(app))).clicked() {
+                self.get_app(ui.ctx());
+                close_popup(ui);
+            }
+        }
         for (icon, label) in rows {
             // the web app is always the version its server has: reloading
             // the page is its update

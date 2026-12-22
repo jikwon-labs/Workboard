@@ -1625,6 +1625,7 @@ pub async fn serve_on(
                 .delete(mcp::mcp_other_route),
         )
         .route("/join", get(join_route))
+        .route("/open/{*path}", get(open_route))
         .route("/privacy", get(privacy_route))
         .with_state(hub.clone())
         .merge(registry::routes(registry.clone()))

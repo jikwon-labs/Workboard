@@ -769,7 +769,9 @@ impl App {
     /// Fetch the preview of the first web address of message `msg` (in
     /// channel `ch`), just sent.
     pub(super) fn fetch_preview(&self, ch: u64, msg: u64, text: &str) {
-        let Some(url) = super::chatfmt::first_url(text) else {
+        // (a place here has its name in the message; its page says nothing)
+        let Some(url) = super::chatfmt::first_url(text).filter(|u| !super::nav::parse_web_link(u))
+        else {
             return;
         };
         let tx = self.previews.tx.clone();
@@ -2699,7 +2701,7 @@ impl App {
     /// Opens a bookmark's link: a workboard:// one in the app (true when it
     /// went somewhere), any other in the browser.
     pub(super) fn open_bookmark(&mut self, ctx: &egui::Context, link: &str) -> bool {
-        if link.starts_with("workboard://") {
+        if link.starts_with("workboard://") || super::nav::parse_web_link(link) {
             return self.open_link(link);
         }
         ctx.open_url(egui::OpenUrl::new_tab(web_address(link)));

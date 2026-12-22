@@ -27,20 +27,29 @@
   if (navigator.locks) {
     navigator.locks.request("workboard-app", { ifAvailable: true }, (lock) => {
       if (lock) {
+        WbMedia.takeLinks();
         init();
         return hold();
       }
       const ko = (navigator.language || "").toLowerCase().startsWith("ko");
-      document.getElementById("loading").textContent = ko
-        ? "Workboard가 다른 탭에서 열려 있습니다. 그 탭을 닫으면 여기서 열립니다."
-        : "Workboard is open in another tab. It opens here when that tab is closed.";
+      // a link opened in this tab goes to the one with the app
+      const sent = WbMedia.handOver();
+      document.getElementById("loading").textContent = sent
+        ? ko
+          ? "이미 열려 있는 Workboard 탭에서 열었습니다. 그 탭으로 가세요."
+          : "Opened in the tab where Workboard is already open. Go to that tab."
+        : ko
+          ? "Workboard가 다른 탭에서 열려 있습니다. 그 탭을 닫으면 여기서 열립니다."
+          : "Workboard is open in another tab. It opens here when that tab is closed.";
       navigator.locks.request("workboard-app", () => {
         document.getElementById("loading").textContent = "Workboard";
+        WbMedia.takeLinks();
         init();
         return hold();
       });
     });
   } else {
+    WbMedia.takeLinks();
     init();
   }
 </script>

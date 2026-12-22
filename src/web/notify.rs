@@ -50,11 +50,15 @@ pub fn allowed() -> Option<bool> {
     }
 }
 
+/// What the banners clicked are about. A link the page (or a second tab)
+/// was opened with comes the same way and goes on with the other links.
 pub fn take_clicked() -> Vec<String> {
-    take_clicked_js()
+    let (links, targets): (Vec<String>, Vec<String>) = take_clicked_js()
         .iter()
         .filter_map(|t| t.as_string())
-        .collect()
+        .partition(|t| t.contains("://"));
+    links.into_iter().for_each(crate::links::arrived);
+    targets
 }
 
 pub fn set_badge(label: &str) {

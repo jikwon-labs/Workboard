@@ -1,4 +1,4 @@
-// The plain HTTP pages and endpoints: /auth/forgot, /join, /privacy,
+// The plain HTTP pages and endpoints: /auth/forgot, /join, /open, /privacy,
 // /updates, /download and /health.
 
 use super::*;
@@ -77,17 +77,192 @@ pub(crate) async fn join_route(
         .map(|e| e.trim().to_string())
         .filter(|e| !e.is_empty());
     let link = wb_net::join_link(&host, &code, email.as_deref());
-    let page = JOIN_PAGE
-        .replace("{link}", &html_escape(&link))
-        .replace("{server}", &html_escape(&host))
-        .replace(
-            "{code}",
-            &html_escape(if code.is_empty() {
-                "(ask for your invite code)"
-            } else {
-                &code
-            }),
-        );
+    let ko = wants_korean(&headers);
+    let say = |en: &'static str, kr: &'static str| if ko { kr } else { en };
+    let in_app = say("Open in Workboard", "Workboard 앱에서 열기");
+    // nothing to install in a browser, and most people with an invite don't
+    // have the app yet: it goes first where it works
+    let buttons = if web_app_there(&hub) && !on_phone(&headers) && !code.is_empty() {
+        let mut web = format!("/app/?code={}", wb_net::pct_encode(&code));
+        if let Some(e) = &email {
+            web.push_str(&format!("&email={}", wb_net::pct_encode(e)));
+        }
+        web.push_str(&at_param(&hub));
+        format!(
+            "{}\n{}",
+            button(
+                "button",
+                &web,
+                say("Start in your browser", "브라우저에서 바로 시작")
+            ),
+            button("button second", &link, in_app)
+        )
+    } else {
+        button("button", &link, in_app)
+    };
+    let title = say("Join your team on Workboard", "Workboard에서 팀에 참가하기");
+    let body = format!(
+        r#"<h1>{title}</h1>
+<p>{intro}</p>
+{buttons}
+<p class="more">{more}</p>
+<dl><dt>{server_word}</dt><dd>{server}</dd><dt>{code_word}</dt><dd>{code}</dd></dl>"#,
+        intro = say(
+            "Your invite is filled in for you. You'll choose a password, and then sign in with your email on your other computers and phones.",
+            "초대 내용은 자동으로 채워집니다. 비밀번호를 정하면 다른 컴퓨터와 휴대폰에서도 이메일로 로그인할 수 있습니다."
+        ),
+        more = say(
+            r#"Want the app? <a href="/download/mac">Download for Mac</a> · <a href="/download/windows">Download for Windows</a>. Or open it, choose <b>Join my team</b> and type:"#,
+            r#"앱이 필요하면 <a href="/download/mac">Mac 앱 받기</a> · <a href="/download/windows">Windows 앱 받기</a>. 앱에서 <b>초대 코드로 참가</b>를 누르고 직접 넣어도 됩니다:"#
+        ),
+        server_word = say("Server", "서버"),
+        server = html_escape(&host),
+        code_word = say("Invite code", "초대 코드"),
+        code = html_escape(if code.is_empty() {
+            say("(ask for your invite code)", "(초대 코드를 물어보세요)")
+        } else {
+            &code
+        }),
+    );
+    card_page(ko, title, &body)
+}
+
+/// The kinds of things a copied link can point at by number, and the fixed
+/// pages it can name (src/app/nav.rs `parse_link`). Nothing else passes:
+/// the app takes other workboard:// links too (adding a task, a huddle),
+/// which a web page must not set off.
+const OPEN_ITEMS: [&str; 7] = [
+    "task",
+    "doc",
+    "whiteboard",
+    "channel",
+    "list",
+    "folder",
+    "space",
+];
+const OPEN_PAGES: [&str; 7] = [
+    "home",
+    "inbox",
+    "replies",
+    "assigned",
+    "my-tasks",
+    "today",
+    "everything",
+];
+
+/// Whether `path` (what follows /open/) is a place a link can point at.
+pub(crate) fn open_path_ok(path: &str) -> bool {
+    let number = |s: &str| (1..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    match path.split('/').collect::<Vec<_>>()[..] {
+        [page] => OPEN_PAGES.contains(&page),
+        [kind, id] => OPEN_ITEMS.contains(&kind) && number(id),
+        ["channel", id, message] => number(id) && number(message),
+        _ => false,
+    }
+}
+
+/// GET /open/task/42 (and /w/<id>/open/...): where Copy link leads. It
+/// opens the app, and offers the browser beside it: a page can't tell
+/// whether the app is on the computer.
+pub(crate) async fn open_route(
+    axum::extract::Path(path): axum::extract::Path<String>,
+    State(hub): State<Arc<Hub>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let path = path.trim_end_matches('/');
+    if !open_path_ok(path) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let ko = wants_korean(&headers);
+    let say = |en: &'static str, kr: &'static str| if ko { kr } else { en };
+    let mut buttons = button(
+        "button",
+        &format!("workboard://{}", path),
+        say("Open in the Workboard app", "Workboard 앱에서 열기"),
+    );
+    if web_app_there(&hub) && !on_phone(&headers) {
+        buttons.push('\n');
+        buttons.push_str(&button(
+            "button second",
+            &format!("/app/?open={}{}", path, at_param(&hub)),
+            say("Continue in your browser", "브라우저에서 계속"),
+        ));
+    }
+    let title = say("Open in Workboard", "Workboard에서 열기");
+    let body = format!(
+        r#"<h1>{title}</h1>
+<p>{intro}</p>
+{buttons}
+<p class="more">{more}</p>
+<script>
+// Chrome, Edge and Firefox on a computer ask before opening the app and do
+// nothing without it; Safari shows an error then, so there it waits for a click
+var u = navigator.userAgent;
+if (/Chrome\/|Firefox\//.test(u) && !/Mobile|Android/.test(u)) location.href = "workboard://{path}";
+</script>"#,
+        intro = say(
+            "The app opens if it is on this computer. No app? The browser works too, with nothing to install.",
+            "이 컴퓨터에 앱이 있으면 앱이 열립니다. 앱이 없어도 설치 없이 브라우저에서 볼 수 있습니다."
+        ),
+        more = say(
+            r#"Get the app: <a href="/download/mac">Mac</a> · <a href="/download/windows">Windows</a>"#,
+            r#"앱 받기: <a href="/download/mac">Mac</a> · <a href="/download/windows">Windows</a>"#
+        ),
+    );
+    card_page(ko, title, &body)
+}
+
+/// Whether the browser asks for Korean before any other language.
+fn wants_korean(h: &axum::http::HeaderMap) -> bool {
+    h.get(header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("ko"))
+}
+
+/// Whether a phone asks: the web app is made for a computer's window.
+fn on_phone(h: &axum::http::HeaderMap) -> bool {
+    h.get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            ["iPhone", "Android", "Mobile"]
+                .iter()
+                .any(|p| v.contains(p))
+        })
+}
+
+/// Whether the web app has been put on this server (it is in the first
+/// workspace's folder; the others' are in workspaces/ below it).
+fn web_app_there(hub: &Hub) -> bool {
+    let root = match hub.id {
+        Some(_) => hub.home.parent().and_then(|p| p.parent()),
+        None => Some(hub.home.as_path()),
+    };
+    root.is_some_and(|r| r.join(WEB_DIR).join("index.html").is_file())
+}
+
+/// Which workspace a link into the web app is for ("" for the first).
+fn at_param(hub: &Hub) -> String {
+    match hub.prefix() {
+        p if p.is_empty() => p,
+        p => format!("&at={}", wb_net::pct_encode(&p)),
+    }
+}
+
+fn button(class: &str, to: &str, text: &str) -> String {
+    format!(
+        r#"<a class="{}" href="{}">{}</a>"#,
+        class,
+        html_escape(to),
+        text
+    )
+}
+
+/// A page with one card in the middle (`body` is HTML).
+fn card_page(ko: bool, title: &str, body: &str) -> Response {
+    let page = CARD_PAGE
+        .replace("{lang}", if ko { "ko" } else { "en" })
+        .replace("{title}", title)
+        .replace("{body}", body);
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -176,9 +351,9 @@ p, li { margin: 4px 0; }
 </main></body></html>
 "#;
 
-pub(crate) const JOIN_PAGE: &str = r#"<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Join your team on Workboard</title>
+const CARD_PAGE: &str = r#"<!doctype html>
+<html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
 <style>
 :root { color-scheme: light dark; --bg: #f7f7f9; --card: #fff; --text: #1d1d22; --muted: #6b6b76; --line: #e3e3e8; --primary: #5f55ee; }
 @media (prefers-color-scheme: dark) { :root { --bg: #18181b; --card: #222226; --text: #ececf0; --muted: #a0a0aa; --line: #34343a; } }
@@ -188,16 +363,14 @@ main { max-width: 440px; margin: 48px auto; padding: 0 16px; }
 h1 { font-size: 20px; margin: 0 0 8px; }
 p { margin: 0 0 16px; color: var(--muted); }
 a.button { display: block; text-align: center; background: var(--primary); color: #fff; text-decoration: none; padding: 11px; border-radius: 8px; font-weight: 600; }
+a.second { margin-top: 10px; background: none; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.more { margin: 20px 0 0; }
 dl { margin: 20px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
 dt { color: var(--muted); }
 dd { margin: 0; font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
 </style></head>
 <body><main><div class="card">
-<h1>Join your team on Workboard</h1>
-<p>Open the app with your invite filled in. You'll choose a password, and then sign in with your email on your other computers and phones.</p>
-<a class="button" href="{link}">Open in Workboard</a>
-<p style="margin-top:20px">Nothing happened? Install Workboard first: <a href="/download/mac">Download for Mac</a> · <a href="/download/windows">Download for Windows</a>. Or open it, choose <b>Join my team</b> and type:</p>
-<dl><dt>Server</dt><dd>{server}</dd><dt>Invite code</dt><dd>{code}</dd></dl>
+{body}
 </div></main></body></html>
 "#;
 

@@ -74,6 +74,9 @@ const FIRED_KEEP: usize = 300;
 
 #[derive(Default)]
 pub struct NotifyRt {
+    /// The web app: the person knows notifications stop with the tab
+    /// (`app_hint`), or was told before.
+    hinted: bool,
     seen: HashSet<String>,
     /// `seen` holds what was there at the start: only later things are news.
     pub(super) seeded: bool,
@@ -1347,6 +1350,28 @@ impl App {
         self.inbox_badge() + dms + self.ws_unread_total()
     }
 
+    /// The web app, once in this browser: its notifications stop with the
+    /// tab, which the person can't know when they allow them.
+    pub(super) fn app_hint(&mut self) {
+        if self.notify_rt.hinted
+            || self.login.is_some()
+            || !self.on_team_server()
+            || crate::os::app_to_get().is_none()
+            || !crate::notifier::browser_allows()
+        {
+            return;
+        }
+        self.notify_rt.hinted = true;
+        let told = Data::dir().join("told-tab-notices");
+        if self.persist && told.fs_exists() {
+            return;
+        }
+        if self.persist {
+            let _ = crate::model::write_file_atomic(&told, b"1");
+        }
+        self.toast(tr("Notifications come while this tab is open. To get them always, get the app from the profile menu."));
+    }
+
     /// Once a frame: banner clicks, news after changes came in, the clock,
     /// the Dock badge and the desktop widgets.
     pub(super) fn notify_tick(&mut self, ctx: Option<&egui::Context>) {
@@ -1358,6 +1383,7 @@ impl App {
             self.notify_rt.away = !ctx.input(|i| i.viewport().focused.unwrap_or(true))
                 && !self.chat.thread_window_focused;
         }
+        self.app_hint();
         for target in crate::notifier::take_clicked() {
             self.open_target(&target);
         }

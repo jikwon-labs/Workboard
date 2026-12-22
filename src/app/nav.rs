@@ -172,6 +172,12 @@ pub(crate) fn parse_link(s: &str) -> Option<Link> {
     })
 }
 
+/// Whether `url` is a web link of the workspace at the server address
+/// `addr`.
+fn is_link_on(addr: &str, url: &str) -> bool {
+    wb_net::http_address(addr, "/open/").is_some_and(|base| url.starts_with(&base))
+}
+
 /// Whether this is a web link to a place in this workspace.
 pub(crate) fn parse_web_link(url: &str) -> bool {
     from_web_link(url).is_some() && parse_link(url).is_some()
@@ -1211,6 +1217,19 @@ impl App {
         let Some(url) = self.link_pending.take() else {
             return;
         };
+        // it is for another workspace of mine: that one opens first
+        if self.link_since.is_some() && self.login.is_none() && from_web_link(&url).is_none() {
+            let there = self
+                .other_team_workspaces()
+                .into_iter()
+                .find(|w| is_link_on(&w.addr, &url));
+            if let Some(w) = there {
+                self.switch_workspace(&w.file);
+                self.link_since = Some(web_time::Instant::now());
+                self.link_pending = Some(url);
+                return;
+            }
+        }
         // a web link the page was opened with: it waits for the person to
         // sign in, and for what is new on the server to arrive
         if let Some(since) = self.link_since {

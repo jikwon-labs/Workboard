@@ -1282,3 +1282,38 @@ fn a_doc_being_edited_keeps_its_version_when_switching() {
         "kept as a version"
     );
 }
+
+/// A web link for another workspace of mine opens that workspace first, so
+/// a link a teammate sent works whichever one is open.
+#[test]
+fn a_web_link_opens_the_workspace_it_is_for() {
+    let _home = own_home("ws-web-link");
+    let mut h = Ui1::new();
+    h.app.persist = true;
+    h.app.data.save();
+    let doc = h.app.data.docs.first().expect("a doc").id;
+    let mut copy = h.app.data.clone();
+    copy.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev-web-link".into(),
+        tag: 5,
+        server: Some("http://127.0.0.1:1/w/side".into()),
+    });
+    let side = format!("workspace-link-{:x}.json", crate::sync::random_u64());
+    copy.save_file(&side);
+    let mut list = Data::workspaces();
+    list.push(crate::model::WsEntry {
+        name: "Side".into(),
+        file: side.clone(),
+    });
+    Data::save_workspaces(&list);
+    // one I'm not in: this one stays open
+    let was = h.app.ws_file.clone();
+    crate::links::arrived(format!("http://127.0.0.1:1/w/other/open/doc/{}", doc));
+    h.settle();
+    assert_eq!(h.app.ws_file, was);
+    crate::links::arrived(format!("http://127.0.0.1:1/w/side/open/doc/{}", doc));
+    h.settle();
+    assert_eq!(h.app.ws_file, side);
+    assert_eq!((h.app.section, h.app.doc_open), (Section::Docs, Some(doc)));
+}

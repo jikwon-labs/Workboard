@@ -435,7 +435,7 @@ extension Edits {
               let m = (c["messages"]?.array ?? []).first(where: { $0["id"]?.uint == parent }) else { return }
         var read = (data.at("extra.replies_read")?.array ?? []).compactMap(\.string)
         var have = Set(read)
-        for r in m["replies"]?.array ?? [] where r["author"]?.uint != me {
+        for r in m["replies"]?.array ?? [] where !MessageView.isWritten(r, by: me) {
             guard let id = r["id"]?.uint else { continue }
             let k = "chat:\(channel):\(id)"
             if have.insert(k).inserted { read.append(k) }

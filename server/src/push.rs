@@ -23,7 +23,9 @@
 // "kind" and "target" (what a click opens, as the Mac app says it), and
 // "task" for a task. Apps that never said their language get what they got
 // before.
-// Never the author (nor the member whose app sent the copy), never someone a
+// Never the author (nor the member whose app sent the copy), except of what a
+// bot posted for them (`wb_sync::json::from_bot`: a bot counts as somebody
+// else), never someone a
 // private channel is closed to, never for messages that came back from
 // someone's Trash, and never a device that is connected right now, not even
 // by a watch connection (the app shows those itself). At most MAX_PER_DEVICE notifications go
@@ -1189,7 +1191,11 @@ pub fn notes_where(
                 None => format!("chat:{}", cid),
             };
             for (member, why) in to {
-                if member == author || skip.contains(&member) || wb_sync::closed_to(ch, member) {
+                // a bot's message is nobody's own: who it was posted for
+                // hears of it like everyone else
+                let own =
+                    !wb_sync::json::from_bot(m) && (member == author || skip.contains(&member));
+                if own || wb_sync::closed_to(ch, member) {
                     continue;
                 }
                 out.push(Note {
@@ -2307,6 +2313,40 @@ mod tests {
         );
         assert_eq!(title(6), "Deploy bot");
         assert_eq!(title(7), "Ann");
+    }
+
+    #[test]
+    fn a_bots_message_tells_the_member_it_was_posted_for_too() {
+        let mut own = msg(5, 1, "@Ann the notes are ready");
+        own["workboard_bot"] = json!(true);
+        let mut hook = msg(6, 1, "Deployed");
+        hook["bot"] = json!("Deploy bot");
+        let mut top = msg(7, 1, "mine");
+        let mut reply = msg(8, 1, "done");
+        reply["bot"] = json!("Workflow");
+        top["replies"] = json!([reply]);
+        let mut blank = msg(9, 1, "no bot");
+        blank["bot"] = json!("");
+        let c = json!({"members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
+            "channels": [{"id": 11, "name": "general", "kind": "Channel", "members": [],
+                "messages": [own, hook, top, blank]}]});
+        // (Ann's own app or the server sent the copy for her)
+        let n = super::notes(&c, &HashSet::new(), &[1], now());
+        let got = |member: u64, p: Option<&wb_net::PushPrefs>| -> Vec<u64> {
+            n.iter()
+                .filter(|x| x.member == member && wanted(x, p, now()))
+                .map(|x| x.id)
+                .collect()
+        };
+        // by the same choices as a person's: a mention and a reply in her thread
+        assert_eq!(got(1, None), vec![5, 8]);
+        let mut p = wb_net::PushPrefs {
+            channel_default: "all".into(),
+            ..Default::default()
+        };
+        assert_eq!(got(1, Some(&p)), vec![5, 6, 8], "never her own");
+        p.channel_default = "nothing".into();
+        assert!(got(1, Some(&p)).is_empty(), "a muted channel stays quiet");
     }
 
     #[test]

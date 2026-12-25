@@ -113,6 +113,60 @@ fn my_own_messages_are_never_news() {
     assert!(a.notify_rt.sent.is_empty());
 }
 
+/// What a bot posted for me (a webhook I set up, the notes of a huddle I
+/// recorded) is somebody else's message: told, unread and in the Inbox by
+/// the same choices as a person's.
+#[test]
+fn what_a_bot_posted_for_me_is_news_like_anyone_elses() {
+    let mut a = app();
+    a.notify_scan();
+    let me = a.data.me;
+    let by_bot = |a: &mut App, ch: u64, text: &str, bot: Option<&str>| {
+        let id = post(a, ch, me, text);
+        let c = a.data.channels.iter_mut().find(|c| c.id == ch).unwrap();
+        let m = c.messages.iter_mut().find(|m| m.id == id).unwrap();
+        m.bot = bot.map(str::to_string);
+        m.workboard_bot = bot.is_none();
+        id
+    };
+    let unread = |a: &App, ch: u64| {
+        let c = a.data.channels.iter().find(|c| c.id == ch).unwrap();
+        a.unread_here(c)
+    };
+    let dm = dm_with_alex(&a);
+    let g = channel_id(&a, "general");
+    let (dm0, g0) = (unread(&a, dm), unread(&a, g));
+    by_bot(&mut a, dm, "The notes are ready", None);
+    by_bot(&mut a, g, "@Me the build failed", Some("CI"));
+    // a channel tells mentions only by default, a bot's too
+    by_bot(&mut a, g, "Build passed", Some("CI"));
+    post(&mut a, g, me, "@Me my own words");
+    a.data_changed();
+    a.notify_scan();
+    assert_eq!(kinds(&a), vec![Kind::Direct, Kind::Mention]);
+    assert_eq!(a.notify_rt.sent[0].title, a.data.bot_name());
+    assert_eq!(a.notify_rt.sent[1].title, "CI mentioned you in #general");
+    assert_eq!((unread(&a, dm) - dm0, unread(&a, g) - g0), (1, 2));
+    let rows = a.inbox_items();
+    let row = rows.iter().find(|r| r.bot.is_some()).unwrap();
+    assert_eq!(row.bot.as_deref(), Some("CI"));
+    let line = a.inbox_line(
+        row.author,
+        row.bot.as_deref(),
+        &row.text,
+        true,
+        row.src,
+        true,
+    );
+    assert!(line.starts_with("CI mentioned you"), "{line}");
+    // a muted channel stays quiet
+    a.data.extra.notify.set_channel_mode(g, "nothing");
+    by_bot(&mut a, g, "@Me again", Some("CI"));
+    a.data_changed();
+    a.notify_scan();
+    assert_eq!(kinds(&a).len(), 2);
+}
+
 #[test]
 fn channels_notify_mentions_by_default_and_follow_their_bell() {
     let mut a = app();

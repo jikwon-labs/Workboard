@@ -1346,7 +1346,7 @@ impl App {
 
     /// A message from someone else in channel `c` I haven't seen.
     pub(super) fn is_unread(&self, c: &Channel, m: &Message) -> bool {
-        m.author != self.data.me
+        !self.data.wrote(m)
             // imported history isn't new to anyone
             && m.imported.is_none()
             && match self.data.extra.chat_seen.get(&c.id) {
@@ -1415,7 +1415,7 @@ impl App {
         let mut want: Vec<String> = parent
             .replies
             .iter()
-            .filter(|r| r.author != me)
+            .filter(|r| !self.data.wrote(r))
             .map(|r| format!("chat:{}:{}", cid, r.id))
             .collect();
         for k in &self.data.extra.replies_read {
@@ -3696,7 +3696,7 @@ impl App {
                 let below = at
                     .iter()
                     .map(|&(c, m)| &self.data.channels[c].messages[m])
-                    .filter(|m| m.author != me && m.imported.is_none() && m.ts > since)
+                    .filter(|m| !self.data.wrote(m) && m.imported.is_none() && m.ts > since)
                     .count();
                 if below > 0 && new_below(ui, &t, list.inner_rect, below) {
                     self.chat.channel.to_bottom = true;
@@ -5020,7 +5020,7 @@ impl App {
                 acts.push(ChatAction::Forward { ch: cid, msg: m.id });
                 close_popup(ui);
             }
-            if top_level && m.author != me && row(ui, Icon::Unread, "Mark unread").clicked() {
+            if top_level && !self.data.wrote(m) && row(ui, Icon::Unread, "Mark unread").clicked() {
                 acts.push(ChatAction::MarkUnread { ch: cid, ts: m.ts });
                 close_popup(ui);
             }

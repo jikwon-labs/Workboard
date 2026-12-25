@@ -3,6 +3,14 @@
 
 use super::*;
 
+impl Message {
+    /// Posted by a bot (the workspace's own, a webhook, a command, GitHub, a
+    /// workflow), for its `author`; as `wb_sync::json::from_bot` says it.
+    pub fn from_bot(&self) -> bool {
+        self.workboard_bot || self.bot.as_deref().is_some_and(|b| !b.trim().is_empty())
+    }
+}
+
 impl Data {
     pub fn member(&self, id: u64) -> Option<&Member> {
         self.members.iter().find(|m| m.id == id)
@@ -20,8 +28,14 @@ impl Data {
         if m.workboard_bot {
             Some(self.bot_name())
         } else {
-            m.bot.clone()
+            m.bot.clone().filter(|b| !b.trim().is_empty())
         }
+    }
+
+    /// A message I wrote. What a bot posted for me isn't: to notices, unread
+    /// counts and the Inbox a bot is somebody else.
+    pub fn wrote(&self, m: &Message) -> bool {
+        m.author == self.me && !m.from_bot()
     }
 
     /// Who a text @mentions (see `mentioned_ids`).

@@ -142,4 +142,35 @@ final class BotTests: XCTestCase {
         XCTAssertEqual(notes.first { $0.key == "chat:301:901" }?.who, "Chagok bot")
         XCTAssertEqual(notes.first { $0.key == "chat:301:902" }?.who, "GitHub")
     }
+
+    /// What a bot posted for me is somebody else's message: told, unread and
+    /// in the Inbox as a person's would be.
+    func testWhatABotPostedForMeIsNews() {
+        let before = SampleWorkspace.make()
+        var d = before
+        let ts = nowTs()
+        let unread = { (d: JSON) in WorkspaceView(d).channels.first { $0.id == 301 }!.unread(me: 1) }
+        let had = unread(d)
+        post(&d, 901, workboardBot: true, author: 1, ts: ts)
+        post(&d, 902, bot: "GitHub", author: 1, ts: ts)
+        post(&d, 903, author: 1, ts: ts)
+        d.updateItem(at: "channels", id: 301) { c in
+            c["messages"] = .array((c["messages"]?.array ?? []).map { m in
+                var m = m
+                if m["id"]?.uint == 902 { m["mentions"] = [1] }
+                return m
+            })
+        }
+        var all = NotifyPrefs()
+        all.setChannelMode(301, "all")
+        let keys = Set(Notify.candidates(d, prefs: all, me: 1, manager: false).map(\.key))
+        XCTAssertTrue(keys.isSuperset(of: ["chat:301:901", "chat:301:902"]))
+        XCTAssertFalse(keys.contains("chat:301:903"), "my own")
+        let mention = Notify.candidates(d, prefs: NotifyPrefs(), me: 1, manager: false).first { $0.key == "chat:301:902" }
+        XCTAssertEqual(mention?.who, "GitHub")
+        XCTAssertNil(mention?.author)
+        XCTAssertEqual(unread(d) - had, 2)
+        XCTAssertEqual(Inbox.items(d, me: 1).first { $0.key == "chat:301:902" }?.bot, "GitHub")
+        XCTAssertEqual(SyncClient.newMessages(before: before, after: d, me: 1, now: ts).map(\.id), [901, 902])
+    }
 }

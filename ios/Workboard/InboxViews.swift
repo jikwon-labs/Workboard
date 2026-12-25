@@ -158,7 +158,15 @@ private struct InboxRow: View {
     var body: some View {
         let who = client.view.member(item.author)
         HStack(alignment: .top, spacing: 12) {
-            Avatar(member: who, size: 34)
+            Group {
+                if item.workboardBot {
+                    BotIcon(client.view.botIcon, size: 34)
+                } else if item.bot == MessageView.gitHubBot {
+                    GitHubIcon(size: 34)
+                } else {
+                    Avatar(member: who, size: 34)
+                }
+            }
                 .overlay(alignment: .leading) {
                     if fresh { Circle().fill(Place.inbox.color).frame(width: 6, height: 6).offset(x: -10).accessibilityHidden(true) }
                 }
@@ -169,7 +177,7 @@ private struct InboxRow: View {
                     Spacer()
                     Text(Fmt.relative(item.ts)).font(.caption2).foregroundStyle(.tertiary)
                 }
-                Text(verbatim: inboxLine(who?.name ?? String(localized: "Someone"))).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2)
+                Text(verbatim: inboxLine(item.bot ?? who?.name ?? String(localized: "Someone"))).font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(2)
             }
         }
     }

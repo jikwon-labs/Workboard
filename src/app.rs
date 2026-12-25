@@ -5693,7 +5693,10 @@ impl App {
                 let read_list: HashSet<String> =
                     self.data.extra.replies_read.iter().cloned().collect();
                 let read_one = |k: &str| read_list.contains(k);
-                let mut items: Vec<(i64, nav::InboxSrc, String, Activity)> = vec![];
+                // (with the bot that posted a chat reply, and whether it is
+                // the workspace's own)
+                type Bot = (Option<String>, bool);
+                let mut items: Vec<(i64, nav::InboxSrc, String, Activity, Bot)> = vec![];
                 let me = self.data.me;
                 // "@" and either of my names (full or display)
                 let my_names: Vec<String> = self
@@ -5752,6 +5755,7 @@ impl App {
                                 nav::InboxSrc::Task(task.id),
                                 task.name.clone(),
                                 a.clone(),
+                                (None, false),
                             ));
                         }
                     }
@@ -5773,6 +5777,7 @@ impl App {
                                     comment: true,
                                     ..Default::default()
                                 },
+                                (r.bot, r.workboard_bot),
                             ));
                         }
                     }
@@ -5788,7 +5793,7 @@ impl App {
                         if items.is_empty() {
                             ui.label(RichText::new(tr("You're all caught up")).color(t.text3));
                         }
-                        for (ts, src, tname, a) in items.into_iter().take(200) {
+                        for (ts, src, tname, a, (bot, own_bot)) in items.into_iter().take(200) {
                             let w = ui.available_width();
                             let (r, resp) = ui.allocate_exact_size(vec2(w, 56.0), Sense::click());
                             name_it(&resp, &format!("Reply on {}", tname));
@@ -5797,15 +5802,9 @@ impl App {
                             }
                             ui.painter()
                                 .hline(r.x_range(), r.bottom(), Stroke::new(0.5_f32, t.border));
-                            if let Some(m) = self.data.member(a.author) {
-                                paint_avatar(
-                                    ui.painter(),
-                                    r.left_center() + vec2(22.0, 0.0),
-                                    13.0,
-                                    m,
-                                    t.bg,
-                                );
-                            }
+                            let bot = bot.as_deref();
+                            let face = r.left_center() + vec2(22.0, 0.0);
+                            self.paint_row_face(ui, face, a.author, bot, own_bot);
                             // the text ends, with an ellipsis, before what's on the
                             // right: the time, Resolve, or Mark read (which it ran under)
                             // a compact window keeps Mark read closer to the time
@@ -5830,7 +5829,7 @@ impl App {
                                 font,
                                 t.text,
                             );
-                            let line = self.inbox_line(a.author, &a.text, a.comment, src, false);
+                            let line = self.inbox_line(a.author, bot, &a.text, a.comment, src, false);
                             let font = FontId::proportional(12.5);
                             ui.painter().text(
                                 r.left_top() + vec2(48.0, 38.0),

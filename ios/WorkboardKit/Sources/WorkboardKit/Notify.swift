@@ -352,6 +352,13 @@ public enum Notify {
 
         // chat: direct messages, channels set to everything, huddles, reactions
         let botName = Edits.botName(data.at("extra.bot_name")?.string ?? "")
+        // who a message comes from, and the member when it isn't a bot
+        func sender(_ m: JSON) -> (String, UInt64?) {
+            let author = m["author"]?.uint ?? 0
+            if m["workboard_bot"]?.bool == true { return (botName, nil) }
+            if MessageView.isFromBot(m), let b = m["bot"]?.string { return (b, nil) }
+            return (who(author), author)
+        }
         for c in data["channels"]?.array ?? [] {
             guard let cid = c["id"]?.uint else { continue }
             let dm = c["kind"]?.string == "Direct"
@@ -367,10 +374,9 @@ public enum Notify {
                 let key = "chat:\(cid):\(mid)"
                 let ts = m["ts"]?.int ?? 0
                 // the channel's copy of a thread reply: the reply itself is told
-                if author != me && !old(ts) && !MessageView.isImported(m) && m["thread_of"]?.uint == nil {
+                if !MessageView.isWritten(m, by: me) && !old(ts) && !MessageView.isImported(m) && m["thread_of"]?.uint == nil {
                     // a bot (the workspace's own, a webhook) posts under its own name
-                    let from = m["workboard_bot"]?.bool == true ? botName : (m["bot"]?.string ?? who(author))
-                    let human: UInt64? = m["workboard_bot"]?.bool == true || m["bot"]?.string != nil ? nil : author
+                    let (from, human) = sender(m)
                     func said(_ note: Note) -> Note {
                         var note = note
                         note.author = human
@@ -395,21 +401,22 @@ public enum Notify {
                 let replies = m["replies"]?.array ?? []
                 // keywords in a channel's threads
                 if !dm {
-                    for r in replies where (r["author"]?.uint ?? 0) != me && !old(r["ts"]?.int) && !MessageView.isImported(r) {
+                    for r in replies where !MessageView.isWritten(r, by: me) && !old(r["ts"]?.int) && !MessageView.isImported(r) {
                         guard let rid = r["id"]?.uint, let word = keywordHit(r) else { continue }
-                        let ra = r["author"]?.uint ?? 0
-                        var note = Note(key: "chat:\(cid):\(rid)", kind: .keyword, title: "\(who(ra)) said \"\(word)\" in \(place)", body: preview(r), target: .channel(cid, thread: mid), ts: r["ts"]?.int, who: who(ra), subject: place)
+                        let (from, human) = sender(r)
+                        var note = Note(key: "chat:\(cid):\(rid)", kind: .keyword, title: "\(from) said \"\(word)\" in \(place)", body: preview(r), target: .channel(cid, thread: mid), ts: r["ts"]?.int, who: from, subject: place)
                         note.word = word
-                        note.author = ra
+                        note.author = human
                         note.place = place
                         add(note)
                     }
                 }
                 if dm && n.direct {
-                    for r in replies where (r["author"]?.uint ?? 0) != me && !old(r["ts"]?.int) && !MessageView.isImported(r) {
+                    for r in replies where !MessageView.isWritten(r, by: me) && !old(r["ts"]?.int) && !MessageView.isImported(r) {
                         guard let rid = r["id"]?.uint else { continue }
-                        var note = Note(key: "chat:\(cid):\(rid)", kind: .direct, title: who(r["author"]?.uint ?? 0), body: preview(r), target: .channel(cid, thread: mid), ts: r["ts"]?.int, who: who(r["author"]?.uint ?? 0))
-                        note.author = r["author"]?.uint
+                        let (from, human) = sender(r)
+                        var note = Note(key: "chat:\(cid):\(rid)", kind: .direct, title: from, body: preview(r), target: .channel(cid, thread: mid), ts: r["ts"]?.int, who: from)
+                        note.author = human
                         add(note)
                     }
                 }
@@ -433,7 +440,8 @@ public enum Notify {
         let plainChannels = Set((data["channels"]?.array ?? []).filter { $0["kind"]?.string == "Channel" }.compactMap { $0["id"]?.uint })
         let directChannels = Set((data["channels"]?.array ?? []).filter { $0["kind"]?.string == "Direct" }.compactMap { $0["id"]?.uint })
         var looked = ImportedLookup(data)
-        for it in inbox ?? Inbox.items(data, me: me) where it.author != me && !old(it.ts) {
+        for it in inbox ?? Inbox.items(data, me: me) where (it.author != me || it.bot != nil) && !old(it.ts) {
+            let from = it.bot ?? who(it.author)
             let key: String, target: Note.Target
             var task: JSON?
             switch it.source {
@@ -461,39 +469,39 @@ public enum Notify {
                 guard n.mentions else { continue }
                 // (a doc without a title, as its comments say it)
                 let place = it.isDoc && it.title.isEmpty ? "Untitled" : it.title
-                note = Note(key: key, kind: .mention, title: "\(who(it.author)) mentioned you in \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+                note = Note(key: key, kind: .mention, title: "\(from) mentioned you in \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: from, subject: it.title)
             } else if case .doc = it.source {
                 // by the comments choice, as comments on my tasks
                 guard n.comments else { continue }
                 let place = it.title.isEmpty ? "Untitled" : it.title
                 note = it.reply
-                    ? Note(key: key, kind: .docReply, title: "\(who(it.author)) replied to a comment on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
-                    : Note(key: key, kind: .docComment, title: "\(who(it.author)) commented on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+                    ? Note(key: key, kind: .docReply, title: "\(from) replied to a comment on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: from, subject: it.title)
+                    : Note(key: key, kind: .docComment, title: "\(from) commented on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: from, subject: it.title)
             } else if it.reply, case .board = it.source {
                 guard n.replies else { continue }
                 let place = it.title.isEmpty ? "Untitled whiteboard" : it.title
-                note = Note(key: key, kind: .boardReply, title: "\(who(it.author)) replied to your comment on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+                note = Note(key: key, kind: .boardReply, title: "\(from) replied to your comment on \(place)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: from, subject: it.title)
             } else if it.reply {
                 guard n.replies else { continue }
-                note = Note(key: key, kind: .reply, title: "\(who(it.author)) replied in \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+                note = Note(key: key, kind: .reply, title: "\(from) replied in \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: from, subject: it.title)
             } else if it.assigned {
                 guard n.assigned else { continue }
-                note = Note(key: key, kind: .assigned, title: "\(who(it.author)) assigned you a task", body: it.title, target: target, ts: it.ts, who: who(it.author), subject: it.title)
+                note = Note(key: key, kind: .assigned, title: "\(from) assigned you a task", body: it.title, target: target, ts: it.ts, who: from, subject: it.title)
             } else if it.comment && task != nil {
                 guard n.comments && mine else { continue }
-                note = Note(key: key, kind: .comment, title: "\(who(it.author)) commented on \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: who(it.author), subject: it.title)
+                note = Note(key: key, kind: .comment, title: "\(from) commented on \(it.title)", body: String(it.text.prefix(140)), target: target, ts: it.ts, who: from, subject: it.title)
             } else if task != nil {
                 let t = it.text
                 let change = t.hasPrefix("changed status") || t.hasPrefix("changed due date") || t.hasPrefix("set priority")
                     || (!myName.isEmpty && t == "removed assignee \(myName)")
                 guard n.taskChanges && mine && change else { continue }
-                note = Note(key: key, kind: .taskChange, title: it.title, body: "\(who(it.author)) \(t)", target: target, ts: it.ts, who: who(it.author), subject: t)
+                note = Note(key: key, kind: .taskChange, title: it.title, body: "\(from) \(t)", target: target, ts: it.ts, who: from, subject: t)
             } else {
                 continue
             }
             // a mention or reply in a conversation: who wrote it, and where
             if case .chat(let ch, _, _) = it.source, note.kind == .mention || note.kind == .reply {
-                note.author = it.author
+                note.author = it.bot == nil ? it.author : nil
                 note.place = directChannels.contains(ch) ? nil : it.title
             }
             add(note)

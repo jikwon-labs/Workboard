@@ -628,7 +628,7 @@ fn whoever_may_no_longer_be_in_a_huddle_is_taken_out() {
 // What the server says in a conversation for someone (a recording started,
 // its meeting notes) goes under the workspace's own bot: marked as the
 // bot's, under the name its owner gave it ("Workboard" before that), and
-// still its author's message (theirs to delete, never pushed to them).
+// still its author's message (theirs to delete).
 #[test]
 fn the_server_posts_for_someone_as_the_workspaces_bot() {
     let home = std::env::temp_dir().join(format!("wb-bot-{:x}", wb_sync::random_u64()));
@@ -651,7 +651,12 @@ fn the_server_posts_for_someone_as_the_workspaces_bot() {
         text,
         "Ann님이 허들 녹음을 시작했습니다. 끝나면 회의록을 올리겠습니다."
     );
+    let mut told = hub.notes.subscribe();
     assert!(hub.post_as_workboard(1, 10, &text));
+    // who it was posted for hears of it like everyone else
+    let mut who: Vec<u64> = told.try_recv().unwrap().iter().map(|n| n.member).collect();
+    who.sort();
+    assert_eq!(who, [1, 2]);
     let m = said(&text);
     assert_eq!(m["workboard_bot"], true, "{m}");
     assert_eq!(m["bot"], wb_net::BOT_NAME);

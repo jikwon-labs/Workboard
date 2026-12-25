@@ -595,6 +595,18 @@ public struct MessageView: Identifiable, Hashable, Sendable {
         call = j["call"]?.string
     }
 
+    /// A message I wrote. What a bot posted for me isn't: to notices, unread
+    /// counts and the Inbox a bot is somebody else (Data::wrote on the Mac).
+    public func isWritten(by me: UInt64?) -> Bool { me == author && !isFromBot }
+
+    /// Posted by a bot (the workspace's own, a webhook, a command, GitHub, a
+    /// workflow), for its `author`.
+    public var isFromBot: Bool { workboardBot || !(bot ?? "").trimmed.isEmpty }
+
+    /// The same of a message's JSON.
+    static func isFromBot(_ j: JSON) -> Bool { j["workboard_bot"]?.bool == true || !(j["bot"]?.string ?? "").trimmed.isEmpty }
+    static func isWritten(_ j: JSON, by me: UInt64?) -> Bool { j["author"]?.uint ?? 0 == me && !isFromBot(j) }
+
     /// Only my own messages, and not huddle or call cards, polls or what a
     /// bot posted for me (the Mac app offers no Edit for a message with
     /// `call`, `poll`, `bot` or `workboard_bot`: a bot's words are mine to
@@ -633,9 +645,11 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
     /// workspace's owner on the Mac; see `inTeamOrder`).
     public let pos: Int64?
 
-    /// A message after the read position (not imported): who wrote it.
+    /// A message after the read position (not imported): who wrote it, or
+    /// that a bot did.
     struct Later: Hashable, Sendable {
         let author: UInt64
+        let fromBot: Bool
         let id: UInt64
     }
 
@@ -669,7 +683,7 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
         }
         let read = j["last_read"]?.int ?? 0
         lastRead = read
-        afterRead = messages.filter { !$0.imported && $0.ts > read }.map { Later(author: $0.author, id: $0.id) }
+        afterRead = messages.filter { !$0.imported && $0.ts > read }.map { Later(author: $0.author, fromBot: $0.isFromBot, id: $0.id) }
     }
 
     /// Channels in the order the workspace's owner gave them (`pos`, the
@@ -689,13 +703,13 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
     /// Messages from others newer than this person's read position
     /// (imported history isn't new to anyone).
     public func unread(me: UInt64) -> Int {
-        afterRead.reduce(0) { $0 + ($1.author != me ? 1 : 0) }
+        afterRead.reduce(0) { $0 + ($1.author != me || $1.fromBot ? 1 : 0) }
     }
 
     /// The first message from others I haven't read: the red "New" line
     /// goes above it.
     public func firstUnread(me: UInt64) -> UInt64? {
-        afterRead.first { $0.author != me }?.id
+        afterRead.first { $0.author != me || $0.fromBot }?.id
     }
 
     /// Messages from others after `ts`: those that came in below where the
@@ -703,7 +717,7 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
     public func newer(than ts: Int64, me: UInt64) -> Int {
         // counted without making a list of them (asked on every redraw
         // while scrolled up)
-        messages.reduce(0) { $0 + ($1.author != me && !$1.imported && $1.ts > ts ? 1 : 0) }
+        messages.reduce(0) { $0 + (!$1.isWritten(by: me) && !$1.imported && $1.ts > ts ? 1 : 0) }
     }
 }
 

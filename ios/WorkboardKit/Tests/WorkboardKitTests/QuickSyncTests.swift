@@ -338,8 +338,8 @@ final class QuickSyncTests: XCTestCase {
         c["last_read"] = .int(1_700_000_030)
         let v = ChannelView(c)
         for me in UInt64(1)...3 {
-            XCTAssertEqual(v.unread(me: me), v.messages.filter { $0.author != me && !$0.imported && $0.ts > v.lastRead }.count)
-            XCTAssertEqual(v.firstUnread(me: me), v.messages.first { $0.author != me && !$0.imported && $0.ts > v.lastRead }?.id)
+            XCTAssertEqual(v.unread(me: me), v.messages.filter { !$0.isWritten(by: me) && !$0.imported && $0.ts > v.lastRead }.count)
+            XCTAssertEqual(v.firstUnread(me: me), v.messages.first { !$0.isWritten(by: me) && !$0.imported && $0.ts > v.lastRead }?.id)
         }
         XCTAssertGreaterThan(v.unread(me: 1), 0)
     }
@@ -348,7 +348,7 @@ final class QuickSyncTests: XCTestCase {
 extension ChannelView.Later {
     /// As ChannelView works it out, from scratch.
     static func list(_ c: ChannelView) -> [ChannelView.Later] {
-        c.messages.filter { !$0.imported && $0.ts > c.lastRead }.map { .init(author: $0.author, id: $0.id) }
+        c.messages.filter { !$0.imported && $0.ts > c.lastRead }.map { .init(author: $0.author, fromBot: $0.isFromBot, id: $0.id) }
     }
 }
 

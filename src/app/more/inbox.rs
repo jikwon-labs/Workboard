@@ -481,15 +481,9 @@ impl App {
         }
         ui.painter()
             .hline(r.x_range(), r.bottom(), Stroke::new(0.5_f32, t.border));
-        if let Some(m) = self.data.member(it.author) {
-            paint_avatar(
-                ui.painter(),
-                r.left_center() + vec2(22.0, 0.0),
-                13.0,
-                m,
-                t.bg,
-            );
-        }
+        let bot = it.bot.as_deref();
+        let face = r.left_center() + vec2(22.0, 0.0);
+        self.paint_row_face(ui, face, it.author, bot, it.workboard_bot);
         // a comment on an archived task: say the task is archived
         let archived = match it.src {
             super::nav::InboxSrc::Task(id) => {
@@ -515,7 +509,7 @@ impl App {
             font,
             if archived { t.text2 } else { t.text },
         );
-        let line = self.inbox_line(it.author, &it.text, it.comment, it.src, it.mention);
+        let line = self.inbox_line(it.author, bot, &it.text, it.comment, it.src, it.mention);
         let font = FontId::proportional(13.0);
         ui.painter().text(
             r.left_top() + vec2(48.0, 40.0),

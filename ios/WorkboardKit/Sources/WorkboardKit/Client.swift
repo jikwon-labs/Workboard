@@ -1466,11 +1466,11 @@ public final class SyncClient {
             for m in c["messages"]?.array ?? [] {
                 let mid = m["id"]?.uint ?? 0
                 let author = m["author"]?.uint ?? 0
-                if !old.contains(mid), author != me, news(m) { out.append(IncomingMessage(channel: ch, id: mid, parent: nil, author: author, text: m["text"]?.string ?? "")) }
+                if !old.contains(mid), !MessageView.isWritten(m, by: me), news(m) { out.append(IncomingMessage(channel: ch, id: mid, parent: nil, author: author, text: m["text"]?.string ?? "")) }
                 for r in m["replies"]?.array ?? [] {
                     let rid = r["id"]?.uint ?? 0
                     let ra = r["author"]?.uint ?? 0
-                    if !old.contains(rid), ra != me, news(r) { out.append(IncomingMessage(channel: ch, id: rid, parent: mid, author: ra, text: r["text"]?.string ?? "")) }
+                    if !old.contains(rid), !MessageView.isWritten(r, by: me), news(r) { out.append(IncomingMessage(channel: ch, id: rid, parent: mid, author: ra, text: r["text"]?.string ?? "")) }
                 }
             }
         }

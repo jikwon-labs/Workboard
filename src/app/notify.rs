@@ -232,6 +232,12 @@ fn goal_risk_words(g: &Goal, progress: f32, left: i64) -> (String, String) {
 }
 
 impl App {
+    /// The name a message goes under: its author's, or the bot's that posted
+    /// it (the workspace's own, a webhook).
+    fn sender_name(&self, m: &Message) -> String {
+        self.data.bot_of(m).unwrap_or_else(|| self.who(m.author))
+    }
+
     /// Everything that is news for me in the data as it is, with when it
     /// happened (i64::MAX: not known). Turned-off kinds are left out, and
     /// comments and changes on tasks I don't watch unless `every_task`.
@@ -281,14 +287,14 @@ impl App {
             for m in &c.messages {
                 // the channel's copy of a thread reply: the reply itself is told
                 // (the key is written only for a message that could be news)
-                if m.author != me && m.imported.is_none() && m.thread_of.is_none() && {
+                if !self.data.wrote(m) && m.imported.is_none() && m.thread_of.is_none() && {
                     kb.clear();
                     let _ = write!(kb, "chat:{}:{}", c.id, m.id);
                     wants(&keys, skip, &kb)
                 } {
                     let key = kb.clone();
                     // a bot (the workspace's own, a webhook) posts under its own name
-                    let who = self.data.bot_of(m).unwrap_or_else(|| self.who(m.author));
+                    let who = self.sender_name(m);
                     let target = format!("chat:{}", c.id);
                     if m.call.is_some() {
                         if n.huddles {
@@ -370,7 +376,7 @@ impl App {
                     for r in m
                         .replies
                         .iter()
-                        .filter(|r| r.author != me && r.imported.is_none())
+                        .filter(|r| !self.data.wrote(r) && r.imported.is_none())
                     {
                         kb.clear();
                         let _ = write!(kb, "chat:{}:{}", c.id, r.id);
@@ -388,7 +394,7 @@ impl App {
                                     kind: Kind::Mention,
                                     title: trf!(
                                         "{} said \"{}\" in {}",
-                                        self.who(r.author),
+                                        self.sender_name(r),
                                         word,
                                         place
                                     ),
@@ -403,7 +409,7 @@ impl App {
                     for r in m
                         .replies
                         .iter()
-                        .filter(|r| r.author != me && r.imported.is_none())
+                        .filter(|r| !self.data.wrote(r) && r.imported.is_none())
                     {
                         kb.clear();
                         let _ = write!(kb, "chat:{}:{}", c.id, r.id);
@@ -418,7 +424,7 @@ impl App {
                             Note {
                                 key,
                                 kind: Kind::Direct,
-                                title: self.who(r.author),
+                                title: self.sender_name(r),
                                 body: preview(r),
                                 target: format!("chat:{}:{}", c.id, m.id),
                             },
@@ -470,7 +476,7 @@ impl App {
             .map(|m| m.shown().to_string())
             .unwrap_or_default();
         for it in self.inbox_items().iter() {
-            if it.author == me || it.imported {
+            if (it.author == me && it.bot.is_none()) || it.imported {
                 continue;
             }
             // (the key looked at first, and the rest made only when wanted)
@@ -508,7 +514,7 @@ impl App {
                         .unwrap_or_else(|| format!("chat:{}", ch))
                 }
             };
-            let who = self.who(it.author);
+            let who = it.bot.clone().unwrap_or_else(|| self.who(it.author));
             let task = match it.src {
                 InboxSrc::Task(id) => self.task(id),
                 _ => None,

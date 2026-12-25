@@ -7,6 +7,17 @@ use super::SyncMeta;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+/// A chat message a bot posted (the workspace's own, a webhook, a command,
+/// GitHub, a workflow). Its `author` is only who it was posted for: to
+/// notices, unread counts and the Inbox it is somebody else's message, that
+/// member's too.
+pub fn from_bot(m: &Value) -> bool {
+    m.get("workboard_bot").and_then(Value::as_bool) == Some(true)
+        || m.get("bot")
+            .and_then(Value::as_str)
+            .is_some_and(|b| !b.trim().is_empty())
+}
+
 /// The value at a dotted path ("extra.workspace_color").
 pub fn get_path<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     let mut cur = v;

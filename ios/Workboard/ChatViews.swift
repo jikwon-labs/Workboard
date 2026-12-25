@@ -260,7 +260,7 @@ struct ChannelRow: View {
 
     var preview: String {
         guard let m = channel.messages.last else { return channel.topic.isEmpty ? "No messages yet" : channel.topic }
-        let who = m.author == client.me ? "You" : (client.view.member(m.author)?.name.split(separator: " ").first.map(String.init) ?? "")
+        let who = client.view.botOf(m) ?? (m.author == client.me ? "You" : client.view.member(m.author)?.name.split(separator: " ").first.map(String.init) ?? "")
         var text = m.text
         if text.isEmpty, let a = m.attachments.first {
             if m.attachments.contains(where: \.isAudio) {
@@ -396,7 +396,7 @@ struct ConversationView: View {
                 // below, so a quick run of messages keeps following)
                 let was = position == nil || position == old
                     // mine: just sent, down to it from anywhere
-                    || c.messages.last?.author == me
+                    || c.messages.last?.isWritten(by: me) == true
                 // came in while I'm scrolled up or away: the line goes
                 // above the first of them, and the list stays put
                 if readLine == nil && (!was || scenePhase != .active) {

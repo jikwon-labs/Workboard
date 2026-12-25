@@ -697,7 +697,9 @@ impl<'a> View<'a> {
             array_at(c, "messages")
                 .iter()
                 .filter(|m| m.get("thread_of").is_none())
-                .filter(|m| u64_field(m, "author") != Some(self.member))
+                .filter(|m| {
+                    u64_field(m, "author") != Some(self.member) || wb_sync::json::from_bot(m)
+                })
                 // imported history isn't new to anyone
                 .filter(|m| m.get("imported").is_none_or(|i| i.is_null()))
                 .filter(|m| m["ts"].as_i64().unwrap_or(0) > read)
@@ -1890,7 +1892,9 @@ fn inbox_rows(v: &View) -> Vec<(i64, Value)> {
         for m in array_at(c, "messages") {
             let top = u64_field(m, "id").unwrap_or(0);
             let author = u64_field(m, "author");
-            if author != Some(me) && m.get("thread_of").is_none() && mentions_me(m) {
+            // (what a bot posted for me isn't mine)
+            let others = author != Some(me) || wb_sync::json::from_bot(m);
+            if others && m.get("thread_of").is_none() && mentions_me(m) {
                 let key = format!("chat:{}:{}", ch, top);
                 let tab = if imported(m) {
                     imported_tab(&key)
@@ -1901,7 +1905,7 @@ fn inbox_rows(v: &View) -> Vec<(i64, Value)> {
             }
             let replies = array_at(m, "replies");
             for (i, r) in replies.iter().enumerate() {
-                if u64_field(r, "author") == Some(me) {
+                if u64_field(r, "author") == Some(me) && !wb_sync::json::from_bot(r) {
                     continue;
                 }
                 let mention = mentions_me(r);
@@ -3317,6 +3321,8 @@ mod tests {
             msg(100, 2, t, "old"),
             msg(101, 2, t + 60, "new"),
             msg(102, 1, t + 120, "mine"),
+            // what a bot posted for me isn't mine
+            json!({"id": 105, "author": 1, "ts": t + 130, "text": "built", "bot": "CI"}),
             json!({"id": 103, "author": 2, "ts": t + 180, "text": "a reply's copy", "thread_of": 101}),
             json!({"id": 104, "author": 2, "ts": t + 240, "text": "imported", "imported": "slack"}),
         ]);
@@ -3329,7 +3335,7 @@ mod tests {
             &json!({"read": {"21": {"ts": t, "at": 1}}}),
         ));
         let w = get_workspace(&v).unwrap();
-        assert_eq!(w["channels"][1]["unread"], 1);
+        assert_eq!(w["channels"][1]["unread"], 2);
         // a channel never read: all of it
         assert_eq!(w["channels"][0]["unread"], 1);
     }

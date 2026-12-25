@@ -33,6 +33,11 @@ public struct InboxItem: Identifiable, Hashable, Sendable {
     public let key: String
     public let ts: Int64
     public let author: UInt64
+    /// The name of the bot that posted it (for `author`), shown in place of
+    /// theirs.
+    public var bot: String? = nil
+    /// By the workspace's own bot: it shows the bot's icon.
+    public var workboardBot = false
     public let title: String
     public let text: String
     public let source: Source
@@ -137,6 +142,9 @@ public enum Inbox {
                                      comment: comment, mention: mention, assigned: assigned, reply: false, tab: tab(key, primary: primary)))
             }
         }
+        // the name a bot's message goes under (WorkspaceView.botOf)
+        let botName = Edits.botName(data.at("extra.bot_name")?.string ?? "")
+        func botOf(_ m: JSON) -> String? { m["workboard_bot"]?.bool == true ? botName : MessageView.isFromBot(m) ? m["bot"]?.string : nil }
         for c in data["channels"]?.array ?? [] {
             guard let cid = c["id"]?.uint else { continue }
             let direct = c["kind"]?.string == "Direct"
@@ -148,9 +156,9 @@ public enum Inbox {
                 let author = m["author"]?.uint ?? 0
                 let imported = MessageView.isImported(m)
                 // (the channel's copy of a thread reply: the reply is in the Inbox)
-                if author != me, m["thread_of"]?.uint == nil, mentions(m["text"]?.string ?? "", (m["mentions"]?.array ?? []).compactMap(\.uint)) {
+                if !MessageView.isWritten(m, by: me), m["thread_of"]?.uint == nil, mentions(m["text"]?.string ?? "", (m["mentions"]?.array ?? []).compactMap(\.uint)) {
                     let key = "chat:\(cid):\(mid)"
-                    out.append(InboxItem(key: key, ts: m["ts"]?.int ?? 0, author: author, title: title, text: m["text"]?.string ?? "",
+                    out.append(InboxItem(key: key, ts: m["ts"]?.int ?? 0, author: author, bot: botOf(m), workboardBot: m["workboard_bot"]?.bool == true, title: title, text: m["text"]?.string ?? "",
                                          source: .chat(channel: cid, message: mid, thread: nil), comment: true, mention: true, assigned: false, reply: false,
                                          tab: imported ? importedTab(key) : tab(key, primary: mentionsOn)))
                 }
@@ -160,12 +168,12 @@ public enum Inbox {
                 for r in replies {
                     let ra = r["author"]?.uint ?? 0
                     defer { if ra == me { wroteBefore = true } }
-                    guard ra != me, let rid = r["id"]?.uint else { continue }
+                    guard !MessageView.isWritten(r, by: me), let rid = r["id"]?.uint else { continue }
                     let mention = mentions(r["text"]?.string ?? "", (r["mentions"]?.array ?? []).compactMap(\.uint))
                     let reply = author == me || wroteBefore
                     guard mention || reply else { continue }
                     let key = "chat:\(cid):\(rid)"
-                    out.append(InboxItem(key: key, ts: r["ts"]?.int ?? 0, author: ra, title: title, text: r["text"]?.string ?? "",
+                    out.append(InboxItem(key: key, ts: r["ts"]?.int ?? 0, author: ra, bot: botOf(r), workboardBot: r["workboard_bot"]?.bool == true, title: title, text: r["text"]?.string ?? "",
                                          source: .chat(channel: cid, message: rid, thread: mid), comment: true, mention: mention, assigned: false, reply: reply,
                                          tab: MessageView.isImported(r) ? importedTab(key) : tab(key, primary: (mention && mentionsOn) || reply)))
                 }

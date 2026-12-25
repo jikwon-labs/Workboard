@@ -317,6 +317,11 @@ pub(super) struct InboxItem {
     pub key: String,
     pub ts: i64,
     pub author: u64,
+    /// The name of the bot that posted it (for `author`), shown in place of
+    /// theirs.
+    pub bot: Option<String>,
+    /// By the workspace's own bot: the row shows the bot's icon.
+    pub workboard_bot: bool,
     pub title: String,
     pub text: String,
     pub src: InboxSrc,
@@ -576,6 +581,8 @@ impl App {
                     key,
                     ts: a.ts,
                     author: a.author,
+                    bot: None,
+                    workboard_bot: false,
                     title: task.name.clone(),
                     text: a.text.clone(),
                     src: InboxSrc::Task(task.id),
@@ -601,7 +608,7 @@ impl App {
             };
             for m in &c.messages {
                 // (the channel's copy of a thread reply: the reply is in the Inbox)
-                if m.author != me && m.thread_of.is_none() && mentions(&m.text, &m.mentions) {
+                if !self.data.wrote(m) && m.thread_of.is_none() && mentions(&m.text, &m.mentions) {
                     let key = format!("chat:{}:{}", c.id, m.id);
                     let tab = if m.imported.is_some() {
                         imported_tab(&key)
@@ -612,6 +619,8 @@ impl App {
                         key,
                         ts: m.ts,
                         author: m.author,
+                        bot: self.data.bot_of(m),
+                        workboard_bot: m.workboard_bot,
                         title: title.clone(),
                         text: m.text.clone(),
                         src: InboxSrc::Chat {
@@ -628,7 +637,7 @@ impl App {
                     });
                 }
                 for (i, r) in m.replies.iter().enumerate() {
-                    if r.author == me {
+                    if self.data.wrote(r) {
                         continue;
                     }
                     let mention = mentions(&r.text, &r.mentions);
@@ -647,6 +656,8 @@ impl App {
                         key,
                         ts: r.ts,
                         author: r.author,
+                        bot: self.data.bot_of(r),
+                        workboard_bot: r.workboard_bot,
                         title: title.clone(),
                         text: r.text.clone(),
                         src: InboxSrc::Chat {
@@ -684,6 +695,8 @@ impl App {
                         key,
                         ts: r.ts,
                         author: r.author,
+                        bot: None,
+                        workboard_bot: false,
                         title: title.clone(),
                         text: r.text.clone(),
                         src: InboxSrc::Board {
@@ -736,6 +749,8 @@ impl App {
                     key,
                     ts: c.ts,
                     author: c.author,
+                    bot: None,
+                    workboard_bot: false,
                     title: title.clone(),
                     text: c.text.clone(),
                     src: InboxSrc::Doc {
@@ -798,13 +813,14 @@ impl App {
     pub(super) fn inbox_line(
         &self,
         author: u64,
+        bot: Option<&str>,
         text: &str,
         comment: bool,
         src: InboxSrc,
         mention: bool,
     ) -> String {
         // "Someone" for a person who left, as Chat says it
-        let who = self.who(author);
+        let who = bot.map_or_else(|| self.who(author), str::to_string);
         // a message as Chat shows it, without its formatting marks (task
         // comments show no formatting, so they keep theirs)
         let text = match src {
@@ -832,6 +848,25 @@ impl App {
             InboxSrc::Doc { .. } => trf!("{} commented: {}", who, text),
             InboxSrc::Task(_) if comment => trf!("{} commented: {}", who, text),
             InboxSrc::Task(_) => crate::i18n::history_line(&who, text),
+        }
+    }
+
+    /// The face at the left of a row in the Inbox and Replies: the bot's icon
+    /// for what a bot posted, as in Chat, else its author's.
+    pub(super) fn paint_row_face(
+        &self,
+        ui: &Ui,
+        at: egui::Pos2,
+        author: u64,
+        bot: Option<&str>,
+        workboard_bot: bool,
+    ) {
+        if workboard_bot {
+            super::menus::paint_bot_icon(ui, at, 26.0, self.data.extra.bot_icon.as_ref());
+        } else if bot == Some(super::github::GITHUB_BOT) {
+            super::github::paint_github_icon(ui, at, 26.0);
+        } else if let Some(m) = self.data.member(author) {
+            paint_avatar(ui.painter(), at, 13.0, m, self.t().bg);
         }
     }
 

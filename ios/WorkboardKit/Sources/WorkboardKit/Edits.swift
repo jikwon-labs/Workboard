@@ -257,6 +257,29 @@ public enum Edits {
         return moved
     }
 
+    /// next_recur in src/widgets/format.rs: the day after `base` a repeat
+    /// falls on. The day of the month is kept through shorter months (Jan
+    /// 31, Feb 28, Mar 31) in `day` (recur_day), which counts only while the
+    /// date still stands for it; a date moved by hand starts over from its
+    /// own day. A rule this version doesn't know gives `base`.
+    static func nextRecur(_ base: Date, _ rule: String, day: Int?) -> (next: Date, day: Int?) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = DayFormat.timeZone
+        switch rule {
+        case "daily": return (cal.date(byAdding: .day, value: 1, to: base) ?? base, day)
+        case "weekly": return (cal.date(byAdding: .day, value: 7, to: base) ?? base, day)
+        case "monthly", "yearly":
+            let monthDays = { (d: Date) in cal.range(of: .day, in: .month, for: d)?.count ?? 28 }
+            let today = cal.component(.day, from: base)
+            var keep = today
+            if let k = day, (1...31).contains(k), min(k, monthDays(base)) == today { keep = k }
+            let first = cal.date(from: cal.dateComponents([.year, .month], from: base)) ?? base
+            guard let month = cal.date(byAdding: .month, value: rule == "monthly" ? 1 : 12, to: first) else { return (base, keep) }
+            return (cal.date(byAdding: .day, value: min(keep, monthDays(month)) - 1, to: month) ?? month, keep)
+        default: return (base, day)
+        }
+    }
+
     /// roll_recurring in src/app/parity.rs: a repeating task that just closed
     /// opens again with its dates moved on.
     static func rollRecurring(_ j: inout JSON, wasClosing: Bool, closes: (String) -> Bool, first: String, me: UInt64, ts: Int64, today: Date) {
@@ -264,28 +287,8 @@ public enum Edits {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = DayFormat.timeZone
         guard let base = j["due"]?.string.flatMap(DayFormat.date(fromDay:)) ?? DayFormat.date(fromDay: DayFormat.day(today)) else { return }
-        let next: Date
-        switch r {
-        case "daily": next = cal.date(byAdding: .day, value: 1, to: base) ?? base
-        case "weekly": next = cal.date(byAdding: .day, value: 7, to: base) ?? base
-        case "monthly", "yearly":
-            // next_recur in src/widgets/format.rs: the day of the month is
-            // kept through shorter months (Jan 31, Feb 28, Mar 31) in
-            // recur_day, which counts only while the date still stands for
-            // it; a date moved by hand starts over from its own day
-            let monthDays = { (d: Date) in cal.range(of: .day, in: .month, for: d)?.count ?? 28 }
-            let today = cal.component(.day, from: base)
-            var keep = today
-            if let k = j["recur_day"]?.int.map(Int.init), (1...31).contains(k), min(k, monthDays(base)) == today { keep = k }
-            let first = cal.date(from: cal.dateComponents([.year, .month], from: base)) ?? base
-            if let month = cal.date(byAdding: .month, value: r == "monthly" ? 1 : 12, to: first) {
-                next = cal.date(byAdding: .day, value: min(keep, monthDays(month)) - 1, to: month) ?? month
-            } else {
-                next = base
-            }
-            if j["recur_day"]?.int != Int64(keep) { j["recur_day"] = .int(Int64(keep)) }
-        default: next = base
-        }
+        let (next, keep) = nextRecur(base, r, day: j["recur_day"]?.int.map(Int.init))
+        if let keep, j["recur_day"]?.int != Int64(keep) { j["recur_day"] = .int(Int64(keep)) }
         let shift = cal.dateComponents([.day], from: base, to: next).day ?? 0
         let nextDay = DayFormat.day(next)
         j["due"] = .string(nextDay)

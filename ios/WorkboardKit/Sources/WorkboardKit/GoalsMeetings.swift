@@ -84,6 +84,15 @@ public struct MeetingView: Identifiable, Hashable, Sendable {
     public let attendees: [UInt64]
     public let agenda: String
     public let notes: String
+    /// The channel its huddle is in, its docs, how it repeats, the series
+    /// it is in and the tasks made from it (Meeting in src/model/extra.rs;
+    /// MeetingSeries.swift). 0, "" and empty lists, as written once taken
+    /// back, are none.
+    public let channel: UInt64?
+    public let docs: [UInt64]
+    public let recur: String?
+    public let series: UInt64?
+    public let tasks: [UInt64]
 
     init(_ j: JSON) {
         id = j["id"]?.uint ?? 0
@@ -93,17 +102,15 @@ public struct MeetingView: Identifiable, Hashable, Sendable {
         attendees = (j["attendees"]?.array ?? []).compactMap(\.uint)
         agenda = j["agenda"]?.string ?? ""
         notes = j["notes"]?.string ?? ""
+        channel = j["channel"]?.uint.flatMap { $0 == 0 ? nil : $0 }
+        docs = (j["docs"]?.array ?? []).compactMap(\.uint)
+        recur = j["recur"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        series = j["series"]?.uint
+        tasks = (j["tasks"]?.array ?? []).compactMap(\.uint)
     }
 
     /// Lines of the notes starting with "[ ]" (action items).
-    public var actionItems: [String] {
-        notes.components(separatedBy: "\n").compactMap { l in
-            let t = l.trimmingCharacters(in: .whitespaces)
-            guard t.hasPrefix("[ ]") else { return nil }
-            let s = t.dropFirst(3).trimmingCharacters(in: .whitespaces)
-            return s.isEmpty ? nil : s
-        }
-    }
+    public var actionItems: [String] { MeetingSeries.untickedLines(notes).map(\.text) }
 }
 
 extension WorkspaceView {
@@ -265,16 +272,29 @@ extension Edits {
     }
 
     /// "Create N tasks from action items": each "[ ]" line becomes a task in
-    /// `list` for the attendees, and the lines are ticked ("[x]").
+    /// `list` for the people it names ("[ ] Ann: ..."), else for the
+    /// attendees, and the lines are ticked ("[x]").
     @discardableResult
     public static func meetingActionsToTasks(_ data: inout JSON, meeting: UInt64, list: UInt64, me: UInt64, ts: Int64, newId: () -> UInt64) -> Int {
         guard let m = (data.at("extra.meetings")?.array ?? []).map(MeetingView.init).first(where: { $0.id == meeting }) else { return 0 }
-        let members = Set(Mentions.members(of: data).map(\.id))
-        let who = m.attendees.filter { members.contains($0) }
-        let items = m.actionItems
-        for n in items { addTask(&data, list: list, name: n, assignees: who, me: me, id: newId(), ts: ts) }
-        if !items.isEmpty { updateMeeting(&data, meeting: meeting, notes: m.notes.replacingOccurrences(of: "[ ]", with: "[x]")) }
-        return items.count
+        let members = (data["members"]?.array ?? []).map(MemberView.init)
+        let ids = Set(members.map(\.id))
+        let everyone = m.attendees.filter { ids.contains($0) }
+        var notes = m.notes
+        var made: [UInt64] = []
+        for l in MeetingSeries.untickedLines(m.notes) {
+            let (who, name) = MeetingSeries.owner(of: l.text, members: members, attendees: everyone) ?? (everyone, l.text)
+            let id = newId()
+            addTask(&data, list: list, name: name, assignees: who, me: me, id: id, ts: ts)
+            made.append(id)
+            _ = MeetingSeries.tick(&notes, line: l.line, saying: l.text)
+        }
+        guard !made.isEmpty else { return 0 }
+        data.updateItem(at: "extra.meetings", id: meeting) { j in
+            j["notes"] = .string(notes)
+            j["tasks"] = .array((m.tasks + made).map(JSON.id))
+        }
+        return made.count
     }
 }
 

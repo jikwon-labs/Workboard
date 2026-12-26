@@ -4219,3 +4219,31 @@ fn new_messages_and_reactions_are_told_as_before() {
         }
     }
 }
+
+#[test]
+fn a_recording_belongs_to_the_meeting_held_there_that_day() {
+    use chrono::TimeZone;
+    let m = |id: u64, ch: u64, date: &str, time: &str| json!({"id": id, "channel": ch, "date": date, "time": time});
+    let ms = [
+        json!({"id": 1, "date": "2026-12-26", "time": "14:00"}),
+        m(2, 10, "2026-12-26", "10:00"),
+        m(3, 10, "2026-12-26", "14:00"),
+        m(4, 11, "2026-12-26", "14:00"),
+        m(5, 10, "2026-12-27", "14:00"),
+        m(6, 12, "2026-12-26", "soon"),
+    ];
+    let of = |ch: u64, h: u32, min: u32| {
+        let at = chrono::Local
+            .with_ymd_and_hms(2026, 12, 26, h, min, 0)
+            .unwrap();
+        notes::meeting_of(&ms, ch, at.timestamp())
+    };
+    assert_eq!(of(10, 14, 5), Some(3));
+    assert_eq!(of(10, 13, 30), Some(3), "started early");
+    assert_eq!(of(10, 10, 20), Some(2));
+    assert_eq!(of(10, 18, 0), Some(3), "started late");
+    assert_eq!(of(10, 8, 0), None, "long before any of them");
+    assert_eq!(of(11, 14, 0), Some(4));
+    assert_eq!(of(12, 9, 0), Some(6), "a time that can't be read");
+    assert_eq!(of(13, 14, 0), None);
+}

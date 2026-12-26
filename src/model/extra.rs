@@ -509,7 +509,7 @@ pub struct Whiteboard {
     pub comments: Vec<WbComment>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Meeting {
     pub id: u64,
     pub title: String,
@@ -518,6 +518,40 @@ pub struct Meeting {
     pub attendees: Vec<u64>,
     pub agenda: String,
     pub notes: String,
+    // The fields below came later. Each is left out of the file until it is
+    // first set and stays there from then on (0, "" or an empty list once
+    // taken back), as a doc's `folder` does: a missing one is one an older
+    // app doesn't know, never a removal.
+    /// The conversation its huddle is held in: notes the server writes from
+    /// a recording there on the meeting's day go in `docs`
+    /// (server/src/notes.rs). 0: none any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u64>,
+    /// Docs that go with it (its meeting notes). A private one shows only
+    /// to who can open it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docs: Option<Vec<u64>>,
+    /// How it repeats ("daily", "weekly", "monthly", "yearly"; "": not).
+    /// Only the latest meeting of a series has it: it goes on to the next
+    /// one when that is made (`roll_meetings`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recur: Option<String>,
+    /// The day of the month a monthly or yearly one keeps (`next_recur`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recur_day: Option<u32>,
+    /// The first meeting of the series it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<u64>,
+    /// The tasks made from its action items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<u64>>,
+}
+
+impl Meeting {
+    /// How it repeats, None when it doesn't.
+    pub fn repeats(&self) -> Option<&str> {
+        self.recur.as_deref().filter(|r| !r.is_empty())
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

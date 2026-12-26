@@ -322,6 +322,7 @@ fn home_shows_due_reminders_and_tomorrows_meeting() {
         attendees: vec![1],
         agenda: String::new(),
         notes: String::new(),
+        ..Default::default()
     });
     d.extra.meetings.push(Meeting {
         id: 6001,
@@ -331,6 +332,7 @@ fn home_shows_due_reminders_and_tomorrows_meeting() {
         attendees: vec![1],
         agenda: String::new(),
         notes: String::new(),
+        ..Default::default()
     });
     let mut h = with(d, 1440.0, 900.0);
     go_home(&mut h);

@@ -12,6 +12,7 @@ mod goal_page;
 mod goal_share;
 mod goals;
 mod inbox;
+pub(crate) mod meeting_series;
 mod overview;
 mod posts;
 mod search;
@@ -379,6 +380,7 @@ impl App {
                 attendees: vec![self.data.me],
                 agenda: String::new(),
                 notes: String::new(),
+                ..Default::default()
             });
             self.meeting_open = Some(id);
             self.dirty = true;
@@ -489,7 +491,7 @@ impl App {
             }
             let members = self.data.members.clone();
             let mut delete = false;
-            let mut make_tasks: Vec<String> = vec![];
+            let make_tasks;
             {
                 let m = &mut self.data.extra.meetings[idx];
                 let mut ch = false;
@@ -542,6 +544,12 @@ impl App {
                 if bad_time {
                     ui.add(egui::Label::new(RichText::new(tr("Use a time like 14:30")).small().color(t.danger)).wrap());
                 }
+                self.dirty |= ch;
+            }
+            self.meeting_repeat_row(ui, &t, idx);
+            {
+                let m = &mut self.data.extra.meetings[idx];
+                let mut ch = false;
                 ui.add_space(6.0);
                 ui.label(RichText::new(tr("Attendees")).color(t.text2));
                 ui.horizontal_wrapped(|ui| {
@@ -562,37 +570,26 @@ impl App {
                 let te = ui.add(field_multi(&mut m.agenda).hint_text(tr("What will you discuss?")).desired_rows(4).desired_width(f32::INFINITY));
                 name_it(&te, "Meeting agenda");
                 ch |= te.changed();
+                self.dirty |= ch;
+            }
+            self.meeting_left_block(ui, &t, idx);
+            self.meeting_huddle_row(ui, &t, idx);
+            self.meeting_docs_block(ui, &t, idx);
+            {
+                let m = &mut self.data.extra.meetings[idx];
+                let mut ch = false;
                 ui.add_space(8.0);
                 ui.label(RichText::new(tr("Notes")).color(t.text2));
-                let te = ui.add(field_multi(&mut m.notes).hint_text(tr("Write notes. Lines starting with [ ] become action items.")).desired_rows(10).desired_width(f32::INFINITY));
+                let te = ui.add(field_multi(&mut m.notes).hint_text(tr("Write notes. Lines starting with [ ] become action items; [ ] Name: is that person's.")).desired_rows(10).desired_width(f32::INFINITY));
                 name_it(&te, "Meeting notes");
                 ch |= te.changed();
-                let actions: Vec<String> = m.notes.lines().filter_map(|l| l.trim().strip_prefix("[ ]").map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect();
-                let make = if actions.len() == 1 { tr("Create a task from the action item").to_string() } else { trf!("Create {} tasks from action items", actions.len()) };
-                if !actions.is_empty() && ui.button(make).clicked() {
-                    make_tasks = actions;
-                    m.notes = m.notes.replace("[ ]", "[x]");
-                    ch = true;
-                }
-                if ch {
-                    self.dirty = true;
-                }
+                let actions = meeting_series::unticked_lines(&m.notes).len();
+                let make = if actions == 1 { tr("Create a task from the action item").to_string() } else { trf!("Create {} tasks from action items", actions) };
+                make_tasks = actions > 0 && ui.button(make).clicked();
+                self.dirty |= ch;
             }
-            if !make_tasks.is_empty() {
-                // the List in view, else the first one that isn't archived
-                let list = self.default_list().filter(|l| !self.data.list_archived(*l)).or_else(|| {
-                    self.data.spaces.iter().filter(|s| !s.archived && s.private_owner.is_none_or(|o| o == self.data.me)).flat_map(|s| s.folders.iter().flat_map(|f| f.lists.iter()).chain(s.lists.iter())).find(|l| !l.archived).map(|l| l.id)
-                });
-                if let Some(list) = list {
-                    // assigned to the attendees ticked above (none ticked: nobody)
-                    let who: Vec<u64> = self.data.extra.meetings[idx].attendees.iter().copied().filter(|a| self.data.member(*a).is_some()).collect();
-                    for n in make_tasks {
-                        self.actions.push(Action::Add { list, name: n, status: None, priority: DEFAULT_PRIORITY, assignees: who.clone(), due: None, parent: None, open: false });
-                    }
-                    self.toast(trf!("Tasks created from the meeting notes in {}", self.data.list_name(list)));
-                } else {
-                    self.toast(tr("Make a List first: action items become tasks in a List"));
-                }
+            if make_tasks {
+                self.make_meeting_tasks(idx);
             }
             if delete {
                 let m = &self.data.extra.meetings[idx];
@@ -1059,7 +1056,14 @@ impl App {
             "whiteboard" => trf!("Delete the whiteboard \"{}\"? It goes to Trash.", name),
             "form" => trf!("Delete the form \"{}\"? It goes to Trash.", name),
             "goal" => trf!("Delete the goal \"{}\"? It goes to Trash.", name),
-            "meeting" => trf!("Delete the meeting \"{}\"? This can't be undone.", name),
+            "meeting" => {
+                let repeats = |m: &Meeting| m.id == id && m.repeats().is_some();
+                if self.data.extra.meetings.iter().any(repeats) {
+                    trf!("Delete the meeting \"{}\"? It stops repeating. This can't be undone.", name)
+                } else {
+                    trf!("Delete the meeting \"{}\"? This can't be undone.", name)
+                }
+            }
             "ai_chat" => trf!(
                 "Delete the AI chat \"{}\"? This can't be undone. If you shared it, it goes for everyone.",
                 name

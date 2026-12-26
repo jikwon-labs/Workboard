@@ -113,6 +113,107 @@ final class GoalsMeetingsTests: XCTestCase {
     }
 }
 
+/// The same cases as the Mac's (src/app/ui_tests/meetings.rs).
+final class MeetingSeriesTests: XCTestCase {
+    func at(_ day: String, _ time: String) -> Int64 { Int64(DayFormat.date(day: day, time: time)!.timeIntervalSince1970) }
+
+    func weekly() -> JSON {
+        var d = SampleWorkspace.make()
+        d.set("extra.meetings", [])
+        Edits.addMeeting(&d, title: "2회차 정기 미팅", date: "2026-12-12", time: "14:00", me: 1, id: 7000)
+        Edits.toggleAttendee(&d, meeting: 7000, member: 2)
+        Edits.updateMeeting(&d, meeting: 7000, agenda: "지난주 확인", notes: "[ ] Book the room\n[x] Sent")
+        Edits.setMeetingRepeat(&d, meeting: 7000, to: "weekly")
+        Edits.setMeetingChannel(&d, meeting: 7000, to: 301)
+        return d
+    }
+
+    func testNamesCountOn() {
+        for (a, b) in [("2회차 정기 미팅", "3회차 정기 미팅"), ("정기 미팅 9 회차", "정기 미팅 10 회차"), ("2026년 1차 회의", "2026년 2차 회의"),
+                       ("제3회 운영위", "제4회 운영위"), ("Sync #4", "Sync #5"), ("3차원 모델 회의", "3차원 모델 회의"), ("2026 plan", "2026 plan"), ("Weekly sync", "Weekly sync")] {
+            XCTAssertEqual(MeetingSeries.nextTitle(a), b)
+        }
+    }
+
+    /// The Mac test (the_phone_makes_the_same_ids) checks the same value.
+    func testTheMacMakesTheSameIds() {
+        XCTAssertEqual(MeetingSeries.occurrenceId(series: 7000, day: "2026-12-19"), 1707555814102285)
+    }
+
+    func testARepeatingMeetingMakesTheNextOne() throws {
+        var d = weekly()
+        XCTAssertFalse(Edits.rollMeetings(&d, now: at("2026-12-12", "14:59")))
+        XCTAssertTrue(Edits.rollMeetings(&d, now: at("2026-12-12", "15:00")))
+        XCTAssertFalse(Edits.rollMeetings(&d, now: at("2026-12-12", "15:01")), "made once")
+        let v = WorkspaceView(d)
+        let ms = v.meetings(d)
+        XCTAssertEqual(ms.count, 2)
+        let next = ms[1]
+        XCTAssertEqual(next.id, MeetingSeries.occurrenceId(series: 7000, day: "2026-12-19"))
+        XCTAssertEqual([next.title, next.date, next.time, next.agenda, next.notes], ["3회차 정기 미팅", "2026-12-19", "14:00", "지난주 확인", ""])
+        XCTAssertEqual(next.attendees, [1, 2])
+        XCTAssertEqual(next.channel, 301)
+        XCTAssertEqual(next.recur, "weekly")
+        XCTAssertNil(ms[0].recur)
+        XCTAssertEqual(d.at("extra.meetings")?.array?.first?["recur"], "", "written as taken back, not left out")
+        XCTAssertEqual(v.laterMeeting(d, than: ms[0])?.id, next.id)
+    }
+
+    func testWeeksMissedMakeOneMeetingAndA31stIsKept() {
+        var d = weekly()
+        Edits.rollMeetings(&d, now: at("2027-01-06", "09:00"))
+        XCTAssertEqual(WorkspaceView(d).meetings(d).map(\.date), ["2026-12-12", "2027-01-09"])
+        var m = d.at("extra.meetings")!.array![1]
+        m["recur"] = "monthly"
+        m["date"] = "2027-01-31"
+        let feb = MeetingSeries.next(after: m, now: at("2027-01-31", "15:00"))!
+        XCTAssertEqual(feb["date"], "2027-02-28")
+        XCTAssertEqual(MeetingSeries.next(after: feb, now: at("2027-02-28", "15:00"))?["date"], "2027-03-31")
+        m["recur"] = "fortnightly"
+        XCTAssertNil(MeetingSeries.next(after: m, now: 0))
+    }
+
+    func testWhatWasLeftOpenShowsAndIsTickedWhereItStands() {
+        var d = weekly()
+        Edits.updateMeeting(&d, meeting: 7000, notes: "[ ] Write recap")
+        var id: UInt64 = 9000
+        Edits.meetingActionsToTasks(&d, meeting: 7000, list: 120, me: 1, ts: 5) { id += 1; return id }
+        Edits.updateMeeting(&d, meeting: 7000, notes: "[ ] Book the room")
+        Edits.setMeetingDoc(&d, meeting: 7000, doc: 402, on: true)
+        Edits.setDocBody(&d, doc: 402, to: "Notes\n- [ ] Call the printer", ts: 6)
+        Edits.rollMeetings(&d, now: at("2026-12-12", "15:00"))
+        func left() -> [MeetingLeft] {
+            let v = WorkspaceView(d)
+            return v.left(d, before: v.meetings(d)[1], me: 1)
+        }
+        XCTAssertEqual(left(), [.task(9001), .notesLine(meeting: 7000, line: 0, text: "Book the room"), .docLine(doc: 402, line: 1, text: "Call the printer")])
+        for x in left() { XCTAssertTrue(Edits.finishLeft(&d, x, me: 1, ts: 9)) }
+        XCTAssertEqual(left(), [])
+    }
+
+    func testAnActionItemGoesToThePersonItNames() {
+        var d = weekly()
+        let names = Dictionary(uniqueKeysWithValues: Mentions.members(of: d).map { ($0.id, $0.name) })
+        Edits.updateMeeting(&d, meeting: 7000, notes: "[ ] \(names[2]!): Recap\n[ ] @\(names[1]!)님, \(names[2]!): Plan\n[ ] Budget: ask")
+        var id: UInt64 = 9000
+        XCTAssertEqual(Edits.meetingActionsToTasks(&d, meeting: 7000, list: 120, me: 1, ts: 5) { id += 1; return id }, 3)
+        let made = d["tasks"]!.array!.filter { ($0["id"]?.uint ?? 0) > 9000 }
+        XCTAssertEqual(made.map { $0["name"]! }, ["Recap", "Plan", "Budget: ask"])
+        XCTAssertEqual(made.map { $0["assignees"]! }, [[2], [1, 2], [1, 2]])
+    }
+
+    func testSkippingAndTakingBack() {
+        var d = weekly()
+        Edits.skipMeeting(&d, meeting: 7000)
+        Edits.setMeetingChannel(&d, meeting: 7000, to: nil)
+        Edits.setMeetingRepeat(&d, meeting: 7000, to: nil)
+        let m = WorkspaceView(d).meetings(d)[0]
+        XCTAssertEqual(m.date, "2026-12-19")
+        XCTAssertNil(m.channel)
+        XCTAssertNil(m.recur)
+    }
+}
+
 final class ReminderTests: XCTestCase {
     func testRemindersArePersonalAndSorted() {
         var d = SampleWorkspace.make()

@@ -1401,6 +1401,7 @@ impl App {
         self.notify_connection(now);
         if now - self.notify_rt.last_clock >= CLOCK_SECS {
             self.notify_rt.last_clock = now;
+            self.roll_meetings(now);
             self.notify_clock(now);
             self.plan_clock(now, false);
         }

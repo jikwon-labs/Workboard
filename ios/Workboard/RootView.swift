@@ -34,6 +34,7 @@ struct RootView: View {
         .onChange(of: nav.openedLink) { if let l = nav.openedLink { nav.openedLink = nil; open(l) } }
         .onAppear { if let l = nav.openedLink { nav.openedLink = nil; open(l) } }
         // a sign-in code that worked needs no sign-in screen
+        .onChange(of: client.state.isConnected) { client.rollMeetings() }
         .onChange(of: client.state.isConnected) { if client.state.isConnected, nav.invite?.fromComputer == true { nav.invite = nil } }
         // the spinner after a sign-in lasts until the workspace is here, or
         // the sign-in screen comes back to say why it didn't work

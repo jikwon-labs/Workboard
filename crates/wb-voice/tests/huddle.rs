@@ -728,7 +728,12 @@ fn a_recorded_huddle_becomes_meeting_notes() {
         "workspace": "Team", "spaces": [], "tasks": [], "docs": [], "me": 1, "next_id": 1, "favorites": [],
         "members": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}],
         "channels": [{"id": 10, "name": "general", "kind": "Channel", "messages": []}],
-        "extra": {"sync": {"stamps": {"1": 1, "2": 1, "10": 1}}}
+        "extra": {
+            // held in #general today (no time to go by: any time of the day)
+            "meetings": [{"id": 50, "title": "Sync", "date": chrono::Local::now().date_naive().to_string(),
+                "time": "", "attendees": [1, 2], "agenda": "", "notes": "", "channel": 10}],
+            "sync": {"stamps": {"1": 1, "2": 1, "10": 1, "50": 1}}
+        }
     });
     let mut ann = App::start(
         server.port,
@@ -836,6 +841,8 @@ fn a_recorded_huddle_becomes_meeting_notes() {
                 && by_the_bot(m, 1)
         })
     });
+    // and they are with the meeting held there today
+    assert_eq!(team["extra"]["meetings"][0]["docs"], json!([id]));
     // in the message that said they were on the way, which no longer turns
     let linked = messages_of(&team, 10)
         .into_iter()

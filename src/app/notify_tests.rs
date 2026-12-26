@@ -770,6 +770,7 @@ fn a_meeting_is_announced_shortly_before_it_starts() {
         attendees: vec![1, 2],
         agenda: String::new(),
         notes: String::new(),
+        ..Default::default()
     });
     a.notify_clock(at(day, 13, 40));
     assert!(a.notify_rt.sent.is_empty());
@@ -789,6 +790,7 @@ fn a_meeting_is_announced_shortly_before_it_starts() {
         attendees: vec![3],
         agenda: String::new(),
         notes: String::new(),
+        ..Default::default()
     });
     a.notify_clock(at(day, 14, 0));
     assert_eq!(a.notify_rt.sent.len(), 1);
@@ -1783,6 +1785,7 @@ fn clock_notices_to_come_are_handed_to_macos_in_the_words_they_will_have() {
         attendees: vec![1, 2],
         agenda: String::new(),
         notes: String::new(),
+        ..Default::default()
     });
     let rid = a.data.new_id();
     a.data.extra.reminders.push(Reminder {

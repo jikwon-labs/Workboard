@@ -2309,6 +2309,7 @@ fn removing_a_person_drops_them_from_teams_and_meetings() {
         attendees: vec![1, 3],
         agenda: String::new(),
         notes: String::new(),
+        ..Default::default()
     });
     a.remove_item("person", 3);
     assert!(a.data.member(3).is_none());

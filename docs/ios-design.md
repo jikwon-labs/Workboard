@@ -409,7 +409,7 @@ cargo run -p wb-voice --example screen_sharer -- --url ws://127.0.0.1:7880 --sec
 
 - **Home:** 받은 알림함(맥의 `inbox_items` 규칙 그대로: 내 작업의 댓글, 나를 부른 멘션, 나에게 맡긴 작업, 내가 쓴 스레드의 답글. Primary·Other·Later·Cleared, 밀어서 확인/나중에. Later·Cleared 는 맥처럼 이 기기만의 것), 그 아래 내 작업, 위에 전체 검색(작업·문서·대화·메시지·사람). 화면 제목은 "My Tasks" 에서 "Home" 으로 바뀌었다.
 - **채팅:** 채널 설정(이름·주제·사람 넣고 빼기. 비공개 채널에 사람을 고르면 여럿이 하는 대화. 바꿀 수 있는 사람은 맥의 `may_manage_channel` 과 같다), 글(공지: 제목 있는 메시지), 메시지 길게 눌러 나중에 보기로 저장(이 기기만), 작업 만들기(메시지에서 작업으로 연결), 리마인더.
-- **More 탭 (새 탭):** Goals(숫자·예/아니요·작업 목표치, 진행률은 맥의 `goal_progress`), Meetings(참석자, 안건, 메모의 `[ ]` 줄을 작업으로), Forms(작성하면 작업이 생김, 질문 편집), Whiteboards(펜·지우개·메모지·도형·선·옮기기), Dashboards(Workspace overview 와 템플릿별 카드), Timesheets(일요일부터 한 주, 내 시간·모두의 시간, 여기서 시간 추가), Templates(맥의 기본 템플릿과 팀 템플릿으로 목록·작업·문서 만들기, 목록·문서를 템플릿으로 저장), Posts, Saved, Reminders(이 기기만, iPhone 알림으로 울림, 작업의 "Remind me"), Notepad(이 기기만).
+- **More 탭 (새 탭):** Goals(숫자·예/아니요·작업 목표치, 진행률은 맥의 `goal_progress`), Meetings(참석자, 안건, 메모의 `[ ]` 줄을 작업으로. 2026-12-26 부터 반복, 지난 회의에서 남은 할 일, 허들 채널, 회의록·문서 연결, `[ ] 이름:` 담당자), Forms(작성하면 작업이 생김, 질문 편집), Whiteboards(펜·지우개·메모지·도형·선·옮기기), Dashboards(Workspace overview 와 템플릿별 카드), Timesheets(일요일부터 한 주, 내 시간·모두의 시간, 여기서 시간 추가), Templates(맥의 기본 템플릿과 팀 템플릿으로 목록·작업·문서 만들기, 목록·문서를 템플릿으로 저장), Posts, Saved, Reminders(이 기기만, iPhone 알림으로 울림, 작업의 "Remind me"), Notepad(이 기기만).
 - **설정 > Automations:** 상태가 바뀔 때 담당자·우선순위·댓글·목록 이동 규칙 추가, 켜고 끄기, 지우기.
 - **문서:** 최상위 문서만 목록에 보이고 하위 페이지는 문서 안에. 하위 페이지 추가(맥의 `add_page`: "Page N", 부모의 스페이스·공개 범위), 비공개/공유, 보관, 템플릿으로 저장. 본문은 Markdown 으로 보여 준다(제목, 목록, 체크박스, 인용, 코드).
 - **개인 데이터:** 리마인더·메모장·받은 알림함 상태·저장한 메시지는 서버로 보내지 않고(`Sync.outgoing`), 서버 변경을 합쳐도 남는다(`PersonalDataMergeTests`).

@@ -40,6 +40,10 @@
 // the recording: when it starts again it says so in those messages
 // (`Hub::finish_unwritten_notes`).
 //
+// The doc also goes with the meeting it was: the one that day held in that
+// conversation (`meeting_of`), whose page then lists it. A private doc's id
+// goes there too; only who can open the doc sees it on the page.
+//
 // The recording's files are removed as soon as the notes are written (or
 // couldn't be), and any left over are removed when the server starts. The
 // doc keeps the transcript; the audio itself isn't kept.
@@ -319,6 +323,7 @@ impl Hub {
         let _ = std::fs::remove_dir_all(&job.dir);
         let text = match r {
             Ok(Some((doc, title, summary))) => {
+                self.add_to_meeting(&job, doc);
                 // the doc's title already starts "Meeting notes:" (`notes_title`)
                 let mut text = format!("[{}](workboard://doc/{})", title, doc);
                 if !summary.is_empty() {
@@ -343,6 +348,46 @@ impl Hub {
             writing.is_some_and(|id| self.rewrite_message(job.member, job.channel, id, &text));
         if !rewritten {
             self.post_as_workboard(job.member, job.channel, &text);
+        }
+    }
+
+    /// Put the notes `doc` with the meeting that was recorded, if there is one.
+    fn add_to_meeting(self: &Arc<Self>, job: &Job, doc: u64) {
+        let meeting = {
+            let g = self.state();
+            let meetings = wb_sync::json::get_path(
+                g.canon.as_deref().unwrap_or(&Value::Null),
+                "extra.meetings",
+            );
+            meeting_of(
+                meetings.and_then(|m| m.as_array()).map_or(&[], |m| m),
+                job.channel,
+                job.started,
+            )
+        };
+        let Some(meeting) = meeting else { return };
+        let r = self.server_edit(job.member, move |w| {
+            let m = w
+                .pointer_mut("/extra/meetings")
+                .and_then(|m| m.as_array_mut())
+                .and_then(|ms| ms.iter_mut().find(|m| id_of(m) == Some(meeting)))
+                .and_then(|m| m.as_object_mut())
+                .ok_or("The meeting isn't there any more.")?;
+            let docs = m.entry("docs").or_insert_with(|| json!([]));
+            if !docs.is_array() {
+                *docs = json!([]);
+            }
+            if let Some(d) = docs.as_array_mut() {
+                d.push(json!(doc));
+            }
+            Ok(())
+        });
+        if let Err(why) = r {
+            // the doc and the message are there all the same
+            eprintln!(
+                "meeting notes for {}: not put with the meeting: {}",
+                job.channel, why
+            );
         }
     }
 
@@ -508,6 +553,31 @@ impl Hub {
 }
 
 use wb_sync::json::{array_at, id_of};
+
+/// The meeting a recording of `channel`'s huddle begun at `started` (seconds
+/// since 1970) was: held in that conversation on that day (this computer's),
+/// and starting an hour later at most. Of several, the nearest.
+pub fn meeting_of(meetings: &[Value], channel: u64, started: i64) -> Option<u64> {
+    use chrono::TimeZone;
+    let at = chrono::Local
+        .timestamp_opt(started, 0)
+        .single()?
+        .naive_local();
+    let day = at.date().to_string();
+    meetings
+        .iter()
+        .filter(|m| m.get("channel").and_then(|c| c.as_u64()) == Some(channel))
+        .filter(|m| m.get("date").and_then(|d| d.as_str()) == Some(&day))
+        .filter_map(|m| {
+            let time = m.get("time").and_then(|t| t.as_str()).unwrap_or("");
+            // (a time that can't be read could be any)
+            let off = chrono::NaiveTime::parse_from_str(time.trim(), "%H:%M")
+                .map_or(0, |t| (at - at.date().and_time(t)).num_seconds());
+            (off >= -3600).then_some((off.abs(), id_of(m)?))
+        })
+        .min()
+        .map(|(_, id)| id)
+}
 
 /// "#general", or the people's names for a DM.
 fn channel_label(ch: &Value, names: &HashMap<u64, String>) -> String {

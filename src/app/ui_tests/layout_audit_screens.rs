@@ -108,6 +108,7 @@ fn add_meeting(a: &mut App) -> u64 {
         attendees: people,
         agenda: "1. 지난주 결정 사항 확인\n2. 출시 일정\n3. Open questions".into(),
         notes: "Decide the launch date".into(),
+        ..Default::default()
     });
     id
 }

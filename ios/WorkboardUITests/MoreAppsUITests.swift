@@ -40,8 +40,9 @@ final class MoreAppsUITests: WorkboardUITestCase {
         let new = a.buttons["newMeetingButton"]
         waitEnabled(new)
         new.tap()
-        let notes = a.textViews["meetingNotes"].exists ? a.textViews["meetingNotes"] : a.textFields["meetingNotes"]
-        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        XCTAssertTrue(a.textFields["meetingTitle"].waitForExistence(timeout: 5))
+        let notes = a.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'meetingNotes'")).firstMatch
+        scrollTo(notes, in: a)
         notes.tap()
         let tag = "\(Int.random(in: 100000...999999))"
         notes.typeText("Agreed on it\n[ ] Recap \(tag)")
@@ -53,6 +54,34 @@ final class MoreAppsUITests: WorkboardUITestCase {
         list.tap()
         XCTAssertTrue(a.staticTexts["Made 1 task in Backlog."].waitForExistence(timeout: 5))
         XCTAssertFalse(make.exists, "the action item was ticked off")
+    }
+
+    func testAMeetingRepeatsAndHasAChannelAndDocs() {
+        let a = launch("meetings")
+        let new = a.buttons["newMeetingButton"]
+        waitEnabled(new)
+        new.tap()
+        let rule = a.buttons["meetingRepeat"]
+        XCTAssertTrue(rule.waitForExistence(timeout: 5))
+        XCTAssertFalse(a.buttons["meetingSkip"].exists)
+        rule.tap()
+        a.buttons["Weekly"].tap()
+        XCTAssertTrue(a.buttons["meetingSkip"].waitForExistence(timeout: 5))
+        let channel = a.buttons["meetingChannel"]
+        scrollTo(channel, in: a)
+        channel.tap()
+        a.buttons["# general"].tap()
+        XCTAssertTrue(a.buttons["meetingHuddle"].waitForExistence(timeout: 5))
+        let link = a.buttons["meetingLinkDoc"]
+        scrollTo(link, in: a)
+        link.tap()
+        let doc = a.buttons["linkDoc-402"]
+        XCTAssertTrue(doc.waitForExistence(timeout: 5))
+        doc.tap()
+        XCTAssertTrue(a.buttons["Meeting notes"].waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: a.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     func testAReminderIsAddedTickedAndTheNotepadKeepsText() {

@@ -1066,6 +1066,16 @@
         }
       }
     },
+    "A private channel": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비공개 채널"
+          }
+        }
+      }
+    },
     "Action Plan": {
       "extractionState": "manual",
       "localizations": {
@@ -5944,6 +5954,16 @@
         }
       }
     },
+    "Lines starting with [ ] become action items; [ ] Name: is that person's.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[ ] 로 시작하는 줄은 할 일이 되고, [ ] 이름: 으로 쓰면 그 사람이 맡습니다."
+          }
+        }
+      }
+    },
     "Main space": {
       "localizations": {
         "ko": {
@@ -5971,6 +5991,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "팀 서버에 워크스페이스를 만드는 중..."
+          }
+        }
+      }
+    },
+    "Meeting notes and docs": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "회의록과 문서"
           }
         }
       }
@@ -6022,6 +6052,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "다음 작업"
+          }
+        }
+      }
+    },
+    "Next: %@": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다음 회의: %@"
           }
         }
       }
@@ -6127,6 +6167,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "이전 작업"
+          }
+        }
+      }
+    },
+    "Record the huddle on the day of the meeting and its notes are added below.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "회의 날에 이 채널의 허들을 녹음하면 회의록이 아래에 자동으로 추가됩니다."
           }
         }
       }
@@ -6885,16 +6935,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "선"
-          }
-        }
-      }
-    },
-    "Lines starting with [ ] become action items.": {
-      "localizations": {
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "[ ] 로 시작하는 줄은 할 일이 됩니다."
           }
         }
       }
@@ -8476,6 +8516,16 @@
         }
       }
     },
+    "Skip this one": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이번 회차 건너뛰기"
+          }
+        }
+      }
+    },
     "Someone else is setting up this server right now. Ask them for an invite code.": {
       "localizations": {
         "ko": {
@@ -8650,6 +8700,16 @@
         }
       }
     },
+    "Still open from earlier meetings": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지난 회의에서 남은 할 일"
+          }
+        }
+      }
+    },
     "Structure and communicate processes and workflows": {
       "extractionState": "manual",
       "localizations": {
@@ -8774,6 +8834,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "허들 연결이 끊겼습니다. 연결을 확인하고 다시 참여하세요."
+          }
+        }
+      }
+    },
+    "The next meeting is made an hour after this one starts, with the same people and agenda.": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 회의가 시작하고 1시간 뒤에 같은 참석자와 안건으로 다음 회의가 만들어집니다."
           }
         }
       }
@@ -9087,6 +9157,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "실행 취소"
+          }
+        }
+      }
+    },
+    "Unlink": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결 해제"
           }
         }
       }

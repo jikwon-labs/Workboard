@@ -283,6 +283,9 @@ public final class SyncClient {
     public internal(set) var online: Set<UInt64> = []
     /// The huddles going on and who is in them (the server's `calls`).
     public internal(set) var calls: [LiveCall] = []
+    /// Whether the server has sent `calls` (an older one never does): until
+    /// then an empty list doesn't mean that nobody is in a huddle.
+    public internal(set) var callsHeard = false
     /// The huddle this phone is in, told to the server (`callIn`).
     @ObservationIgnored var callWant: UInt64?
     /// My messages the server keeps to post later (nil until it answered).
@@ -684,6 +687,7 @@ public final class SyncClient {
     func forgetServerState() {
         callWant = nil
         calls = []
+        callsHeard = false
         online = []
         scheduled = nil
         hooks = []
@@ -1192,6 +1196,7 @@ public final class SyncClient {
             online = Set(list)
         case let .calls(list):
             calls = list
+            callsHeard = true
         case let .integrationList(h, c):
             settle(m)
             hooks = h.compactMap(HookItem.init)

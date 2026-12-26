@@ -777,6 +777,9 @@ struct MessageRow: View, Equatable {
     let me: UInt64?
     let canEdit: Bool
     let connected: Bool
+    /// For a huddle card: the newest one here, and nobody in the huddle.
+    let huddleNewest: Bool
+    let huddleEmpty: Bool
 
     init(message: MessageView, channelId: UInt64, compact: Bool, isReply: Bool = false, client: SyncClient) {
         let v = client.view
@@ -791,11 +794,20 @@ struct MessageRow: View, Equatable {
         me = client.me
         canEdit = client.canEdit
         connected = client.state.isConnected
+        if let ch = message.call.flatMap(CallAPI.huddleChannel) {
+            let messages = v.channels.first { $0.id == ch }?.messages ?? []
+            huddleNewest = HuddleCard.isNewest(message.id, channel: ch, in: messages)
+            huddleEmpty = client.huddleEmpty(in: ch)
+        } else {
+            huddleNewest = false
+            huddleEmpty = false
+        }
     }
 
     static func == (a: MessageRow, b: MessageRow) -> Bool {
         a.message == b.message && a.channelId == b.channelId && a.compact == b.compact && a.isReply == b.isReply && a.author == b.author
             && a.bot == b.bot && a.botIcon == b.botIcon && a.taskName == b.taskName && a.me == b.me && a.canEdit == b.canEdit && a.connected == b.connected
+            && a.huddleNewest == b.huddleNewest && a.huddleEmpty == b.huddleEmpty
     }
 
     @State private var editing = false
@@ -919,13 +931,23 @@ struct MessageRow: View, Equatable {
             }
             if let call = message.call {
                 if let ch = CallAPI.huddleChannel(call) {
-                    Button {
-                        Task { _ = await calls.start(channel: ch, client: client, announce: false) }
-                    } label: { Label("Join huddle", systemImage: "headphones") }
-                        .font(.subheadline.weight(.medium))
-                        .padding(.top, 2)
-                        .disabled(!connected)
-                        .accessibilityIdentifier("joinHuddle-\(message.id)")
+                    // looked at again once a new card nobody is in counts as over
+                    let settled = Date(timeIntervalSince1970: TimeInterval(message.ts + HuddleCard.grace) + 0.1)
+                    TimelineView(.explicit([settled])) { _ in
+                        if HuddleCard.isOver(newest: huddleNewest, empty: huddleEmpty, here: calls.channel == ch, ts: message.ts, now: nowTs()) {
+                            Label("Huddle ended", systemImage: "phone.down")
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("huddleEnded-\(message.id)")
+                        } else {
+                            Button {
+                                Task { _ = await calls.start(channel: ch, client: client, announce: false) }
+                            } label: { Label("Join huddle", systemImage: "headphones") }
+                                .disabled(!connected)
+                                .accessibilityIdentifier("joinHuddle-\(message.id)")
+                        }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.top, 2)
                 } else if let url = URL(string: call) {
                     Link(destination: url) { Label("Join call", systemImage: "phone.fill") }
                         .font(.subheadline.weight(.medium))

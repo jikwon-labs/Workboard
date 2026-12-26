@@ -96,6 +96,7 @@ pub const T: &[(&str, &str)] = &[
     ("(edited)", "(편집됨)"),
     ("Pinned", "고정됨"),
     ("You're in it", "참가 중"),
+    ("Ended", "종료됨"),
     ("Voice call in Workboard", "Workboard 음성 통화"),
     ("Call", "통화"),
     // hover toolbar and its menu

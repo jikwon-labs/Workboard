@@ -31,14 +31,36 @@ final class LiveCallsTests: FakeServerTestCase {
         let a = await signedIn(server, url, member: 1)
         let b = await signedIn(server, url, member: 2)
         XCTAssertEqual(b.huddleMembers(in: 301), [])
+        await until("B hears that no huddle is going on") { b.huddleEmpty(in: 301) }
 
         a.callIn(301)
         await until("B hears A in #general's huddle") { b.huddleMembers(in: 301) == [1] }
+        XCTAssertFalse(b.huddleEmpty(in: 301))
         b.callIn(301)
         await until("A hears both") { a.huddleMembers(in: 301) == [1, 2] }
 
         a.callIn(nil)
         await until("B hears A left") { b.huddleMembers(in: 301) == [2] }
+        b.callIn(nil)
+        await until("both hear it ended") { a.huddleEmpty(in: 301) && b.huddleEmpty(in: 301) }
+    }
+
+    func testAHuddleCardIsOverWhenNobodyIsLeftOrALaterOneStarted() {
+        var d = SampleWorkspace.make()
+        XCTAssertTrue(Edits.postHuddle(&d, channel: 301, me: 1, id: 9001, ts: 60))
+        XCTAssertTrue(Edits.postHuddle(&d, channel: 301, me: 2, id: 9002, ts: 90))
+        let messages = WorkspaceView(d).channels.first { $0.id == 301 }!.messages
+        XCTAssertFalse(HuddleCard.isNewest(9001, channel: 301, in: messages))
+        XCTAssertTrue(HuddleCard.isNewest(9002, channel: 301, in: messages))
+
+        let over = { (newest: Bool, empty: Bool, here: Bool, now: Int64) in
+            HuddleCard.isOver(newest: newest, empty: empty, here: here, ts: 90, now: now)
+        }
+        XCTAssertTrue(over(true, true, false, 500), "nobody is left")
+        XCTAssertFalse(over(true, false, false, 500), "someone is in it, or it isn't known")
+        XCTAssertFalse(over(true, true, true, 500), "I'm in it here")
+        XCTAssertFalse(over(true, true, false, 92), "just started")
+        XCTAssertTrue(over(false, false, true, 500), "a later huddle is the one going on")
     }
 
     func testAHuddleImInAlreadyDoesNotRing() {

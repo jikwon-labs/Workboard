@@ -6671,6 +6671,16 @@
         }
       }
     },
+    "Huddle ended": {
+      "localizations": {
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "허들 종료됨"
+          }
+        }
+      }
+    },
     "Join huddle": {
       "localizations": {
         "ko": {

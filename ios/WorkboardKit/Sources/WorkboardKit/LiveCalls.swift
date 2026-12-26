@@ -52,6 +52,33 @@ extension SyncClient {
     public func huddleMembers(in ch: UInt64) -> [UInt64] {
         calls.first { $0.channel == ch }?.members ?? []
     }
+
+    /// Whether the server says nobody is in the huddle of `ch` now (false
+    /// while that isn't known: not connected, or an older server).
+    public func huddleEmpty(in ch: UInt64) -> Bool {
+        state.isConnected && callsHeard && huddleMembers(in: ch).isEmpty
+    }
+}
+
+/// Whether the huddle a "Started a huddle" card is about is over, the same
+/// as huddle_over in src/app/huddle.rs.
+public enum HuddleCard {
+    /// A card this new counts as going on even with nobody in the huddle
+    /// yet: it can arrive before word that the one who started it is in.
+    public static let grace: Int64 = 10
+
+    /// Whether `message` is the newest huddle card of conversation `ch`:
+    /// an earlier card's huddle is over.
+    public static func isNewest(_ message: UInt64, channel ch: UInt64, in messages: [MessageView]) -> Bool {
+        let cards = messages.filter { $0.call.flatMap(CallAPI.huddleChannel) == ch }
+        guard let last = cards.max(by: { ($0.ts, $0.id) < ($1.ts, $1.id) }) else { return true }
+        return last.id == message
+    }
+
+    /// `empty`: `SyncClient.huddleEmpty`; `here`: this phone is in it.
+    public static func isOver(newest: Bool, empty: Bool, here: Bool, ts: Int64, now: Int64) -> Bool {
+        !newest || (empty && !here && now - ts >= grace)
+    }
 }
 
 extension Notify {

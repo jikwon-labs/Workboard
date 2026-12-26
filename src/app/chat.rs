@@ -5289,9 +5289,20 @@ impl App {
                     });
                 }
                 if let Some(ch) = m.call.as_deref().and_then(super::huddle::huddle_channel) {
-                    let here = self.huddle.channel == Some(ch);
+                    let over = self.huddle_over(ch, m.id, m.ts);
+                    let here = !over && self.huddle.channel == Some(ch);
+                    let green = Color32::from_rgb(0x00, 0x88, 0x44);
+                    let tint = if over { t.text3 } else { green };
+                    let fresh = super::huddle::HUDDLE_CARD_GRACE_SECS - (now_ts() - m.ts);
+                    if !over && fresh > 0 {
+                        // look again once a card nobody is in counts as over
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_secs(
+                                fresh.min(super::huddle::HUDDLE_CARD_GRACE_SECS) as u64,
+                            ));
+                    }
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(0x00, 0x88, 0x44).gamma_multiply(0.08))
+                        .fill(tint.gamma_multiply(0.08))
                         .stroke(Stroke::new(1.0_f32, t.border))
                         .corner_radius(8)
                         .inner_margin(egui::Margin::symmetric(12, 8))
@@ -5299,11 +5310,7 @@ impl App {
                             ui.horizontal(|ui| {
                                 let (r, _) =
                                     ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                                ui.painter().circle_filled(
-                                    r.center(),
-                                    15.0,
-                                    Color32::from_rgb(0x00, 0x88, 0x44),
-                                );
+                                ui.painter().circle_filled(r.center(), 15.0, tint);
                                 super::shell::line_icon(
                                     ui.painter(),
                                     Icon::Phone,
@@ -5313,7 +5320,9 @@ impl App {
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(tr("Huddle")).strong());
                                     ui.label(
-                                        RichText::new(if here {
+                                        RichText::new(if over {
+                                            tr("Ended")
+                                        } else if here {
                                             tr("You're in it")
                                         } else {
                                             tr("Voice call in Workboard")
@@ -5323,12 +5332,12 @@ impl App {
                                     );
                                 });
                                 ui.add_space(16.0);
-                                if !here {
+                                if !here && !over {
                                     let join = ui.add(Tint(
                                         egui::Button::new(
                                             RichText::new(tr("Join")).color(Color32::WHITE),
                                         )
-                                        .fill(Color32::from_rgb(0x00, 0x88, 0x44))
+                                        .fill(green)
                                         .corner_radius(6)
                                         .min_size(vec2(64.0, 28.0)),
                                     ));

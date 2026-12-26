@@ -284,6 +284,10 @@ pub(super) fn call_clock(secs: u64) -> String {
     }
 }
 
+/// A card this new counts as going on even with nobody in the huddle yet:
+/// it can arrive before the server's word that the one who started it is in.
+pub(super) const HUDDLE_CARD_GRACE_SECS: i64 = 10;
+
 pub(super) fn huddle_channel(link: &str) -> Option<u64> {
     link.strip_prefix(HUDDLE_PREFIX)?.parse().ok()
 }
@@ -328,6 +332,31 @@ impl App {
         let mut seen = std::collections::HashSet::new();
         out.retain(|m| seen.insert(*m));
         out
+    }
+
+    /// Whether the huddle that card `msg` in conversation `ch` started is
+    /// over: a later card there started another one, or the server says
+    /// nobody is in it. While the server's list isn't here (not connected,
+    /// an older server) the newest card counts as going on.
+    pub(in crate::app) fn huddle_over(&self, ch: u64, msg: u64, ts: i64) -> bool {
+        let newest = self
+            .data
+            .channels
+            .iter()
+            .find(|c| c.id == ch)
+            .and_then(|c| {
+                c.messages
+                    .iter()
+                    .filter(|m| m.call.as_deref().and_then(huddle_channel) == Some(ch))
+                    .max_by_key(|m| (m.ts, m.id))
+            });
+        if newest.is_some_and(|m| m.id != msg) {
+            return true;
+        }
+        self.huddle.channel != Some(ch)
+            && self.sync_rt.calls.is_some()
+            && self.huddle_members_in(ch).is_empty()
+            && now_ts() - ts >= HUDDLE_CARD_GRACE_SECS
     }
 
     /// The huddle `member` is in: `Some(Some(ch))` in conversation `ch`,

@@ -1457,3 +1457,89 @@ fn perf_huddle_textures() {
         );
     }
 }
+
+/// A huddle's card says it ended once nobody is in it, with no Join button;
+/// a later huddle in the conversation has its own card, and the earlier one
+/// stays ended.
+#[test]
+fn a_huddle_card_says_it_ended_when_nobody_is_left() {
+    let mut h = Ui1::new();
+    let ch = h.app.data.channels[0].id;
+    let post = |h: &mut Ui1, ts: i64| {
+        let id = h.app.data.new_id();
+        h.app.data.channels[0].messages.push(Message {
+            goal: None,
+            github: None,
+            event: None,
+            poll: None,
+            votes: Default::default(),
+            edited: None,
+            imported: None,
+            preview: None,
+            forwarded: None,
+            thread_of: None,
+            copy_of: None,
+            bot: None,
+            workboard_bot: false,
+            mentions: vec![],
+            attachments: vec![],
+            id,
+            author: 2,
+            text: "Started a huddle".into(),
+            ts,
+            reactions: vec![],
+            replies: vec![],
+            saved: false,
+            task: None,
+            post_title: None,
+            post_type: String::new(),
+            pinned: false,
+            call: Some(format!("{}{}", crate::app::huddle::HUDDLE_PREFIX, ch)),
+        });
+    };
+    let calls = |members: Vec<u64>| {
+        let going = !members.is_empty();
+        let one = wb_net::LiveCall {
+            channel: Some(ch),
+            members,
+        };
+        wb_net::Event::Calls(if going { vec![one] } else { vec![] })
+    };
+    let ended = |h: &Ui1| h.painted_text("Ended").len();
+    // on a team server (huddles go through it)
+    h.app.data.extra.shared = Some(crate::sync::SharedCfg {
+        folder: String::new(),
+        device: "dev1".into(),
+        tag: 5,
+        server: Some("127.0.0.1:1".into()),
+    });
+    h.app.section = Section::Chat;
+    h.app.chat.open = Some(ch);
+    post(&mut h, now_ts() - 600);
+    h.settle();
+    assert!(h.has("Join huddle"), "not known to be over");
+    assert_eq!(ended(&h), 0);
+
+    h.app.take_net_events(vec![calls(vec![2])]);
+    h.settle();
+    assert!(h.has("Join huddle"), "someone is in it");
+    assert_eq!(ended(&h), 0);
+
+    h.app.take_net_events(vec![calls(vec![])]);
+    h.settle();
+    assert!(!h.has("Join huddle"), "nobody is left");
+    assert_eq!(ended(&h), 1);
+
+    // another one starts: its card can come before word of who is in it
+    post(&mut h, now_ts());
+    h.settle();
+    assert!(h.has("Join huddle"));
+    assert_eq!(ended(&h), 1, "only the earlier card");
+
+    // I'm in the new one: the earlier card still says it ended
+    h.app.huddle.channel = Some(ch);
+    h.app.huddle.joined = true;
+    h.settle();
+    assert_eq!(h.painted_text("You're in it").len(), 1);
+    assert_eq!(ended(&h), 1);
+}

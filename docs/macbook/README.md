@@ -6,6 +6,7 @@
 
 ## 할 일
 
+- [ ] **허들 잡음 줄이기 직접 확인** (2026-12-26 추가, 자동 테스트로 못 본 것): 0.1.56 을 받은 Mac 두 대로 허들을 하고, 한쪽이 카페나 키보드 옆에서 말할 때 다른 쪽에 잡음이 줄고 목소리는 그대로인지, 마이크 목록 아래 "잡음 줄이기" 를 끄고 켤 때 차이가 나는지 듣는다. 블루투스 이어폰으로도 한 번 본다. 말하는 쪽 앱이 0.1.56 이어야 한다. iPhone 앱에는 아직 없다.
 - [ ] **회의에 회의록이 붙는지 직접 확인 (다음 Mac·iPhone 배포 뒤)** (2026-12-26 추가, 자동 테스트로 못 본 것): 회의에서 채널을 고르고 "허들 시작" 을 눌러 몇 분 녹음한 뒤, 그 회의의 "회의록과 문서" 에 회의록이 생기는지 본다. 비공개 채널로 한 번 더 해서 녹음한 사람에게만 보이는지도 본다.
 - [ ] **웹 앱에서 사람이 직접 볼 것** (2026-12-22 추가): `https://wb.wlrnjs.xyz/app/` 에서 실제 마이크·카메라·화면 공유로 Mac 앱과 한 방 허들, 실제 한글 키보드 입력, Safari·Firefox 를 본다. Chrome 의 로그인, 메시지·그림·파일 보내기, 새로고침 뒤 유지, 허들 연결(가짜 마이크로 소리 보내기까지)은 2026-12-22 에 팀 서버에서 확인했다. 배경은 `docs/web.md`.
 - [ ] **웹 링크 직접 확인 (다음 Mac·Windows 배포 뒤)** (2026-12-22 추가, 자동으로 못 본 것): 0.1.54 앱이 Chrome 에서 링크로 열리는 것은 2026-12-22 에 Mac 에서 확인했다. 다음 배포(요청할 때 `/release`) 뒤에 볼 것: 앱의 "링크 복사" 가 웹 주소를 주는지, 다른 워크스페이스를 연 채로 CS 링크를 눌러도 앱이 CS 로 바꿔서 여는지, Safari 와 Windows 에서도 열리는지. 같은 때 `scripts/web-publish` 로 웹 앱도 다시 올린다(웹 앱 안에서 다른 워크스페이스 링크를 눌렀을 때 바꿔서 여는 수정이 들어 있다).
@@ -40,6 +41,7 @@
 
 ## 끝난 일
 
+- [x] **0.1.56 배포 (Mac, Windows, iPhone, iPad Desk, 웹, GitHub)** (2026-12-26, `0fa15e3`, 빌드 1893): 허들 잡음 줄이기(iPhone 제외), 허들에 누가 들어올 때 소리, 끝난 허들 카드 표시, 회의 반복과 회의록 연결이 들어 있다. Mac 은 공증해 업데이트 서버에 올렸다(appcast 확인, 업데이트 창 노트 포함, `/download/mac` 이 0.1.56 DMG). iPhone 은 0.1.56 (1) 을 Team 그룹 베타 심사에 냈다. iPad "Workboard Desk" 는 `scripts/ipad-testflight` 로 0.1.56 을 올렸다. Windows 는 실행 51921925417(빌드·테스트 통과)의 zip 을 올렸다(appcast-windows.xml 확인). 웹 앱은 `scripts/web-publish` 로 올렸다. GitHub 릴리즈 `v0.1.56` 에 Mac zip·DMG 와 Windows zip 을 올렸다. 0.1.55 는 Mac 업데이트 서버에만 나갔고 Windows, iPad, GitHub 는 0.1.54 에서 바로 0.1.56 으로 왔다. 심볼 원본은 `build/symbols/Workboard-0.1.56-1893`.
 - [x] **웹 앱에 웹 링크·초대·앱 받기 올리기** (2026-12-22, `5890d59b`): 서버 자동 업데이트로 `/open/...` 과 새 `/join` 이 나오는 것을 확인한 뒤 `scripts/web-publish` 로 올렸다. 서버가 내보내는 파일이 빌드와 모두 같다.
 - [x] **웹 앱을 팀 서버에 올리기** (2026-12-22): `WEB_DEST='seojigwon@macmini:Library/Application Support/WorkboardServer/web' scripts/web-publish` 로 0.1.54 릴리스 빌드를 올렸다. 서버가 내보내는 파일 9개가 빌드와 모두 같고 Chrome 에서 로그인 화면까지 뜬다. 올리면서 공백이 든 경로와 Cloudflare 가 `.js` 를 4시간 저장하는 문제를 스크립트에서 고쳤다.
 - [x] **0.1.54 배포 (Mac, Windows, iPad Desk, GitHub)** (2026-12-21, `ef71018`, 빌드 1876): 문서 사이드바의 바뀐 문서 표시, @ 목록 화살표·Enter 선택, AI 채팅 답변 중 표시와 답 글 선택, 굵은 글씨 안 링크, 검색 창 닫힘, 화면 공유 중 허들 버튼 위치, 작업 창·작은 창 여백 수정이 들어 있다. Mac 은 공증해 업데이트 서버에 올렸다(appcast 확인, 업데이트 창 노트 포함, `/download/mac` 이 0.1.54 DMG). iPhone 은 0.1.53 뒤로 바뀐 것이 없어 내지 않았다. iPad "Workboard Desk" 는 `scripts/ipad-testflight` 로 0.1.54 를 올렸다. Windows 는 첫 실행 50697212571 이 컴파일 오류(Windows 전용 알림 코드에 `wb_fs::PathFs` import 빠짐, 웹 앱 작업 때 생김)로 실패해 `51b38c7` 로 고쳤고, 다음 실행 50697877778 에서 허들 테스트가 또 비정상 종료해(`ptr::copy_nonoverlapping`, 0.1.50·0.1.52 와 같음) 실패한 작업만 다시 돌려 통과한 뒤 그 zip 을 올렸다(appcast-windows.xml 확인). GitHub 릴리즈 `v0.1.54` 에 Mac zip·DMG 와 Windows zip 을 올렸다. 서버 변경은 Mac mini 자동 업데이트로 반영. 심볼 원본은 `build/symbols/Workboard-0.1.54-1876`.

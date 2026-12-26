@@ -221,6 +221,63 @@ pub fn play_sound() {
     crate::web::notify::play_sound();
 }
 
+/// Two rising notes: someone came into the huddle you're in. Not the sound
+/// for news on a computer, so the two can be told apart.
+pub fn play_join_sound() {
+    #[cfg(target_os = "macos")]
+    apple::play_wav(join_wav());
+    #[cfg(windows)]
+    win::play_wav(join_wav());
+    #[cfg(target_os = "ios")]
+    crate::os::play_alert_sound();
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    crate::web::notify::play_sound();
+}
+
+/// The join sound as a WAV file (16-bit mono), made once: the two notes the
+/// web app plays (`ding` in web/media.js), an octave lower.
+#[cfg(any(target_os = "macos", windows))]
+fn join_wav() -> &'static [u8] {
+    static WAV: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    WAV.get_or_init(|| {
+        const RATE: u32 = 44_100;
+        // (Hz, when it starts in seconds)
+        const NOTES: [(f32, f32); 2] = [(659.25, 0.0), (880.0, 0.13)];
+        const SECS: f32 = 0.75;
+        let count = (RATE as f32 * SECS) as u32;
+        let bytes = count * 2;
+        let mut out = Vec::with_capacity(44 + bytes as usize);
+        out.extend(b"RIFF");
+        out.extend((36 + bytes).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes());
+        out.extend(1u16.to_le_bytes()); // PCM
+        out.extend(1u16.to_le_bytes()); // mono
+        out.extend(RATE.to_le_bytes());
+        out.extend((RATE * 2).to_le_bytes());
+        out.extend(2u16.to_le_bytes());
+        out.extend(16u16.to_le_bytes());
+        out.extend(b"data");
+        out.extend(bytes.to_le_bytes());
+        for i in 0..count {
+            let t = i as f32 / RATE as f32;
+            let mut v = 0.0;
+            for (hz, at) in NOTES {
+                let t = t - at;
+                if t >= 0.0 {
+                    // a quick start and a bell's fade, so nothing clicks
+                    let loud = (t / 0.008).min(1.0) * (-t * 9.0).exp();
+                    v += (t * hz * std::f32::consts::TAU).sin() * loud * 0.3;
+                }
+            }
+            // down to nothing at the very end
+            v *= ((SECS - t) / 0.05).min(1.0);
+            out.extend(((v * i16::MAX as f32) as i16).to_le_bytes());
+        }
+        out
+    })
+}
+
 /// Remember the app's window (Windows needs it for the taskbar button and
 /// to bring the app forward). Nothing to do on macOS.
 pub fn attach(cc: &eframe::CreationContext<'_>) {
@@ -847,6 +904,27 @@ mod apple {
         }
     }
 
+    /// Plays a WAV file held in memory.
+    #[cfg(target_os = "macos")]
+    pub fn play_wav(wav: &'static [u8]) {
+        if !on_main_thread() {
+            return;
+        }
+        // SAFETY: AppKit on the main thread; the data is copied, and
+        // autorelease leaves the sound alive while it plays (NSSound keeps
+        // itself until it has finished)
+        unsafe {
+            let data: *mut Object =
+                msg_send![class!(NSData), dataWithBytes: wav.as_ptr() length: wav.len()];
+            let s: *mut Object = msg_send![class!(NSSound), alloc];
+            let s: *mut Object = msg_send![s, initWithData: data];
+            if !s.is_null() {
+                let _: BOOL = msg_send![s, play];
+                let _: *mut Object = msg_send![s, autorelease];
+            }
+        }
+    }
+
     /// An autoreleased NSString.
     unsafe fn ns(s: &str) -> *mut Object {
         let c = CString::new(s.replace('\0', "")).unwrap_or_default();
@@ -964,7 +1042,9 @@ mod win {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
     use windows::Win32::Foundation::{BOOL, HWND};
-    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
+    use windows::Win32::Media::Audio::{
+        PlaySoundW, SND_ALIAS, SND_ASYNC, SND_MEMORY, SND_NODEFAULT,
+    };
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
     use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
@@ -1167,6 +1247,18 @@ mod win {
         }
     }
 
+    /// Plays a WAV file held in memory (for good: Windows reads it while it
+    /// plays).
+    pub fn play_wav(wav: &'static [u8]) {
+        unsafe {
+            let _ = PlaySoundW(
+                PCWSTR(wav.as_ptr().cast()),
+                None,
+                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+            );
+        }
+    }
+
     pub fn bring_forward() {
         let hwnd = window();
         if hwnd.0.is_null() {
@@ -1184,6 +1276,24 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The join sound is a WAV file whose sizes add up, loud enough to hear,
+    /// without clipping, and silent at its end.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn the_join_sound_is_a_proper_wav() {
+        let w = join_wav();
+        assert_eq!((&w[..4], &w[8..12]), (&b"RIFF"[..], &b"WAVE"[..]));
+        let size = |at: usize| u32::from_le_bytes(w[at..at + 4].try_into().unwrap()) as usize;
+        assert_eq!((size(4), size(40)), (w.len() - 8, w.len() - 44));
+        let pcm: Vec<i16> = w[44..]
+            .chunks(2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        let peak = pcm.iter().map(|v| v.unsigned_abs()).max().unwrap();
+        assert!((6_000..30_000).contains(&peak), "{peak}");
+        assert!(pcm.last().unwrap().unsigned_abs() < 50);
+    }
 
     #[test]
     fn the_push_service_comes_from_the_provisioning_profile() {

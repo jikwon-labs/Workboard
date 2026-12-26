@@ -108,6 +108,10 @@ pub struct HuddleRt {
     pub(super) deafened: bool,
     pub(super) muted_before_deafen: bool,
     pub(super) people: Vec<Person>,
+    /// When each of the others who left did: someone back within
+    /// `BACK_SECS` (a connection that dropped, theirs or yours) didn't
+    /// come in anew, so no sound plays for them.
+    pub(super) left_at: HashMap<String, web_time::Instant>,
     /// Microphone and speakers; tests send a tone instead.
     pub(super) audio: Audio,
     /// Sending video.
@@ -180,6 +184,9 @@ pub struct HuddleRt {
 /// recorder coming or going.
 const RECORD_WAIT_SECS: u64 = 15;
 
+/// Someone who left and is back within this long only lost their connection.
+const BACK_SECS: u64 = 15;
+
 /// The menus over the huddle's buttons.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum HuddleMenu {
@@ -205,6 +212,7 @@ impl Default for HuddleRt {
             deafened: false,
             muted_before_deafen: false,
             people: vec![],
+            left_at: HashMap::new(),
             audio: if cfg!(test) {
                 Audio::Tone(440.0)
             } else {
@@ -254,6 +262,27 @@ impl Default for HuddleRt {
 }
 
 impl HuddleRt {
+    /// Takes in who is in the huddle now (without the recorder); true when
+    /// someone else came in since the last time. The first list is who was
+    /// there already, so nobody in it counts.
+    pub(super) fn take_people(&mut self, people: Vec<Person>, now: web_time::Instant) -> bool {
+        let before = std::mem::replace(&mut self.people, people);
+        let back = std::time::Duration::from_secs(BACK_SECS);
+        self.left_at.retain(|_, at| now.duration_since(*at) < back);
+        let mut came = false;
+        for p in self.people.iter().filter(|p| !p.me) {
+            let was_here = before.iter().any(|b| b.identity == p.identity);
+            let only_dropped = self.left_at.remove(&p.identity).is_some();
+            came |= !was_here && !only_dropped;
+        }
+        for b in before.iter().filter(|b| !b.me) {
+            if !self.people.iter().any(|p| p.identity == b.identity) {
+                self.left_at.insert(b.identity.clone(), now);
+            }
+        }
+        came && !before.is_empty()
+    }
+
     /// Someone's video (or screen) stopped.
     pub(super) fn drop_picture(&mut self, id: &str) {
         self.pictures.remove(id);
@@ -1184,7 +1213,12 @@ impl App {
             .into_iter()
             .partition(|x| wb_net::is_recorder(&x.identity));
         self.huddle.recording = !rec.is_empty();
-        self.huddle.people = people;
+        let came = self.huddle.take_people(people, web_time::Instant::now());
+        // not with sounds off in the notification settings, nor with the
+        // huddle's own sound off
+        if came && self.data.extra.notify.sound && !self.huddle.deafened && self.persist {
+            crate::notifier::play_join_sound();
+        }
         if self
             .huddle
             .record_want

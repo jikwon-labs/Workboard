@@ -942,6 +942,42 @@ fn huddle_records_for_meeting_notes() {
     assert!(!h.has(&status) && !h.has("Writing meeting notes"));
 }
 
+/// Who makes the join sound play: someone else who comes in after you, not
+/// those already there, you, or someone whose connection only dropped.
+#[test]
+fn huddle_sounds_when_someone_comes_in() {
+    use std::time::{Duration, Instant};
+    let person = |id: &str, me: bool| wb_voice::Person {
+        identity: id.into(),
+        name: String::new(),
+        me,
+        speaking: false,
+        muted: false,
+        heard: 0.0,
+        camera: false,
+        screen: false,
+        hand: false,
+    };
+    let (me, a, b) = (person("1", true), person("2", false), person("3", false));
+    let mut rt = crate::app::huddle::HuddleRt::default();
+    let t = Instant::now();
+    let at = |s: u64| t + Duration::from_secs(s);
+    assert!(
+        !rt.take_people(vec![me.clone(), a.clone()], t),
+        "there already"
+    );
+    assert!(rt.take_people(vec![me.clone(), a.clone(), b.clone()], at(1)));
+    let mut talking = b.clone();
+    talking.speaking = true;
+    assert!(!rt.take_people(vec![me.clone(), a.clone(), talking], at(2)));
+    // my own connection drops: everyone goes and is back
+    assert!(!rt.take_people(vec![me.clone()], at(3)));
+    assert!(!rt.take_people(vec![me.clone(), a.clone(), b.clone()], at(6)));
+    // left for good, then in again
+    assert!(!rt.take_people(vec![me.clone(), a.clone()], at(10)));
+    assert!(rt.take_people(vec![me, a, b], at(60)));
+}
+
 /// The same in Korean: the title and the button's tip read in Korean.
 #[test]
 fn huddle_recording_reads_in_korean() {

@@ -1,0 +1,14 @@
+[package]
+name = "wb-noise"
+version = "0.1.0"
+edition = "2021"
+
+# Takes background noise out of a microphone's sound (RNNoise), for huddles.
+# Used by crates/wb-voice, and built by scripts/web-build into the noise.wasm
+# that web/noise-worklet.js runs in a browser.
+[lib]
+doctest = false
+
+[dependencies]
+# RNNoise in Rust, its trained model included (BSD-3-Clause)
+nnnoiseless = { version = "0.5.2", default-features = false }

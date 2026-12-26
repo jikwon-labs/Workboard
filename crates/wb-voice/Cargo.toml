@@ -12,6 +12,10 @@ doctest = false
 livekit = { version = "0.11", features = ["rustls-tls-native-roots"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 futures-util = "0.3"
+# noise taken out of the microphone's sound (src/noise.rs), through the hook
+# our copy of webrtc-sys has for it (third_party/webrtc-sys/PATCHES.md)
+wb-noise = { path = "../wb-noise" }
+webrtc-sys = "0.3.54"
 # the camera: AVFoundation on macOS, Media Foundation on Windows (below)
 nokhwa = "0.10"
 # call identities (wb_net::identity_member)

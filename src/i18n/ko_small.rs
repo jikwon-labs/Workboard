@@ -114,6 +114,8 @@ pub const T: &[(&str, &str)] = &[
     ("Reactions", "반응"),
     ("Microphone", "마이크"),
     ("Speaker", "스피커"),
+    ("Noise reduction", "잡음 줄이기"),
+    ("Takes typing, fans and other background noise out of your microphone. Turn it off to play music.", "내 마이크에서 키보드, 선풍기 같은 주변 소음을 없앱니다. 음악을 들려줄 때는 끄세요."),
     ("Camera", "카메라"),
     ("No microphones found", "마이크를 찾지 못했습니다"),
     ("No speakers found", "스피커를 찾지 못했습니다"),

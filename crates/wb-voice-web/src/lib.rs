@@ -156,6 +156,8 @@ extern "C" {
     fn list_devices(this: &Huddle);
     #[wasm_bindgen(method, js_name = useMic)]
     fn use_mic(this: &Huddle, id: &str);
+    #[wasm_bindgen(method, js_name = reduceNoise)]
+    fn reduce_noise(this: &Huddle, on: bool);
     #[wasm_bindgen(method, js_name = useSpeaker)]
     fn use_speaker(this: &Huddle, id: &str);
     #[wasm_bindgen(method)]
@@ -313,6 +315,12 @@ impl Call {
     /// Use this microphone (a Device id).
     pub fn use_mic(&self, id: &str) {
         self.js.use_mic(id);
+    }
+
+    /// Take background noise (typing, fans) out of what the microphone
+    /// sends, in place of the browser's own noise suppression, or go back to it.
+    pub fn reduce_noise(&self, on: bool) {
+        self.js.reduce_noise(on);
     }
 
     /// Play the call on this speaker (a Device id).

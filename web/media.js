@@ -14,6 +14,9 @@
   const SCREEN_WIDTH = 1920;
   const SCREEN_FPS = 10;
 
+  // which build this is ("?v=..."), for the files loaded later to match it
+  const VERSION = document.currentScript ? new URL(document.currentScript.src).search : "";
+
   let loading = null;
   // LiveKit's client, fetched once
   function livekit() {
@@ -31,6 +34,48 @@
       });
     }
     return loading;
+  }
+
+  // Takes background noise out of the microphone's sound before it is sent
+  // (noise-worklet.js), as the Mac app does. LiveKit starts it again itself
+  // (`restart`) when another microphone is picked.
+  class NoiseFilter {
+    constructor() {
+      this.name = "workboard-noise";
+    }
+
+    async init({ track, audioContext }) {
+      const file = (name) => new URL(name + VERSION, document.baseURI).href;
+      const answer = await fetch(file("noise.wasm"));
+      if (!answer.ok) throw new Error("noise.wasm: " + answer.status);
+      const wasm = await answer.arrayBuffer();
+      await audioContext.audioWorklet.addModule(file("noise-worklet.js"));
+      this.from = audioContext.createMediaStreamSource(new MediaStream([track]));
+      this.node = new AudioWorkletNode(audioContext, "workboard-noise", {
+        channelCount: 1,
+        channelCountMode: "explicit",
+        outputChannelCount: [1],
+        processorOptions: { wasm },
+      });
+      const to = audioContext.createMediaStreamDestination();
+      this.from.connect(this.node).connect(to);
+      this.processedTrack = to.stream.getAudioTracks()[0];
+    }
+
+    async restart(options) {
+      await this.destroy();
+      await this.init(options);
+    }
+
+    async destroy() {
+      if (this.from) this.from.disconnect();
+      if (this.node) {
+        this.node.port.postMessage("stop");
+        this.node.disconnect();
+      }
+      if (this.processedTrack) this.processedTrack.stop();
+      this.from = this.node = this.processedTrack = undefined;
+    }
   }
 
   function said(e) {
@@ -109,6 +154,7 @@
       this.left = false;
       this.muted = false;
       this.deaf = false;
+      this.quiet = false;
       this.hand = false;
       this.hands = new Map();
       this.speaking = [];
@@ -141,6 +187,7 @@
       this.watches.clear();
       if (this.toneStop) this.toneStop();
       if (this.mic) this.mic.stop();
+      if (this.sound) this.sound.close().catch(() => {});
       if (this.camera) this.camera.stop();
       if (this.screen) this.screen.stop();
       for (const el of this.sounds) el.remove();
@@ -180,7 +227,7 @@
         } else {
           this.mic = await LK.createLocalAudioTrack({
             echoCancellation: true,
-            noiseSuppression: true,
+            noiseSuppression: !this.quiet,
             autoGainControl: true,
           });
         }
@@ -213,8 +260,10 @@
       const info = room.roomInfo;
       let started = info ? Number(info.creationTimeMs || 0) : 0;
       if (!started && info) started = Number(info.creationTime || 0) * 1000;
+      this.joined = true;
       this.emit({ t: "joined", started: started > 0 ? started : null });
       this.tone = tone > 0;
+      this.then(() => this.filterNoise());
       await this.devices();
       this.people();
       this.tick = setInterval(() => this.people(), 200);
@@ -497,6 +546,50 @@
           this.emit({ t: "deviceTrouble", why: "Couldn't switch the microphone: " + said(e) });
         }
       });
+    }
+
+    reduceNoise(on) {
+      this.quiet = on;
+      this.then(() => this.filterNoise());
+    }
+
+    // The microphone's sound with the noise taken out, or as it is. When
+    // the browser can't filter it, it is sent as it is: heard with noise is
+    // better than not heard.
+    async filterNoise() {
+      if (!this.mic || !this.joined || this.tone) return;
+      const on = !!this.mic.getProcessor();
+      if (on === this.quiet) return;
+      try {
+        if (!this.quiet) {
+          await this.mic.stopProcessor();
+          await this.browserNoise(true);
+          return;
+        }
+        if (!this.sound) this.sound = new AudioContext({ sampleRate: 48000 });
+        // a context the browser holds back would send silence
+        if (this.sound.state !== "running") {
+          const wait = new Promise((done) => setTimeout(done, 1000));
+          await Promise.race([this.sound.resume(), wait]);
+        }
+        if (this.sound.state !== "running") throw new Error("no sound yet");
+        // (after the browser's own, ours would let typing through)
+        await this.browserNoise(false);
+        await this.mic.setAudioContext(this.sound);
+        await this.mic.setProcessor(new NoiseFilter());
+      } catch (e) {
+        console.warn("noise reduction: " + said(e));
+        if (this.mic.getProcessor()) await this.mic.stopProcessor().catch(() => {});
+        await this.browserNoise(true).catch(() => {});
+      }
+    }
+
+    // The browser's own noise suppression, on or off: it takes opening the
+    // microphone again.
+    async browserNoise(on) {
+      if (this.mic.constraints.noiseSuppression === on) return;
+      await this.mic.restartTrack({ ...this.mic.constraints, noiseSuppression: on });
+      this.mic.mediaStreamTrack.enabled = !this.mic.isMuted;
     }
 
     useSpeaker(id) {

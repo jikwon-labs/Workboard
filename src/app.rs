@@ -1571,7 +1571,11 @@ impl App {
             ai: Default::default(),
             making_ws: None,
             deleting_ws: None,
-            huddle: Default::default(),
+            huddle: if persist {
+                huddle::HuddleRt::saved()
+            } else {
+                Default::default()
+            },
             photo: Default::default(),
             voice: Default::default(),
             mini: Default::default(),

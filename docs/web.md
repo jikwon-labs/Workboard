@@ -36,7 +36,7 @@ Mac 앱과 같은 코드를 브라우저용(`wasm32-unknown-unknown`)으로 빌�
 - **파일**: `crates/wb-fs`. Mac 에서는 `std::fs` 그대로, 브라우저에서는 메모리 안 파일을 IndexedDB(`workboard` DB)에 적어 둔다. `/tmp` 아래(고른 파일, 붙여넣은 그림, 내려받기 사본)는 적지 않는다. 탭을 숨기거나 닫을 때 바로 적는다.
 - **통신**: `crates/wb-net` 의 `web*.rs`. 브라우저 WebSocket 과 XMLHttpRequest. 스레드 대신 타이머와 콜백으로 돈다.
 - **백그라운드 일**: `src/bg.rs`. Mac 은 스레드, 브라우저는 한 스레드 위의 작업.
-- **허들·카메라**: `crates/wb-voice-web` + `web/media.js`. LiveKit 의 브라우저 클라이언트(`web/livekit-client.umd.js`, Apache-2.0, 첫 허들 때 받는다)를 쓴다. 규칙(목록 순서, 끝난 이유 문구, 화질 단계, 손들기·리액션 신호)은 `crates/wb-voice` 와 같아서 Mac·iPhone 과 한 방에서 만난다. 화면 공유는 브라우저의 고르기 창을 바로 띄운다.
+- **허들·카메라**: `crates/wb-voice-web` + `web/media.js`. LiveKit 의 브라우저 클라이언트(`web/livekit-client.umd.js`, Apache-2.0, 첫 허들 때 받는다)를 쓴다. 규칙(목록 순서, 끝난 이유 문구, 화질 단계, 손들기·리액션 신호)은 `crates/wb-voice` 와 같아서 Mac·iPhone 과 한 방에서 만난다. 화면 공유는 브라우저의 고르기 창을 바로 띄운다. 마이크 메뉴의 "잡음 줄이기"는 데스크톱과 같은 필터(`crates/wb-noise`, RNNoise)를 `noise.wasm` 으로 따로 빌드해 `web/noise-worklet.js` 가 브라우저의 소리 스레드에서 돌린다. 브라우저가 못 돌리면 원래 소리를 그대로 보낸다.
 - **파일 고르기·붙여넣기·끌어 놓기·저장**: `src/web/files.rs`. 저장은 브라우저의 내려받기로 간다.
 - **음성 메시지·동영상**: `src/web/play.rs`. 브라우저의 플레이어와 마이크를 쓴다(`media::Player`, `media::Recorder` 와 같은 모양).
 - **알림**: `src/web/notify.rs`. 브라우저 알림, 탭 이름 앞의 안 읽은 수, 짧은 알림음.

@@ -819,6 +819,14 @@ fn huddle_raises_a_hand_reacts_and_picks_devices() {
     assert!(h.app.huddle.menu.is_none());
     assert_eq!(h.app.huddle.mic.as_deref(), Some("m2"));
 
+    // Noise reduction is on until turned off; the menu stays open to show it
+    assert!(h.app.huddle.noise_reduction);
+    h.click("Microphone and speaker");
+    h.click("Noise reduction");
+    assert!(!h.app.huddle.noise_reduction);
+    assert!(h.app.huddle.menu.is_some());
+    h.click_at(away);
+
     // the camera's arrow lists the cameras
     h.click("Choose a camera");
     assert!(h.has("Test camera"));
@@ -828,6 +836,7 @@ fn huddle_raises_a_hand_reacts_and_picks_devices() {
     h.app.leave_huddle();
     assert_eq!(h.app.huddle.mic.as_deref(), Some("m2"));
     assert_eq!(h.app.huddle.camera_pick.as_deref(), Some("Test camera"));
+    assert!(!h.app.huddle.noise_reduction);
 }
 
 /// Recording a huddle for meeting notes: Record shows only when the

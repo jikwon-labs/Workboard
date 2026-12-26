@@ -15,6 +15,7 @@
  */
 
 #include "livekit/peer_connection_factory.h"
+#include "livekit/capture_filter.h"  // Workboard patch
 
 #include <memory>
 #include <utility>
@@ -194,7 +195,8 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
-  dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+  // Workboard patch: the microphone's sound goes through our filter
+  dependencies.audio_processing_builder = create_filtered_processing();
 
   webrtc::EnableMedia(dependencies);
   peer_factory_ =
@@ -248,13 +250,9 @@ std::shared_ptr<AudioTrack> PeerConnectionFactory::create_audio_track(
 std::shared_ptr<AudioTrack> PeerConnectionFactory::create_device_audio_track(
     rust::String label) const {
   // Create an audio source that uses the ADM for capture
-  webrtc::AudioOptions audio_options;
-  audio_options.echo_cancellation = true;
-  audio_options.auto_gain_control = true;
-  audio_options.noise_suppression = true;
-
+  // Workboard patch: its noise suppression makes way for our filter
   webrtc::scoped_refptr<webrtc::AudioSourceInterface> audio_source =
-      peer_factory_->CreateAudioSource(audio_options);
+      create_device_source();
 
   if (!audio_source) {
     RTC_LOG(LS_ERROR) << "Failed to create device audio source";

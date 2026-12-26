@@ -3,7 +3,7 @@
 Rust + egui 데스크톱 업무 앱(작업·채팅·문서·허들)과 팀 서버. 개요는 `README.md`.
 
 - `src/` 앱 (`src/app/*` 화면, `src/i18n/ko_*.rs` 한국어 표), `server/` 팀 서버(`workboard-server`)
-- `crates/wb-sync` 동기화, `crates/wb-net` 서버 통신, `crates/wb-voice` LiveKit 허들
+- `crates/wb-sync` 동기화, `crates/wb-net` 서버 통신, `crates/wb-voice` LiveKit 허들, `crates/wb-noise` 허들 마이크의 잡음 줄이기
 - 웹 앱: 같은 앱을 브라우저용으로 빌드한다(`scripts/web-build`, `web/`, `crates/wb-fs`, `crates/wb-voice-web`, `src/web*`). 자세히는 `docs/web.md`
 - 문서: `docs/testing.md`(테스트), `docs/server-design.md`(서버), `docs/mcp.md`(MCP 연결), `docs/app-control.md`(AI 가 Mac 앱 창을 읽고 누르기), `docs/release/README.md`(배포), `deploy/README.md`(Mac mini 운영)
 

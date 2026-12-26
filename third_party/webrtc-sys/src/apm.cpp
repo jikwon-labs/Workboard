@@ -15,6 +15,7 @@
  */
 
 #include "livekit/apm.h"
+#include "livekit/capture_filter.h"  // Workboard patch
 
 #include "api/audio/builtin_audio_processing_builder.h"
 #include "api/environment/environment_factory.h"
@@ -27,6 +28,8 @@ namespace livekit_ffi {
 AudioProcessingModule::AudioProcessingModule(
     const AudioProcessingConfig& config) {
   apm_ = webrtc::BuiltinAudioProcessingBuilder()
+             // Workboard patch: as in peer_connection_factory.cpp
+             .SetCapturePostProcessing(create_capture_filter())
              .Build(webrtc::CreateEnvironment());
 
   apm_->ApplyConfig(config.ToWebrtcConfig());

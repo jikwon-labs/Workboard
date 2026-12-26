@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/wb-sync", "crates/wb-net", "crates/wb-voice", "crates/wb-fs", "crates/wb-voice-web", "server"]
+members = [".", "crates/wb-sync", "crates/wb-net", "crates/wb-voice", "crates/wb-noise", "crates/wb-fs", "crates/wb-voice-web", "server"]
 resolver = "2"
 
 [package]

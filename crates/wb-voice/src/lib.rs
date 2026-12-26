@@ -19,6 +19,8 @@
 // server for the layer that fits, dynacast stops layers nobody watches, and a
 // poor connection makes this computer send smaller, slower video.
 
+#[doc(hidden)]
+pub mod noise;
 pub mod quality;
 pub mod screen;
 pub mod video;
@@ -485,6 +487,12 @@ impl Call {
     /// Use this microphone (a Device id).
     pub fn use_mic(&self, id: &str) {
         let _ = self.tx.send(Cmd::Mic(id.to_string()));
+    }
+
+    /// Take background noise (typing, fans) out of what the microphone
+    /// sends, in place of WebRTC's own light noise suppression, or go back to it.
+    pub fn reduce_noise(&self, on: bool) {
+        noise::reduce(on);
     }
 
     /// Play the call on this speaker (a Device id).

@@ -170,6 +170,9 @@ pub struct HuddleRt {
     /// picked (None: the first).
     pub(super) cameras: Vec<String>,
     pub(super) camera_pick: Option<String>,
+    /// Background noise is taken out of the microphone's sound (Noise
+    /// reduction in its menu). On until turned off; this computer remembers.
+    pub(super) noise_reduction: bool,
     /// The server can record this huddle into meeting notes (its token said so).
     pub(super) can_record: bool,
     /// The server's recorder is in the call (`wb_net::RECORDER_IDENTITY`):
@@ -195,6 +198,16 @@ pub(super) enum HuddleMenu {
     /// Cameras (the camera's arrow).
     Cameras,
     Reactions,
+}
+
+/// What this computer remembers for its huddles.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct HuddleSettings {
+    noise_reduction: bool,
+}
+
+fn settings_path() -> std::path::PathBuf {
+    crate::model::Data::dir().join("huddle-settings.json")
 }
 
 impl Default for HuddleRt {
@@ -257,6 +270,7 @@ impl Default for HuddleRt {
             speaker: None,
             cameras: vec![],
             camera_pick: None,
+            noise_reduction: true,
         }
     }
 }
@@ -281,6 +295,17 @@ impl HuddleRt {
             }
         }
         came && !before.is_empty()
+    }
+
+    /// As this computer left it.
+    pub(super) fn saved() -> Self {
+        let saved = wb_fs::read_to_string(settings_path())
+            .ok()
+            .and_then(|s| serde_json::from_str::<HuddleSettings>(&s).ok());
+        HuddleRt {
+            noise_reduction: saved.is_none_or(|s| s.noise_reduction),
+            ..Default::default()
+        }
     }
 
     /// Someone's video (or screen) stopped.
@@ -484,6 +509,7 @@ impl App {
         let (audio, video) = (self.huddle.audio, self.huddle.video);
         let screen_env = self.huddle.screen_env.clone();
         let (mic, speaker, camera_pick) = self.huddle_devices();
+        let noise_reduction = self.huddle.noise_reduction;
         let place = self.huddle.place;
         self.huddle = HuddleRt {
             channel: Some(ch),
@@ -495,6 +521,7 @@ impl App {
             mic,
             speaker,
             camera_pick,
+            noise_reduction,
             place,
             ..Default::default()
         };
@@ -505,6 +532,7 @@ impl App {
         let (audio, video) = (self.huddle.audio, self.huddle.video);
         let screen_env = self.huddle.screen_env.clone();
         let (mic, speaker, camera_pick) = self.huddle_devices();
+        let noise_reduction = self.huddle.noise_reduction;
         let place = self.huddle.place;
         self.huddle = HuddleRt {
             audio,
@@ -513,6 +541,7 @@ impl App {
             mic,
             speaker,
             camera_pick,
+            noise_reduction,
             place,
             ..Default::default()
         };
@@ -525,6 +554,23 @@ impl App {
             self.huddle.speaker.clone(),
             self.huddle.camera_pick.clone(),
         )
+    }
+
+    /// Take background noise out of the microphone's sound, or stop; kept
+    /// for the next huddles, also after a restart.
+    fn set_noise_reduction(&mut self, on: bool) {
+        self.huddle.noise_reduction = on;
+        if let Some(c) = &self.huddle.call {
+            c.reduce_noise(on);
+        }
+        if self.persist {
+            let saved = HuddleSettings {
+                noise_reduction: on,
+            };
+            if let Ok(s) = serde_json::to_string_pretty(&saved) {
+                let _ = crate::model::write_file_atomic(&settings_path(), s.as_bytes());
+            }
+        }
     }
 
     pub(super) fn set_huddle_hand(&mut self, up: bool) {
@@ -738,6 +784,7 @@ impl App {
             if let Some(id) = &self.huddle.speaker {
                 call.use_speaker(id);
             }
+            call.reduce_noise(self.huddle.noise_reduction);
             if self.huddle.camera_pick.is_some() {
                 call.use_camera(self.huddle.camera_pick.clone());
             }
@@ -1293,6 +1340,9 @@ impl App {
             }
             self.huddle.mic = Some(id);
         }
+        if let Some(on) = press.noise_reduction {
+            self.set_noise_reduction(on);
+        }
         if let Some(id) = press.speaker {
             if let Some(c) = &self.huddle.call {
                 c.use_speaker(&id);
@@ -1511,6 +1561,8 @@ pub(super) struct HuddlePress {
     /// A menu opened, or closed (Some(None)).
     menu: Option<Option<HuddleMenu>>,
     mic: Option<String>,
+    /// Noise reduction was turned on or off.
+    noise_reduction: Option<bool>,
     speaker: Option<String>,
     camera_pick: Option<String>,
 }

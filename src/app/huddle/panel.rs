@@ -1022,6 +1022,16 @@ impl App {
                                 }
                             }
                             ui.add_space(4.0);
+                            let on = self.huddle.noise_reduction;
+                            if menu_switch(
+                                ui,
+                                tr("Noise reduction"),
+                                on,
+                                tr("Takes typing, fans and other background noise out of your microphone. Turn it off to play music."),
+                            ) {
+                                press.noise_reduction = Some(!on);
+                            }
+                            ui.add_space(4.0);
                             menu_heading(ui, tr("Speaker"));
                             let chosen = self.huddle.speaker.clone().or(self
                                 .huddle
@@ -1296,6 +1306,15 @@ fn menu_note(ui: &mut Ui, text: &str) {
 /// A choice in a huddle menu, checked when it is the one in use. True when
 /// clicked.
 fn menu_row(ui: &mut Ui, name: &str, chosen: bool) -> bool {
+    menu_line(ui, name, chosen, egui::WidgetType::RadioButton, name)
+}
+
+/// Something in a huddle menu to turn on (checked) or off. True when clicked.
+fn menu_switch(ui: &mut Ui, name: &str, on: bool, tip: &str) -> bool {
+    menu_line(ui, name, on, egui::WidgetType::Checkbox, tip)
+}
+
+fn menu_line(ui: &mut Ui, name: &str, chosen: bool, kind: egui::WidgetType, tip: &str) -> bool {
     let w = ui.available_width();
     let (r, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
     if resp.hovered() {
@@ -1321,10 +1340,8 @@ fn menu_row(ui: &mut Ui, name: &str, chosen: bool) -> bool {
     let g = ui.fonts(|f| f.layout_job(job));
     ui.painter()
         .galley(pos2(text.left(), r.center().y - g.size().y / 2.0), g, TEXT);
-    resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, chosen, name)
-    });
-    resp.on_hover_text(name).clicked()
+    resp.widget_info(|| egui::WidgetInfo::selected(kind, true, chosen, name));
+    resp.on_hover_text(tip).clicked()
 }
 
 /// A square button of the row: light while `on`, dark while off. True when

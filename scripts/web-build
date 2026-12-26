@@ -26,17 +26,23 @@ if [ "$have" != "$want" ]; then
 fi
 
 cargo build --target wasm32-unknown-unknown --profile "$profile" --bin workboard
+# the noise reduction runs on the browser's audio thread, apart from the app:
+# its own small wasm, always optimized (it has 10 ms for every 10 ms)
+cargo rustc -p wb-noise --lib --crate-type cdylib --target wasm32-unknown-unknown --release \
+    --target-dir target/noise
 out=target/web
 mkdir -p "$out/fonts"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name workboard \
     "target/wasm32-unknown-unknown/$dir/workboard.wasm"
+cp target/noise/wasm32-unknown-unknown/release/wb_noise.wasm "$out/noise.wasm"
 cp web/index.html web/*.js web/*.txt "$out/"
 cp web/fonts/*.otf "$out/fonts/"
 cp Resources/AppIcon-256.png "$out/icon.png"
 # Name each build's scripts in the page: Cloudflare, in front of the team's
 # server, has browsers keep .js files for hours whatever the server says, and
 # an old workboard.js can't run a new workboard_bg.wasm.
-v=$(cat "$out/workboard.js" "$out/workboard_bg.wasm" "$out/media.js" | shasum -a 256 | cut -c1-12)
+v=$(cat "$out/workboard.js" "$out/workboard_bg.wasm" "$out/media.js" \
+    "$out/noise-worklet.js" "$out/noise.wasm" | shasum -a 256 | cut -c1-12)
 sed -e "s|src=\"media.js\"|src=\"media.js?v=$v\"|" -e "s|\"./workboard.js\"|\"./workboard.js?v=$v\"|" \
     web/index.html > "$out/index.html"
 if [ "$(grep -c "?v=$v" "$out/index.html")" != 2 ]; then

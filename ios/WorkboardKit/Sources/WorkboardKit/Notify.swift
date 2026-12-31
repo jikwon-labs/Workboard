@@ -37,7 +37,8 @@ public struct NotifyPrefs: Codable, Equatable, Sendable {
     /// Someone joins the workspace (owners and admins).
     public var team = true
     public var sound = true
-    /// The number on the app icon: Primary Inbox rows plus unread direct messages.
+    /// The number on the app icon: Primary Inbox rows, unread direct
+    /// messages, and unread messages in channels set to "all".
     public var badge = true
     /// Channel messages: "all", "mentions" or "nothing".
     public var channelDefault = "mentions"
@@ -723,15 +724,30 @@ public enum Notify {
     /// The app icon's number, as the Mac's Dock counts it (dock_count and
     /// inbox_badge in src/app): Primary Inbox rows not marked read
     /// (`extra.replies_read`), my reminders that are due (unless the Mac's
-    /// "reminders" choice is off), and unread direct messages.
+    /// "reminders" choice is off), unread direct messages, and unread
+    /// messages in the channels set to notify about every message (unless
+    /// the Mac's "chat" count is off). An @mention there that waits in the
+    /// Inbox counts once, and the channel's copy of a thread reply doesn't,
+    /// as it isn't announced (loud_unread).
     public static func badge(_ data: JSON, view: WorkspaceView, me: UInt64, inbox items: [InboxItem]? = nil, now: Int64 = nowTs()) -> Int {
         let read = Set((data.at("extra.replies_read")?.array ?? []).compactMap(\.string))
-        let inbox = (items ?? Inbox.items(data, me: me)).filter { $0.tab == .primary && !read.contains($0.key) }.count
+        let waiting = (items ?? Inbox.items(data, me: me)).filter { $0.tab == .primary && !read.contains($0.key) }
         let reminders = data.at("extra.notify.reminders")?.bool == false ? 0
             : (data.at("extra.reminders")?.array ?? []).filter {
                 ($0["owner"]?.uint ?? me) == me && $0["done"]?.bool != true && ($0["due_ts"]?.int ?? Int64.max) <= now
             }.count
-        let dms = view.visibleChannels(me: me).filter { $0.kind == .direct }.reduce(0) { $0 + $1.unread(me: me) }
-        return inbox + reminders + dms
+        let visible = view.visibleChannels(me: me)
+        let dms = visible.filter { $0.kind == .direct }.reduce(0) { $0 + $1.unread(me: me) }
+        var loud = 0
+        if data.at("extra.notify.chat")?.bool != false {
+            // the choices kept with the workspace, which the Mac shares
+            let prefs = NotifyPrefs(mac: data.at("extra.notify") ?? [:], mutedUntil: nil)
+            let channels = visible.filter { $0.kind == .channel && prefs.channelMode($0.id) == "all" && $0.unread(me: me) > 0 }
+            if !channels.isEmpty {
+                let keys = Set(waiting.map(\.key))
+                loud = channels.reduce(0) { $0 + $1.unread(me: me, beyond: keys) }
+            }
+        }
+        return waiting.count + reminders + dms + loud
     }
 }

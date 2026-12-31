@@ -442,6 +442,61 @@ final class MineTests: FakeServerTestCase {
         XCTAssertEqual(Notify.badge(d, view: WorkspaceView(d), me: 1, now: 20), before - 1)
     }
 
+    /// The same rule as the Mac's the_dock_count_adds_channels_set_to_every_message
+    /// and a_mention_in_a_channel_set_to_every_message_counts_once_on_the_dock.
+    func testTheIconCountsChannelsSetToEveryMessage() {
+        // after everything in the sample
+        let t: Int64 = 4_000_000_000
+        var d = settingLastRead(SampleWorkspace.make(), channel: 301, t)
+        let count = { (d: JSON) in Notify.badge(d, view: WorkspaceView(d), me: 1, now: 20) }
+        d.set("extra.notify", NotifyPrefs().mac(base: nil))
+        let before = count(d)
+        // what GitHub posted for me, and a teammate's message
+        Edits.sendMessage(&d, channel: 301, text: "Pull request opened", me: 1, id: 900, ts: t + 1)
+        d = settingMessage(d, channel: 301, id: 900) { $0["bot"] = "GitHub" }
+        Edits.sendMessage(&d, channel: 301, text: "Looks good", me: 2, id: 901, ts: t + 2)
+        d = settingLastRead(d, channel: 301, t)
+        XCTAssertEqual(count(d), before, "mentions only: not told, not counted")
+        var p = NotifyPrefs()
+        p.setChannelMode(301, "all")
+        d.set("extra.notify", p.mac(base: nil))
+        XCTAssertEqual(count(d), before + 2)
+        // an @mention is an Inbox row and an unread message: once
+        Edits.sendMessage(&d, channel: 301, text: "@Jamie Park please look", me: 2, id: 902, ts: t + 3)
+        d = settingLastRead(d, channel: 301, t)
+        XCTAssertEqual(count(d), before + 3)
+        // the channel's copy of a thread reply isn't announced
+        Edits.sendMessage(&d, channel: 301, text: "also here", me: 2, id: 903, ts: t + 4)
+        d = settingMessage(settingLastRead(d, channel: 301, t), channel: 301, id: 903) { $0["thread_of"] = .id(900) }
+        XCTAssertEqual(count(d), before + 3)
+        // the Mac's "Unread chat count" off: only the mention, in the Inbox
+        d.set("extra.notify.chat", false)
+        XCTAssertEqual(count(d), before + 1)
+        d.set("extra.notify.chat", true)
+        d = settingLastRead(d, channel: 301, t + 10)
+        XCTAssertEqual(count(d), before + 1, "read: the Inbox row is left")
+    }
+
+    private func settingChannel(_ d: JSON, _ id: UInt64, _ change: (inout JSON) -> Void) -> JSON {
+        var d = d
+        var cs = d["channels"]?.array ?? []
+        for i in cs.indices where cs[i]["id"]?.uint == id { change(&cs[i]) }
+        d["channels"] = .array(cs)
+        return d
+    }
+
+    private func settingLastRead(_ d: JSON, channel: UInt64, _ ts: Int64) -> JSON {
+        settingChannel(d, channel) { $0["last_read"] = .int(ts) }
+    }
+
+    private func settingMessage(_ d: JSON, channel: UInt64, id: UInt64, _ change: (inout JSON) -> Void) -> JSON {
+        settingChannel(d, channel) { c in
+            var ms = c["messages"]?.array ?? []
+            for i in ms.indices where ms[i]["id"]?.uint == id { change(&ms[i]) }
+            c["messages"] = .array(ms)
+        }
+    }
+
     func testMyOtherDeviceGetsWhatIReadClearAndChoose() async throws {
         let server = FakeServer(snapshot: SampleWorkspace.make(), requireSignIn: true)
         let url = "ws://127.0.0.1:\(try await server.start(port: 0))"

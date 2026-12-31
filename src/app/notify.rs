@@ -1327,7 +1327,8 @@ impl App {
     }
 
     /// The number on the Dock icon: the Inbox badge plus unread direct
-    /// messages and the other workspaces' notes, also while notifications
+    /// messages, unread messages in the channels set to notify about every
+    /// message, and the other workspaces' notes, also while notifications
     /// are paused.
     pub(super) fn dock_count(&self) -> usize {
         if !self.data.extra.notify.dock_badge {
@@ -1353,7 +1354,7 @@ impl App {
         // and what came in for me in the other workspaces (the workspace
         // button's red number), so the Dock and the app switcher don't read
         // "nothing" while the app shows some
-        self.inbox_badge() + dms + self.ws_unread_total()
+        self.inbox_badge() + dms + self.loud_unread() + self.ws_unread_total()
     }
 
     /// The web app, once in this browser: its notifications stop with the

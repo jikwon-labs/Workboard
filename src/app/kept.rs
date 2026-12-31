@@ -28,6 +28,9 @@ pub(super) struct ChatIndex {
     primary: HashMap<u64, u64>,
     /// Messages from others not seen, by channel (`App::unread_here`).
     unread: HashMap<u64, usize>,
+    /// The unread messages of each channel (not direct messages) that the
+    /// Inbox badge doesn't count already (`App::loud_unread`).
+    beyond_inbox: HashMap<u64, usize>,
     /// The newest message or reply, by channel (`chat::newest_ts`).
     newest: HashMap<u64, i64>,
     /// The newest message (replies left out), by channel.
@@ -263,6 +266,15 @@ impl App {
                 groups.entry(people(c)).or_default().push(i);
             }
         }
+        // the Inbox is looked through only when a channel has something unread
+        let mut waiting = None;
+        for c in chans {
+            if c.kind == ChannelKind::Channel && ix.unread.get(&c.id).is_some_and(|n| *n > 0) {
+                let waiting = waiting.get_or_insert_with(|| self.waiting_messages());
+                ix.beyond_inbox
+                    .insert(c.id, self.count_beyond_inbox(c, waiting));
+            }
+        }
         for g in groups.values() {
             // the one that shows: one with messages, then the older
             let shown = *g
@@ -288,6 +300,65 @@ impl App {
             }
         }
         ix
+    }
+
+    /// The messages the Inbox badge counts, as (channel, message): unread
+    /// @mentions. Replies in threads are left out.
+    fn waiting_messages(&self) -> HashSet<(u64, u64)> {
+        let mut out = HashSet::new();
+        self.each_waiting_row(|i| {
+            if let nav::InboxSrc::Chat {
+                ch,
+                msg,
+                thread: None,
+            } = i.src
+            {
+                out.insert((ch, msg));
+            }
+        });
+        out
+    }
+
+    /// Unread messages of channel `c` that aren't in `waiting`. The
+    /// channel's copy of a thread reply isn't counted, as it isn't
+    /// announced: the reply itself is.
+    fn count_beyond_inbox(&self, c: &Channel, waiting: &HashSet<(u64, u64)>) -> usize {
+        c.messages
+            .iter()
+            .filter(|m| {
+                m.thread_of.is_none() && !waiting.contains(&(c.id, m.id)) && self.is_unread(c, m)
+            })
+            .count()
+    }
+
+    /// Unread messages of the channels set to notify about every message,
+    /// for the Dock's number: each was announced like a direct message. An
+    /// @mention that waits in the Inbox is left to the Inbox badge, so it
+    /// counts once. None with "Unread chat count" off, as in the sidebar.
+    pub(super) fn loud_unread(&self) -> usize {
+        let n = &self.data.extra.notify;
+        if !n.chat {
+            return 0;
+        }
+        let loud: Vec<&Channel> = self
+            .data
+            .channels
+            .iter()
+            .filter(|c| c.kind == ChannelKind::Channel && n.channel_mode(c.id) == "all")
+            .filter(|c| self.can_see(c) && self.unread_here(c) > 0 && !self.reading_now(c))
+            .collect();
+        if loud.is_empty() {
+            return 0;
+        }
+        match self.chat_index() {
+            Some(ix) => loud.iter().filter_map(|c| ix.beyond_inbox.get(&c.id)).sum(),
+            None => {
+                let waiting = self.waiting_messages();
+                loud.iter()
+                    .map(|c| self.count_beyond_inbox(c, &waiting))
+                    .sum()
+            }
+        }
     }
 
     /// `c` is the channel at its place in `data.channels` (not a copy),

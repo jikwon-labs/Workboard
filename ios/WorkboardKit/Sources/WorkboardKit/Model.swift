@@ -651,6 +651,8 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
         let author: UInt64
         let fromBot: Bool
         let id: UInt64
+        /// The channel's copy of a thread reply ("Also send to the channel").
+        let isCopy: Bool
     }
 
     /// Messages after `lastRead`, in order: few, so unread counts (asked
@@ -683,7 +685,7 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
         }
         let read = j["last_read"]?.int ?? 0
         lastRead = read
-        afterRead = messages.filter { !$0.imported && $0.ts > read }.map { Later(author: $0.author, fromBot: $0.isFromBot, id: $0.id) }
+        afterRead = messages.filter { !$0.imported && $0.ts > read }.map { Later(author: $0.author, fromBot: $0.isFromBot, id: $0.id, isCopy: $0.threadOf != nil) }
     }
 
     /// Channels in the order the workspace's owner gave them (`pos`, the
@@ -704,6 +706,14 @@ public struct ChannelView: Identifiable, Hashable, Sendable {
     /// (imported history isn't new to anyone).
     public func unread(me: UInt64) -> Int {
         afterRead.reduce(0) { $0 + ($1.author != me || $1.fromBot ? 1 : 0) }
+    }
+
+    /// `unread(me:)` without the messages whose Inbox key is in `keys`
+    /// (counted there) and the channel's copies of thread replies.
+    func unread(me: UInt64, beyond keys: Set<String>) -> Int {
+        afterRead.reduce(0) {
+            $0 + (($1.author != me || $1.fromBot) && !$1.isCopy && !keys.contains("chat:\(id):\($1.id)") ? 1 : 0)
+        }
     }
 
     /// The first message from others I haven't read: the red "New" line

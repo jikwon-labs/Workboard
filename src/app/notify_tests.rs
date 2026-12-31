@@ -1096,6 +1096,80 @@ fn the_dock_count_adds_unread_direct_messages_to_the_inbox() {
     assert_eq!(a.dock_count(), 0);
 }
 
+/// A channel set to notify about every message counts on the Dock like a
+/// direct message, what a bot posted for me too; other channels don't.
+#[test]
+fn the_dock_count_adds_channels_set_to_every_message() {
+    let mut a = app();
+    let me = a.data.me;
+    let g = channel_id(&a, "general");
+    a.mark_read(g);
+    let base = a.dock_count();
+    let by_github = |a: &mut App, text: &str| {
+        let id = post(a, g, me, text);
+        let c = a.data.channels.iter_mut().find(|c| c.id == g).unwrap();
+        c.messages.iter_mut().find(|m| m.id == id).unwrap().bot = Some("GitHub".into());
+    };
+    by_github(&mut a, "Pull request opened");
+    post(&mut a, g, 2, "Looks good");
+    assert_eq!(a.dock_count(), base, "mentions only: not told, not counted");
+    a.data.extra.notify.set_channel_mode(g, "all");
+    assert_eq!(a.dock_count(), base + 2);
+    post(&mut a, g, me, "my own words");
+    assert_eq!(a.dock_count(), base + 2);
+    // the channel's copy of a thread reply isn't announced either
+    let id = post(&mut a, g, 2, "also sent to the channel");
+    let c = a.data.channels.iter_mut().find(|c| c.id == g).unwrap();
+    c.messages
+        .iter_mut()
+        .find(|m| m.id == id)
+        .unwrap()
+        .thread_of = Some(1);
+    a.data_changed();
+    assert_eq!(a.dock_count(), base + 2);
+    // no chat counts at all, as in the sidebar
+    a.data.extra.notify.chat = false;
+    assert_eq!(a.dock_count(), base);
+    a.data.extra.notify.chat = true;
+    a.data.extra.notify.set_channel_mode(g, "nothing");
+    assert_eq!(a.dock_count(), base);
+    a.data.extra.notify.set_channel_mode(g, "all");
+    a.mark_read(g);
+    assert_eq!(a.dock_count(), base);
+}
+
+/// An @mention in such a channel is an Inbox row and an unread message: it
+/// counts once, whether the counts are kept or worked out afresh.
+#[test]
+fn a_mention_in_a_channel_set_to_every_message_counts_once_on_the_dock() {
+    let mut a = app();
+    let g = channel_id(&a, "general");
+    a.data.extra.notify.set_channel_mode(g, "all");
+    a.mark_read(g);
+    a.kept.start_pass(1);
+    let (base, inbox) = (a.dock_count(), a.inbox_badge());
+    let id = post(&mut a, g, 2, "@Me please look");
+    post(&mut a, g, 2, "and this one");
+    a.data_changed();
+    assert_eq!(a.inbox_badge(), inbox + 1);
+    assert_eq!(a.dock_count(), base + 2);
+    a.dirty = true; // a change waiting to be saved: nothing kept is used
+    assert_eq!(a.dock_count(), base + 2);
+    a.dirty = false;
+    // cleared from the Inbox but not read in the channel: still unread there
+    a.data
+        .extra
+        .inbox_cleared
+        .push(format!("chat:{}:{}", g, id));
+    a.data_changed();
+    assert_eq!(a.inbox_badge(), inbox);
+    assert_eq!(a.dock_count(), base + 2);
+    // read in the same pass
+    a.mark_read(g);
+    assert_eq!(a.dock_count(), base);
+    a.kept.end_pass();
+}
+
 #[test]
 fn notify_settings_from_older_files_get_the_new_defaults() {
     let n: NotifySettings = serde_json::from_str(r#"{"comments": false, "mentions": true, "reminders": true, "chat": true, "assigned": true}"#).unwrap();

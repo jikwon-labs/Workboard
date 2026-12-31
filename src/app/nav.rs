@@ -777,6 +777,23 @@ impl App {
         t.watched_by(self.data.me)
     }
 
+    /// Calls `f` with each Primary row not yet read, the ones the Inbox
+    /// badge counts.
+    pub(super) fn each_waiting_row(&self, mut f: impl FnMut(&InboxItem)) {
+        let read: HashSet<&str> = self
+            .data
+            .extra
+            .replies_read
+            .iter()
+            .map(String::as_str)
+            .collect();
+        for i in self.inbox_items().iter() {
+            if i.tab == InboxTab::Primary && !read.contains(i.key.as_str()) {
+                f(i);
+            }
+        }
+    }
+
     /// The Inbox badge: the Primary rows (not cleared, not saved for later)
     /// not yet read (a thread opened, or "Mark read" in Replies), plus
     /// reminders that are due, when reminders are turned on.
@@ -787,18 +804,8 @@ impl App {
             _ => None,
         };
         let rows = kept.unwrap_or_else(|| {
-            let read: HashSet<&str> = self
-                .data
-                .extra
-                .replies_read
-                .iter()
-                .map(String::as_str)
-                .collect();
-            let n = self
-                .inbox_items()
-                .iter()
-                .filter(|i| i.tab == InboxTab::Primary && !read.contains(i.key.as_str()))
-                .count();
+            let mut n = 0;
+            self.each_waiting_row(|_| n += 1);
             self.inbox_cache.borrow_mut().badge = key.map(|k| (k, n));
             n
         });

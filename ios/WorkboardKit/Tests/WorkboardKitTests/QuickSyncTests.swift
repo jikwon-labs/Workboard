@@ -348,7 +348,7 @@ final class QuickSyncTests: XCTestCase {
 extension ChannelView.Later {
     /// As ChannelView works it out, from scratch.
     static func list(_ c: ChannelView) -> [ChannelView.Later] {
-        c.messages.filter { !$0.imported && $0.ts > c.lastRead }.map { .init(author: $0.author, fromBot: $0.isFromBot, id: $0.id) }
+        c.messages.filter { !$0.imported && $0.ts > c.lastRead }.map { .init(author: $0.author, fromBot: $0.isFromBot, id: $0.id, isCopy: $0.threadOf != nil) }
     }
 }
 

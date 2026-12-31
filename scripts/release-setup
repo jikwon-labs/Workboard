@@ -1,0 +1,220 @@
+#!/bin/bash
+# 새 맥을 배포할 수 있는 맥으로 만든다. 배경은 docs/release/README.md "다른 맥에서 배포하기".
+#
+#   scripts/release-setup check             # 배포에 필요한 것이 다 있는지 본다(바꾸지 않는다)
+#   scripts/release-setup history           # 지난 업데이트 파일을 팀 서버에서 받아 build/updates 를 되살린다
+#   scripts/release-setup export <파일.dmg>  # 배포하던 맥에서: 키와 인증서를 암호 건 디스크 이미지 하나로
+#   scripts/release-setup import <파일.dmg>  # 새 맥에서: 그 파일을 들여오고 공증·SSH 설정까지
+#
+# export 와 import 는 암호를 물으므로 터미널에서 직접 돌린다. 파일에는 앱을 서명하는 키가
+# 들어 있다. AirDrop 처럼 직접 옮기고, 다 옮겼으면 양쪽에서 지운다.
+# Sparkle 키는 절대 새로 만들지 않는다: 바뀌면 이미 설치된 앱들이 업데이트를 거절한다.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+ID="Developer ID Application: jikwon seo (K6599UJ4KM)"
+DIST="Apple Distribution: jikwon seo (K6599UJ4KM)"
+NOTARY="${NOTARY_PROFILE:-symboard-notary}"
+UPDATES_URL="${WB_UPDATES_URL:-https://wb.wlrnjs.xyz/updates}"
+KEYCHAIN="${WB_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
+ASC_DIR="$HOME/.appstoreconnect"
+PUBKEY=$(sed -n 's|.*<key>SUPublicEDKey</key><string>\([^<]*\)</string>.*|\1|p' scripts/bundle.sh)
+# build/ 는 main 체크아웃의 것을 쓴다(워크트리를 지워도 남게)
+MAIN=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+UPDATES="${UPDATES_DIR:-$MAIN/build/updates}"
+
+fail() { echo "$1" >&2; exit 1; }
+sparkle_keys() { scripts/fetch-sparkle.sh >&2; vendor/Sparkle/bin/generate_keys --account workboard "$@"; }
+has_identity() { security find-identity -v -p codesigning "$KEYCHAIN" | grep -qF "$1"; }
+sparkle_public() { sparkle_keys -p 2>/dev/null | grep -oE '[A-Za-z0-9+/]{43}=' | head -1 || true; }
+
+MISSING=0
+yes() { echo "있음  $1"; }
+no() { echo "없음  $1"; MISSING=$((MISSING + 1)); }
+
+cmd_check() {
+  local k
+  if has_identity "$ID"; then yes "Mac 앱 서명 인증서(Developer ID)"; else no "Mac 앱 서명 인증서($ID)"; fi
+  if has_identity "$DIST"; then yes "iPhone 앱 서명 인증서(Apple Distribution)"; else no "iPhone 앱 서명 인증서($DIST)"; fi
+  if xcrun notarytool history --keychain-profile "$NOTARY" >/dev/null 2>&1; then yes "공증 프로필 $NOTARY"; else no "공증 프로필 $NOTARY"; fi
+  k=$(sparkle_public)
+  if [ "$k" = "$PUBKEY" ]; then yes "Sparkle 키(앱에 든 공개키와 같음)"
+  elif [ -n "$k" ]; then no "Sparkle 키: 이 맥의 키가 앱에 든 공개키와 다르다. 이 키로 배포하면 안 된다"
+  else no "Sparkle 키(키체인 계정 workboard)"; fi
+  if ios/scripts/testflight.sh check >/dev/null 2>&1; then yes "TestFlight 키"; else no "TestFlight 키(~/.appstoreconnect/workboard.env)"; fi
+  if defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -q username; then
+    yes "Xcode 에 로그인한 Apple 계정"
+  else no "Xcode 에 로그인한 Apple 계정(Xcode > Settings > Accounts, iPhone 프로필을 받는 데 쓴다)"; fi
+  if [ -f "$UPDATES/appcast.xml" ]; then yes "지난 업데이트 파일($UPDATES)"; else no "지난 업데이트 파일(scripts/release-setup history 로 받는다)"; fi
+  if [ "$(ssh -G macmini </dev/null 2>/dev/null | sed -n 's/^hostname //p')" != macmini ] && command -v cloudflared >/dev/null; then
+    yes "Mac mini SSH 설정(로그인은 24시간마다: ssh macmini true)"
+  else no "Mac mini SSH 설정(~/.ssh/config 의 Host macmini, cloudflared)"; fi
+  if [ $MISSING = 0 ]; then echo "배포할 수 있다."; else echo "$MISSING 가지가 없다."; return 1; fi
+}
+
+# 서버의 파일은 앱에 든 공개키로 서명을 확인한 것만 둔다: generate_appcast 가 이 폴더의
+# zip 을 이 맥의 키로 다시 서명할 수 있어서, 바뀐 파일이 끼면 안 된다.
+cmd_history() {
+  [ ! -e "$UPDATES/appcast.xml" ] || { echo "$UPDATES 가 이미 있다. 그대로 둔다."; return 0; }
+  mkdir -p "$(dirname "$UPDATES")"
+  local tmp
+  tmp=$(mktemp -d "$(dirname "$UPDATES")/.updates.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+  curl -fsS -o "$tmp/appcast.xml" "$UPDATES_URL/appcast.xml"
+  python3 -I - "$tmp" <<'PY'
+import re, sys
+import xml.etree.ElementTree as ET
+d = sys.argv[1]
+S = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
+rows = []
+for item in ET.parse(d + '/appcast.xml').getroot().iter('item'):
+    zips = item.findall('enclosure')
+    for e in zips + item.findall(S + 'deltas/enclosure'):
+        name = e.get('url')
+        if not re.fullmatch(r'Workboard[A-Za-z0-9.-]*\.(zip|delta)', name or ''):
+            sys.exit('이상한 파일 이름: %r' % name)
+        rows.append('\t'.join([name, e.get('length'), e.get(S + 'edSignature')]))
+    notes = item.findtext('description')
+    if notes and zips:
+        open(d + '/' + zips[0].get('url')[:-4] + '.html', 'w').write(notes)
+open(d + '/.files', 'w').write('\n'.join(rows) + '\n')
+PY
+  cut -f1 "$tmp/.files" | (cd "$tmp" && xargs -P 4 -I{} curl -fsS -o {} "$UPDATES_URL/{}")
+  cat > "$tmp/.verify.swift" <<'SWIFT'
+import CryptoKit
+import Foundation
+let a = CommandLine.arguments
+let key = try Curve25519.Signing.PublicKey(rawRepresentation: Data(base64Encoded: a[2])!)
+let dir = URL(fileURLWithPath: a[1])
+var n = 0
+for line in try String(contentsOf: dir.appendingPathComponent(".files"), encoding: .utf8).split(separator: "\n") {
+    let f = line.split(separator: "\t").map(String.init)
+    let data = try Data(contentsOf: dir.appendingPathComponent(f[0]))
+    guard data.count == Int(f[1]), let sig = Data(base64Encoded: f[2]), key.isValidSignature(sig, for: data) else {
+        print("서명이 맞지 않는다: \(f[0])")
+        exit(1)
+    }
+    n += 1
+}
+print("파일 \(n)개의 서명을 확인했다")
+SWIFT
+  swift "$tmp/.verify.swift" "$tmp" "$PUBKEY" || fail "받은 파일을 쓰지 않는다."
+  rm "$tmp/.files" "$tmp/.verify.swift"
+  mkdir -p "$UPDATES"
+  mv "$tmp"/* "$UPDATES/"
+  echo "받았다: $UPDATES"
+}
+
+ask_password() {
+  local again
+  printf '%s' "$1" >&2; IFS= read -rs PW; echo >&2
+  [ ${#PW} -ge 8 ] || fail "암호는 8자 이상이어야 한다."
+  if [ "${2:-}" = twice ]; then
+    printf '한 번 더: ' >&2; IFS= read -rs again; echo >&2
+    [ "$PW" = "$again" ] || fail "두 암호가 다르다."
+  fi
+}
+
+cmd_export() {
+  local out=${1:-} tmp key
+  [ -n "$out" ] || fail "쓰는 법: scripts/release-setup export <파일.dmg>"
+  case $out in *.dmg) ;; *) out="$out.dmg" ;; esac
+  [ ! -e "$out" ] || fail "$out 이 이미 있다."
+  has_identity "$ID" || fail "이 맥에는 $ID 가 없다. 배포하던 맥에서 돌린다."
+  [ "$(sparkle_public)" = "$PUBKEY" ] || fail "이 맥의 Sparkle 키가 없거나 앱에 든 공개키와 다르다."
+  [ -f "$ASC_DIR/workboard.env" ] || fail "$ASC_DIR/workboard.env 가 없다."
+  # shellcheck disable=SC1091
+  . "$ASC_DIR/workboard.env"
+  key="${ASC_KEY_PATH:-$ASC_DIR/private_keys/AuthKey_$ASC_KEY_ID.p8}"
+  [ -f "$key" ] || fail "TestFlight 키 파일이 없다: $key"
+  ask_password "이 파일을 열 암호(8자 이상, 새 맥에서 다시 묻는다): " twice
+  umask 077
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+  echo "키체인이 키마다 허용할지 물으면 허용한다."
+  openssl rand -hex 24 | tr -d '\n' > "$tmp/p12-password"
+  # 로그인 키체인의 서명 키 모두(골라서 내보내는 방법이 없다)
+  security export -k "$KEYCHAIN" -t identities -f pkcs12 -P "$(cat "$tmp/p12-password")" -o "$tmp/identities.p12"
+  # 인증서를 믿는 데 필요한 Apple 중간 인증서
+  { security find-certificate -a -p -c "Developer ID Certification Authority"
+    security find-certificate -a -p -c "Apple Worldwide Developer Relations"; } > "$tmp/apple-ca.pem" 2>/dev/null || true
+  sparkle_keys -x "$tmp/sparkle-key" >/dev/null
+  cp "$key" "$tmp/asc.p8"
+  printf 'ASC_KEY_ID=%s\nASC_ISSUER_ID=%s\n' "$ASC_KEY_ID" "$ASC_ISSUER_ID" > "$tmp/workboard.env"
+  printf '%s' "$PW" | hdiutil create -quiet -encryption AES-256 -stdinpass -fs HFS+ \
+    -volname WorkboardRelease -srcfolder "$tmp" "$out"
+  chmod 600 "$out"
+  echo "만들었다: $out"
+  echo "AirDrop 으로 새 맥에 옮기고, 거기서 scripts/release-setup import <파일> 을 돌린다."
+}
+
+cmd_import() {
+  local in=${1:-} mnt k
+  [ -f "$in" ] || fail "쓰는 법: scripts/release-setup import <파일.dmg>"
+  ask_password "파일을 만들 때 정한 암호: "
+  umask 077
+  mnt=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "hdiutil detach -quiet '$mnt' 2>/dev/null || true; rmdir '$mnt' 2>/dev/null || true" EXIT
+  printf '%s' "$PW" | hdiutil attach -quiet -stdinpass -nobrowse -readonly -mountpoint "$mnt" "$in" \
+    || fail "열 수 없다. 암호를 확인한다."
+
+  # 인증서와 키. 처음 서명할 때 키체인이 물으면 "항상 허용".
+  [ ! -s "$mnt/apple-ca.pem" ] || security import "$mnt/apple-ca.pem" -k "$KEYCHAIN" >/dev/null 2>&1 || true
+  if has_identity "$ID" && has_identity "$DIST"; then echo "인증서: 이미 있다."; else
+    security import "$mnt/identities.p12" -k "$KEYCHAIN" -f pkcs12 -P "$(cat "$mnt/p12-password")" \
+      -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+    echo "인증서: 들여왔다."
+  fi
+
+  k=$(sparkle_public)
+  if [ -z "$k" ]; then
+    sparkle_keys -f "$mnt/sparkle-key" >/dev/null
+    k=$(sparkle_public)
+  fi
+  [ "$k" = "$PUBKEY" ] || fail "Sparkle 키가 앱에 든 공개키와 다르다. 이 맥에서 배포하지 않는다."
+  echo "Sparkle 키: 앱에 든 공개키와 같다."
+
+  # shellcheck disable=SC1091
+  . "$mnt/workboard.env"
+  if [ -e "$ASC_DIR/workboard.env" ]; then echo "TestFlight 키: $ASC_DIR/workboard.env 가 이미 있어 그대로 둔다."; else
+    mkdir -p "$ASC_DIR/private_keys"
+    cp "$mnt/asc.p8" "$ASC_DIR/private_keys/AuthKey_$ASC_KEY_ID.p8"
+    cp "$mnt/workboard.env" "$ASC_DIR/workboard.env"
+    echo "TestFlight 키: 들여왔다."
+  fi
+
+  # 공증도 같은 App Store Connect 키로 한다(키체인의 공증 프로필은 내보낼 수 없다)
+  if xcrun notarytool history --keychain-profile "$NOTARY" >/dev/null 2>&1; then echo "공증 프로필: 이미 있다."; else
+    xcrun notarytool store-credentials "$NOTARY" --key "$mnt/asc.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" >/dev/null \
+      || fail "공증 프로필을 만들지 못했다(위 오류)."
+    echo "공증 프로필: $NOTARY 를 만들었다."
+  fi
+
+  if [ "$(ssh -G macmini </dev/null 2>/dev/null | sed -n 's/^hostname //p')" != macmini ]; then echo "SSH: Host macmini 가 이미 있다."; else
+    mkdir -p "$HOME/.ssh"
+    [ ! -s "$HOME/.ssh/config" ] || printf '\n' >> "$HOME/.ssh/config"
+    # deploy/README.md "SSH"
+    cat >> "$HOME/.ssh/config" <<'SSH'
+Host macmini
+  HostName ssh.wlrnjs.xyz
+  User seojigwon
+  HostKeyAlias macmini
+  ProxyCommand /opt/homebrew/bin/cloudflared access ssh --hostname %h
+SSH
+    echo "SSH: ~/.ssh/config 에 Host macmini 를 더했다."
+  fi
+  echo
+  cmd_check || true
+  echo "다 됐으면 $in 을 양쪽 맥에서 지운다."
+}
+
+case "${1:-}" in
+check) cmd_check ;;
+history) cmd_history ;;
+export) shift; cmd_export "$@" ;;
+import) shift; cmd_import "$@" ;;
+*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

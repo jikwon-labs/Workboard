@@ -20,6 +20,19 @@
 
 Sparkle 은 `scripts/fetch-sparkle.sh` 가 `vendor/Sparkle` 에 받는다(버전·체크섬 고정, git 에는 넣지 않음). `bundle.sh` 와 `publish-update.sh` 가 알아서 부른다.
 
+### 다른 맥에서 배포하기
+
+배포하던 맥의 키를 새 맥으로 옮긴다. `scripts/release-setup check` 가 무엇이 있고 없는지 보여 준다.
+
+1. 배포하던 맥의 터미널에서 최신 main 을 받고 `scripts/release-setup export ~/Desktop/workboard-release.dmg`. 암호를 정하고, 키체인이 키마다 물으면 허용한다. 서명 인증서와 키(로그인 키체인의 서명 키 모두), Sparkle 키, TestFlight 키가 암호 건 파일 하나에 들어간다.
+2. AirDrop 으로 새 맥에 옮긴다. 메일, 채팅, 클라우드에는 올리지 않는다.
+3. 새 맥의 터미널에서 `scripts/release-setup import ~/Downloads/workboard-release.dmg`. 공증 프로필(TestFlight 키로 만든다)과 `~/.ssh/config` 의 `Host macmini` 도 여기서 생긴다. 이미 있는 것은 바꾸지 않고, Sparkle 키가 앱에 든 공개키와 다르면 멈춘다.
+4. `scripts/release-setup history` 로 지난 업데이트 파일을 팀 서버에서 받아 `build/updates/` 를 되살린다(파일마다 Sparkle 서명을 확인한다). 서버의 appcast 에 있는 최근 세 버전이다.
+5. Xcode > Settings > Accounts 에서 Apple 계정(팀 K6599UJ4KM)에 로그인하고, `ssh macmini true` 로 Cloudflare Access 로그인을 한 번 한다.
+6. `scripts/release-setup check` 가 "배포할 수 있다" 고 하면 양쪽 맥에서 그 파일을 지운다. 충돌 보고서를 읽으려면 배포하던 맥의 `build/symbols/` 도 옮긴다.
+
+처음 서명할 때 키체인이 물으면 "항상 허용"을 누른다.
+
 ## 배포 순서
 
 1. `Cargo.toml` 의 `version` 을 올리고 커밋한다.

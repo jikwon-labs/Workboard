@@ -978,14 +978,15 @@ impl App {
             .find(|m| m.id == id)?;
         let ws = super::push::ws_key(&self.ws_file).unwrap_or_default();
         let (person, name, photo) = match self.data.bot_of(m) {
-            Some(bot) => (format!("{}/bot-{}", ws, bot), bot, None),
+            Some(bot) => (format!("{}/bot-{}", ws, bot), bot, self.bot_photo(m)),
             None => (
                 format!("{}/member-{}", ws, m.author),
                 self.who(m.author),
                 self.data
                     .member(m.author)
                     .and_then(|p| p.photo.as_ref())
-                    .and_then(|a| self.files.local(&a.file)),
+                    .and_then(|a| self.files.local(&a.file))
+                    .map(crate::notifier::Photo::File),
             ),
         };
         Some(crate::notifier::Sender {

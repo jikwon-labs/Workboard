@@ -57,12 +57,21 @@ pub struct Sender {
     /// the same person each time: "WS/member-ID", or "WS/bot-NAME"
     pub person: String,
     pub name: String,
-    /// their photo on this computer
-    pub photo: Option<std::path::PathBuf>,
+    /// their photo, or a bot's picture
+    pub photo: Option<Photo>,
     /// "#general" for a channel; None in a direct message
     pub place: Option<String>,
     /// the same conversation each time: "WS/ch-ID"
     pub conversation: String,
+}
+
+/// A sender's picture.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Photo {
+    /// a photo on this computer
+    File(std::path::PathBuf),
+    /// one the app has in it (src/app/bot_photo.rs)
+    Png(&'static [u8]),
 }
 
 /// Whether banners can be handed over to show later (`schedule`): only
@@ -471,7 +480,11 @@ mod apple {
         if can != YES {
             return None;
         }
-        let image: *mut Object = match from.photo.as_ref().and_then(|p| wb_fs::read(p).ok()) {
+        let photo = from.photo.as_ref().and_then(|p| match p {
+            super::Photo::File(f) => wb_fs::read(f).ok(),
+            super::Photo::Png(b) => Some(b.to_vec()),
+        });
+        let image: *mut Object = match photo {
             Some(bytes) if !bytes.is_empty() => {
                 let data: *mut Object =
                     msg_send![class!(NSData), dataWithBytes: bytes.as_ptr() length: bytes.len()];

@@ -68,6 +68,39 @@ final class NotifyTests: XCTestCase {
         XCTAssertEqual(note("chat:301:902")?.place, "#general")
         XCTAssertEqual(note("chat:301:905")?.author, 3)
         XCTAssertEqual(note("chat:301:905")?.place, "#general")
+        XCTAssertNil(note("chat:301:905")?.icon, "a person's")
+    }
+
+    /// A bot's note knows the picture the chat shows it with, however it is
+    /// told: a channel set to everything, a mention, a direct message's reply.
+    func testABotsNoteKnowsItsPicture() {
+        var d = SampleWorkspace.make()
+        func post(_ channel: UInt64, _ id: UInt64, _ text: String, _ mark: [String: JSON]) {
+            var m: [String: JSON] = ["id": .int(Int64(id)), "author": 2, "text": .string(text), "ts": 100]
+            m.merge(mark) { $1 }
+            d.updateItem(at: "channels", id: channel) { c in
+                c["messages"] = .array((c["messages"]?.array ?? []) + [.object(m)])
+            }
+        }
+        post(301, 9001, "opened", ["bot": "GitHub"])
+        post(301, 9002, "@Jamie Park opened", ["bot": "GitHub"])
+        post(301, 9003, "notes", ["bot": "GitHub", "workboard_bot": true])
+        post(301, 9004, "@Jamie Park notes", ["workboard_bot": true])
+        post(301, 9005, "built", ["bot": "Deploy Bot"])
+        post(303, 9006, "hi", ["replies": [["id": 9007, "author": 2, "text": "opened", "ts": 101, "bot": "GitHub"]]])
+        var all = NotifyPrefs()
+        all.setChannelMode(301, "all")
+        let notes = Notify.candidates(d, prefs: all, me: 1, manager: false)
+        let icon = { (k: String) in notes.first { $0.key == k }.map { $0.icon } }
+        XCTAssertEqual(icon("chat:301:9001"), .github)
+        XCTAssertEqual(icon("chat:301:9003"), .workboard, "the workspace's own bot is never GitHub")
+        XCTAssertEqual(icon("chat:301:9005"), .some(nil))
+        XCTAssertEqual(icon("chat:303:9007"), .github)
+        var mentions = NotifyPrefs()
+        mentions.setChannelMode(301, "mentions")
+        let told = Notify.candidates(d, prefs: mentions, me: 1, manager: false)
+        XCTAssertEqual(told.first { $0.key == "chat:301:9002" }?.icon, .github)
+        XCTAssertEqual(told.first { $0.key == "chat:301:9004" }?.icon, .workboard)
     }
 
     func testAttachmentOnlyMessagesSayWhatWasSent() {

@@ -19,6 +19,7 @@ mod account_tests;
 mod ai;
 mod apps;
 mod board;
+mod bot_photo;
 mod chat;
 mod chat_gallery;
 mod chatfmt;

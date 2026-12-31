@@ -226,21 +226,27 @@ const MARK_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" he
 /// 20 points, twice that on a Retina screen, so this stays sharp).
 const MARK_PX: u32 = 96;
 
+/// The mark drawn `px` pixels a side, white on clear.
+pub(super) fn mark_pixmap(px: u32) -> Option<resvg::tiny_skia::Pixmap> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_str(MARK_SVG, &usvg::Options::default()).ok()?;
+    let mut pm = tiny_skia::Pixmap::new(px, px)?;
+    let scale = px as f32 / tree.size().width();
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pm.as_mut(),
+    );
+    Some(pm)
+}
+
 /// The mark as a texture, drawn from `MARK_SVG` the first time it is shown.
 fn mark_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let id = egui::Id::new("github-mark");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(t);
     }
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_str(MARK_SVG, &usvg::Options::default()).ok()?;
-    let mut pm = tiny_skia::Pixmap::new(MARK_PX, MARK_PX)?;
-    let scale = MARK_PX as f32 / tree.size().width();
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale),
-        &mut pm.as_mut(),
-    );
+    let pm = mark_pixmap(MARK_PX)?;
     // tiny-skia keeps premultiplied colour, as egui wants
     let img =
         egui::ColorImage::from_rgba_premultiplied([MARK_PX as usize, MARK_PX as usize], pm.data());

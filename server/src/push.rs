@@ -33,7 +33,8 @@
 // Each notification carries its message's "id" and "ts", so the phone can
 // take it away once that message is read.
 // A message's notification (not a call's) also says who wrote it, as Slack's
-// do: "from" {"id", "name", "photo": their profile photo's file, or none}
+// do: "from" {"id", "name", "photo": their profile photo's file, or none;
+// for a bot no "id", and the "icon" it shows ("github", "workboard")}
 // and, in a channel, "place" ("#general"), with "mutable-content" so the
 // iPhone's notification extension (ios/WorkboardNotifications) shows it with
 // their photo and the channel under their name (`sender_card`).
@@ -914,16 +915,33 @@ pub fn payload(title: &str, body: &str, channel: u64, parent: Option<u64>) -> Va
 }
 
 /// Who wrote a message, for the iPhone to show their photo on its
-/// notification: {"id", "name", "photo"}, without "id" and "photo" for a
-/// bot (it posts under its own name). `photo` is their profile photo's file
-/// on this server (`/files/<sha256>`), when they have one.
+/// notification: {"id", "name", "photo"}, without "id" for a bot (it posts
+/// under its own name). `photo` is their profile photo's file on this
+/// server (`/files/<sha256>`), when they have one; the workspace's own
+/// bot's is the icon its owner chose. `bot_card` adds a bot's "icon".
 pub fn sender_card(author: Option<u64>, name: &str, photo: Option<&str>) -> Value {
     let mut c = json!({ "name": name });
     if let Some(id) = author {
         c["id"] = json!(id);
-        if let Some(f) = photo {
-            c["photo"] = json!(f);
-        }
+    }
+    if let Some(f) = photo {
+        c["photo"] = json!(f);
+    }
+    c
+}
+
+/// `sender_card` for the bot that posted `m` as `name`, with the picture
+/// the apps show it with: "icon" "workboard" for the workspace's own (the
+/// app's icon, unless `own_icon`, the one its owner chose, is there) and
+/// "github" for GitHub's. The apps have both (src/app/bot_photo.rs,
+/// AvatarBridge). A webhook, command or workflow has none.
+fn bot_card(m: &Value, name: &str, own_icon: Option<&str>) -> Value {
+    let own = m.get("workboard_bot").and_then(Value::as_bool) == Some(true);
+    let mut c = sender_card(None, name, own_icon.filter(|_| own));
+    if own {
+        c["icon"] = json!("workboard");
+    } else if m.get("bot").and_then(Value::as_str) == Some(crate::github::BOT) {
+        c["icon"] = json!("github");
     }
     c
 }
@@ -941,9 +959,10 @@ fn with_sender(p: &mut Value, from: &Value, place: Option<&str>) {
     }
 }
 
-/// A member's profile photo: its file's name (a sha256), when it is one.
-fn photo_file(m: &Value) -> Option<String> {
-    let f = m.pointer("/photo/file")?.as_str()?;
+/// A picture (a member's profile photo, the workspace bot's icon): its
+/// file's name (a sha256), when it is one.
+fn photo_file(photo: &Value) -> Option<String> {
+    let f = photo.get("file")?.as_str()?;
     // as the apps name files (FileAPI.isFileName): 64 lowercase hex digits
     (f.len() == 64 && f.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         .then(|| f.to_string())
@@ -1056,7 +1075,7 @@ pub fn notes_where(
         .collect();
     let photos: Vec<(u64, String)> = array_at(canon, "members")
         .iter()
-        .filter_map(|m| Some((u64_field(m, "id")?, photo_file(m)?)))
+        .filter_map(|m| Some((u64_field(m, "id")?, photo_file(m.get("photo")?)?)))
         .collect();
     let photo = |id: u64| {
         photos
@@ -1075,6 +1094,7 @@ pub fn notes_where(
     // who a message comes from: a bot (the workspace's own, a webhook)
     // posts for its author but under its own name
     let own_bot = crate::hooks::workboard_bot_name(canon);
+    let own_icon = canon.pointer("/extra/bot_icon").and_then(photo_file);
     let bot_name = |m: &Value| {
         if m.get("workboard_bot").and_then(Value::as_bool) == Some(true) {
             return Some(own_bot.clone());
@@ -1162,7 +1182,7 @@ pub fn notes_where(
             let from = if call {
                 Value::Null
             } else if bot_name(m).is_some() {
-                sender_card(None, &who, None)
+                bot_card(m, &who, own_icon.as_deref())
             } else {
                 sender_card(Some(author), &who, photo(author))
             };
@@ -1741,7 +1761,7 @@ mod tests {
 
     /// A message's push says who wrote it and where, as Slack's do: the
     /// iPhone shows their profile photo and "#general" under their name.
-    /// Bots have no photo, and a call keeps its own words.
+    /// A webhook has no photo, and a call keeps its own words.
     #[test]
     fn a_message_push_carries_its_author_and_channel_for_the_photo() {
         let sha = "a".repeat(64);
@@ -1786,6 +1806,50 @@ mod tests {
         let (_, p) = device_payload(to_alex(8), &prefs, now()).unwrap();
         assert_eq!(p["from"]["id"], 2);
         assert!(p.get("place").is_none());
+    }
+
+    /// A bot's push says which picture it shows, as the chat does: GitHub's
+    /// mark, and for the workspace's own bot the icon its owner chose (the
+    /// app's while there is none).
+    #[test]
+    fn a_bots_message_push_says_its_picture() {
+        let mut c = ws(json!([
+            {"id": 10, "name": "general", "kind": "Channel", "members": [], "messages": [
+                {"id": 5, "author": 2, "text": "@Alex Kim opened", "ts": now(), "bot": "GitHub"},
+                {"id": 6, "author": 2, "text": "@Alex Kim notes", "ts": now(), "bot": "GitHub", "workboard_bot": true}
+            ]}
+        ]));
+        let from = |c: &Value, id: u64| {
+            let n = super::notes(c, &HashSet::new(), &[], now());
+            let n = n.iter().find(|x| x.id == id && x.member == 1).unwrap();
+            // worded for a phone that said its language: the same card
+            let prefs = wb_net::PushPrefs {
+                lang: Some("ko".into()),
+                mentions: true,
+                ..Default::default()
+            };
+            let (_, p) = device_payload(n, &prefs, now()).unwrap();
+            assert_eq!(p["from"], n.payload["from"]);
+            p["from"].clone()
+        };
+        assert_eq!(from(&c, 5), json!({"name": "GitHub", "icon": "github"}));
+        assert_eq!(
+            from(&c, 6),
+            json!({"name": "Workboard", "icon": "workboard"}),
+            "the workspace's own bot is never GitHub"
+        );
+        let sha = "c".repeat(64);
+        c["extra"]["bot_icon"] = json!({"file": sha, "name": "Bot icon.png"});
+        assert_eq!(
+            from(&c, 6),
+            json!({"name": "Workboard", "photo": sha, "icon": "workboard"})
+        );
+        assert_eq!(from(&c, 5), json!({"name": "GitHub", "icon": "github"}));
+        c["extra"]["bot_icon"] = json!({"file": "../etc", "name": "Bot icon.png"});
+        assert_eq!(
+            from(&c, 6),
+            json!({"name": "Workboard", "icon": "workboard"})
+        );
     }
 
     /// What changed in someone's reading state goes to their phone as a

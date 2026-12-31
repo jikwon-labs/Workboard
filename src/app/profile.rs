@@ -488,11 +488,17 @@ impl App {
     /// it's here, in the folder the app shares with its notification
     /// extension (os::shared_folder), so a message's push shows the sender's
     /// photo as Slack's do (the iPhone app's ios/WorkboardNotifications,
-    /// built into both). Does nothing elsewhere.
+    /// built into both). The workspace bot's icon goes with them, and the
+    /// pictures of bots without one (bot_photo.rs). Does nothing elsewhere.
     pub(super) fn share_profile_photos(&self) {
         thread_local! {
-            static SHARED: std::cell::RefCell<(Option<PathBuf>, HashSet<String>)> =
-                std::cell::RefCell::new((crate::os::shared_folder(), HashSet::new()));
+            static SHARED: std::cell::RefCell<(Option<PathBuf>, HashSet<String>)> = {
+                let folder = crate::os::shared_folder().map(|f| f.join("Avatars"));
+                if let Some(f) = &folder {
+                    super::bot_photo::share(f);
+                }
+                std::cell::RefCell::new((folder, HashSet::new()))
+            };
         }
         SHARED.with(|s| {
             let (folder, done) = &mut *s.borrow_mut();
@@ -504,10 +510,11 @@ impl App {
                 .iter()
                 .filter(|m| m.id != me)
                 .filter_map(|m| m.photo.as_ref())
+                .chain(self.data.extra.bot_icon.as_ref())
                 .filter(|a| !done.contains(&a.file))
                 .filter_map(|a| Some((a.file.clone(), self.files.local(&a.file)?)))
                 .collect();
-            share_photos(&photos, &folder.join("Avatars"), done);
+            share_photos(&photos, folder, done);
         });
     }
 

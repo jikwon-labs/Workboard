@@ -6,8 +6,11 @@
 // The server's pushes carry it (server/src/push.rs, `sender_card`):
 //   {"aps": {..., "mutable-content": 1}, "channel": 301, "ws": "...",
 //    "from": {"id": 2, "name": "Bo", "photo": "<sha256>"}, "place": "#general"}
-// "id" and "photo" are left out for a bot, "place" in a direct message. The
-// app's own notifications make the same from the note (Notifier.post).
+// "id" is left out for a bot, "place" in a direct message. A bot the apps
+// show with a picture of their own says which in "icon": "github" (GitHub's
+// mark) or "workboard" (the app's icon, for the workspace's bot; the icon
+// its owner chose is its "photo"). The app's own notifications make the same
+// from the note (Notifier.post).
 //
 // The photo is never fetched by the notification extension: the app keeps a
 // small copy of each teammate's photo in the folder it shares with its
@@ -31,14 +34,23 @@ public struct MessageSender: Equatable, Sendable {
     public var channel: UInt64?
     /// The workspace's name on this iPhone ("ws", SyncClient.pushKey).
     public var workspace: String
+    /// The picture a bot shows while it has no photo.
+    public var icon: Icon?
 
-    public init(member: UInt64?, name: String, photo: String?, place: String?, channel: UInt64?, workspace: String) {
+    /// Pictures the apps have in them, kept in the avatars folder too
+    /// (AvatarBridge; src/app/bot_photo.rs on the Mac).
+    public enum Icon: String, CaseIterable, Sendable {
+        case github, workboard
+    }
+
+    public init(member: UInt64?, name: String, photo: String?, place: String?, channel: UInt64?, workspace: String, icon: Icon? = nil) {
         self.member = member
         self.name = name
         self.photo = photo.flatMap { Self.isFileName($0) ? $0 : nil }
         self.place = place.flatMap { $0.isEmpty ? nil : $0 }
         self.channel = channel
         self.workspace = workspace
+        self.icon = icon
     }
 
     /// From a push's payload; nil for anything but a message from someone
@@ -49,7 +61,8 @@ public struct MessageSender: Equatable, Sendable {
         else { return nil }
         self.init(member: Self.number(from["id"]), name: name, photo: from["photo"] as? String,
                   place: info["place"] as? String, channel: Self.number(info["channel"]),
-                  workspace: info["ws"] as? String ?? "")
+                  workspace: info["ws"] as? String ?? "",
+                  icon: (from["icon"] as? String).flatMap(Icon.init(rawValue:)))
     }
 
     /// The same conversation in one workspace is one thread of
@@ -67,6 +80,16 @@ public struct MessageSender: Equatable, Sendable {
 
     public static func avatarFile(_ photo: String, in folder: URL) -> URL {
         folder.appendingPathComponent(photo + ".png")
+    }
+
+    /// The pictures to show it with in `folder`, best first: the photo, and
+    /// a bot's own picture where that isn't there (yet).
+    public func pictures(in folder: URL) -> [URL] {
+        [avatarFile(in: folder), icon.map { Self.iconFile($0, in: folder) }].compactMap { $0 }
+    }
+
+    public static func iconFile(_ icon: Icon, in folder: URL) -> URL {
+        folder.appendingPathComponent(icon.rawValue + ".png")
     }
 
     /// How large the shared copy of a photo is (pixels a side): the

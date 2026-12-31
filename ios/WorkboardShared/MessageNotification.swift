@@ -9,8 +9,9 @@
 // (scripts/bundle.sh), without WorkboardKit: MessageSender comes along.
 //
 // The photo comes from the folder the app shares with its extensions
-// (`avatars`), where the app keeps a small copy of each teammate's photo
-// (AvatarBridge); the extension never goes to the server for it.
+// (`avatars`), where the app keeps a small copy of each teammate's photo and
+// the pictures of bots, GitHub's mark say (AvatarBridge); the extension never
+// goes to the server for it.
 //
 // iOS shows a notification this way only when the app has the
 // Communication Notifications capability (Config/Workboard.entitlements)
@@ -33,8 +34,8 @@ enum MessageNotification {
     /// `content` shown as a message from `sender`, or `content` as it was
     /// when iOS won't (no capability, an older iOS).
     static func styled(_ content: UNNotificationContent, from sender: MessageSender) async -> UNNotificationContent {
-        let image = avatars.flatMap { sender.avatarFile(in: $0) }
-            .flatMap { try? Data(contentsOf: $0) }
+        let image = avatars.map { sender.pictures(in: $0) }?
+            .lazy.compactMap { try? Data(contentsOf: $0) }.first
             .map { INImage(imageData: $0) }
         let person = INPerson(personHandle: INPersonHandle(value: sender.person, type: .unknown), nameComponents: nil,
                               displayName: sender.name, image: image, contactIdentifier: nil, customIdentifier: sender.person)

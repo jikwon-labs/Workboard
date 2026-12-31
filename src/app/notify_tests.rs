@@ -1794,11 +1794,88 @@ fn a_message_banner_knows_its_sender_and_channel() {
         (from.name.as_str(), from.person),
         ("CI", format!("{}/bot-CI", ws))
     );
+    assert_eq!(from.photo, None, "a webhook has no picture");
     // other notices have no sender
     let task = my_task(&mut a, "Ship it");
     teammate_line(&mut a, task, 3, "done", true);
     a.notify_scan();
     assert_eq!(a.note_sender(a.notify_rt.sent.last().unwrap()), None);
+}
+
+/// A bot's banner shows the picture its messages have in the chat: GitHub's
+/// mark, and for the workspace's own bot the icon its owner chose (the
+/// app's while there is none, or it isn't here yet).
+#[test]
+fn a_bots_banner_shows_its_picture() {
+    use crate::app::bot_photo::BotPicture;
+    use crate::notifier::Photo;
+    let mut a = app();
+    let g = channel_id(&a, "general");
+    a.data.extra.notify.set_channel_mode(g, "all");
+    let mut told = |a: &mut App, bot: &str, own: bool| {
+        let id = post(a, g, 3, "Pull request opened");
+        let ch = a.data.channels.iter_mut().find(|c| c.id == g).unwrap();
+        let m = ch.messages.iter_mut().find(|m| m.id == id).unwrap();
+        m.bot = Some(bot.into());
+        m.workboard_bot = own;
+        a.notify_scan();
+        let from = a.note_sender(a.notify_rt.sent.last().unwrap()).unwrap();
+        (from.name, from.photo)
+    };
+    let github = Some(Photo::Png(BotPicture::GitHub.png().unwrap()));
+    let app_icon = Some(Photo::Png(BotPicture::Workboard.png().unwrap()));
+    assert_ne!(github, app_icon);
+    assert_eq!(told(&mut a, "GitHub", false), ("GitHub".into(), github));
+    let own = a.data.bot_name();
+    assert_eq!(
+        told(&mut a, "GitHub", true),
+        (own.clone(), app_icon.clone()),
+        "the workspace's own bot is never GitHub"
+    );
+    // an icon its owner chose that isn't on this computer yet
+    a.data.extra.bot_icon = Some(crate::model::Attachment {
+        file: "a".repeat(64),
+        ..Default::default()
+    });
+    assert_eq!(told(&mut a, "", true), (own, app_icon));
+}
+
+/// The bots' pictures fill their square (the system cuts them round), and
+/// go into the folder the notification extension reads under the names it
+/// knows (MessageSender.iconFile), over an older version's.
+#[test]
+fn the_bots_pictures_are_shared_with_the_notification_extension() {
+    let d = std::env::temp_dir().join(format!("wb-bot-pictures-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let folder = d.join("group").join("Avatars");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("github.png"), b"older").unwrap();
+    super::bot_photo::share(&folder);
+    let mut names: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["github.png", "workboard.png"]);
+    let open = |n: &str| image::open(folder.join(n)).unwrap().to_rgba8();
+    for n in &names {
+        let img = open(n);
+        assert_eq!(img.width(), img.height());
+        assert!(img.pixels().all(|p| p[3] == 255), "{} has clear parts", n);
+    }
+    // the mark is black on white
+    let img = open("github.png");
+    let dark = img.pixels().filter(|p| p[0] < 64).count() as f32;
+    let share = dark / (img.width() * img.height()) as f32;
+    assert_eq!(img.get_pixel(2, 2).0, [255; 4]);
+    assert!((0.15..0.5).contains(&share), "{}", share);
+    // WB_SHOT=<folder>: the pictures, to look at
+    if let Some(to) = std::env::var_os("WB_SHOT").map(std::path::PathBuf::from) {
+        for n in &names {
+            std::fs::copy(folder.join(n), to.join(n)).unwrap();
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// A banner the server pushed while the app was quit (push.rs): a click

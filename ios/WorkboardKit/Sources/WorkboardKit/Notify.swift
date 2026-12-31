@@ -281,6 +281,8 @@ public struct Note: Equatable, Sendable {
     /// author's photo, and the channel under their name (MessageSender).
     public var author: UInt64?
     public var place: String?
+    /// The picture of the bot that wrote it, when it has one.
+    public var icon: MessageSender.Icon?
 
     public init(key: String, kind: Kind, title: String, body: String, target: Target, ts: Int64?, who: String = "", subject: String = "") {
         self.key = key; self.kind = kind; self.title = title; self.body = body; self.target = target; self.ts = ts; self.who = who; self.subject = subject
@@ -360,6 +362,11 @@ public enum Notify {
             if MessageView.isFromBot(m), let b = m["bot"]?.string { return (b, nil) }
             return (who(author), author)
         }
+        // the picture a bot's message shows in the chat (MessageView.isGitHub)
+        func icon(_ m: JSON) -> MessageSender.Icon? {
+            if m["workboard_bot"]?.bool == true { return .workboard }
+            return m["bot"]?.string == MessageView.gitHubBot ? .github : nil
+        }
         for c in data["channels"]?.array ?? [] {
             guard let cid = c["id"]?.uint else { continue }
             let dm = c["kind"]?.string == "Direct"
@@ -382,6 +389,7 @@ public enum Notify {
                         var note = note
                         note.author = human
                         note.place = dm ? nil : place
+                        note.icon = icon(m)
                         return note
                     }
                     if m["call"]?.string != nil {
@@ -409,6 +417,7 @@ public enum Notify {
                         note.word = word
                         note.author = human
                         note.place = place
+                        note.icon = icon(r)
                         add(note)
                     }
                 }
@@ -418,6 +427,7 @@ public enum Notify {
                         let (from, human) = sender(r)
                         var note = Note(key: "chat:\(cid):\(rid)", kind: .direct, title: from, body: preview(r), target: .channel(cid, thread: mid), ts: r["ts"]?.int, who: from)
                         note.author = human
+                        note.icon = icon(r)
                         add(note)
                     }
                 }
@@ -503,6 +513,7 @@ public enum Notify {
             // a mention or reply in a conversation: who wrote it, and where
             if case .chat(let ch, _, _) = it.source, note.kind == .mention || note.kind == .reply {
                 note.author = it.bot == nil ? it.author : nil
+                note.icon = it.workboardBot ? .workboard : it.bot == MessageView.gitHubBot ? .github : nil
                 note.place = directChannels.contains(ch) ? nil : it.title
             }
             add(note)

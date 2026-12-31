@@ -28,6 +28,21 @@ final class MessageSenderTests: XCTestCase {
         let bot = try XCTUnwrap(MessageSender(userInfo: ["channel": 10, "place": "#deploys", "from": ["name": "Deploy bot"]]))
         XCTAssertNil(bot.member)
         XCTAssertEqual(bot.person, "/bot-Deploy bot")
+        XCTAssertEqual(bot.pictures(in: URL(fileURLWithPath: "/tmp")), [])
+    }
+
+    /// GitHub's push shows its mark, the workspace's bot the icon its owner
+    /// chose, else (or until that is here) the app's.
+    func testABotSaysItsPicture() throws {
+        let folder = URL(fileURLWithPath: "/tmp/Avatars")
+        let names = { (from: [String: Any]) in
+            try XCTUnwrap(MessageSender(userInfo: ["channel": 10, "from": from])).pictures(in: folder).map(\.lastPathComponent)
+        }
+        XCTAssertEqual(try names(["name": "GitHub", "icon": "github"]), ["github.png"])
+        XCTAssertEqual(try names(["name": "Workboard", "icon": "workboard"]), ["workboard.png"])
+        XCTAssertEqual(try names(["name": "Workboard", "icon": "workboard", "photo": sha]), [sha + ".png", "workboard.png"])
+        XCTAssertEqual(try names(["name": "GitHub"]), [], "an older server's")
+        XCTAssertEqual(try names(["name": "X", "icon": "../../secret"]), [], "never a path")
     }
 
     func testOnlyMessagesFromSomeoneAndOnlyFileNamesAsPhotos() {

@@ -423,8 +423,9 @@ final class Notifier {
     /// photo, the channel under their name); nil for anything else.
     func sender(_ n: Note, view: WorkspaceView, workspace: String) -> MessageSender? {
         guard [.direct, .channel, .keyword, .mention, .reply].contains(n.kind), case .channel(let c, _) = n.target, !n.who.isEmpty else { return nil }
-        return MessageSender(member: n.author, name: n.who, photo: n.author.flatMap { view.member($0)?.photo?.file },
-                             place: n.place, channel: c, workspace: workspace)
+        let photo = n.icon == .workboard ? view.botIcon?.file : n.author.flatMap { view.member($0)?.photo?.file }
+        return MessageSender(member: n.author, name: n.who, photo: photo,
+                             place: n.place, channel: c, workspace: workspace, icon: n.icon)
     }
 
     func post(key: String, title: String, body: String, info: [String: Any], thread: Note.Target? = nil, from sender: MessageSender? = nil) {

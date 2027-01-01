@@ -26,6 +26,23 @@ UPDATES="${UPDATES_DIR:-$MAIN/build/updates}"
 fail() { echo "$1" >&2; exit 1; }
 sparkle_keys() { scripts/fetch-sparkle.sh >&2; vendor/Sparkle/bin/generate_keys --account workboard "$@"; }
 has_identity() { security find-identity -v -p codesigning "$KEYCHAIN" | grep -qF "$1"; }
+# iPhone 앱 인증서를 Apple 과 이어 주는 중간 인증서(G3). 없으면 인증서가 있어도 서명이 안 된다.
+WWDR_URL=https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
+WWDR_SHA=DCF21878C77F4198E4B4614F03D696D89C66C66008D4244E1B99161AAC91601F
+has_wwdr() {
+  security find-certificate -a -Z -c "Apple Worldwide Developer Relations" "$KEYCHAIN" /Library/Keychains/System.keychain 2>/dev/null \
+    | grep -q "$WWDR_SHA"
+}
+add_wwdr() {
+  local cer
+  has_wwdr && return 0
+  cer=$(mktemp)
+  curl -fsS -m 30 -o "$cer" "$WWDR_URL" || { rm -f "$cer"; fail "Apple 중간 인증서를 받지 못했다: $WWDR_URL"; }
+  [ "$(shasum -a 256 "$cer" | cut -d' ' -f1 | tr a-f A-F)" = "$WWDR_SHA" ] || { rm -f "$cer"; fail "받은 Apple 중간 인증서가 알던 것과 다르다."; }
+  security import "$cer" -k "$KEYCHAIN" -t cert -f x509 >/dev/null || { rm -f "$cer"; fail "Apple 중간 인증서를 넣지 못했다."; }
+  rm -f "$cer"
+  echo "Apple 중간 인증서(G3): 받아서 넣었다."
+}
 sparkle_public() { sparkle_keys -p 2>/dev/null | grep -oE '[A-Za-z0-9+/]{43}=' | head -1 || true; }
 
 MISSING=0
@@ -42,7 +59,8 @@ cmd_check() {
   elif [ -n "$k" ]; then no "Sparkle 키: 이 맥의 키가 앱에 든 공개키와 다르다. 이 키로 배포하면 안 된다"
   else no "Sparkle 키(키체인 계정 workboard)"; fi
   if ios/scripts/testflight.sh check >/dev/null 2>&1; then yes "TestFlight 키"; else no "TestFlight 키(~/.appstoreconnect/workboard.env)"; fi
-  if defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -q username; then
+  # Xcode 27 부터는 username 대신 identifier 만 남는다
+  if defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -qE '(username|identifier) ='; then
     yes "Xcode 에 로그인한 Apple 계정"
   else no "Xcode 에 로그인한 Apple 계정(Xcode > Settings > Accounts, iPhone 프로필을 받는 데 쓴다)"; fi
   if [ -f "$UPDATES/appcast.xml" ]; then yes "지난 업데이트 파일($UPDATES)"; else no "지난 업데이트 파일(scripts/release-setup history 로 받는다)"; fi
@@ -163,6 +181,7 @@ cmd_import() {
 
   # 인증서와 키. 처음 서명할 때 키체인이 물으면 "항상 허용".
   [ ! -s "$mnt/apple-ca.pem" ] || security import "$mnt/apple-ca.pem" -k "$KEYCHAIN" >/dev/null 2>&1 || true
+  add_wwdr
   if has_identity "$ID" && has_identity "$DIST"; then echo "인증서: 이미 있다."; else
     security import "$mnt/identities.p12" -k "$KEYCHAIN" -f pkcs12 -P "$(cat "$mnt/p12-password")" \
       -T /usr/bin/codesign -T /usr/bin/security >/dev/null
@@ -206,6 +225,7 @@ Host macmini
 SSH
     echo "SSH: ~/.ssh/config 에 Host macmini 를 더했다."
   fi
+  echo "SSH: Mac mini 가 이 맥을 모르면 공개키를 올린다(Mac mini 로그인 암호를 묻는다): ssh-copy-id -i ~/.ssh/id_ed25519.pub macmini"
   echo
   cmd_check || true
   echo "다 됐으면 $in 을 양쪽 맥에서 지운다."

@@ -7,7 +7,6 @@
 ## 할 일
 
 - [ ] **채널 글이 Dock 숫자에 쌓이는지 직접 확인 (다음 Mac·iPhone 배포 뒤)** (2027-01-01 추가): 새 버전에서 "모든 메시지" 로 켠 채널(예: `99-pr`)을 열지 않은 채 GitHub 글이 올라오면 Dock 숫자가 올라가고, 그 채널을 열면 내려가는지 본다. iPhone 앱 아이콘 숫자도 같은지 본다.
-- [ ] **새로 clone 한 MacBook 에서 배포할 수 있게 하기** (2027-01-01 추가): 지난 업데이트 파일(`build/updates`, 0.1.54~0.1.56)은 팀 서버에서 받아 두었다. 남은 것은 배포하던 맥북에서 `scripts/release-setup export`, 이 맥북에서 `import`, Xcode 의 Apple 계정 로그인, `ssh macmini true` 로그인. `scripts/release-setup check` 가 "배포할 수 있다" 고 하면 끝. 순서는 `docs/release/README.md` "다른 맥에서 배포하기".
 - [ ] **GitHub·봇 알림 아이콘 직접 확인 (다음 Mac·iPhone 배포 뒤)** (2027-01-01 추가, 자동 테스트로 못 본 것): GitHub 를 구독한 채널의 알림을 전체로 두고, PR 을 하나 열어 배너에 GitHub 마크가 보이는지 본다. Mac 은 앱을 켜 두고 다른 앱을 쓸 때와 앱을 끈 때, iPhone 은 앱을 닫은 때를 본다(새 앱을 한 번 열어야 그림이 공유 폴더에 들어간다). 워크스페이스 봇(허들 녹음 회의록 등)의 알림에는 설정에서 고른 아이콘이, 없으면 앱 아이콘이 보이는지도 본다. 배경은 `docs/ios-design.md` "알림".
 - [ ] **허들 잡음 줄이기 직접 확인** (2026-12-26 추가, 자동 테스트로 못 본 것): 0.1.56 을 받은 Mac 두 대로 허들을 하고, 한쪽이 카페나 키보드 옆에서 말할 때 다른 쪽에 잡음이 줄고 목소리는 그대로인지, 마이크 목록 아래 "잡음 줄이기" 를 끄고 켤 때 차이가 나는지 듣는다. 블루투스 이어폰으로도 한 번 본다. 말하는 쪽 앱이 0.1.56 이어야 한다. iPhone 앱에는 아직 없다.
 - [ ] **회의에 회의록이 붙는지 직접 확인 (다음 Mac·iPhone 배포 뒤)** (2026-12-26 추가, 자동 테스트로 못 본 것): 회의에서 채널을 고르고 "허들 시작" 을 눌러 몇 분 녹음한 뒤, 그 회의의 "회의록과 문서" 에 회의록이 생기는지 본다. 비공개 채널로 한 번 더 해서 녹음한 사람에게만 보이는지도 본다.
@@ -44,6 +43,8 @@
 
 ## 끝난 일
 
+- [x] **0.1.57 배포 (Mac, iPhone)** (2027-01-01, `e62a29d8`, 빌드 1900): GitHub 알림의 GitHub 마크와 워크스페이스 봇 아이콘, "모든 메시지" 채널을 Dock 숫자에 세기가 들어 있다. Mac 은 공증해 업데이트 서버에 올렸다(공개 주소에서 받은 zip 과 차분 3개의 서명 확인, 업데이트 창 노트 포함, `/download/mac` 이 0.1.57 DMG). iPhone 은 0.1.57 (1) 을 Team 그룹 베타 심사에 냈다. Windows, iPad Desk, 웹, GitHub 릴리즈는 이번에 내지 않아 0.1.56 그대로다. 심볼 원본은 `build/symbols/Workboard-0.1.57-1900`.
+- [x] **새로 clone 한 MacBook 에서 배포할 수 있게 하기** (2027-01-01, `24fa7758`, `0f31850f`, `c9aed338`): 배포하던 맥북의 키를 `scripts/release-setup` 으로 옮겼고, 이 맥북에서 0.1.57 을 배포했다. 순서는 `docs/release/README.md` "다른 맥에서 배포하기".
 - [x] **0.1.56 배포 (Mac, Windows, iPhone, iPad Desk, 웹, GitHub)** (2026-12-26, `0fa15e3`, 빌드 1893): 허들 잡음 줄이기(iPhone 제외), 허들에 누가 들어올 때 소리, 끝난 허들 카드 표시, 회의 반복과 회의록 연결이 들어 있다. Mac 은 공증해 업데이트 서버에 올렸다(appcast 확인, 업데이트 창 노트 포함, `/download/mac` 이 0.1.56 DMG). iPhone 은 0.1.56 (1) 을 Team 그룹 베타 심사에 냈다. iPad "Workboard Desk" 는 `scripts/ipad-testflight` 로 0.1.56 을 올렸다. Windows 는 실행 51921925417(빌드·테스트 통과)의 zip 을 올렸다(appcast-windows.xml 확인). 웹 앱은 `scripts/web-publish` 로 올렸다. GitHub 릴리즈 `v0.1.56` 에 Mac zip·DMG 와 Windows zip 을 올렸다. 0.1.55 는 Mac 업데이트 서버에만 나갔고 Windows, iPad, GitHub 는 0.1.54 에서 바로 0.1.56 으로 왔다. 심볼 원본은 `build/symbols/Workboard-0.1.56-1893`.
 - [x] **웹 앱에 웹 링크·초대·앱 받기 올리기** (2026-12-22, `5890d59b`): 서버 자동 업데이트로 `/open/...` 과 새 `/join` 이 나오는 것을 확인한 뒤 `scripts/web-publish` 로 올렸다. 서버가 내보내는 파일이 빌드와 모두 같다.
 - [x] **웹 앱을 팀 서버에 올리기** (2026-12-22): `WEB_DEST='seojigwon@macmini:Library/Application Support/WorkboardServer/web' scripts/web-publish` 로 0.1.54 릴리스 빌드를 올렸다. 서버가 내보내는 파일 9개가 빌드와 모두 같고 Chrome 에서 로그인 화면까지 뜬다. 올리면서 공백이 든 경로와 Cloudflare 가 `.js` 를 4시간 저장하는 문제를 스크립트에서 고쳤다.

@@ -172,6 +172,8 @@ cmd_import() {
   local in=${1:-} mnt k
   [ -f "$in" ] || fail "쓰는 법: scripts/release-setup import <파일.dmg>"
   ask_password "파일을 만들 때 정한 암호: "
+  # umask 를 좁히기 전에 받는다: 앱에 그대로 들어가는 파일이라 남이 못 읽으면 자동 업데이트가 깨진다
+  scripts/fetch-sparkle.sh >&2
   umask 077
   mnt=$(mktemp -d)
   # shellcheck disable=SC2064
